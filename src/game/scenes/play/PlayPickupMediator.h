@@ -10,7 +10,7 @@
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
-#include "game/scenes/play/PlayOutputMediator.h"
+#include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlaySessionState.h"
 
@@ -21,7 +21,7 @@ public:
     GDL_NON_COPYABLE_NON_MOVABLE(PlayPickupMediator);
     PlayPickupMediator(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
                        PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
-                       PlayDialogueMediator& dialogueRef, PlayOutputMediator& outputRef,
+                       PlayDialogueMediator& dialogueRef, PlayOutputJournal& outputRef,
                        PlayHudFacade& hudLayerRef)
         : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
           m_dialogue(dialogueRef), m_output(outputRef), m_hudLayer(hudLayerRef) {}
@@ -37,7 +37,7 @@ private:
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;
-    PlayOutputMediator& m_output;
+    PlayOutputJournal& m_output;
     PlayHudFacade& m_hudLayer;
 
     void collectChallengeCoin(usize item);

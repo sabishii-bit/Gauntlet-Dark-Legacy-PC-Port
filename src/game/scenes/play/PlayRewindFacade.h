@@ -16,25 +16,11 @@
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayRecords.h"
 #include "game/scenes/play/PlaySessionState.h"
 #include "game/scenes/play/PlayTravelState.h"
 
 namespace gdl::game {
-class PlayMemento {
-public:
-    PlayMemento();
-    ~PlayMemento();
-    PlayMemento(PlayMemento&&) noexcept;
-    PlayMemento& operator=(PlayMemento&&) noexcept;
-    PlayMemento(const PlayMemento&) = delete;
-    PlayMemento& operator=(const PlayMemento&) = delete;
-
-private:
-    friend class PlayRewindFacade;
-    struct Data;
-    std::unique_ptr<Data> m_data;
-};
-
 class PlayRewindFacade {
 public:
     PlayRewindFacade(LevelSoundscape& audioRef, TextureSet& staticTexturesRef,
@@ -47,15 +33,7 @@ public:
           m_cameras(camerasRef), m_hudLayer(hudLayerRef), m_console(consoleRef) {}
 
     using LocalSnapshot = PlayMemento;
-    struct NativeDigestProfile {
-        struct Sample {
-            std::string_view owner;
-            f64 microseconds = 0;
-
-            std::optional<NativeStateDigest::Digest> runningDigest;
-        };
-        std::vector<Sample> samples;
-    };
+    using NativeDigestProfile = PlayDigestProfile;
     bool saveLocal(LocalSnapshot& saved) const;
     bool canRestoreLocal(const LocalSnapshot& saved) const;
     bool restoreLocal(const LocalSnapshot& saved);

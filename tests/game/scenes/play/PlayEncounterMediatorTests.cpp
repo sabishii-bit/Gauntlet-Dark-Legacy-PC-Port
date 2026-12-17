@@ -24,7 +24,7 @@ TEST_CASE("Attack and opponent host events keep the seat number and the distinct
     });
     const auto& events = frame.journal.events;
     REQUIRE(events.size() == 2);
-    using Pulse = PlayOutputMediator::RumbleOutput;
+    using Pulse = PlayOutputJournal::RumbleCommand;
     CHECK(std::get<Pulse>(events.front().payload).feedback == ControlFeedback::GeneratorDestroyed);
     CHECK(std::get<Pulse>(events.back().payload).feedback == ControlFeedback::MeleeHit);
     CHECK(events.front().id.emitter.seat == 2);

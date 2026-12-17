@@ -96,7 +96,7 @@ struct NativeRollbackDriver::Data {
         return true;
     }
     void filterArrival(SessionInputs::Frame& frame, u64 tick) {
-        const auto& camera = scene->arrival().camera();
+        const auto& camera = scene->startCamera();
         if (!camera.active()) {
             control.arrivalVotes = {};
             return;

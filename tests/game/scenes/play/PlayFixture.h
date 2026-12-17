@@ -11,7 +11,7 @@
 #include "game/scenes/play/PlayEncounterMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayMotionAdapter.h"
-#include "game/scenes/play/PlayOutputMediator.h"
+#include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayPickupMediator.h"
 #include "game/scenes/play/PlaySessionState.h"
@@ -29,7 +29,7 @@ struct PlayFixture {
     game::PlayDialogueMediator dialogue{audio, session, party};
     game::PlayTravelState travel{audio, session, party, combat, dialogue};
     game::PlayCameraChain cameras{session, party, combat, travel};
-    game::PlayOutputMediator output{audio, triggerCues, session, party, combat, travel, cameras};
+    game::PlayOutputJournal output{audio, triggerCues, session, party, combat, travel, cameras};
     game::PlayHudFacade hudLayer{audio, session, party, combat, dialogue, travel, cameras};
     game::PlayConsoleFacade console{audio, session, party, combat};
     game::PlayEncounterMediator encounter{audio,  session, party,  combat,

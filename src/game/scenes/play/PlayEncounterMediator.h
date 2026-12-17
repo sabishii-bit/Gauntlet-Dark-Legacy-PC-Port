@@ -14,7 +14,7 @@
 #include "game/scenes/play/PlayCameraChain.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayHudFacade.h"
-#include "game/scenes/play/PlayOutputMediator.h"
+#include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlaySessionState.h"
 #include "game/scenes/play/PlayTravelState.h"
@@ -30,7 +30,7 @@ public:
     PlayEncounterMediator(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
                           PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                           PlayTravelState& travelRef, PlayCameraChain& camerasRef,
-                          PlayOutputMediator& outputRef, PlayHudFacade& hudLayerRef)
+                          PlayOutputJournal& outputRef, PlayHudFacade& hudLayerRef)
         : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
           m_travel(travelRef), m_cameras(camerasRef), m_output(outputRef), m_hudLayer(hudLayerRef) {
     }
@@ -56,7 +56,7 @@ private:
     PlayCombatFacade& m_combat;
     PlayTravelState& m_travel;
     PlayCameraChain& m_cameras;
-    PlayOutputMediator& m_output;
+    PlayOutputJournal& m_output;
     PlayHudFacade& m_hudLayer;
     static constexpr s32 kLevelUpHealth = 100;
     void updateFixtures(s32 ticks, f32 seconds);

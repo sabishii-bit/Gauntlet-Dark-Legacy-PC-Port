@@ -265,7 +265,7 @@ PlayerHealth::Events PlayEncounterMediator::healthEvents(usize index, PlayerRunt
         .learnBlock = [this, index] { m_hudLayer.postHelp(HelpMessages::kLearnBlock, index); },
         .vibrate =
             [this, &runtime](s32 frames) {
-                m_output.emitOutput(PlayOutputMediator::RumbleOutput{runtime.actor.player(), frames,
+                m_output.emitOutput(PlayOutputJournal::RumbleCommand{runtime.actor.player(), frames,
                                                                      ControlFeedback::Damage});
             }};
 }
@@ -379,7 +379,7 @@ void PlayEncounterMediator::hurtByAttack(usize member, f32 damage, HurtKind kind
 }
 
 void PlayEncounterMediator::meleeHit(s32 seat) {
-    m_output.emitOutput(PlayOutputMediator::RumbleOutput{seat, 0, ControlFeedback::MeleeHit});
+    m_output.emitOutput(PlayOutputJournal::RumbleCommand{seat, 0, ControlFeedback::MeleeHit});
 }
 
 void PlayEncounterMediator::blastScenery(const PickupBlastReach& reach, std::vector<s32>& reached) {
@@ -395,7 +395,7 @@ void PlayEncounterMediator::destroyedGenerator(s32 player) {
     PartyRecords::destroyedGenerator(m_party.players, player);
     if (m_party.actor(player) != nullptr) {
         m_output.emitOutput(
-            PlayOutputMediator::RumbleOutput{player, 0, ControlFeedback::GeneratorDestroyed});
+            PlayOutputJournal::RumbleCommand{player, 0, ControlFeedback::GeneratorDestroyed});
     }
 }
 

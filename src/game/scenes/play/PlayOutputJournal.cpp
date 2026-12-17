@@ -1,4 +1,4 @@
-#include "game/scenes/play/PlayOutputMediator.h"
+#include "game/scenes/play/PlayOutputJournal.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -10,7 +10,7 @@
 #include "game/players/PowerupEffects.h"
 
 namespace gdl::game {
-void PlayOutputMediator::pauseGameplaySounds() {
+void PlayOutputJournal::pauseGameplaySounds() {
     if (m_session.links.haptics != nullptr) {
         m_session.links.haptics->stopRumble();
     }
@@ -23,7 +23,7 @@ void PlayOutputMediator::pauseGameplaySounds() {
     }
 }
 
-bool PlayOutputMediator::beginRecordedAudio(u64 epoch) {
+bool PlayOutputJournal::beginRecordedAudio(u64 epoch) {
     if (!m_session.open || epoch == 0 || m_outputFrame != nullptr || m_audio.recordingSounds() ||
         !m_audio.canAttachRecorder() || m_combat.bossSequence.hasLegacyAudio() ||
         m_combat.opponents.hasLegacyAudio() || m_triggerCues.turningSound() != kNoSound ||
@@ -37,7 +37,7 @@ bool PlayOutputMediator::beginRecordedAudio(u64 epoch) {
     return true;
 }
 
-void PlayOutputMediator::endRecordedAudio() {
+void PlayOutputJournal::endRecordedAudio() {
     if (m_outputFrame != nullptr) {
         throw std::logic_error("Cannot detach scene audio during a native tick");
     }
@@ -45,31 +45,31 @@ void PlayOutputMediator::endRecordedAudio() {
     m_audio.recordTo(nullptr);
 }
 
-bool PlayOutputMediator::restartRecordedAudio(u64 epoch) {
+bool PlayOutputJournal::restartRecordedAudio(u64 epoch) {
     endRecordedAudio();
     m_recordedAudio.discard();
     return beginRecordedAudio(epoch);
 }
 
-SceneSoundEvents::Result PlayOutputMediator::reconcileRecordedAudio(
+SceneSoundEvents::Result PlayOutputJournal::reconcileRecordedAudio(
     u64 firstTick, std::span<const SceneSoundEvents::Frame> frames, std::optional<u64> newHead) {
     return m_recordedAudio.reconcileFrames(firstTick, frames, newHead);
 }
 
-SceneSoundEvents::Result PlayOutputMediator::confirmRecordedAudio(u64 allSeatsThrough) {
+SceneSoundEvents::Result PlayOutputJournal::confirmRecordedAudio(u64 allSeatsThrough) {
     return m_recordedAudio.confirm(allSeatsThrough);
 }
 
-void PlayOutputMediator::dispatchRecordedAudio(const SceneSoundEvents::Result& result) {
+void PlayOutputJournal::dispatchRecordedAudio(const SceneSoundEvents::Result& result) {
     m_recordedAudio.dispatch(result);
 }
 
-void PlayOutputMediator::serviceRecordedAudio(f32 seconds) {
+void PlayOutputJournal::serviceRecordedAudio(f32 seconds) {
     m_audio.servicePresentation(seconds);
 }
 
-void PlayOutputMediator::gatherRecordedAudio(const SessionInputs::Frame& inputs,
-                                             PlayOutcome outcome) {
+void PlayOutputJournal::gatherRecordedAudio(const SessionInputs::Frame& inputs,
+                                            PlayOutcome outcome) {
     if (!m_session.open || m_session.world == nullptr || outcome != PlayOutcome::Running) {
         return;
     }
@@ -105,17 +105,21 @@ void PlayOutputMediator::gatherRecordedAudio(const SessionInputs::Frame& inputs,
     m_combat.opponents.gatherLoops();
 }
 
-void PlayOutputMediator::emitOutput(OutputPayload payload) {
+void playRecords::RumbleCommand::execute(const PlaySceneLinks& links) const {
+    if (links.haptics != nullptr) {
+        links.haptics->vibrate(player, frames, feedback);
+    }
+}
+
+void playRecords::UnlockClassesCommand::execute(const PlaySceneLinks& links) const {
+    if (links.unlocks != nullptr) {
+        links.unlocks->unlockClasses(mask);
+    }
+}
+
+void PlayOutputJournal::emitOutput(OutputPayload payload) {
     if (m_outputFrame == nullptr) {
-        if (const auto* rumble = std::get_if<RumbleOutput>(&payload)) {
-            if (m_session.links.haptics != nullptr) {
-                m_session.links.haptics->vibrate(rumble->player, rumble->frames, rumble->feedback);
-            }
-        } else if (const auto* unlock = std::get_if<UnlockClassesOutput>(&payload)) {
-            if (m_session.links.unlocks != nullptr) {
-                m_session.links.unlocks->unlockClasses(unlock->mask);
-            }
-        }
+        std::visit([this](const auto& command) { command.execute(m_session.links); }, payload);
         return;
     }
     OutputLedger::Event event{{}, OutputLedger::Policy::OneShot, payload, {}};
@@ -123,7 +127,7 @@ void PlayOutputMediator::emitOutput(OutputPayload payload) {
     event.id.tick = m_outputFrame->tick;
 
     event.id.emitter.generation = 1;
-    if (const auto* rumble = std::get_if<RumbleOutput>(&event.payload)) {
+    if (const auto* rumble = std::get_if<RumbleCommand>(&event.payload)) {
         event.id.emitter.nameSpace = 1;
         event.id.emitter.entity = static_cast<u64>(rumble->player);
         event.id.emitter.seat = static_cast<u8>(rumble->player);
@@ -142,32 +146,28 @@ void PlayOutputMediator::emitOutput(OutputPayload payload) {
     m_outputFrame->journal->events.push_back(event);
 }
 
-bool PlayOutputMediator::dispatchOutput(const OutputLedger::Action& action) const {
+bool PlayOutputJournal::dispatchOutput(const OutputLedger::Action& action) const {
     if (!m_session.open || !action.event.id.valid() || action.event.loop) {
         return false;
     }
-    if (const auto* rumble = std::get_if<RumbleOutput>(&action.event.payload)) {
+    if (const auto* rumble = std::get_if<RumbleCommand>(&action.event.payload)) {
         if (action.kind != OutputLedger::ActionKind::Present ||
             action.event.policy != OutputLedger::Policy::OneShot || rumble->player < 0 ||
             rumble->player >= PlaySessionState::kPlayerCount) {
             return false;
         }
-        if (m_session.links.haptics != nullptr) {
-            m_session.links.haptics->vibrate(rumble->player, rumble->frames, rumble->feedback);
-        }
-    } else if (const auto* unlock = std::get_if<UnlockClassesOutput>(&action.event.payload)) {
+        rumble->execute(m_session.links);
+    } else if (const auto* unlock = std::get_if<UnlockClassesCommand>(&action.event.payload)) {
         if (action.kind != OutputLedger::ActionKind::Commit ||
             action.event.policy != OutputLedger::Policy::Confirmed) {
             return false;
         }
-        if (m_session.links.unlocks != nullptr) {
-            m_session.links.unlocks->unlockClasses(unlock->mask);
-        }
+        unlock->execute(m_session.links);
     }
     return true;
 }
 
-void PlayOutputMediator::updateAmbience() {
+void PlayOutputJournal::updateAmbience() {
     std::vector<Vec3> listeners;
     listeners.reserve(m_party.players.size());
     for (const PlayerRuntime& runtime : m_party.players) {
@@ -196,7 +196,7 @@ void PlayOutputMediator::updateAmbience() {
     m_audio.updateMusicAreas(listeners, &m_session.world->scene());
 }
 
-void PlayOutputMediator::offerSoundtracks() {
+void PlayOutputJournal::offerSoundtracks() {
     std::vector<LevelSoundscape::Soundtrack> tracks;
     LevelSoundtracks* offered = m_session.links.soundtracks;
 
@@ -215,7 +215,7 @@ void PlayOutputMediator::offerSoundtracks() {
     m_audio.offerSoundtracks(std::move(tracks));
 }
 
-void PlayOutputMediator::settleSoundtrack(bool force) {
+void PlayOutputJournal::settleSoundtrack(bool force) {
     const std::string_view asked =
         m_session.services->config != nullptr
             ? m_session.services->config->audio.soundtrackFor(kDarkLegacySoundtrack)

@@ -36,7 +36,7 @@ TEST_CASE(
     CHECK((stage.party.players[0].actor.save().classUnlock & mask) == mask);
     CHECK((stage.party.players[1].actor.save().classUnlock & mask) == 0);
     REQUIRE(frame.journal.events.size() == 1);
-    CHECK(std::get<PlayOutputMediator::UnlockClassesOutput>(frame.journal.events[0].payload).mask ==
+    CHECK(std::get<PlayOutputJournal::UnlockClassesCommand>(frame.journal.events[0].payload).mask ==
           mask);
 }
 }

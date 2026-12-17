@@ -19,6 +19,7 @@
 #include "game/level/LockedGates.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/SceneSelection.h"
+#include "game/scenes/play/PlayConsoleFacade.h"
 
 namespace gdl::game {
 
@@ -133,7 +134,7 @@ void activate(const FixtureConsoleAccess& access, DevConsole& console, Arguments
         return;
     }
     const SwitchEntry& entry = switches[found[0]];
-    if (!scene->pressSwitch(static_cast<usize>(entry.index))) {
+    if (!scene->console().pressSwitch(static_cast<usize>(entry.index))) {
         console.print(std::format("switch#{} {} is not for this party, or stands open for good",
                                   entry.index, entry.name));
         return;
@@ -192,8 +193,8 @@ void changeLock(const FixtureConsoleAccess& access, DevConsole& console, Argumen
                                   ? fixture.entry.token
                                   : std::format("{} {}", fixture.entry.token, fixture.entry.name);
     if (fixture.kind == SceneSelection::Kind::Gate) {
-        const bool done =
-            unlock ? scene->unlockGate(fixture.index) : scene->lockGate(fixture.index);
+        const bool done = unlock ? scene->console().unlockGate(fixture.index)
+                                 : scene->console().lockGate(fixture.index);
         if (!done) {
             console.print(std::format("{} is {} already", label, unlock ? "open" : "shut"));
         } else {
@@ -202,7 +203,7 @@ void changeLock(const FixtureConsoleAccess& access, DevConsole& console, Argumen
         }
         return;
     }
-    if (!scene->setChestLocked(fixture.index, !unlock)) {
+    if (!scene->console().setChestLocked(fixture.index, !unlock)) {
         console.print(std::format("{} is open already", label));
         return;
     }

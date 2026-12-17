@@ -87,7 +87,7 @@ void PlayPickupMediator::collectChallengeCoin(usize item) {
         return;
     }
     m_output.emitOutput(
-        PlayOutputMediator::UnlockClassesOutput{m_session.sim.challenge.rewardMask()});
+        PlayOutputJournal::UnlockClassesCommand{m_session.sim.challenge.rewardMask()});
     m_dialogue.openMessage("ALLCOINS", 0);
     m_audio.speakOverScroll("S_SECRETCHAR");
 }

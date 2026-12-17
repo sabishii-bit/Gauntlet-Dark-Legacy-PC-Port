@@ -17,48 +17,28 @@
 #include "game/scenes/play/PlayCameraChain.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayRecords.h"
 #include "game/scenes/play/PlaySessionState.h"
 #include "game/scenes/play/PlayTravelState.h"
 
 namespace gdl::game {
-class PlayOutputMediator {
+class PlayOutputJournal {
 public:
-    PlayOutputMediator(LevelSoundscape& audioRef, TriggerCues& triggerCuesRef,
-                       PlaySessionState& sessionRef, PlayPartyFacade& partyRef,
-                       PlayCombatFacade& combatRef, PlayTravelState& travelRef,
-                       PlayCameraChain& camerasRef)
+    PlayOutputJournal(LevelSoundscape& audioRef, TriggerCues& triggerCuesRef,
+                      PlaySessionState& sessionRef, PlayPartyFacade& partyRef,
+                      PlayCombatFacade& combatRef, PlayTravelState& travelRef,
+                      PlayCameraChain& camerasRef)
         : m_audio(audioRef), m_triggerCues(triggerCuesRef), m_session(sessionRef),
           m_party(partyRef), m_combat(combatRef), m_travel(travelRef), m_cameras(camerasRef) {}
 
-    struct RumbleOutput {
-        s32 player = 0;
-        s32 frames = 0;
-        ControlFeedback feedback = ControlFeedback::Damage;
-        bool operator==(const RumbleOutput&) const = default;
-    };
-    struct UnlockClassesOutput {
-        u16 mask = 0;
-        bool operator==(const UnlockClassesOutput&) const = default;
-    };
-    using OutputPayload = std::variant<RumbleOutput, UnlockClassesOutput>;
-    using OutputLedger = FrameEventLedger<OutputPayload>;
-    struct ConsoleReply {
-        u8 seat = 0;
-        std::string text;
-    };
-
-    enum class ConsolePlay : u8 { Offline, Shared };
-    struct RecordedStep {
-        PlayOutcome outcome = PlayOutcome::Running;
-        OutputLedger::Journal journal;
-        std::optional<SceneSoundEvents::Frame> audio;
-        std::vector<ConsoleReply> consoleReplies;
-    };
-
-    struct LocalStep {
-        PlayOutcome outcome = PlayOutcome::Running;
-        std::vector<ConsoleReply> replies;
-    };
+    using RumbleCommand = playRecords::RumbleCommand;
+    using UnlockClassesCommand = playRecords::UnlockClassesCommand;
+    using OutputPayload = playRecords::OutputPayload;
+    using OutputLedger = playRecords::OutputLedger;
+    using ConsoleReply = playRecords::ConsoleReply;
+    using ConsolePlay = playRecords::ConsolePlay;
+    using RecordedStep = playRecords::RecordedStep;
+    using LocalStep = playRecords::LocalStep;
     u64 recordedAudioEpoch() const { return m_recordedAudio.epoch(); }
     RecordedStep record(u64 epoch, u64 tick, const SessionInputs::Frame& inputs,
                         const auto& advance) {
@@ -124,7 +104,7 @@ private:
     };
     class Recording {
     public:
-        Recording(PlayOutputMediator& owner, OutputFrame& frame) : m_owner(owner) {
+        Recording(PlayOutputJournal& owner, OutputFrame& frame) : m_owner(owner) {
             m_owner.m_outputFrame = &frame;
         }
         ~Recording() {
@@ -134,7 +114,7 @@ private:
         GDL_NON_COPYABLE_NON_MOVABLE(Recording);
 
     private:
-        PlayOutputMediator& m_owner;
+        PlayOutputJournal& m_owner;
     };
 
     OutputFrame* m_outputFrame = nullptr;

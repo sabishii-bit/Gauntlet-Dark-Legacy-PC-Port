@@ -24,64 +24,13 @@
 #include "game/party/PlayerHealth.h"
 #include "game/scenes/ClassUnlocks.h"
 #include "game/scenes/Haptics.h"
+#include "game/scenes/play/PlayRecords.h"
 #include "game/tower/GameOver.h"
 #include "game/tower/LevelBeaten.h"
 #include "game/tower/TowerGateways.h"
 #include "game/tower/TowerWelcome.h"
 
 namespace gdl::game {
-struct DroppedItem {
-    std::string name;
-    Vec3 position{0.0f, 0.0f, 0.0f};
-};
-
-struct ConsoleCheats {
-    bool god = false;
-    bool noTarget = false;
-    bool noclip = false;
-    template <class Visitor>
-    friend void visitNativeState(Visitor& visitor, const ConsoleCheats& value) {
-        visitor.template fields<3>(value);
-    }
-    bool operator==(const ConsoleCheats&) const = default;
-};
-
-struct PlayOptions {
-    static constexpr usize kSeats = 4;
-    std::optional<Vec3> position;
-    std::optional<f32> yaw;
-    std::optional<bool> welcome;
-    std::vector<DroppedItem> items;
-    u32 arrivalWorld = 0;
-    bool arriving = false;
-    std::optional<LevelBeaten> beaten;
-    bool gatewayScroll = true;
-    std::optional<s32> partyCount;
-    std::array<ConsoleCheats, kSeats> consoleCheats{};
-};
-
-struct PlaySceneLinks {
-    Haptics* haptics = nullptr;
-    ClassUnlocks* unlocks = nullptr;
-    f32* stopTimeTotal = nullptr;
-    TowerGateways* gateways = nullptr;
-    HudStyles* hudStyles = nullptr;
-    LevelSoundtracks* soundtracks = nullptr;
-};
-
-enum class PlayOutcome : u8 { Running, Leave, Travel, GameOver };
-
-struct ConsoleTravelRequest {
-    LevelRef destination;
-    std::optional<Vec3> position;
-    std::optional<f32> yaw;
-    template <class Visitor>
-    friend void visitNativeState(Visitor& visitor, const ConsoleTravelRequest& value) {
-        visitor.template fields<3>(value);
-    }
-    bool operator==(const ConsoleTravelRequest&) const = default;
-};
-
 struct PlayControlState {
     friend void visitNativeState(NativeStateDigest& digest, const PlayControlState& value) {
         digest.fields<30>(value);

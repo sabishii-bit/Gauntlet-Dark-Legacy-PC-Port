@@ -10,7 +10,7 @@
 #include "game/scenes/play/PlayEncounterMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayMotionAdapter.h"
-#include "game/scenes/play/PlayOutputMediator.h"
+#include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayPassageMediator.h"
 #include "game/scenes/play/PlayPickupMediator.h"
@@ -24,7 +24,7 @@ public:
     PlayTickMediator(LevelSoundscape& audioRef, PlaySessionState& sessionRef,
                      PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                      PlayDialogueMediator& dialogueRef, PlayTravelState& travelRef,
-                     PlayCameraChain& camerasRef, PlayOutputMediator& outputRef,
+                     PlayCameraChain& camerasRef, PlayOutputJournal& outputRef,
                      PlayHudFacade& hudLayerRef, PlayEncounterMediator& encounterRef,
                      PlayMotionAdapter& motionRef, PlayPickupMediator& lootRef,
                      ImportedPlayAdapter& importedRef, PlayTriggerMediator& triggersRef,
@@ -45,7 +45,7 @@ private:
     PlayDialogueMediator& m_dialogue;
     PlayTravelState& m_travel;
     PlayCameraChain& m_cameras;
-    PlayOutputMediator& m_output;
+    PlayOutputJournal& m_output;
     PlayHudFacade& m_hudLayer;
     PlayEncounterMediator& m_encounter;
     PlayMotionAdapter& m_motion;

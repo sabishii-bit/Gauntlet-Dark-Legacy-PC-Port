@@ -142,7 +142,7 @@ bool ConsoleStage::loadLayout(const LevelRef& from, WorldLayout& layout) const {
 }
 
 bool ConsoleStage::spawnRoom() const {
-    return m_play == PlayOutputMediator::ConsolePlay::Offline ||
+    return m_play == PlayOutputJournal::ConsolePlay::Offline ||
            m_session.sim.consoleSpawns < kMaximumConsoleSpawns;
 }
 
@@ -167,7 +167,7 @@ std::vector<EnemyView> ConsoleStage::opponentViews() const {
 }
 
 std::string ConsoleStage::apply(const ConsoleAction& action) {
-    if (!(m_play == PlayOutputMediator::ConsolePlay::Shared ? action.valid() : action.admitted()) ||
+    if (!(m_play == PlayOutputJournal::ConsolePlay::Shared ? action.valid() : action.admitted()) ||
         !m_session.open || m_session.world == nullptr || m_session.device == nullptr) {
         return "No active scene for that console command.";
     }

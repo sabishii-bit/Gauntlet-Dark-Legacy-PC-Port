@@ -1,4 +1,4 @@
-#include "game/scenes/play/PlayStageBuilder.h"
+#include "game/scenes/play/PlayStageFacade.h"
 
 #include <array>
 #include <functional>
@@ -17,9 +17,9 @@ constexpr std::string_view kTempleLight = "L1XPLIGHTRAY01";
 constexpr std::string_view kClassDataDirectory = "pdata";
 }
 
-bool PlayStageBuilder::open(RenderDevice& device, const GameServices& services, LevelWorld& world,
-                            std::span<const PartyMember> party, const PlayOptions& options,
-                            const PlaySceneLinks& links) {
+bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, LevelWorld& world,
+                           std::span<const PartyMember> party, const PlayOptions& options,
+                           const PlaySceneLinks& links) {
     close();
     m_session.services = &services;
     m_session.links = links;
@@ -137,7 +137,7 @@ bool PlayStageBuilder::open(RenderDevice& device, const GameServices& services, 
     return true;
 }
 
-void PlayStageBuilder::close() {
+void PlayStageFacade::close() {
     if (m_session.world && m_session.world->imported()) {
         m_session.world->imported()->stopSounds();
     }
@@ -216,7 +216,7 @@ void PlayStageBuilder::close() {
     m_session.open = false;
 }
 
-void PlayStageBuilder::beginSpawn(RenderDevice& device, const std::optional<WorldCamera>& marker) {
+void PlayStageFacade::beginSpawn(RenderDevice& device, const std::optional<WorldCamera>& marker) {
     if (!m_combat.weapons.loaded()) {
         m_combat.weapons.load(m_session.services->unpackedRoot / kWeaponsArchive);
     }
@@ -247,8 +247,8 @@ void PlayStageBuilder::beginSpawn(RenderDevice& device, const std::optional<Worl
     }
 }
 
-void PlayStageBuilder::beginRunes(RenderDevice& device, LevelWorld& world, s32 partySize,
-                                  std::span<const PartyMember> party) {
+void PlayStageFacade::beginRunes(RenderDevice& device, LevelWorld& world, s32 partySize,
+                                 std::span<const PartyMember> party) {
     if (!world.isTower()) {
         const PlacedItems& items = world.placedItems();
         for (usize i = 0; i < items.size(); ++i) {
@@ -275,7 +275,7 @@ void PlayStageBuilder::beginRunes(RenderDevice& device, LevelWorld& world, s32 p
     }
 }
 
-void PlayStageBuilder::loadFigures(RenderDevice& device, LevelWorld& world) {
+void PlayStageFacade::loadFigures(RenderDevice& device, LevelWorld& world) {
     std::vector<CameraSubject> subjects;
     subjects.reserve(m_party.players.size());
     for (PlayerRuntime& runtime : m_party.players) {
@@ -295,7 +295,7 @@ void PlayStageBuilder::loadFigures(RenderDevice& device, LevelWorld& world) {
     m_cameras.frameParty(subjects, world);
 }
 
-void PlayStageBuilder::openCeremonies(LevelWorld& world) {
+void PlayStageFacade::openCeremonies(LevelWorld& world) {
     if (world.isTower()) {
         m_travel.ceremonies.open(m_travel.ceremonyScene(), m_hudLayer.hud.strings(),
                                  m_dialogue.messages.strings(), m_travel.portals,
@@ -314,9 +314,9 @@ void PlayStageBuilder::openCeremonies(LevelWorld& world) {
     }
 }
 
-void PlayStageBuilder::bindAttacks(RenderDevice& device, LevelWorld& world,
-                                   const GameServices& services,
-                                   const std::array<TextureSet*, 5>& effectTextures) {
+void PlayStageFacade::bindAttacks(RenderDevice& device, LevelWorld& world,
+                                  const GameServices& services,
+                                  const std::array<TextureSet*, 5>& effectTextures) {
     std::function<bool(s32, f32, u32, s32)> strikeMuzzleObject;
     if (auto* imported = world.imported()) {
         strikeMuzzleObject = [imported](s32 object, f32 power, u32 flags, s32 player) {
@@ -341,15 +341,15 @@ void PlayStageBuilder::bindAttacks(RenderDevice& device, LevelWorld& world,
              : TargetAssist::kFacingDot,
          [this](s32 player) {
              m_output.emitOutput(
-                 PlayOutputMediator::RumbleOutput{player, 0, ControlFeedback::ThunderHammer});
+                 PlayOutputJournal::RumbleCommand{player, 0, ControlFeedback::ThunderHammer});
          }});
     m_combat.bossSequence.bind({device, world, m_combat.weapons, m_staticTextures, m_combat.effects,
                                 m_audio, services.levels});
     m_combat.bossSequence.advanceLegend(0, m_combat.opponents.bosses(), m_party.players);
 }
 
-void PlayStageBuilder::bindLevel(RenderDevice& device, LevelWorld& world,
-                                 const GameServices& services, std::span<const PartyMember> party) {
+void PlayStageFacade::bindLevel(RenderDevice& device, LevelWorld& world,
+                                const GameServices& services, std::span<const PartyMember> party) {
     m_session.sim.towerAccess = world.isTower() ? TowerAccess{party} : TowerAccess{};
     if (services.levels != nullptr) {
         m_travel.portals.bind(device, world.layout(), world.itemScope(), *services.levels,

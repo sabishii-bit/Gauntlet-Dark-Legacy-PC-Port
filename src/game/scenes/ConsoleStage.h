@@ -22,7 +22,7 @@
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayEncounterMediator.h"
-#include "game/scenes/play/PlayOutputMediator.h"
+#include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlaySessionState.h"
 
@@ -31,7 +31,7 @@ class ConsoleStage {
 public:
     static constexpr u32 kMaximumConsoleSpawns = 256;
 
-    PlayOutputMediator::ConsolePlay play() const { return m_play; }
+    PlayOutputJournal::ConsolePlay play() const { return m_play; }
 
     ConsoleCheats cheats(s32 seat) const;
     void setCheats(s32 seat, const ConsoleCheats& cheats);
@@ -86,7 +86,7 @@ private:
     friend class PlayScene;
     ConsoleStage(PlaySessionState& session, PlayPartyFacade& party, PlayCombatFacade& combat,
                  PlayConsoleFacade& console, PlayCameraChain& cameras,
-                 PlayEncounterMediator& encounter, PlayOutputMediator::ConsolePlay play)
+                 PlayEncounterMediator& encounter, PlayOutputJournal::ConsolePlay play)
         : m_session(session), m_party(party), m_combat(combat), m_console(console),
           m_cameras(cameras), m_encounter(encounter), m_play(play) {}
     std::string apply(const ConsoleAction& action);
@@ -97,6 +97,6 @@ private:
     PlayConsoleFacade& m_console;
     PlayCameraChain& m_cameras;
     PlayEncounterMediator& m_encounter;
-    PlayOutputMediator::ConsolePlay m_play;
+    PlayOutputJournal::ConsolePlay m_play;
 };
 }
