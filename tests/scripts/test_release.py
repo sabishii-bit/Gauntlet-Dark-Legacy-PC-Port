@@ -18,6 +18,7 @@ import zipfile
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "release"))
 from release import build_release, dependency_notices, make_payload, networking_notices, project_notices, public_runtime_files, validate_tag, version
 import release
+import elf_imports
 import launcher_file
 import payload
 from release_fixtures import fake_compiler, write_release_cache
@@ -556,6 +557,8 @@ class ReleaseBuildTests(unittest.TestCase):
         self.features = launcher_file.NO_FEATURES
         self.notice = b"GNU GENERAL PUBLIC LICENSE\n"
         self.sections = "  [ 1] .text PROGBITS 0000000000001000 001000 000010 00 AX 0 0 16\n"
+        self.libraries = []
+        self.imports_refused = None
 
     def system(self, windows):
         return payload.WINDOWS_PLATFORM if windows else payload.LINUX_PLATFORM
@@ -630,8 +633,12 @@ class ReleaseBuildTests(unittest.TestCase):
                                   ("release.public_game_files", [(self.game, self.game.name),
                                                                  (config, "data/config.json")]),
                                   ("release.licenses", [(notice, "licenses/project.txt")]),
-                                  ("release.compiler_runtime_files", [])):
+                                  ("release.compiler_runtime_files", self.libraries)):
                 stack.enter_context(mock.patch(target, return_value=value))
+            self.linux_imports = stack.enter_context(mock.patch.object(
+                elf_imports, "require_linux_imports",
+                side_effect=elf_imports.ImportsError(self.imports_refused)
+                if self.imports_refused else None))
             self.devenv_run = stack.enter_context(mock.patch("release.devenv.run"))
             self.imports = stack.enter_context(mock.patch(
                 "release.package.pe_imports", return_value=("kernel32.dll", "api-ms-win-crt-runtime-l1-1-0.dll")))
@@ -695,6 +702,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertEqual(self.windows_checked, [launcher.name])
         self.assert_runtime_checked(True)
         self.imports.assert_called_once()
+        self.linux_imports.assert_not_called()
         commands = [call.args[0] for call in self.devenv_run.call_args_list]
         self.assertEqual([command[:2] for command in commands], [["cmake", "--preset"], ["cmake", "--build"],
                                                                  ["ctest", "--test-dir"]])
@@ -703,6 +711,11 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertFalse(self.debug_output.exists())
 
     def test_a_linux_build_tars_the_launcher_and_keeps_the_debug_information_apart(self):
+        for name in ("libstdc++.so.6", "libgcc_s.so.1"):
+            library = self.root / "compiler" / name
+            library.parent.mkdir(exist_ok=True)
+            library.write_bytes(name.encode("ascii"))
+            self.libraries.append((library, f"lib/{name}"))
         self.build(windows=False)
         launcher, _, listed = self.outputs(False)
         self.assertEqual(sorted(path.name for path in self.output.iterdir()),
@@ -733,6 +746,9 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertLess(objcopy, strip)
         self.assertLess(strip, checked)
         self.assertEqual(stripped.name, "gauntlet")
+        window, headless = self.programs
+        self.linux_imports.assert_called_once_with(
+            headless, window, [stripped, *(library for library, _ in self.libraries)])
         self.assertEqual(self.calls[objcopy][-2], str(self.game))
         staged_debug = Path(self.calls[objcopy][-1])
         self.assertEqual(staged_debug.name, debug.name)
@@ -808,6 +824,16 @@ class ReleaseBuildTests(unittest.TestCase):
                     self.build(windows)
                 self.assert_nothing_written()
                 self.imports.assert_not_called()
+
+    def test_a_linux_program_beyond_its_measured_libraries_is_refused_before_its_window_check(self):
+        self.imports_refused = "gauntlet needs GLIBC_2.40, above GLIBC_2.39"
+        with self.assertRaisesRegex(ValueError, "GLIBC_2.40"):
+            self.build(windows=False)
+        self.assert_nothing_written()
+        self.linux_imports.assert_called_once()
+        self.assertFalse(any("--check-window" in command for command in self.calls))
+        self.build(windows=True)
+        self.linux_imports.assert_not_called()
 
     def test_a_stripped_game_that_still_carries_debug_sections_is_refused(self):
         self.sections = "  [27] .debug_info PROGBITS 0000000000000000 004000 000100 00 0 0 1\n"

@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / "scripts" / "release"))
 import launcher
 
 entry_file = launcher.entry_tools()
+elf_imports = launcher.import_tools()
 import payload
 
 VECTORS = json.loads((ROOT / "tests" / "scripts" / "data" / "launcher" / "sections-vectors.json")
@@ -196,6 +197,8 @@ class CheckEntryTests(unittest.TestCase):
         program(programs / launcher.WINDOW_PACKAGE, WINDOW)
         program(programs / launcher.HEADLESS_PACKAGE, ELF)
         self.programs = programs
+        self.audits: List[Tuple[Path, Path, List[Path], int]] = []
+        self.imports_refused: Optional[str] = None
 
     def statvfs(self, path) -> SimpleNamespace:
         return SimpleNamespace(f_flag=NOEXEC_FLAG if Path(path) == self.noexec else 0)
@@ -206,6 +209,11 @@ class CheckEntryTests(unittest.TestCase):
         entry = entry or FakeEntry(self.noexec)
         output = output or FakeOutput()
         out, err = io.StringIO(), io.StringIO()
+
+        def audited(headless: Path, window: Path, others: List[Path]) -> None:
+            self.audits.append((headless, window, list(others), len(getattr(entry, "calls", []))))
+            if self.imports_refused is not None:
+                raise elf_imports.ImportsError(self.imports_refused)
         with contextlib.ExitStack() as stack:
             stack.enter_context(mock.patch.dict(os.environ))
             for name in launcher.DISPLAY_VARIABLES:
@@ -221,6 +229,7 @@ class CheckEntryTests(unittest.TestCase):
                                 ("stop_on_signals", lambda: None),
                                 ("environment", lambda: {"PATH": "", "TAURI_CONFIG": "{}"})):
                 stack.enter_context(mock.patch.object(launcher, name, value))
+            stack.enter_context(mock.patch.object(elf_imports, "require_linux_imports", audited))
             stack.enter_context(mock.patch.object(launcher.shutil, "which",
                                                   lambda name, **_: f"/usr/bin/{name}"))
             stack.enter_context(contextlib.redirect_stdout(out))
@@ -267,6 +276,8 @@ class CheckEntryTests(unittest.TestCase):
             ["xvfb-run", "-a", str(member), *window, str(reports / "b.log")],
             ["docker", "pull", IMAGE],
         ])
+        self.assertEqual(self.audits, [(self.programs / launcher.HEADLESS_PACKAGE,
+                                        self.programs / launcher.WINDOW_PACKAGE, [], 2)])
         for command, env, _, _ in entry.calls[:2]:
             self.assertEqual(env, {"PATH": ""})
         homes = self.folder / "xdg a"
@@ -350,6 +361,19 @@ class CheckEntryTests(unittest.TestCase):
         self.assertEqual(code, 101)
         self.assertEqual(len(entry.calls), 1)
         self.assertEqual(output.calls, [])
+        self.assertFalse(self.folder.exists())
+        self.assertEqual(self.audits, [])
+
+    def test_a_program_beyond_its_measured_libraries_fails_before_any_pass(self):
+        self.imports_refused = (f"{self.programs / launcher.WINDOW_PACKAGE} needs libnotify.so.4, "
+                                "beyond its measured libraries")
+        code, out, err, entry, output = self.checked(["--noexec", str(self.noexec),
+                                                      "--container", IMAGE])
+        self.assertEqual(code, 1)
+        self.assertEqual(err, f"check-entry: failed: {self.imports_refused}\n")
+        self.assertNotIn("check-entry: passed", out)
+        self.assertEqual([call[0][0] for call in entry.calls], ["cargo", "cargo"])
+        self.assertEqual((entry.windows, output.calls), (0, []))
         self.assertFalse(self.folder.exists())
 
     def test_each_window_run_fails_on_a_missing_or_reordered_event(self):

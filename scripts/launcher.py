@@ -488,6 +488,12 @@ def entry_tools():
     return entry_file
 
 
+def import_tools():
+    release_tools()
+    import elf_imports
+    return elf_imports
+
+
 def logged_events(log: pathlib.Path) -> List[Tuple[str, Dict[str, str]]]:
     try:
         return entry_tools().entry_events(log.read_text(encoding="utf-8")) if log.exists() else []
@@ -719,6 +725,7 @@ def checked_entry(shared: Optional[pathlib.Path], container: Optional[str]) -> N
     identifier = json.loads(IDENTIFIER_FILE.read_text(encoding="utf-8"))["identifier"]
     window = RELEASE_PROGRAMS / WINDOW_PACKAGE
     headless = RELEASE_PROGRAMS / HEADLESS_PACKAGE
+    import_tools().require_linux_imports(headless, window, [])
     fresh_folder(CHECK_ENTRY)
     (CHECK_ENTRY / "reports").mkdir()
     runtime = entry_runtime(CHECK_ENTRY, headless, version)
