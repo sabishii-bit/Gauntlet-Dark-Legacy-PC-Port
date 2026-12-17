@@ -414,6 +414,35 @@ mod tests {
     }
 
     #[test]
+    fn a_symbol_lookup_error_wins_over_missing_libraries() {
+        let line = "/proc/self/fd/5: symbol lookup error: /proc/self/fd/5: undefined symbol: \
+                    webkit_x";
+        assert_eq!(
+            classify(line, &trace(&["libfoo.so.1"], &[])),
+            LoaderVerdict::WebkitTooOld {
+                detail: line.into()
+            }
+        );
+    }
+
+    #[test]
+    fn a_version_need_of_another_library_wins_over_a_symbol_lookup_error() {
+        let stderr = [
+            "/proc/self/fd/5: symbol lookup error: /proc/self/fd/5: undefined symbol: webkit_x",
+            "/proc/self/fd/5: /lib/x86_64-linux-gnu/libdbus-1.so.3: version `LIBDBUS_1_3' not \
+             found (required by /proc/self/fd/5)",
+        ]
+        .join("\n");
+        assert_eq!(
+            classify(&stderr, ""),
+            LoaderVerdict::LibraryTooOld {
+                library: "libdbus-1.so.3".into(),
+                version: "LIBDBUS_1_3".into(),
+            }
+        );
+    }
+
+    #[test]
     fn anything_else_is_unknown_with_the_first_line() {
         let verdict = classify("", "");
         assert_eq!(

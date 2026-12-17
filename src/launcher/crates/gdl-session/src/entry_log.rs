@@ -314,6 +314,36 @@ mod tests {
     }
 
     #[test]
+    fn an_unreadable_launcher_file_is_its_own_event_with_its_path_and_error() {
+        assert_eq!(
+            round_trip(
+                "file unreadable",
+                &[
+                    (
+                        "path",
+                        "/home/player/Games/Gauntlet Dark Legacy/GauntletDarkLegacy-Launcher"
+                    ),
+                    ("error", "the section table's hash does not match")
+                ]
+            ),
+            "2026-12-17T10:00:00Z file unreadable \
+             path=\"/home/player/Games/Gauntlet Dark Legacy/GauntletDarkLegacy-Launcher\" \
+             error=\"the section table's hash does not match\""
+        );
+        assert_eq!(
+            round_trip(
+                "file unreadable",
+                &[("path", "/opt/gdl/launcher"), ("error", "EIO")]
+            ),
+            "2026-12-17T10:00:00Z file unreadable path=/opt/gdl/launcher error=EIO"
+        );
+        assert_eq!(
+            parse("2026-12-17T10:00:00Z file path=/opt/gdl/launcher unreadable error=EIO"),
+            None
+        );
+    }
+
+    #[test]
     fn a_value_that_is_not_unicode_is_written_lossily() {
         #[cfg(unix)]
         let path = {
