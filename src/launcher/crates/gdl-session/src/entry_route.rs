@@ -163,7 +163,10 @@ impl WindowRoute {
 pub enum EntryRoute {
     Headless(Vec<OsString>),
     Window(WindowRoute),
-    Unreadable { automatic: Option<Automatic> },
+    Unreadable {
+        automatic: Option<Automatic>,
+        quiet: bool,
+    },
     Misuse(WindowArgsError),
     Usage,
 }
@@ -196,28 +199,38 @@ pub fn route(
     if automatic.is_some() || after_launcher_args(args).is_some() {
         return match window {
             WindowSection::Carried => EntryRoute::Window(WindowRoute::handed(args, automatic)),
-            WindowSection::Unreadable => EntryRoute::Unreadable { automatic },
+            WindowSection::Unreadable => EntryRoute::Unreadable {
+                automatic,
+                quiet: automatic.is_some(),
+            },
             WindowSection::Absent => EntryRoute::Usage,
         };
     }
-    match window {
-        WindowSection::Carried => match parse_window_args(args, debug_build) {
-            Err(error) => EntryRoute::Misuse(error),
-            Ok(parsed) => EntryRoute::Window(WindowRoute {
-                args: args.to_vec(),
-                automatic: None,
-                predecessor: false,
-                quiet: parsed.check_window
-                    || parsed.preview.is_some()
-                    || parsed.list_states
-                    || parsed.measure.is_some(),
-                root_exempt: parsed.check_window || parsed.preview.is_some(),
-                allow_root: parsed.allow_root,
-            }),
-        },
-        WindowSection::Unreadable => EntryRoute::Unreadable { automatic: None },
-        WindowSection::Absent => EntryRoute::Usage,
+    if window == WindowSection::Absent {
+        return EntryRoute::Usage;
     }
+    let parsed = match parse_window_args(args, debug_build) {
+        Ok(parsed) => parsed,
+        Err(error) => return EntryRoute::Misuse(error),
+    };
+    let quiet = parsed.check_window
+        || parsed.preview.is_some()
+        || parsed.list_states
+        || parsed.measure.is_some();
+    if window == WindowSection::Unreadable {
+        return EntryRoute::Unreadable {
+            automatic: None,
+            quiet,
+        };
+    }
+    EntryRoute::Window(WindowRoute {
+        args: args.to_vec(),
+        automatic: None,
+        predecessor: false,
+        quiet,
+        root_exempt: parsed.check_window || parsed.preview.is_some(),
+        allow_root: parsed.allow_root,
+    })
 }
 
 #[cfg(test)]
@@ -230,7 +243,7 @@ mod tests {
 
     use super::*;
 
-    #[derive(Debug, PartialEq, Eq)]
+    #[derive(Clone, Debug, PartialEq, Eq)]
     enum Seen {
         Headless(Vec<OsString>),
         Window {
@@ -240,9 +253,24 @@ mod tests {
             root_exempt: bool,
             allow_root: bool,
         },
-        Unreadable(Option<Automatic>),
+        Unreadable {
+            automatic: Option<Automatic>,
+            quiet: bool,
+        },
         Misuse(String),
         Usage,
+    }
+
+    impl Seen {
+        fn when_unreadable(&self) -> Seen {
+            match self {
+                Seen::Window { quiet, .. } => Seen::Unreadable {
+                    automatic: None,
+                    quiet: *quiet,
+                },
+                other => other.clone(),
+            }
+        }
     }
 
     const TRAILER_BYTES: usize = 48;
@@ -326,7 +354,7 @@ mod tests {
                     allow_root: route.allow_root,
                 }
             }
-            EntryRoute::Unreadable { automatic } => Seen::Unreadable(automatic),
+            EntryRoute::Unreadable { automatic, quiet } => Seen::Unreadable { automatic, quiet },
             EntryRoute::Misuse(error) => {
                 assert_eq!(error.rule(), "windowArgs");
                 Seen::Misuse(error.given.into())
@@ -685,7 +713,10 @@ mod tests {
             every_start(
                 &args,
                 WindowSection::Unreadable,
-                &Seen::Unreadable(automatic),
+                &Seen::Unreadable {
+                    automatic,
+                    quiet: automatic.is_some(),
+                },
             );
             every_start(&args, WindowSection::Absent, &Seen::Usage);
         }
@@ -733,8 +764,38 @@ mod tests {
         ];
         for (args, expected) in &cases {
             every_start(args, WindowSection::Carried, expected);
-            every_start(args, WindowSection::Unreadable, &Seen::Unreadable(None));
+            every_start(args, WindowSection::Unreadable, &expected.when_unreadable());
             every_start(args, WindowSection::Absent, &Seen::Usage);
+        }
+        let shown = Seen::Unreadable {
+            automatic: None,
+            quiet: false,
+        };
+        let quiet = Seen::Unreadable {
+            automatic: None,
+            quiet: true,
+        };
+        for (args, expected) in [
+            (os(&[]), &shown),
+            (os(&["game.iso"]), &shown),
+            (os(&[ALLOW_ROOT]), &shown),
+            (os(&["--check-window"]), &quiet),
+            (os(&["--check-window", "--diagnostic-log", "x"]), &quiet),
+        ] {
+            every_start(&args, WindowSection::Unreadable, expected);
+        }
+        for (args, given) in [
+            (os(&["--bogus"]), "--bogus"),
+            (os(&["--check-window", "game.iso"]), "game.iso"),
+            (os(&["--check-window", ALLOW_ROOT]), ALLOW_ROOT),
+            (os(&[PROBE_OPTION]), PROBE_OPTION),
+            (handed(&file, "4", &[]), LAUNCHER_FILE_OPTION),
+        ] {
+            every_start(
+                &args,
+                WindowSection::Unreadable,
+                &Seen::Misuse(given.into()),
+            );
         }
     }
 
@@ -769,22 +830,28 @@ mod tests {
                         "{args:?}"
                     );
                     assert_eq!(
-                        seen(&args, WindowSection::Carried, display, root, false),
-                        Seen::Misuse(release.into()),
+                        seen(&args, WindowSection::Unreadable, display, root, true),
+                        Seen::Unreadable {
+                            automatic: None,
+                            quiet: true
+                        },
                         "{args:?}"
                     );
+                    for window in [WindowSection::Carried, WindowSection::Unreadable] {
+                        assert_eq!(
+                            seen(&args, window, display, root, false),
+                            Seen::Misuse(release.into()),
+                            "{args:?} {window:?}"
+                        );
+                    }
                 }
             }
         }
-        assert_eq!(
-            seen(
-                &os(&["--measure", "3"]),
-                WindowSection::Carried,
-                true,
-                false,
-                true
-            ),
-            Seen::Misuse("--measure".into())
-        );
+        for window in [WindowSection::Carried, WindowSection::Unreadable] {
+            assert_eq!(
+                seen(&os(&["--measure", "3"]), window, true, false, true),
+                Seen::Misuse("--measure".into())
+            );
+        }
     }
 }
