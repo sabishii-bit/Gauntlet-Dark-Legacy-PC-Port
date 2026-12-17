@@ -79,7 +79,7 @@ PlayOutcome PlayTickMediator::advanceNative(f64 deltaSeconds, const SessionInput
 
 PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
     m_combat.syncMechanics();
-    PartyFigures::snapshot(m_party.players);
+    PartyFigures::snapshot(m_party.simulation());
     m_combat.effects.capturePresentation();
     m_session.world()->capturePresentation();
     m_combat.fixtures.capturePresentation();
@@ -98,8 +98,7 @@ PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
         std::clamp(static_cast<s32>(std::lround(deltaSeconds * tickRate)), kMinTicks, kMaxTicks);
     const f32 seconds = static_cast<f32>(ticks) / tickRate;
 
-    const s32 joinedPlayers = m_session.partyCount(static_cast<s32>(std::ranges::count_if(
-        m_party.players, [](const PlayerRuntime& player) { return !player.departed; })));
+    const s32 joinedPlayers = m_session.partyCount(static_cast<s32>(m_party.joinedCount()));
     m_session.world()->setPlayerCount(joinedPlayers);
     m_audio.setPlayerCount(joinedPlayers);
     m_audio.updateNarration(seconds);
@@ -113,11 +112,11 @@ PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
     m_audio.holdNarration(victory != BossVictory::Stage::None &&
                           victory != BossVictory::Stage::Waiting);
     m_hudLayer.hud.stepRelics(ticks);
-    m_hudLayer.hud.stepHourglass(seconds, m_party.players);
+    m_hudLayer.hud.stepHourglass(seconds, m_party.simulation());
 
     const s32 reader = m_dialogue.liveHintReader();
     m_hudLayer.names.step(
-        m_party.players, ticks,
+        m_party.simulation(), ticks,
         m_travel.spawning() || m_session.gameOver().active() ||
             m_session.switchCutscene().active() || m_dialogue.messages.active() ||
             m_session.welcome().cutting() || (m_dialogue.sumnerVisit.active() && reader < 0) ||
@@ -127,7 +126,7 @@ PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
 }
 
 PlayOutcome PlayTickMediator::advanceGameOver(s32 ticks, f32 seconds) {
-    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.players));
+    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
     m_travel.portals.animate(seconds);
     m_combat.effects.update(seconds);
     m_output.updateAmbience();
@@ -155,7 +154,7 @@ PlayOutcome PlayTickMediator::advancePlay(s32 ticks, f32 seconds,
     const bool held = welcomeHeld || m_travel.importedOpening() || departing;
     if (!held && m_session.world()->isTower()) {
         if (m_session.towerNoticeDue(seconds) &&
-            PartyPickups::announceTowerUnlock(m_party.players, m_loot.pickupServices())) {
+            PartyPickups::announceTowerUnlock(m_party.simulation(), m_loot.pickupServices())) {
             m_session.restartTowerNotice();
             return PlayOutcome::Running;
         }
@@ -168,7 +167,8 @@ PlayOutcome PlayTickMediator::advancePlay(s32 ticks, f32 seconds,
     std::vector<CameraSubject> subjects = m_motion.advancePartyMotion(ticks, seconds, inputs, held);
     m_encounter.advanceCombat(ticks, seconds, held);
     if (m_session.device() != nullptr) {
-        m_session.pickups().collect(*m_session.device(), m_party.players, m_loot.pickupServices());
+        m_session.pickups().collect(*m_session.device(), m_party.simulation(),
+                                    m_loot.pickupServices());
     }
     if (!held) {
         m_imported.advanceImportedLevel(seconds, subjects, inputs);
@@ -186,9 +186,7 @@ PlayOutcome PlayTickMediator::advancePlay(s32 ticks, f32 seconds,
         m_dialogue.updateSumnerVisit(seconds);
     }
     m_encounter.answerTowerPrompts(inputs);
-    if (!m_party.players.empty() &&
-        std::ranges::all_of(m_party.players,
-                            [](const PlayerRuntime& runtime) { return runtime.departed; })) {
+    if (m_party.allDeparted()) {
         startGameOver();
         return PlayOutcome::Running;
     }
@@ -205,31 +203,32 @@ PlayOutcome PlayTickMediator::advancePlay(s32 ticks, f32 seconds,
 
 void PlayTickMediator::advancePowerupsAndWorld(s32 ticks, f32 seconds, bool held) {
     const auto clock = m_encounter.powerupClock(held);
-    for (const PowerupEnding& ending : PlayerPowerups::wear(m_party.players, seconds, clock)) {
+    for (const PowerupEnding& ending : PlayerPowerups::wear(m_party.simulation(), seconds, clock)) {
         const u32 cue = ending.sound == "S_UNPOJO"         ? 1
                         : ending.sound == "S_UNGROW"       ? 2
                         : ending.sound == "S_LEVITATEDOWN" ? 3
                                                            : 0;
         const auto audioScope = m_audio.soundScope(
-            {45, 0, 1, static_cast<u8>(m_party.players[ending.partyIndex].actor.player())}, cue);
+            {45, 0, 1, static_cast<u8>(m_party.simulation()[ending.partyIndex].actor.player())},
+            cue);
         m_audio.playNamed(ending.sound);
     }
     m_encounter.praiseStreaks(seconds);
     if (m_session.device() != nullptr) {
-        PartyFigures::greetGems(*m_session.device(), m_party.players, m_session.world()->powerups(),
-                                m_combat.effects);
-        PartyFigures::updateDecoys(*m_session.device(), m_party.players,
+        PartyFigures::greetGems(*m_session.device(), m_party.simulation(),
+                                m_session.world()->powerups(), m_combat.effects);
+        PartyFigures::updateDecoys(*m_session.device(), m_party.simulation(),
                                    m_session.world()->powerups(), seconds, m_combat.effects);
     }
-    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.players));
+    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
     m_combat.opponents.syncFloors();
     m_travel.transporters.syncFloors(m_session.world()->collision());
     m_session.world()->revealCrystals(seconds);
     m_hudLayer.hud.pickups().step(ticks, seconds);
     m_dialogue.sumner.update(seconds);
-    for (auto& player : m_party.players) {
+    for (auto& player : m_party.simulation()) {
         if (player.figure != nullptr) {
-            const auto* stats = m_party.classes.stats(player.actor.save().character);
+            const auto* stats = m_party.classes().stats(player.actor.save().character);
             player.figure->setGuardArmor(
                 stats != nullptr ? armorDefense(*stats, player.actor.save()) : 0.0f);
             player.figure->setCompanionPowerups(*m_session.device(), m_session.world()->powerups(),
@@ -241,16 +240,9 @@ void PlayTickMediator::advancePowerupsAndWorld(s32 ticks, f32 seconds, bool held
 }
 
 void PlayTickMediator::updatePromotion(s32 ticks, f32 seconds) {
-    const bool entering = std::ranges::any_of(m_party.players, [](const PlayerRuntime& player) {
-        return player.figure != nullptr && player.figure->animator().entering();
-    });
-    for (auto& player : m_party.players) {
-        if (player.figure != nullptr) {
-            player.figure->animate(0, ticks, seconds);
-        }
-    }
+    const bool entering = m_party.animateEntrance(ticks, seconds);
     m_travel.ceremonies.promotion().animate(seconds);
-    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.players));
+    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
     m_dialogue.sumner.update(seconds);
     m_combat.effects.update(seconds);
     m_output.updateAmbience();
@@ -261,15 +253,8 @@ void PlayTickMediator::updatePromotion(s32 ticks, f32 seconds) {
 }
 
 void PlayTickMediator::updateTowerRelics(s32 ticks, f32 seconds) {
-    const bool entering = std::ranges::any_of(m_party.players, [](const PlayerRuntime& runtime) {
-        return runtime.figure != nullptr && runtime.figure->animator().entering();
-    });
-    for (auto& runtime : m_party.players) {
-        if (runtime.figure != nullptr) {
-            runtime.figure->animate(0, ticks, seconds);
-        }
-    }
-    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.players));
+    const bool entering = m_party.animateEntrance(ticks, seconds);
+    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
     m_session.world()->updateTriggers(seconds, {}, false, m_triggers.occupiedFloors());
     for (const auto& opening : m_session.world()->takeTriggerOpenings()) {
         m_audio.opening(opening);

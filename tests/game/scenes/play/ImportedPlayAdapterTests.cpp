@@ -58,7 +58,7 @@ TEST_CASE(
                                      imported));
     stage.add(1);
     stage.add(3);
-    stage.party.players[0].ghost = true;
+    stage.party.simulation()[0].ghost = true;
     SessionInputs::Frame frame{};
     frame[1].attackPressed = true;
     frame[3].menu.select = true;

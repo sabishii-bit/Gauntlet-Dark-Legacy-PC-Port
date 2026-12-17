@@ -12,7 +12,7 @@ void PlayCombatFacade::setPartyCountOverride(std::optional<s32> count) {
                           : std::nullopt);
     opponents.setPartyCount(m_session.partyCountOverride());
     if (m_session.isOpen()) {
-        fixtures.setPlayerCount(m_session.partyCount(static_cast<s32>(m_party.players.size())));
+        fixtures.setPlayerCount(m_session.partyCount(static_cast<s32>(m_party.size())));
     }
 }
 
@@ -27,11 +27,7 @@ void PlayCombatFacade::setCheats(s32 player, const ConsoleCheats& cheats) {
     }
     m_session.setCheats(player, cheats);
     opponents.setUnseen(player, cheats.noTarget);
-    for (PlayerRuntime& runtime : m_party.players) {
-        if (runtime.actor.player() == player) {
-            runtime.ghost = cheats.noclip;
-        }
-    }
+    m_party.setGhost(player, cheats.noclip);
 }
 
 void PlayCombatFacade::prepareArena(RenderDevice& device, LevelWorld& world,
@@ -41,7 +37,7 @@ void PlayCombatFacade::prepareArena(RenderDevice& device, LevelWorld& world,
     opponents.setPartyCount(m_session.partyCountOverride());
     opponents.open({device, world, weapons, effects, m_audio, services.unpackedRoot,
                     services.config != nullptr ? services.config->difficulty.gain() : 1.0f, true},
-                   m_party.players);
+                   m_party.simulation());
     opponents.setMechanics(&mechanics);
     if (auto* imported = world.imported()) {
         imported->updateGenerators(opponents.importedGeneratorStates());

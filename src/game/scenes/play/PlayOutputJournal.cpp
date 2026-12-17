@@ -16,7 +16,7 @@ void PlayOutputJournal::pauseGameplaySounds() {
     }
     m_audio.pauseAmbience();
     m_triggerCues.pause(m_audio);
-    m_combat.attacks.stopDeathSounds(m_party.players);
+    m_combat.attacks.stopDeathSounds(m_party.simulation());
     m_combat.opponents.stopDeathSound();
     if (m_session.world() && m_session.world()->imported()) {
         m_session.world()->imported()->pauseSounds();
@@ -28,7 +28,7 @@ bool PlayOutputJournal::beginRecordedAudio(u64 epoch) {
         m_audio.recordingSounds() || !m_audio.canAttachRecorder() ||
         m_combat.bossSequence.hasLegacyAudio() || m_combat.opponents.hasLegacyAudio() ||
         m_triggerCues.turningSound() != kNoSound ||
-        std::ranges::any_of(m_party.players, [](const PlayerRuntime& player) {
+        std::ranges::any_of(m_party.members(), [](const PlayerRuntime& player) {
             return player.deathHeldCry != kNoSound || player.deathHeldSuck != kNoSound;
         })) {
         return false;
@@ -77,8 +77,8 @@ void PlayOutputJournal::gatherRecordedAudio(const SessionInputs::Frame& inputs,
     std::vector<Vec3> listeners;
     std::vector<PortalVisitor> visitors;
     std::optional<Vec3> hourglass;
-    for (usize index = 0; index < m_party.players.size(); ++index) {
-        const auto& runtime = m_party.players[index];
+    for (usize index = 0; index < m_party.size(); ++index) {
+        const auto& runtime = m_party.member(index);
         if (runtime.departed || runtime.life != PlayerLife::Standing) {
             continue;
         }
@@ -170,8 +170,8 @@ bool PlayOutputJournal::dispatchOutput(const OutputLedger::Action& action) const
 
 void PlayOutputJournal::updateAmbience() {
     std::vector<Vec3> listeners;
-    listeners.reserve(m_party.players.size());
-    for (const PlayerRuntime& runtime : m_party.players) {
+    listeners.reserve(m_party.size());
+    for (const PlayerRuntime& runtime : m_party.members()) {
         if (!runtime.departed && runtime.life == PlayerLife::Standing) {
             listeners.push_back(runtime.actor.position());
         }
@@ -185,7 +185,7 @@ void PlayOutputJournal::updateAmbience() {
                                m_travel.relicCeremonyOn(),
                            &m_session.world()->scene());
     std::optional<Vec3> hourglass;
-    for (const auto& runtime : m_party.players) {
+    for (const auto& runtime : m_party.members()) {
         if (!runtime.departed && runtime.life == PlayerLife::Standing &&
             (PowerupEffects::of(runtime.actor.save().progress().inventory).special &
              powerup::kStopTime) != 0) {

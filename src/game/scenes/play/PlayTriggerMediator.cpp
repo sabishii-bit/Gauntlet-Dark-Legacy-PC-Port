@@ -15,11 +15,11 @@ void PlayTriggerMediator::advanceTriggers(f32 seconds) {
 
 std::vector<TriggerVisitor> PlayTriggerMediator::visitors() const {
     std::vector<TriggerVisitor> out;
-    for (usize i = 0; i < m_party.players.size(); ++i) {
-        if (m_party.isDown(i) || m_party.players[i].ghost) {
+    for (usize i = 0; i < m_party.size(); ++i) {
+        if (m_party.isDown(i) || m_party.simulation()[i].ghost) {
             continue;
         }
-        const PlayerActor& actor = m_party.players[i].actor;
+        const PlayerActor& actor = m_party.simulation()[i].actor;
         TriggerVisitor visitor;
 
         visitor.position = actor.stepAim();
@@ -31,8 +31,8 @@ std::vector<TriggerVisitor> PlayTriggerMediator::visitors() const {
         visitor.sumner = actor.save().character == kSumnerClass;
         visitor.party = static_cast<s32>(i);
 
-        if (m_party.players[i].floor.object >= 0) {
-            visitor.floorObject = m_party.players[i].floor.object;
+        if (m_party.simulation()[i].floor.object >= 0) {
+            visitor.floorObject = m_party.simulation()[i].floor.object;
         } else if (const auto floor = m_session.world()->collision().floorAt(
                        visitor.position, 0.5f, 1.0f, 0.0f, WorldCollision::kPlayerSide,
                        WorldCollision::Prober::Player)) {
@@ -88,12 +88,12 @@ void PlayTriggerMediator::handleTriggerEvents() {
              [this] { m_session.shake().start(CameraShake::Target::Attention, 0, 180, 0.1f, 100); },
          .helpAt =
              [this](s32 id, const Vec3& position) {
-                 return m_hudLayer.hud.postHelp(id, 0, m_party.players, m_audio, -1, position);
+                 return m_hudLayer.hud.postHelp(id, 0, m_party.simulation(), m_audio, -1, position);
              }});
 }
 
 void PlayTriggerMediator::updateSwitchCutscene(s32 ticks, f32 seconds) {
-    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.players));
+    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
     m_session.world()->updateTriggers(seconds, visitors(), true, occupiedFloors());
 
     m_cameras.watchOpponents();
@@ -105,9 +105,9 @@ void PlayTriggerMediator::updateSwitchCutscene(s32 ticks, f32 seconds) {
                                                         : m_cameras.sharedCamera().yaw()),
         ticks, seconds);
     m_session.shake().update(ticks);
-    m_combat.attacks.updateProjectiles(seconds, m_party.players, m_encounter.attackTargets());
+    m_combat.attacks.updateProjectiles(seconds, m_party.simulation(), m_encounter.attackTargets());
     m_session.recordProjectiles(seconds);
-    m_combat.attacks.updateStrikes(seconds, m_party.players, m_encounter.attackTargets());
+    m_combat.attacks.updateStrikes(seconds, m_party.simulation(), m_encounter.attackTargets());
     m_session.dimmer().update(seconds);
     m_session.world()->setAmbientOffset(m_session.dimmer().offset());
     m_combat.effects.update(seconds);
@@ -118,8 +118,8 @@ void PlayTriggerMediator::updateSwitchCutscene(s32 ticks, f32 seconds) {
         ticks, m_session.world()->triggers().settled(m_session.switchCutscene().target()));
     if (!m_session.switchCutscene().active()) {
         std::vector<CameraSubject> standing;
-        for (usize i = 0; i < m_party.players.size(); ++i) {
-            if (m_party.players[i].life == PlayerLife::Standing) {
+        for (usize i = 0; i < m_party.size(); ++i) {
+            if (m_party.simulation()[i].life == PlayerLife::Standing) {
                 standing.push_back(subjects[i]);
             }
         }

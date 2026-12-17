@@ -91,7 +91,7 @@ bool PlayConsoleFacade::setChestLocked(usize index, bool locked) {
 }
 
 bool PlayConsoleFacade::noclipMove(s32 player, const Vec3& offset, std::optional<f32> yaw) {
-    for (PlayerRuntime& runtime : m_party.players) {
+    for (PlayerRuntime& runtime : m_party.simulation()) {
         if (runtime.actor.player() != player) {
             continue;
         }

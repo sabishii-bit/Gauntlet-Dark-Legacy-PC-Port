@@ -35,7 +35,7 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
         return false;
     }
     m_hudLayer.hud.load(services.unpackedRoot, services.strings);
-    m_party.classes.load(services.unpackedRoot / kClassDataDirectory);
+    m_party.loadClasses(services.unpackedRoot / kClassDataDirectory);
     m_audio.open(services.unpackedRoot, services.sounds, world.audio(),
                  world.ref().name.empty() ? 'L' : world.ref().name.front(),
                  world.level() != nullptr && world.level()->bossType >= 0);
@@ -74,13 +74,13 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
 
     bindLevel(device, world, services, party);
     m_party.spawnParty(party, options);
-    m_hudLayer.hud.stepHourglass(0, m_party.players);
-    PartyNames::show(m_party.players);
+    m_hudLayer.hud.stepHourglass(0, m_party.simulation());
+    PartyNames::show(m_party.simulation());
 
     if (!world.ref().isSecret()) {
         m_hudLayer.hud.showRelics();
     }
-    const s32 partySize = m_session.partyCount(static_cast<s32>(m_party.players.size()));
+    const s32 partySize = m_session.partyCount(static_cast<s32>(m_party.size()));
     m_travel.transporters.bind(device, world.layout(), world.itemScope(), partySize,
                                &world.collision());
     for (const DroppedItem& item : options.items) {
@@ -96,7 +96,7 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
     }
     m_combat.prepareArena(device, world, services, partySize);
     m_session.levels().clear();
-    for (const PlayerRuntime& runtime : m_party.players) {
+    for (const PlayerRuntime& runtime : m_party.members()) {
         const PlayerActor& actor = runtime.actor;
         m_session.levels().observe(actor.player(), experienceLevel(actor.save().experience()));
     }
@@ -117,7 +117,7 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
     bindAttacks(device, world, services, effectTextures);
     m_session.markOpen();
     openCeremonies(world);
-    log::info("Tower: {} in the party", m_party.players.size());
+    log::info("Tower: {} in the party", m_party.size());
     log::info("Level {} ({}): {} exit portals", world.ref().name, world.ref().title,
               m_travel.portals.size());
     m_rendering.gatherLights();
@@ -178,7 +178,7 @@ void PlayStageFacade::close() {
     m_session.clearWelcome();
     m_audio.close();
     m_travel.ceremonies.releaseFigures();
-    m_party.players.clear();
+    m_party.clear();
     m_travel.arrival.clear();
     m_combat.weapons.release();
     m_session.close();
@@ -189,11 +189,11 @@ void PlayStageFacade::beginSpawn(RenderDevice& device, const std::optional<World
         m_combat.weapons.load(m_session.services().unpackedRoot / kWeaponsArchive);
     }
     std::vector<Vec3> positions;
-    positions.reserve(m_party.players.size());
+    positions.reserve(m_party.size());
     std::vector<PlayerActor*> standing;
     std::optional<Vec3> low;
     Vec3 high{0};
-    for (PlayerRuntime& runtime : m_party.players) {
+    for (PlayerRuntime& runtime : m_party.simulation()) {
         positions.push_back(runtime.actor.position());
         const Vec3 follow = runtime.actor.followPoint();
         high = low ? glm::max(high, follow) : follow;
@@ -243,22 +243,7 @@ void PlayStageFacade::beginRunes(RenderDevice& device, LevelWorld& world, s32 pa
 }
 
 void PlayStageFacade::loadFigures(RenderDevice& device, LevelWorld& world) {
-    std::vector<CameraSubject> subjects;
-    subjects.reserve(m_party.players.size());
-    for (PlayerRuntime& runtime : m_party.players) {
-        const auto size = world.imported() && !world.imported()->playerLevelGrowth()
-                              ? PlayerFigure::LevelSize::LevelOne
-                              : PlayerFigure::LevelSize::Progression;
-        runtime.figure = PlayerFigure::load(device, m_session.services().unpackedRoot,
-                                            runtime.actor.save(), Entrance::Play, size);
-        if (runtime.figure != nullptr) {
-            runtime.figure->setCompanionPowerups(device, world.powerups(),
-                                                 runtime.actor.save().progress().inventory,
-                                                 &m_combat.weapons);
-        }
-        subjects.push_back(CameraSubject{runtime.actor.position(), runtime.actor.followPoint(),
-                                         runtime.actor.height() * 0.5f});
-    }
+    const auto subjects = m_party.loadFigures(device, world, m_combat.weapons);
     m_cameras.frameParty(subjects, world);
 }
 
@@ -267,13 +252,12 @@ void PlayStageFacade::openCeremonies(LevelWorld& world) {
         m_travel.ceremonies.open(m_travel.ceremonyScene(), m_hudLayer.hud.strings(),
                                  m_dialogue.messages.strings(), m_travel.portals,
                                  m_session.levelBeaten());
-    } else if (const auto* imported = world.imported();
-               imported != nullptr && !m_party.players.empty()) {
+    } else if (const auto* imported = world.imported(); imported != nullptr && !m_party.empty()) {
         Vec3 centre{0};
-        for (const auto& runtime : m_party.players) {
+        for (const auto& runtime : m_party.members()) {
             centre += runtime.actor.position();
         }
-        centre /= static_cast<f32>(m_party.players.size());
+        centre /= static_cast<f32>(m_party.size());
         if (const auto stage = imported->promotionStage(centre, world.collision())) {
             m_travel.ceremonies.openImported(m_travel.ceremonyScene(), m_hudLayer.hud.strings(),
                                              *stage);
@@ -291,7 +275,7 @@ void PlayStageFacade::bindAttacks(RenderDevice& device, LevelWorld& world,
         };
     }
     m_combat.arsenal.bind(
-        {device, m_party.classes, m_combat.weapons, world.collision(), m_combat.effects, m_audio,
+        {device, m_party.classes(), m_combat.weapons, world.collision(), m_combat.effects, m_audio,
          services.sounds, world.wallHitSound(), world.isTower(),
          (world.level() != nullptr && world.level()->bossType >= 0) ||
              (world.imported() != nullptr && world.imported()->importedBoss() != nullptr),
@@ -300,7 +284,7 @@ void PlayStageFacade::bindAttacks(RenderDevice& device, LevelWorld& world,
          std::move(strikeMuzzleObject)},
         effectTextures);
     m_combat.attacks.bind(
-        {device, m_party.classes, world, m_combat.weapons, m_combat.effects, m_audio,
+        {device, m_party.classes(), world, m_combat.weapons, m_combat.effects, m_audio,
          services.sounds, m_combat.arsenal, m_session.dimmer(), &m_session.shake(),
          services.config != nullptr ? &services.config->multiplayer.mode : nullptr,
          services.config != nullptr && services.config->difficulty.level == "easy"
@@ -312,7 +296,7 @@ void PlayStageFacade::bindAttacks(RenderDevice& device, LevelWorld& world,
          }});
     m_combat.bossSequence.bind({device, world, m_combat.weapons, m_staticTextures, m_combat.effects,
                                 m_audio, services.levels});
-    m_combat.bossSequence.advanceLegend(0, m_combat.opponents.bosses(), m_party.players);
+    m_combat.bossSequence.advanceLegend(0, m_combat.opponents.bosses(), m_party.simulation());
 }
 
 void PlayStageFacade::bindLevel(RenderDevice& device, LevelWorld& world,

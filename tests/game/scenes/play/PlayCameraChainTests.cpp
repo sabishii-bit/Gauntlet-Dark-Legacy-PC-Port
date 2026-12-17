@@ -28,7 +28,7 @@ TEST_CASE("Per-seat camera snapshots retain displaced subjects and ignore a loca
     const auto subjects = stage.cameras.partySubjects({0, -1, 1});
     REQUIRE(subjects.size() == 2);
     CHECK(subjects.front().feet == Vec3(2, 2, 5));
-    stage.party.players[0].actor.place({1, 2, 3});
+    stage.party.simulation()[0].actor.place({1, 2, 3});
     CHECK(subjects.front().feet == Vec3(2, 2, 5));
     const auto shared = stage.cameras.simulationCamera();
     WorldCamera local = shared;

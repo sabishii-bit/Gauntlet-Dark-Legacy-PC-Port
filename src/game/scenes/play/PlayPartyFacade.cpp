@@ -27,7 +27,7 @@ void PlayPartyFacade::spawnParty(std::span<const PartyMember> party, const PlayO
     yaw = options.yaw.value_or(yaw);
     const Vec3 sideways{portable::cos(yaw), 0.0f, -portable::sin(yaw)};
     const f32 first = -0.5f * static_cast<f32>(party.size() - 1) * PartyMotion::kStartSpacing;
-    players.reserve(party.size());
+    m_players.reserve(party.size());
     for (usize i = 0; i < party.size(); ++i) {
         const PartyMember& member = party[i];
         CharacterSave save = member.save;
@@ -35,7 +35,7 @@ void PlayPartyFacade::spawnParty(std::span<const PartyMember> party, const PlayO
         PlayerRuntime runtime;
         const Vec3 position =
             origin + sideways * (first + static_cast<f32>(i) * PartyMotion::kStartSpacing);
-        runtime.actor.spawn(member.player, save, classes.stats(save.character), position, yaw);
+        runtime.actor.spawn(member.player, save, m_classes.stats(save.character), position, yaw);
         auto& progress = runtime.actor.save().progress();
         progress.promotedLevel = progress.appearanceLevel();
         runtime.actor.settle(m_session.world()->collision());
@@ -51,12 +51,12 @@ void PlayPartyFacade::spawnParty(std::span<const PartyMember> party, const PlayO
         runtime.turbo.add(member.turbo);
         runtime.helpHeard = member.helpHeard;
         std::ranges::sort(runtime.helpHeard);
-        players.push_back(std::move(runtime));
+        m_players.push_back(std::move(runtime));
     }
 }
 
 std::optional<std::filesystem::path> PlayPartyFacade::seatFigureDirectory(s32 seat) const {
-    for (const PlayerRuntime& runtime : players) {
+    for (const PlayerRuntime& runtime : m_players) {
         if (runtime.actor.player() == seat && runtime.figure != nullptr) {
             return runtime.figure->directory();
         }
@@ -65,7 +65,7 @@ std::optional<std::filesystem::path> PlayPartyFacade::seatFigureDirectory(s32 se
 }
 
 bool PlayPartyFacade::weaponHeld(s32 player) const {
-    for (const PlayerRuntime& runtime : players) {
+    for (const PlayerRuntime& runtime : m_players) {
         if (runtime.actor.player() == player && runtime.figure != nullptr) {
             const bool hidden = runtime.move.weaponHidden();
             return runtime.figure->heldWeaponBound() && !hidden;
@@ -85,11 +85,11 @@ const TurboMeter* PlayPartyFacade::turboMeter(s32 player) const {
 }
 
 void PlayPartyFacade::awardExperience(s32 player, s32 amount, bool kill) {
-    PartyRecords::award(players, player, amount, kill, m_session.world()->level());
+    PartyRecords::award(m_players, player, amount, kill, m_session.world()->level());
 }
 
 CharacterSave* PlayPartyFacade::liveSave(s32 player) {
-    for (PlayerRuntime& runtime : players) {
+    for (PlayerRuntime& runtime : m_players) {
         if (runtime.actor.player() == player) {
             return &runtime.actor.save();
         }
@@ -98,19 +98,19 @@ CharacterSave* PlayPartyFacade::liveSave(s32 player) {
 }
 
 void PlayPartyFacade::restat(s32 player) {
-    for (PlayerRuntime& runtime : players) {
+    for (PlayerRuntime& runtime : m_players) {
         if (runtime.actor.player() == player) {
-            runtime.actor.restat(classes.stats(runtime.actor.save().character));
+            runtime.actor.restat(m_classes.stats(runtime.actor.save().character));
         }
     }
 }
 
 std::vector<LevelResults> PlayPartyFacade::levelResults() const {
-    return PartyRecords::results(players);
+    return PartyRecords::results(m_players);
 }
 
 std::vector<PartyMember> PlayPartyFacade::party() const {
-    auto party = PartyRecords::members(players);
+    auto party = PartyRecords::members(m_players);
     if (m_session.world() != nullptr && m_session.world()->isTower()) {
         for (auto& member : party) {
             member.resultsCheckpoint.reset();
@@ -120,18 +120,18 @@ std::vector<PartyMember> PlayPartyFacade::party() const {
 }
 
 std::vector<PartyMember> PlayPartyFacade::abandonedParty(std::span<const PartyMember> party) const {
-    return PartyRecords::abandoned(players, party);
+    return PartyRecords::abandoned(m_players, party);
 }
 
 std::vector<PortalVisitor>
 PlayPartyFacade::portalVisitors(const SessionInputs::Frame* inputs) const {
     std::vector<PortalVisitor> standing;
-    standing.reserve(players.size());
-    for (usize i = 0; i < players.size(); ++i) {
-        if (!isDown(i) && !players[i].ghost) {
-            const auto player = static_cast<usize>(players[i].actor.player());
+    standing.reserve(m_players.size());
+    for (usize i = 0; i < m_players.size(); ++i) {
+        if (!isDown(i) && !m_players[i].ghost) {
+            const auto player = static_cast<usize>(m_players[i].actor.player());
             standing.push_back(PortalVisitor{
-                players[i].actor.position(), players[i].actor.radius(), static_cast<s32>(i),
+                m_players[i].actor.position(), m_players[i].actor.radius(), static_cast<s32>(i),
                 inputs != nullptr && (player >= inputs->size() || !(*inputs)[player].move.any())});
         }
     }
@@ -139,7 +139,7 @@ PlayPartyFacade::portalVisitors(const SessionInputs::Frame* inputs) const {
 }
 
 void PlayPartyFacade::setSaveSlot(s32 player, std::optional<usize> slot) {
-    for (auto& runtime : players) {
+    for (auto& runtime : m_players) {
         if (runtime.actor.player() == player) {
             runtime.slot = slot;
             return;
@@ -158,7 +158,7 @@ PlayOptions PlayPartyFacade::reentry() const {
 
     Vec3 total{0.0f};
     s32 standing = 0;
-    for (const PlayerRuntime& runtime : players) {
+    for (const PlayerRuntime& runtime : m_players) {
         if (runtime.life == PlayerLife::Standing) {
             total += runtime.actor.position();
             ++standing;
@@ -192,7 +192,192 @@ s32 PlayPartyFacade::familiarTier(s32 player) const {
 }
 
 usize PlayPartyFacade::standingCount() const {
+    return static_cast<usize>(std::ranges::count_if(m_players, [](const PlayerRuntime& player) {
+        return player.life == PlayerLife::Standing;
+    }));
+}
+
+bool PlayPartyFacade::appendDigest(NativeStateDigest& digest, const Memento* data) const {
+    digest.wide(m_players.size());
+    for (usize i = 0; i < m_players.size(); ++i) {
+        const auto& live = m_players[i];
+        if (data) {
+            const auto& [simulation, previous, figure, figureState, mikey, glow, weaponGlow,
+                         deathHeldEffect] = data->players[i];
+            digest.values(simulation, previous);
+            digest.flag(figure != nullptr);
+            if (figure && !figure->appendLocalDigest(digest, figureState)) {
+                return false;
+            }
+            digest.values(mikey, glow, weaponGlow, deathHeldEffect);
+        } else {
+            digest.values(live.simulation(), live.previous);
+            digest.flag(live.figure != nullptr);
+            if (live.figure && !live.figure->appendNativeDigest(digest)) {
+                return false;
+            }
+            digest.flag(live.mikeyFigure != nullptr);
+            if (live.mikeyFigure) {
+                digest.value(*live.mikeyFigure);
+            }
+            digest.values(live.glow, live.weaponGlow, live.deathHeldEffect);
+        }
+    }
+    return digest.good();
+}
+void PlayPartyFacade::saveLocal(Memento& data) const {
+    data.players.resize(m_players.size());
+    for (usize i = 0; i < m_players.size(); ++i) {
+        const auto& live = m_players[i];
+        auto& player = data.players[i];
+        player.simulation = live.simulation();
+        player.previous = live.previous;
+        player.figure = live.figure.get();
+        if (live.figure != nullptr) {
+            live.figure->saveLocal(player.figureState);
+        }
+        if (live.mikeyFigure != nullptr) {
+            player.mikey = *live.mikeyFigure;
+        } else {
+            player.mikey.reset();
+        }
+        player.glow = live.glow;
+        player.weaponGlow = live.weaponGlow;
+        player.deathHeldEffect = live.deathHeldEffect;
+    }
+}
+bool PlayPartyFacade::admits(const Memento& data, const TowerCeremonies& ceremonies) const {
+    if (data.players.size() != m_players.size()) {
+        return false;
+    }
+    for (usize i = 0; i < m_players.size(); ++i) {
+        const auto& player = data.players[i];
+
+        if (player.simulation.actor.player() != m_players[i].actor.player() ||
+            !ceremonies.ownsFigure(m_players, i, player.figure) ||
+            (player.figure != nullptr && !player.figure->canRestoreLocal(player.figureState))) {
+            return false;
+        }
+    }
+    return true;
+}
+void PlayPartyFacade::restoreLocal(const Memento& data, TowerCeremonies& ceremonies) {
+    for (usize i = 0; i < m_players.size(); ++i) {
+        const auto& player = data.players[i];
+        auto& live = m_players[i];
+        ceremonies.activateFigure(m_players, i, player.figure);
+        live.simulation() = player.simulation;
+        live.previous = player.previous;
+        if (live.figure != nullptr) {
+            live.figure->restoreLocal(player.figureState);
+        }
+        if (player.mikey) {
+            if (!live.mikeyFigure) {
+                live.mikeyFigure = std::make_unique<MikeyFigure>(*player.mikey);
+            } else {
+                *live.mikeyFigure = *player.mikey;
+            }
+        } else {
+            live.mikeyFigure.reset();
+        }
+        live.glow = player.glow;
+        live.weaponGlow = player.weaponGlow;
+        live.deathHeldEffect = player.deathHeldEffect;
+
+        live.ghost = m_session.cheats(live.actor.player()).noclip;
+    }
+}
+void PlayPartyFacade::addMember(PlayerRuntime player) {
+    m_players.push_back(std::move(player));
+}
+usize PlayPartyFacade::joinedCount() const {
     return static_cast<usize>(std::ranges::count_if(
-        players, [](const PlayerRuntime& player) { return player.life == PlayerLife::Standing; }));
+        m_players, [](const PlayerRuntime& player) { return !player.departed; }));
+}
+bool PlayPartyFacade::allDeparted() const {
+    return !empty() && std::ranges::all_of(
+                           m_players, [](const PlayerRuntime& player) { return player.departed; });
+}
+bool PlayPartyFacade::animateEntrance(s32 ticks, f32 seconds) {
+    const bool entering = std::ranges::any_of(m_players, [](const auto& member) {
+        return member.figure && member.figure->animator().entering();
+    });
+    for (auto& player : m_players) {
+        if (player.figure) {
+            player.figure->animate(0, ticks, seconds);
+        }
+    }
+    return entering;
+}
+void PlayPartyFacade::setGhost(s32 seat, bool ghost) {
+    for (auto& player : m_players) {
+        if (player.actor.player() == seat) {
+            player.ghost = ghost;
+        }
+    }
+}
+
+std::vector<CameraSubject> PlayPartyFacade::loadFigures(RenderDevice& device, LevelWorld& world,
+                                                        ItemArchive& weapons) {
+    std::vector<CameraSubject> subjects;
+    subjects.reserve(m_players.size());
+    for (PlayerRuntime& runtime : m_players) {
+        const auto size = world.imported() && !world.imported()->playerLevelGrowth()
+                              ? PlayerFigure::LevelSize::LevelOne
+                              : PlayerFigure::LevelSize::Progression;
+        runtime.figure = PlayerFigure::load(device, m_session.services().unpackedRoot,
+                                            runtime.actor.save(), Entrance::Play, size);
+        if (runtime.figure != nullptr) {
+            runtime.figure->setCompanionPowerups(
+                device, world.powerups(), runtime.actor.save().progress().inventory, &weapons);
+        }
+        subjects.push_back(CameraSubject{runtime.actor.position(), runtime.actor.followPoint(),
+                                         runtime.actor.height() * 0.5f});
+    }
+    return subjects;
+}
+
+std::vector<CameraSubject> PlayPartyFacade::relocate(const Vec3& position) {
+    constexpr f32 kLift = 1.0f;
+    std::vector<CameraSubject> subjects;
+    for (PlayerRuntime& runtime : m_players) {
+        if (runtime.life != PlayerLife::Standing) {
+            continue;
+        }
+
+        const auto apart = static_cast<f32>(subjects.size()) * PartyMotion::kStartSpacing;
+        runtime.actor.place(position + Vec3{apart, kLift, 0.0f});
+        runtime.actor.settle(m_session.world()->collision());
+        runtime.fixtureSpot.reset();
+        subjects.push_back(CameraSubject{runtime.actor.position(), runtime.actor.followPoint(),
+                                         runtime.actor.height() * 0.5f});
+    }
+    return subjects;
+}
+
+bool PlayPartyFacade::registerSnapshot(const Memento& saved,
+                                       NativeStateResources& resources) const {
+    for (const auto& player : saved.players) {
+        if (player.mikey && !player.mikey->registerNativeResources(resources)) {
+            return false;
+        }
+    }
+    return true;
+}
+bool PlayPartyFacade::registerFigures(NativeStateResources& resources) const {
+    for (const auto& player : m_players) {
+        if (player.figure && !player.figure->registerNativeResources(resources)) {
+            return false;
+        }
+        if (player.mikeyFigure && !player.mikeyFigure->registerNativeResources(resources)) {
+            return false;
+        }
+    }
+    return true;
+}
+bool PlayPartyFacade::presentationReady() const {
+    return std::ranges::all_of(m_players, [](const auto& player) {
+        return player.departed || (player.figure != nullptr && player.figure->animator().bound());
+    });
 }
 }

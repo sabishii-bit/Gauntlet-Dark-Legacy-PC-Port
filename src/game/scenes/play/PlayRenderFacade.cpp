@@ -10,7 +10,7 @@
 
 namespace gdl::game {
 void PlayRenderFacade::gatherLights() {
-    PartyLighting::gather(lights, m_combat.effects, m_combat.opponents, m_party.players,
+    PartyLighting::gather(lights, m_combat.effects, m_combat.opponents, m_party.simulation(),
                           m_session.world()->level());
     if (const auto* imported = m_session.world()->imported()) {
         const auto native = imported->pointLights();
@@ -32,7 +32,7 @@ PartyFigures::Scene PlayRenderFacade::figureScene(f32 frameBlend) {
 
 void PlayRenderFacade::drawShadows(RenderDevice& device, const Mat4& clip, const Vec3& eye,
                                    f32 frameBlend, f32 opponentBlend) {
-    PartyFigures::drawShadows(device, m_party.players, figureScene(frameBlend), clip, eye);
+    PartyFigures::drawShadows(device, m_party.simulation(), figureScene(frameBlend), clip, eye);
     m_combat.opponents.enemies().drawShadows(device, clip, eye, m_session.world()->lighting(),
                                              opponentBlend);
     m_combat.opponents.critters().drawShadows(device, clip, eye, m_session.world()->lighting(),
@@ -93,7 +93,7 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
     m_travel.ceremonies.relics().draw(device, clip, m_session.world()->lighting(), camera,
                                       effectBlend);
     m_dialogue.sumner.draw(device, clip, m_session.world()->lighting(), effectBlend);
-    figures.draw(device, m_party.players, figureScene(frameBlend), clip, companionCamera);
+    figures.draw(device, m_party.simulation(), figureScene(frameBlend), clip, companionCamera);
     m_travel.portals.draw(device, clip, m_session.world()->lighting(), &companionCamera,
                           TreeModel::Pass::DepthWriting);
     m_travel.transporters.draw(device, clip, m_session.world()->lighting(), effectBlend);
@@ -124,7 +124,7 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
     m_combat.opponents.generators().draw(device, clip, m_session.world()->lighting(), opponentBlend,
                                          TreeModel::Pass::Blended);
 
-    figures.draw(device, m_party.players, figureScene(frameBlend), clip, companionCamera,
+    figures.draw(device, m_party.simulation(), figureScene(frameBlend), clip, companionCamera,
                  PartyFigures::Bodies::Translucent);
     if (config.display.ambientOcclusion) {
         AmbientOcclusion occlusion;
@@ -156,7 +156,8 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
                           TreeModel::Pass::Effects);
     m_combat.fixtures.drawEffects(device, clip, m_session.world()->lighting(), &effectCamera,
                                   effectBlend);
-    PartyFigures::drawEffects(device, m_party.players, figureScene(frameBlend), clip, effectCamera);
+    PartyFigures::drawEffects(device, m_party.simulation(), figureScene(frameBlend), clip,
+                              effectCamera);
 
     if (!m_travel.ceremoniesWaiting() && !m_travel.relicsLead() &&
         !m_travel.importedScriptHolds()) {
@@ -208,7 +209,7 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
         const Mat4 view = camera.view();
         blur.clipToView = view * glm::inverse(clip);
 
-        for (const auto& player : m_party.players) {
+        for (const auto& player : m_party.members()) {
             if (!player.departed && player.life == PlayerLife::Standing) {
                 const Vec3 position =
                     player.previous.continuous
@@ -231,7 +232,7 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
 }
 
 ScenePicking::Scene PlayRenderFacade::pickingScene() {
-    return {m_session.world(), m_combat.opponents, m_combat.fixtures, m_party.players,
+    return {m_session.world(), m_combat.opponents, m_combat.fixtures, m_party.simulation(),
             m_console.spawned};
 }
 

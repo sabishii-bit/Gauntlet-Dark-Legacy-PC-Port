@@ -6,28 +6,14 @@
 #include "engine/core/Types.h"
 
 #include "game/camera/CameraMovementLimit.h"
-#include "game/party/PartyMotion.h"
 #include "game/players/CursorAim.h"
 
 namespace gdl::game {
 bool PlayCameraChain::relocate(const Vec3& position) {
-    constexpr f32 kLift = 1.0f;
     if (m_session.world() == nullptr) {
         return false;
     }
-    std::vector<CameraSubject> subjects;
-    for (PlayerRuntime& runtime : m_party.players) {
-        if (runtime.life != PlayerLife::Standing) {
-            continue;
-        }
-
-        const auto apart = static_cast<f32>(subjects.size()) * PartyMotion::kStartSpacing;
-        runtime.actor.place(position + Vec3{apart, kLift, 0.0f});
-        runtime.actor.settle(m_session.world()->collision());
-        runtime.fixtureSpot.reset();
-        subjects.push_back(CameraSubject{runtime.actor.position(), runtime.actor.followPoint(),
-                                         runtime.actor.height() * 0.5f});
-    }
+    const auto subjects = m_party.relocate(position);
     if (subjects.empty()) {
         return false;
     }
@@ -62,8 +48,8 @@ void PlayCameraChain::watchOpponents(bool standPlaced) {
     }
     if (soloViewActive() && !scriptedCamera()) {
         ViewSet views;
-        for (usize i = 0; i < m_party.players.size(); ++i) {
-            const s32 seat = m_party.players[i].actor.player();
+        for (usize i = 0; i < m_party.size(); ++i) {
+            const s32 seat = m_party.member(i).actor.player();
             if (m_party.isDown(i) || seat < 0 || seat >= PlaySessionContext::kPlayerCount) {
                 continue;
             }
@@ -151,7 +137,7 @@ WorldCamera PlayCameraChain::cameraOfSeat(s32 seat) const {
 
 WorldCamera PlayCameraChain::presentedCamera() const {
     if (soloViewActive() && !scriptedCamera()) {
-        if (const s32 seat = m_seats.presented(m_party.players); seat >= 0) {
+        if (const s32 seat = m_seats.presented(m_party.members()); seat >= 0) {
             return cameraOfSeat(seat);
         }
     }
@@ -168,12 +154,12 @@ WorldCamera PlayCameraChain::cameraFor(const PlayerActor& actor) const {
 }
 
 std::vector<f32> PlayCameraChain::movementYaws(f32 shared) const {
-    std::vector<f32> yaws(m_party.players.size(), shared);
+    std::vector<f32> yaws(m_party.size(), shared);
     if (!soloViewActive()) {
         return yaws;
     }
-    for (usize i = 0; i < m_party.players.size(); ++i) {
-        const s32 seat = m_party.players[i].actor.player();
+    for (usize i = 0; i < m_party.size(); ++i) {
+        const s32 seat = m_party.member(i).actor.player();
         if (seat >= 0 && seat < PlaySessionContext::kPlayerCount) {
             yaws[i] = seatCamera(seat).yaw();
         }
@@ -183,7 +169,7 @@ std::vector<f32> PlayCameraChain::movementYaws(f32 shared) const {
 
 u8 PlayCameraChain::arrowOwnSeats() const {
     if (soloViewActive() && !scriptedCamera()) {
-        if (const s32 seat = m_seats.presented(m_party.players); seat >= 0) {
+        if (const s32 seat = m_seats.presented(m_party.members()); seat >= 0) {
             return static_cast<u8>(1U << static_cast<u32>(seat));
         }
     }
@@ -196,8 +182,8 @@ PlayCameraChain::SeatCameraStates PlayCameraChain::seatCameraStates() const {
 
 std::vector<CameraSubject> PlayCameraChain::partySubjects(const Vec3& displacement) const {
     std::vector<CameraSubject> subjects;
-    subjects.reserve(m_party.players.size());
-    for (const PlayerRuntime& runtime : m_party.players) {
+    subjects.reserve(m_party.size());
+    for (const PlayerRuntime& runtime : m_party.members()) {
         const auto& actor = runtime.actor;
         subjects.push_back({actor.position() + displacement, actor.followPoint() + displacement,
                             actor.height() * 0.5f});
@@ -208,16 +194,16 @@ std::vector<CameraSubject> PlayCameraChain::partySubjects(const Vec3& displaceme
 void PlayCameraChain::resetSeatCameras(std::span<const CameraSubject> subjects,
                                        std::span<const WorldLocator> markers,
                                        const CameraRange& range) {
-    m_seats.reset(m_party.players, subjects, markers, range, cameraView());
+    m_seats.reset(m_party.members(), subjects, markers, range, cameraView());
 }
 
 void PlayCameraChain::followSeatCameras(std::span<const CameraSubject> subjects, f32 seconds) {
-    m_seats.follow(m_party.players, subjects, m_session.world()->cameraMarkers(),
+    m_seats.follow(m_party.members(), subjects, m_session.world()->cameraMarkers(),
                    m_session.world()->cameraRange(), cameraView(), seconds);
 }
 
 void PlayCameraChain::snapSeatCameras(std::span<const CameraSubject> subjects) {
-    m_seats.snap(m_party.players, subjects, m_session.world()->cameraRange());
+    m_seats.snap(m_party.members(), subjects, m_session.world()->cameraRange());
 }
 
 WorldCamera PlayCameraChain::simulationCamera() const {
@@ -350,7 +336,7 @@ Vec3 PlayCameraChain::limitStep(usize index, const Vec3& before, const Vec3& aft
             attention = imported->cameraAttention().value_or(attention);
         }
     }
-    const auto& actor = m_party.players[index].actor;
+    const auto& actor = m_party.member(index).actor;
     return CameraMovementLimit::constrain(before, after, attention, camera, projection,
                                           actor.followPoint() - actor.position());
 }

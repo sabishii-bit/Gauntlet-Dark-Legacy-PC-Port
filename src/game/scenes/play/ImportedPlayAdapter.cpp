@@ -55,7 +55,7 @@ void ImportedPlayAdapter::advanceImportedLevel(f32 seconds, std::vector<CameraSu
     imported->supportOpponents(opponentFloors);
     std::vector<PlayerActor*> standing;
     u32 interactionButtons = 0;
-    for (auto& player : m_party.players) {
+    for (auto& player : m_party.simulation()) {
         if (!player.departed && player.life == PlayerLife::Standing && !player.ghost) {
             standing.push_back(&player.actor);
             const auto seat = player.actor.player();
@@ -72,15 +72,15 @@ void ImportedPlayAdapter::advanceImportedLevel(f32 seconds, std::vector<CameraSu
                           m_session.services().config == nullptr ||
                               m_session.services().config->combat.autoActivateItems);
     m_dialogue.openImportedDialogue();
-    imported->affectArea(
-        [&](const Vec3& position, f32 radius, f32 damage, u32 flags, std::vector<s32>& opponents) {
-            m_combat.opponents.blast(position, radius, damage, opponents, m_party.players, flags);
-        });
+    imported->affectArea([&](const Vec3& position, f32 radius, f32 damage, u32 flags,
+                             std::vector<s32>& opponents) {
+        m_combat.opponents.blast(position, radius, damage, opponents, m_party.simulation(), flags);
+    });
     applyImportedHazards(*imported);
     presentImportedPickups(*imported);
 
-    for (usize i = 0; i < m_party.players.size(); ++i) {
-        const auto& actor = m_party.players[i].actor;
+    for (usize i = 0; i < m_party.size(); ++i) {
+        const auto& actor = m_party.members()[i].actor;
         subjects[i] = {actor.position(), actor.followPoint(), actor.height() * .5f};
     }
     if (imported->travelRequested() && !m_session.leaving()) {
@@ -102,7 +102,7 @@ void ImportedPlayAdapter::holdImportedParty() {
         return;
     }
     std::vector<PlayerActor*> standing;
-    for (auto& player : m_party.players) {
+    for (auto& player : m_party.simulation()) {
         if (!player.departed && player.life == PlayerLife::Standing && !player.ghost) {
             standing.push_back(&player.actor);
         }
@@ -112,11 +112,11 @@ void ImportedPlayAdapter::holdImportedParty() {
 
 void ImportedPlayAdapter::applyImportedHazards(ImportedLevel& imported) {
     for (const auto& hit : imported.takeHazardHits()) {
-        const auto victim = std::ranges::find_if(m_party.players, [&](const auto& runtime) {
+        const auto victim = std::ranges::find_if(m_party.simulation(), [&](const auto& runtime) {
             return runtime.actor.player() == hit.player;
         });
-        if (victim != m_party.players.end()) {
-            m_encounter.hurt(static_cast<usize>(victim - m_party.players.begin()), hit.damage,
+        if (victim != m_party.simulation().end()) {
+            m_encounter.hurt(static_cast<usize>(victim - m_party.simulation().begin()), hit.damage,
                              hit.poison    ? HurtKind::Gas
                              : hit.pierces ? HurtKind::Pierce
                                            : HurtKind::Blow,
@@ -127,10 +127,10 @@ void ImportedPlayAdapter::applyImportedHazards(ImportedLevel& imported) {
 
 void ImportedPlayAdapter::presentImportedPickups(ImportedLevel& imported) {
     for (const auto& receipt : imported.takePickups()) {
-        const auto recipient = std::ranges::find_if(m_party.players, [&](const auto& player) {
+        const auto recipient = std::ranges::find_if(m_party.simulation(), [&](const auto& player) {
             return player.actor.player() == receipt.player;
         });
-        if (recipient != m_party.players.end()) {
+        if (recipient != m_party.simulation().end()) {
             if (!receipt.scrollPages.empty()) {
                 if (receipt.scrollKeys && m_session.services().strings) {
                     std::vector<std::string> pages;
@@ -148,7 +148,7 @@ void ImportedPlayAdapter::presentImportedPickups(ImportedLevel& imported) {
 
             m_session.pickups().presentTaken(
                 receipt.offer, receipt.taking, receipt.name,
-                static_cast<usize>(recipient - m_party.players.begin()), m_party.players,
+                static_cast<usize>(recipient - m_party.simulation().begin()), m_party.simulation(),
                 m_loot.pickupServices());
         }
     }

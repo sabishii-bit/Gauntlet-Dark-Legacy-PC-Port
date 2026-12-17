@@ -25,7 +25,7 @@ bool PlayTravelState::canPause(s32 player) const {
 bool PlayTravelState::canJoin(s32 player) const {
     return m_session.isOpen() && m_session.world() != nullptr && m_session.world()->isTower() &&
            m_party.actor(player) == nullptr &&
-           m_party.players.size() < static_cast<usize>(PlaySessionContext::kPlayerCount) &&
+           m_party.size() < static_cast<usize>(PlaySessionContext::kPlayerCount) &&
            !m_session.leaving() && !m_dialogue.gatewayDeparture.active() &&
            !m_session.gameOver().active() && !m_session.switchCutscene().active() && !spawning() &&
            !m_dialogue.messages.active() && !m_dialogue.sumnerVisit.active() &&
@@ -54,7 +54,7 @@ bool PlayTravelState::relicsLead() const {
 TowerCeremonies::Scene PlayTravelState::ceremonyScene() {
     return {*m_session.device(),
             *m_session.world(),
-            m_party.players,
+            m_party.simulation(),
             m_audio,
             m_combat.effects,
             m_combat.weapons,
@@ -68,7 +68,7 @@ bool PlayTravelState::advanceGatewayDeparture(s32 ticks) {
     const GatewayDeparture::Step step = m_dialogue.gatewayDeparture.update(ticks);
     if (step.sparkle && m_session.device() != nullptr) {
         PartyTeleport::sparkle(*m_session.device(), m_combat.effects, m_combat.weapons,
-                               m_party.players);
+                               m_party.simulation());
     }
     if (step.leave) {
         m_session.planDestination({});
@@ -94,7 +94,7 @@ bool PlayTravelState::importedOpening() const {
     const auto* imported = m_session.world() ? m_session.world()->imported() : nullptr;
     return imported != nullptr &&
            (spawning() || !imported->opponentsReady() ||
-            std::ranges::any_of(m_party.players, [](const PlayerRuntime& player) {
+            std::ranges::any_of(m_party.simulation(), [](const PlayerRuntime& player) {
                 return !player.departed && player.life == PlayerLife::Standing && player.figure &&
                        player.figure->animator().entering();
             }));

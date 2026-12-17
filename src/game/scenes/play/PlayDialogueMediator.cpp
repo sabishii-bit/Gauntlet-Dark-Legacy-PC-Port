@@ -21,7 +21,7 @@ constexpr std::string_view kScrollBurnSound = "S_OPTMENUSCROLL";
 
 void PlayDialogueMediator::updateSumnerVisit(f32 seconds) {
     const std::optional<s32> player =
-        TowerWelcome::visitorOf(m_session.world()->triggers(), m_party.players);
+        TowerWelcome::visitorOf(m_session.world()->triggers(), m_party.simulation());
     if (sumnerVisit.visit(seconds, player, sumner.loaded(), messages.text(),
                           m_session.services().config, m_session.services().strings,
                           offersGateways())) {
@@ -55,8 +55,8 @@ void PlayDialogueMediator::updateHints(const SessionInputs::Frame& inputs, s32 t
             break;
         }
         std::vector<ClassProgress> party;
-        party.reserve(m_party.players.size());
-        for (const PlayerRuntime& runtime : m_party.players) {
+        party.reserve(m_party.size());
+        for (const PlayerRuntime& runtime : m_party.members()) {
             party.push_back(runtime.actor.save().progress());
         }
         sumnerVisit.answer(event.topic, messages.text(), m_session.services().strings,
@@ -106,7 +106,7 @@ PlayInput PlayDialogueMediator::captureNativeInput(s32 player, PlayInput input) 
 
 u32 PlayDialogueMediator::acceptedPlayers(const SessionInputs::Frame& inputs) const {
     u32 accepted = 0;
-    for (const PlayerRuntime& runtime : m_party.players) {
+    for (const PlayerRuntime& runtime : m_party.members()) {
         const PlayerActor& actor = runtime.actor;
         const auto player = static_cast<usize>(actor.player());
         if (player < inputs.size() &&
@@ -159,13 +159,13 @@ s32 PlayDialogueMediator::liveHintReader() const {
 
 void PlayDialogueMediator::arrivalScrollOpened(TowerWelcome::Due opened) {
     if (opened == TowerWelcome::Due::Gateways) {
-        TowerWelcome::tellGateways(m_party.players);
+        TowerWelcome::tellGateways(m_party.simulation());
     }
 }
 
 bool PlayDialogueMediator::offersGateways() const {
     return m_session.links().gateways != nullptr &&
-           std::ranges::any_of(m_party.players, [](const PlayerRuntime& runtime) {
+           std::ranges::any_of(m_party.simulation(), [](const PlayerRuntime& runtime) {
                return !runtime.departed && beatenGarm(runtime.actor.save());
            });
 }

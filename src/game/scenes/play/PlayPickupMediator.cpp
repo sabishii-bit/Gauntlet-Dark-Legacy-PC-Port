@@ -16,7 +16,7 @@ PartyPickups::Services PlayPickupMediator::pickupServices() {
             .fixtures = m_combat.fixtures,
             .presentation = *this,
             .audio = m_audio,
-            .classes = m_party.classes,
+            .classes = m_party.classes(),
             .sounds = m_session.services().sounds,
             .help = [this](s32 id, usize index) { return m_hudLayer.postHelp(id, index); },
             .openMessage = [this](std::string_view name,
@@ -30,7 +30,7 @@ void PlayPickupMediator::beginChallenge() {
     if (!m_session.world()->ref().isSecret()) {
         return;
     }
-    PlayerPowerups::restrictToChallenge(m_party.players);
+    PlayerPowerups::restrictToChallenge(m_party.simulation());
     if (m_session.services().levels == nullptr) {
         return;
     }
@@ -71,7 +71,7 @@ void PlayPickupMediator::collectChallengeCoin(usize item) {
         return;
     }
     const std::string icon = PickupHud::challengeCoinIcon(m_session.challenge().rewardClass());
-    for (auto& player : m_party.players) {
+    for (auto& player : m_party.simulation()) {
         if (player.life == PlayerLife::Standing) {
             m_hudLayer.hud.pickups().showCount(
                 player.actor.player(), icon,
@@ -94,7 +94,7 @@ void PlayPickupMediator::collectChallengeCoin(usize item) {
 
 bool PlayPickupMediator::updateChallenge(f32 seconds) {
     if (m_session.world()->ref().isSecret()) {
-        PlayerPowerups::restrictToChallenge(m_party.players);
+        PlayerPowerups::restrictToChallenge(m_party.simulation());
     }
     for (const s32 second : m_session.challenge().step(seconds)) {
         if (second == 0) {
@@ -117,7 +117,7 @@ bool PlayPickupMediator::updateChallenge(f32 seconds) {
 void PlayPickupMediator::resumeFromChallenge(std::span<const PartyMember> party) {
     m_session.clearRequest();
     usize standing = 0;
-    for (auto& runtime : m_party.players) {
+    for (auto& runtime : m_party.simulation()) {
         const auto member = std::ranges::find(party, runtime.actor.player(), &PartyMember::player);
         if (member == party.end()) {
             continue;

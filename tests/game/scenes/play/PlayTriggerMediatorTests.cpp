@@ -19,9 +19,9 @@ TEST_CASE(
     stage.add(1);
     stage.add(3);
     stage.add(0, {0, 2, 4});
-    stage.party.players[0].life = PlayerLife::Dying;
-    stage.party.players[1].ghost = true;
-    stage.party.players[2].floor.object = 26;
+    stage.party.simulation()[0].life = PlayerLife::Dying;
+    stage.party.simulation()[1].ghost = true;
+    stage.party.simulation()[2].floor.object = 26;
     const auto group = subject.visitors();
     REQUIRE(group.size() == 1);
     CHECK(group.front().party == 2);

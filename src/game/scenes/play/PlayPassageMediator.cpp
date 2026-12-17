@@ -34,7 +34,7 @@ bool PlayPassageMediator::leaveBy(usize portal) {
 }
 
 bool PlayPassageMediator::anyButton(const SessionInputs::Frame& inputs) const {
-    return std::ranges::any_of(m_party.players, [&inputs](const PlayerRuntime& runtime) {
+    return std::ranges::any_of(m_party.simulation(), [&inputs](const PlayerRuntime& runtime) {
         const PlayerActor& actor = runtime.actor;
         const auto player = static_cast<usize>(actor.player());
         return player < inputs.size() && (inputs[player].menu.select || inputs[player].menu.back ||
@@ -48,8 +48,8 @@ PlayOutcome PlayPassageMediator::advanceDeparture(s32 ticks, f32 seconds,
     auto* imported = m_session.world()->imported();
     const bool nativeDeparture = imported != nullptr && imported->departure().has_value();
     bool dying = false;
-    for (usize i = 0; i < m_party.players.size(); ++i) {
-        PlayerRuntime& runtime = m_party.players[i];
+    for (usize i = 0; i < m_party.size(); ++i) {
+        PlayerRuntime& runtime = m_party.simulation()[i];
         if (runtime.life != PlayerLife::Dying) {
             if (nativeDeparture && runtime.life == PlayerLife::Standing && runtime.figure) {
                 runtime.figure->animateDeparture(seconds);
@@ -73,9 +73,9 @@ PlayOutcome PlayPassageMediator::advanceDeparture(s32 ticks, f32 seconds,
     m_travel.portals.animate(seconds);
     if (!nativeDeparture && m_travel.departure.started()) {
         std::vector<CameraSubject> subjects;
-        for (usize i = 0; i < m_party.players.size(); ++i) {
+        for (usize i = 0; i < m_party.size(); ++i) {
             if (!m_party.isDown(i)) {
-                const auto& actor = m_party.players[i].actor;
+                const auto& actor = m_party.members()[i].actor;
                 subjects.push_back({actor.position() + m_travel.departure.displacement(),
                                     actor.followPoint() + m_travel.departure.displacement(),
                                     actor.height() * 0.5f});
@@ -94,7 +94,7 @@ PlayOutcome PlayPassageMediator::advanceDeparture(s32 ticks, f32 seconds,
     if (!nativeDeparture && m_travel.departure.started()) {
         m_travel.transition.comeUp();
     }
-    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.players));
+    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
     bool nativeCovered = false;
     if (nativeDeparture) {
         if (const auto native = imported->departure(); native && native->finished) {
@@ -116,14 +116,14 @@ void PlayPassageMediator::advanceEntrance(s32 ticks, f32 seconds,
     const LevelInfo* entrance = m_session.world()->level();
     m_cameras.watchOpponents(entrance != nullptr && entrance->earlyEnemies);
     m_travel.arrival.animate(seconds);
-    for (const PlayerRuntime& runtime : m_party.players) {
+    for (const PlayerRuntime& runtime : m_party.members()) {
         const std::unique_ptr<PlayerFigure>& figure = runtime.figure;
         if (figure != nullptr) {
             figure->animate(0.0f, ticks, seconds);
         }
     }
-    m_combat.bossSequence.advanceLegend(0, m_combat.opponents.bosses(), m_party.players);
-    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.players));
+    m_combat.bossSequence.advanceLegend(0, m_combat.opponents.bosses(), m_party.simulation());
+    m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
     m_combat.opponents.armBoss(seconds);
 
     if (auto* imported = m_session.world()->imported()) {
@@ -149,7 +149,7 @@ void PlayPassageMediator::advanceEntrance(s32 ticks, f32 seconds,
     if (!m_travel.spawning()) {
         if (cameraHandoff && m_travel.arrival.camera().mode() == StartCamera::Mode::Standard) {
             std::vector<CameraSubject> subjects;
-            for (const auto& player : m_party.players) {
+            for (const auto& player : m_party.members()) {
                 if (player.life == PlayerLife::Standing) {
                     subjects.push_back({player.actor.position(), player.actor.followPoint(),
                                         player.actor.height() * 0.5f});
@@ -173,7 +173,7 @@ std::optional<PlayOutcome> PlayPassageMediator::advancePortals(s32 ticks, f32 se
                                                                const SessionInputs::Frame& inputs) {
     const std::vector<PortalVisitor> standing = m_party.portalVisitors(&inputs);
 
-    if (GameOver::ready(m_party.players) && m_audio.narrationBacklog() <= 0.0) {
+    if (GameOver::ready(m_party.simulation()) && m_audio.narrationBacklog() <= 0.0) {
         m_session.planDestination(LevelRef::tower());
         m_audio.stopCues();
         log::info("All players have fallen; back to the tower");
@@ -190,9 +190,9 @@ std::optional<PlayOutcome> PlayPassageMediator::advancePortals(s32 ticks, f32 se
         }
     }
 
-    for (usize i = 0; i < m_party.players.size(); ++i) {
+    for (usize i = 0; i < m_party.size(); ++i) {
         const bool still = std::ranges::find(waiting, static_cast<s32>(i)) != waiting.end();
-        if (m_party.players[i].exitWait.step(still, ticks)) {
+        if (m_party.simulation()[i].exitWait.step(still, ticks)) {
             m_encounter.sayWithName(
                 i, m_session.world()->isTower() ? ExitWait::kTowerVoice : ExitWait::kVoice,
                 ExitWait::kWait);

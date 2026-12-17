@@ -1,4 +1,6 @@
 #pragma once
+#include <utility>
+
 #include "engine/core/Types.h"
 
 #include "game/audio/LevelSoundscape.h"
@@ -40,7 +42,11 @@ struct PlayFixture {
 
     PlayFixture() { session.bindWorld(world); }
     void add(s32 seat, Vec3 position = {0, 0, 0}) {
-        party.players.emplace_back().actor.spawn(seat, game::CharacterSave{}, nullptr, position, 0);
+        {
+            game::PlayerRuntime player;
+            player.actor.spawn(seat, game::CharacterSave{}, nullptr, position, 0);
+            party.addMember(std::move(player));
+        }
     }
 };
 

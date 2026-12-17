@@ -36,13 +36,13 @@ std::optional<s32> ConsoleStage::fittingAward(const CharacterSave& save, s32 amo
 
 std::vector<const CharacterSave*> ConsoleStage::comboPartners(s32 seat) const {
     std::vector<const CharacterSave*> partners;
-    for (const PlayerRuntime& runtime : m_party.players) {
+    for (const PlayerRuntime& runtime : m_party.members()) {
         if (runtime.actor.player() != seat || !runtime.combo.active()) {
             continue;
         }
         const s32 partner = runtime.combo.partner;
-        if (partner >= 0 && static_cast<usize>(partner) < m_party.players.size()) {
-            partners.push_back(&m_party.players[static_cast<usize>(partner)].actor.save());
+        if (partner >= 0 && static_cast<usize>(partner) < m_party.size()) {
+            partners.push_back(&m_party.simulation()[static_cast<usize>(partner)].actor.save());
         }
     }
     return partners;
@@ -58,7 +58,7 @@ void ConsoleStage::restat(s32 seat) {
 
 std::vector<CharacterSave*> ConsoleStage::presentSaves() {
     std::vector<CharacterSave*> saves;
-    for (PlayerRuntime& runtime : m_party.players) {
+    for (PlayerRuntime& runtime : m_party.simulation()) {
         if (!runtime.departed) {
             saves.push_back(&runtime.actor.save());
         }
@@ -155,7 +155,7 @@ Generators& ConsoleStage::generators() {
 }
 
 std::vector<EnemyView> ConsoleStage::opponentViews() const {
-    return m_combat.opponents.views(m_party.players);
+    return m_combat.opponents.views(m_party.simulation());
 }
 
 std::string ConsoleStage::apply(const ConsoleAction& action) {

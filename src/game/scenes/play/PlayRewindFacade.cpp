@@ -13,17 +13,7 @@ struct PlayMemento::Data {
     const LevelWorld* worldOwner = nullptr;
     u64 generation = 0;
     PlayControlState state;
-    struct Participant {
-        PlayerSimulation simulation;
-        PlayerRuntime::Presentation previous;
-        PlayerFigure* figure = nullptr;
-        PlayerFigure::LocalSnapshot figureState;
-        std::optional<MikeyFigure> mikey;
-        BodyGlow glow;
-        WeaponGlow weaponGlow;
-        u32 deathHeldEffect = 0;
-    };
-    std::vector<Participant> players;
+    PlayPartyFacade::Memento party;
     LevelWorld::LocalSnapshot world;
     LevelFixtures::LocalSnapshot fixtures;
     SpawnedObjects::LocalSnapshot spawned;
@@ -136,10 +126,8 @@ PlayRewindFacade::nativeLocalDigest(const LocalSnapshot& saved) {
     if (!canRestoreLocal(saved) || !registerNativeDigestResources()) {
         return std::nullopt;
     }
-    for (const auto& player : saved.m_data->players) {
-        if (player.mikey && !player.mikey->registerNativeResources(m_nativeDigestResources)) {
-            return std::nullopt;
-        }
+    if (!m_party.registerSnapshot(saved.m_data->party, m_nativeDigestResources)) {
+        return std::nullopt;
     }
     NativeStateDigest digest{m_nativeDigestResources.resources()};
     if (!appendSceneDigest(digest, &saved)) {
@@ -165,10 +153,10 @@ bool PlayRewindFacade::appendSceneDigest(NativeStateDigest& digest, const LocalS
     };
     const auto* data = saved != nullptr ? saved->m_data.get() : nullptr;
     if (data) {
-        [[maybe_unused]] const auto& [owner, worldOwner, generation, state, players, world,
-                                      fixtures, spawned, opponents, attacks, arsenal, effects,
-                                      portals, transporters, departure, arrival, sumner, hud,
-                                      messages, sumnerVisit, promotion, relics, bossSequence, audio,
+        [[maybe_unused]] const auto& [owner, worldOwner, generation, state, party, world, fixtures,
+                                      spawned, opponents, attacks, arsenal, effects, portals,
+                                      transporters, departure, arrival, sumner, hud, messages,
+                                      sumnerVisit, promotion, relics, bossSequence, audio,
                                       challengeHud, mechanics, camera, transition, relicSpeech,
                                       promotionSpeech, relicCue, promotionCue, namesHeld] = *data;
     }
@@ -179,34 +167,8 @@ bool PlayRewindFacade::appendSceneDigest(NativeStateDigest& digest, const LocalS
         m_session.appendDigest(digest, data ? &data->state : nullptr);
         return digest.good();
     });
-    if (!measured("players", [&] {
-            digest.wide(m_party.players.size());
-            for (usize i = 0; i < m_party.players.size(); ++i) {
-                const auto& live = m_party.players[i];
-                if (data) {
-                    const auto& [simulation, previous, figure, figureState, mikey, glow, weaponGlow,
-                                 deathHeldEffect] = data->players[i];
-                    digest.values(simulation, previous);
-                    digest.flag(figure != nullptr);
-                    if (figure && !figure->appendLocalDigest(digest, figureState)) {
-                        return false;
-                    }
-                    digest.values(mikey, glow, weaponGlow, deathHeldEffect);
-                } else {
-                    digest.values(live.simulation(), live.previous);
-                    digest.flag(live.figure != nullptr);
-                    if (live.figure && !live.figure->appendNativeDigest(digest)) {
-                        return false;
-                    }
-                    digest.flag(live.mikeyFigure != nullptr);
-                    if (live.mikeyFigure) {
-                        digest.value(*live.mikeyFigure);
-                    }
-                    digest.values(live.glow, live.weaponGlow, live.deathHeldEffect);
-                }
-            }
-            return digest.good();
-        })) {
+    if (!measured("players",
+                  [&] { return m_party.appendDigest(digest, data ? &data->party : nullptr); })) {
         return false;
     }
 
@@ -246,26 +208,7 @@ bool PlayRewindFacade::saveLocal(LocalSnapshot& saved) const {
     data.worldOwner = m_session.world();
     data.generation = m_session.generation();
     m_session.saveControl(data.state);
-    data.players.resize(m_party.players.size());
-    for (usize i = 0; i < m_party.players.size(); ++i) {
-        const auto& live = m_party.players[i];
-        auto& player = data.players[i];
-        player.simulation = live.simulation();
-        player.previous = live.previous;
-        player.figure = live.figure.get();
-        if (live.figure != nullptr) {
-            live.figure->saveLocal(player.figureState);
-        }
-        if (live.mikeyFigure != nullptr) {
-            player.mikey = *live.mikeyFigure;
-        } else {
-            player.mikey.reset();
-        }
-        player.glow = live.glow;
-        player.weaponGlow = live.weaponGlow;
-        player.deathHeldEffect = live.deathHeldEffect;
-    }
-
+    m_party.saveLocal(data.party);
     if (!local::save(*this, sceneOwners(), data, local::noValues())) {
         data.owner = nullptr;
         return false;
@@ -282,19 +225,12 @@ bool PlayRewindFacade::saveLocal(LocalSnapshot& saved) const {
 bool PlayRewindFacade::canRestoreLocal(const LocalSnapshot& saved) const {
     if (!m_session.isOpen() || !saved.m_data || saved.m_data->owner != this ||
         saved.m_data->worldOwner != m_session.world() ||
-        saved.m_data->generation != m_session.generation() ||
-        saved.m_data->players.size() != m_party.players.size()) {
+        saved.m_data->generation != m_session.generation()) {
         return false;
     }
     const auto& data = *saved.m_data;
-    for (usize i = 0; i < m_party.players.size(); ++i) {
-        const auto& player = data.players[i];
-
-        if (player.simulation.actor.player() != m_party.players[i].actor.player() ||
-            !m_travel.ceremonies.ownsFigure(m_party.players, i, player.figure) ||
-            (player.figure != nullptr && !player.figure->canRestoreLocal(player.figureState))) {
-            return false;
-        }
+    if (!m_party.admits(data.party, m_travel.ceremonies)) {
+        return false;
     }
     return local::admits(*this, sceneOwners(), data, local::noValues());
 }
@@ -315,30 +251,7 @@ bool PlayRewindFacade::restoreLocal(const LocalSnapshot& saved) {
     m_travel.ceremonies.restoreVoices(data.relicSpeech, data.promotionSpeech, data.relicCue,
                                       data.promotionCue);
     m_session.restoreControl(data.state);
-    for (usize i = 0; i < m_party.players.size(); ++i) {
-        const auto& player = data.players[i];
-        auto& live = m_party.players[i];
-        m_travel.ceremonies.activateFigure(m_party.players, i, player.figure);
-        live.simulation() = player.simulation;
-        live.previous = player.previous;
-        if (live.figure != nullptr) {
-            live.figure->restoreLocal(player.figureState);
-        }
-        if (player.mikey) {
-            if (!live.mikeyFigure) {
-                live.mikeyFigure = std::make_unique<MikeyFigure>(*player.mikey);
-            } else {
-                *live.mikeyFigure = *player.mikey;
-            }
-        } else {
-            live.mikeyFigure.reset();
-        }
-        live.glow = player.glow;
-        live.weaponGlow = player.weaponGlow;
-        live.deathHeldEffect = player.deathHeldEffect;
-
-        live.ghost = m_session.cheats(live.actor.player()).noclip;
-    }
+    m_party.restoreLocal(data.party, m_travel.ceremonies);
     m_cameras.restoreView(data.camera);
     m_travel.transition.restoreLocal(data.transition);
     m_hudLayer.names.restoreHeld(data.namesHeld);
@@ -352,9 +265,7 @@ bool PlayRewindFacade::nativePresentationReady() const {
         return false;
     }
 
-    return std::ranges::all_of(m_party.players, [](const auto& player) {
-        return player.departed || (player.figure != nullptr && player.figure->animator().bound());
-    });
+    return m_party.presentationReady();
 }
 
 bool PlayRewindFacade::registerNativeDigestResources() {
@@ -396,13 +307,8 @@ bool PlayRewindFacade::registerNativeDigestResources() {
             }
         }
     }
-    for (const auto& player : m_party.players) {
-        if (player.figure && !player.figure->registerNativeResources(resources)) {
-            return false;
-        }
-        if (player.mikeyFigure && !player.mikeyFigure->registerNativeResources(resources)) {
-            return false;
-        }
+    if (!m_party.registerFigures(resources)) {
+        return false;
     }
     if (!m_travel.ceremonies.registerRetainedFigures(resources)) {
         return false;

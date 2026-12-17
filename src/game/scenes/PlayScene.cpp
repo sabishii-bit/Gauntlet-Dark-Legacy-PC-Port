@@ -51,9 +51,9 @@ PlayScene::LocalStep PlayScene::step(f64 deltaSeconds, const Inputs& inputs,
     auto recorded = advanceStep(1, 1, deltaSeconds, inputs, actions, ConsolePlay::Offline);
     if (m_stage->m_session.world() && m_stage->m_session.services().sounds &&
         m_stage->m_session.world()->imported()) {
-        const Vec3 listener = m_stage->m_party.players.empty()
+        const Vec3 listener = m_stage->m_party.empty()
                                   ? m_stage->m_cameras.simulationCamera().position
-                                  : m_stage->m_party.players.front().actor.position();
+                                  : m_stage->m_party.members().front().actor.position();
         m_stage->m_session.world()->imported()->playSounds(*m_stage->m_session.services().sounds,
                                                            listener);
         if (const auto duck = m_stage->m_session.world()->imported()->ambientMusicDuck()) {
@@ -220,11 +220,11 @@ void PlayScene::render(RenderDevice& device, const Mat4& frameProjection, f32 fr
 }
 
 usize PlayScene::actorCount() const {
-    return m_stage->m_party.players.size();
+    return m_stage->m_party.size();
 }
 
 std::span<const PlayerRuntime> PlayScene::participants() const {
-    return m_stage->m_party.players;
+    return m_stage->m_party.members();
 }
 
 std::optional<NativeStateDigest::Digest>
@@ -455,10 +455,10 @@ const BossVictory& PlayScene::victory() const {
 }
 
 std::optional<std::filesystem::path> PlayScene::memberFigureDirectory(usize partyIndex) const {
-    return partyIndex < m_stage->m_party.players.size() &&
-                   m_stage->m_party.players[partyIndex].figure != nullptr
+    return partyIndex < m_stage->m_party.size() &&
+                   m_stage->m_party.member(partyIndex).figure != nullptr
                ? std::optional<std::filesystem::path>(
-                     m_stage->m_party.players[partyIndex].figure->directory())
+                     m_stage->m_party.member(partyIndex).figure->directory())
                : std::nullopt;
 }
 
@@ -624,7 +624,7 @@ bool PlayScene::borrowOpponentSounds(const LevelInfo& source, const LevelAudioIn
 }
 
 StatusBoxView PlayScene::status(s32 player) const {
-    return PartyHud::status(player, m_stage->m_party.players);
+    return PartyHud::status(player, m_stage->m_party.members());
 }
 
 const TurboMeter* PlayScene::turboMeter(s32 player) const {
