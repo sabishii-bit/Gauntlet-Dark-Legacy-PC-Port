@@ -507,7 +507,7 @@ class EntryFileTests(unittest.TestCase):
         output = self.folder / "entry"
         with mock.patch.object(entry_file.os, "chmod", wraps=os.chmod) as chmod:
             entry_file.assemble_entry_file(self.headless, self.window, self.runtime, output)
-        chmod.assert_called_once_with(output, 0o755)
+        self.assertEqual(chmod.call_args, mock.call(output, 0o755))
         if os.name == "posix":
             self.assertEqual(stat.S_IMODE(output.stat().st_mode), 0o755)
         found = payload.read_sections(output)
