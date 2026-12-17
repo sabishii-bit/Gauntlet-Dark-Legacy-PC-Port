@@ -4,10 +4,12 @@
 #include <array>
 #include <exception>
 #include <utility>
+#include <variant>
 
 #include "engine/core/Log.h"
 
 #include "game/level/LevelWorld.h"
+#include "game/netplay/OnlineParty.h"
 #include "game/players/PlayerActor.h"
 #include "game/shop/ShopOrders.h"
 
@@ -179,6 +181,35 @@ void TowerShop::requeue(NativeRollbackDriver& driver,
             }
         }
     }
+}
+
+void TowerShop::takeReceipts(std::span<const PlayScene::OutputLedger::Action> actions,
+                             std::span<const u8> localSeats) {
+    for (const auto& action : actions) {
+        const auto* receipt = std::get_if<PlayScene::ShopReceiptOutput>(&action.event.payload);
+        if (receipt != nullptr && action.kind == PlayScene::OutputLedger::ActionKind::Commit &&
+            std::ranges::contains(localSeats, receipt->seat)) {
+            m_visits.receipt({.epoch = action.event.id.epoch,
+                              .tick = action.event.id.tick,
+                              .seat = receipt->seat,
+                              .leaves = receipt->leaves,
+                              .profile = receipt->profile});
+        }
+    }
+}
+
+TowerShop::Kept TowerShop::keepAgreed(u64 epoch, u64 through, OnlineParty& selection,
+                                      const OnlineSession& session) {
+    const auto settlement = m_visits.settle(epoch, through);
+    Kept kept{.progress = false, .saveDue = settlement.saveDue};
+    for (const auto& receipt : settlement.receipts) {
+        if (selection.checkpointSeat(session, receipt.seat, receipt.profile)) {
+            kept.progress = true;
+        } else {
+            log::warn("Online shop: seat {}'s agreed record is not its character's", receipt.seat);
+        }
+    }
+    return kept;
 }
 
 void TowerShop::render(RenderDevice& device, const Mat4& projection, f32 width, f32 height) {

@@ -63,9 +63,86 @@ void TowerShopVisits::leavesQueued(u64 epoch, std::vector<u8> seats) {
     }
 }
 
+bool TowerShopVisits::receipt(Receipt receipt) {
+    if (receipt.seat >= kSeats) {
+        return false;
+    }
+    const Mark& settled = m_settled.at(receipt.seat);
+    if (receipt.epoch < settled.epoch ||
+        (receipt.epoch == settled.epoch && receipt.tick <= settled.tick)) {
+        return false;
+    }
+    const bool held = std::ranges::any_of(m_receipts, [&receipt](const Receipt& kept) {
+        return kept.epoch == receipt.epoch && kept.tick == receipt.tick &&
+               kept.seat == receipt.seat;
+    });
+    if (held) {
+        return false;
+    }
+    m_receipts.push_back(std::move(receipt));
+    return true;
+}
+
+TowerShopVisits::Settlement TowerShopVisits::settle(u64 epoch, u64 through) {
+    std::erase_if(m_receipts, [epoch](const Receipt& kept) { return kept.epoch < epoch; });
+    std::erase_if(m_queuedLeaves,
+                  [epoch](const QueuedLeaves& visit) { return visit.epoch < epoch; });
+    Settlement settlement;
+    for (auto kept = m_receipts.begin(); kept != m_receipts.end();) {
+        if (kept->epoch == epoch && kept->tick <= through) {
+            settlement.receipts.push_back(std::move(*kept));
+            kept = m_receipts.erase(kept);
+        } else {
+            ++kept;
+        }
+    }
+    std::ranges::sort(settlement.receipts, {},
+                      [](const Receipt& kept) { return std::pair{kept.tick, kept.seat}; });
+    for (const Receipt& settled : settlement.receipts) {
+        m_settled.at(settled.seat) = {.epoch = epoch, .tick = settled.tick};
+        if (!settled.leaves) {
+            m_unsaved.at(settled.seat) = true;
+        } else if (lastLeave(epoch, settled.seat)) {
+            settlement.saveDue = true;
+        }
+    }
+    if (settlement.saveDue) {
+        m_unsaved.fill(false);
+    }
+    return settlement;
+}
+
+bool TowerShopVisits::lastLeave(u64 epoch, u8 seat) {
+    const auto visit = std::ranges::find_if(m_queuedLeaves, [&](const QueuedLeaves& queued) {
+        return queued.epoch == epoch && std::ranges::contains(queued.seats, seat);
+    });
+    if (visit == m_queuedLeaves.end()) {
+        return true;
+    }
+    std::erase(visit->seats, seat);
+    if (!visit->seats.empty()) {
+        return false;
+    }
+    m_queuedLeaves.erase(visit);
+    return true;
+}
+
+void TowerShopVisits::forgetUnsettled() {
+    m_receipts.clear();
+}
+
+bool TowerShopVisits::takeUnsaved() {
+    const bool unsaved = std::ranges::contains(m_unsaved, true);
+    m_unsaved.fill(false);
+    return unsaved;
+}
+
 void TowerShopVisits::clear() {
     end();
     m_queuedLeaves.clear();
+    m_receipts.clear();
+    m_settled = {};
+    m_unsaved = {};
 }
 
 } // namespace gdl::game

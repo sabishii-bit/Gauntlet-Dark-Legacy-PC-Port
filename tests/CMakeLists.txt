@@ -937,7 +937,7 @@ if(GDL_ENABLE_NETPLAY)
         game/netplay/NativeAgreementSceneTests.cpp
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineNativeBootstrapTests.cpp game/online/NativeOnlinePlayTests.cpp
-        game/online/TowerShopTests.cpp
+        game/online/TowerShopTests.cpp game/online/TowerShopSavePointTests.cpp
         game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp
         game/rollback/SimulationObservationTests.cpp game/scenes/PlaySceneSimulationCameraTests.cpp
         game/rollback/LockstepInputsTests.cpp game/rollback/LockstepInputs.cpp game/rollback/MatchLockstepTests.cpp
@@ -1057,6 +1057,7 @@ if(GDL_ENABLE_NETPLAY)
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineSessionTests.cpp game/netplay/OnlineNativeBootstrapTests.cpp
         game/online/NativeOnlinePlayTests.cpp game/online/TowerShopTests.cpp
+        game/online/TowerShopSavePointTests.cpp
         game/app/OnlineRunTests.cpp
         game/netplay/NativeCampaignTransportTests.cpp
         game/netplay/OnlinePartyTests.cpp
@@ -1106,7 +1107,7 @@ target_sources(tests PRIVATE engine/io/Sha256Tests.cpp game/netplay/AssetDigestT
     game/netplay/NativeAgreementSceneTests.cpp
     game/rollback/MatchLockstepTests.cpp game/netplay/NativeAgreementTests.cpp
     game/netplay/OnlineNativeBootstrapTests.cpp game/online/NativeOnlinePlayTests.cpp
-    game/online/TowerShopTests.cpp
+    game/online/TowerShopTests.cpp game/online/TowerShopSavePointTests.cpp
     game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp game/audio/SpeechTimingTests.cpp)
 target_link_libraries(tests PRIVATE Vulkan::Headers volk::volk GPUOpen::VulkanMemoryAllocator)
 target_link_libraries(tests PRIVATE gdl::expansion_formats gdl::expansion_audio)

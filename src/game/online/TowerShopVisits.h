@@ -6,6 +6,7 @@
 
 #include "engine/core/Types.h"
 
+#include "game/characters/CharacterProfile.h"
 #include "game/widgets/MenuInput.h"
 
 namespace gdl::game {
@@ -20,7 +21,8 @@ struct TowerShopLane {
 };
 
 /** The rules of one machine's visits to the online Tower's shop: when a visit gives way, which
- * of its lanes leave the shop when it does, and the Leaves each visit queued. */
+ * of its lanes leave the shop when it does, the Leaves each visit queued, and which of its
+ * players' trades the room has agreed and when they are due a save. */
 class TowerShopVisits {
 public:
     static constexpr usize kSeats = 4;
@@ -38,6 +40,19 @@ public:
         std::vector<u8> seats;
         bool operator==(const QueuedLeaves&) const = default;
     };
+    /** A seat's trade or Leave as the shared game ran it at `tick`, with its record after it. */
+    struct Receipt {
+        u64 epoch = 0;
+        u64 tick = 0;
+        u8 seat = 0;
+        bool leaves = false;
+        CharacterProfile profile;
+        bool operator==(const Receipt&) const = default;
+    };
+    struct Settlement {
+        std::vector<Receipt> receipts;
+        bool saveDue = false; ///< a visit's last Leave is among them
+    };
 
     static Closing closing(const Situation& situation);
 
@@ -50,11 +65,26 @@ public:
     std::vector<u8> leavers() const;
     void leavesQueued(u64 epoch, std::vector<u8> seats);
     std::span<const QueuedLeaves> queuedLeaves() const { return m_queuedLeaves; }
+    /** False for a receipt already taken or settled, or of an epoch gone by. */
+    bool receipt(Receipt receipt);
+    /** Takes, in tick order, `epoch`'s receipts at or before `through`, which the room agreed. */
+    Settlement settle(u64 epoch, u64 through);
+    void forgetUnsettled();
+    /** Whether a trade settled since the last save is unsaved; it counts as saved from now. */
+    bool takeUnsaved();
     void clear();
 
 private:
+    struct Mark {
+        u64 epoch = 0;
+        u64 tick = 0;
+    };
+    bool lastLeave(u64 epoch, u8 seat);
     std::vector<TowerShopLane> m_lanes;
     std::vector<QueuedLeaves> m_queuedLeaves;
+    std::vector<Receipt> m_receipts;
+    std::array<Mark, kSeats> m_settled{};
+    std::array<bool, kSeats> m_unsaved{};
     bool m_visiting = false;
 };
 

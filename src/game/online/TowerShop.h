@@ -18,12 +18,19 @@
 #include "game/scenes/PlayScene.h"
 
 namespace gdl::game {
+class OnlineParty;
+class OnlineSession;
 
 /** This machine's visits to the online Tower's shop: the screen they fill, open through the
  * Tower stay, the lanes of the visit under way, the Tower's music held silent under it, and the
  * orders its trades and its end send to the room. */
 class TowerShop {
 public:
+    struct Kept {
+        bool progress = false;
+        bool saveDue = false;
+    };
+
     /** Opens the screen for a stage of Dark Legacy's tower that trades under the shop rule,
      * for the members of `localSeats`, and closes it for any other; false when it cannot open. */
     bool openFor(RenderDevice& device, const GameServices& services, const PlayScene& stage,
@@ -36,6 +43,7 @@ public:
     u32 devices() const { return m_visits.devices(); }
     std::span<const TowerShopLane> lanes() const { return m_visits.lanes(); }
     const TowerShopVisits& visits() const { return m_visits; }
+    TowerShopVisits& visits() { return m_visits; }
     const AfterLevelScene* screen() const { return isOpen() ? &m_screen : nullptr; }
     void settleLook() { m_screen.settleLook(); }
     static bool seatShops(const PlayScene& scene, u8 seat);
@@ -51,6 +59,10 @@ public:
     void holdMusic(PlayScene& scene) const;
     static void requeue(NativeRollbackDriver& driver,
                         const std::array<std::vector<ShopOrder>, InputCommand::kSeats>& orders);
+    void takeReceipts(std::span<const PlayScene::OutputLedger::Action> actions,
+                      std::span<const u8> localSeats);
+    /** Copies into `selection` the trades of its seats the room agreed through `through`. */
+    Kept keepAgreed(u64 epoch, u64 through, OnlineParty& selection, const OnlineSession& session);
     void render(RenderDevice& device, const Mat4& projection, f32 width, f32 height);
 
 private:

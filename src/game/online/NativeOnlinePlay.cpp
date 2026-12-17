@@ -327,6 +327,33 @@ struct NativeOnlinePlay::Data {
             releasingDevices |= fenced;
         }
     }
+    u64 agreedTick() const {
+        const auto& match = session->match();
+        const auto* agreement = match.nativeAgreement();
+        return agreement != nullptr && match.context().epoch == epoch ? agreement->agreedTick() : 0;
+    }
+    void autoSaveLocals() {
+        if (!shown.game.autoSave || store == nullptr || selection == nullptr) {
+            return;
+        }
+        try {
+            store->autoSave(selection->localMembers());
+        } catch (const std::exception& error) {
+            log::warn("Online shop trades could not be auto-saved: {}", error.what());
+        }
+    }
+    void keepShopTrades(u64 through) {
+        const auto kept = towerShop.keepAgreed(epoch, through, *selection, *session);
+        completedProgress = completedProgress || kept.progress;
+        if (kept.saveDue) {
+            autoSaveLocals();
+        }
+    }
+    void saveShopTrades() {
+        if (towerShop.visits().takeUnsaved()) {
+            autoSaveLocals();
+        }
+    }
 
     void quiet() {
         if (level) {
@@ -342,6 +369,7 @@ struct NativeOnlinePlay::Data {
         entry.close();
         completion.close();
         shop.close();
+        saveShopTrades();
         towerShop.close(stageScene());
         // Scene users borrow world, configuration and audio resources. Release
         // both native scenes before their campaign-owned configuration/timer.
@@ -404,6 +432,7 @@ struct NativeOnlinePlay::Data {
         entry.close();
         completion.close();
         shop.close();
+        saveShopTrades();
         towerShop.close(stageScene());
         failure = reason;
         phase = Phase::Failed;
@@ -937,7 +966,9 @@ struct NativeOnlinePlay::Data {
         }
         while (candidate->driver.nextTick() <= *through) {
             // Outputs of replayed ticks were heard and felt before the divergence.
-            const auto status = candidate->driver.advance(true).status;
+            const auto replayed = candidate->driver.advance(true);
+            towerShop.takeReceipts(replayed.actions, session->seats());
+            const auto status = replayed.status;
             if (status != NativeRollbackDriver::Status::Advanced) {
                 log::error(
                     "Native online resync: replay stopped at tick {} (status {}, failure {})",
@@ -1155,6 +1186,7 @@ struct NativeOnlinePlay::Data {
             }
         }
         if (match.resyncRequested()) {
+            towerShop.visits().forgetUnsettled();
             if (!match.journalReady()) {
                 // Hold the diverged scene still; the room's input keeps arriving.
                 quiet();
@@ -1224,11 +1256,13 @@ struct NativeOnlinePlay::Data {
         if (!result.audio) {
             return fail(Failure::Scene);
         }
+        towerShop.takeReceipts(result.actions, session->seats());
         for (const auto& action : result.actions) {
             if (!level->scene.dispatchOutput(action)) {
                 return fail(Failure::Scene);
             }
         }
+        keepShopTrades(agreedTick());
         level->scene.dispatchRecordedAudio(*result.audio);
         level->scene.serviceRecordedAudio(1.0f / 60);
         if (end && level->driver.confirmedTick() >= *end &&
@@ -1239,6 +1273,8 @@ struct NativeOnlinePlay::Data {
             // Keep the source scene/input journal alive while every peer checks
             // the exact terminal state, including boundaries between periodic
             // hashes. Receipt of input alone cannot release a campaign barrier.
+            keepShopTrades(terminal->tick);
+            saveShopTrades();
             outcome = terminal->outcome;
             terminal.reset();
             if (outcome == NativeRollbackDriver::Status::Travel) {
