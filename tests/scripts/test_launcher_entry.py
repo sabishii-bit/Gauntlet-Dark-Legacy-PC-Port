@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import errno
 import fnmatch
+import glob
 import hashlib
 import io
 import json
@@ -815,7 +816,7 @@ class EntryWorkflowTests(unittest.TestCase):
         self.assertEqual(made[:2], ["mkdir", "-p"])
         self.assertEqual(mounted[:4], ["sudo", "mount", "-t", "tmpfs"])
         options = mounted[mounted.index("-o") + 1].split(",")
-        for option in ("noexec", "nosuid", "nodev", "mode=0700"):
+        for option in ("noexec", "nosuid", "nodev", "mode=0700", "uid=$(id -u)", "gid=$(id -g)"):
             self.assertIn(option, options)
         folder = mounted[-1]
         self.assertEqual(made[2:], [folder])
@@ -836,11 +837,19 @@ class EntryWorkflowTests(unittest.TestCase):
         for pattern in patterns:
             self.assertTrue(pattern.startswith(f"{folder}/"), pattern)
         state = launcher.XDG_HOMES[launcher.XDG_STATE_HOME]
-        for kept in (f"{folder}/reports/a1{launcher.LOG_SUFFIX}",
-                     "/".join([folder, "xdg a", state, IDENTIFIER, *launcher.ENTRY_LOG]),
-                     "/".join([folder, "xdg-b", state, IDENTIFIER, *launcher.ENTRY_LOG])):
-            with self.subTest(kept=kept):
-                self.assertTrue(any(fnmatch.fnmatchcase(kept, pattern) for pattern in patterns))
+        with tempfile.TemporaryDirectory() as name:
+            top = Path(name)
+            kept = [top.joinpath(folder, "reports", f"a1{launcher.LOG_SUFFIX}"),
+                    top.joinpath(folder, "xdg a", state, IDENTIFIER, *launcher.ENTRY_LOG),
+                    top.joinpath(folder, "xdg-b", state, IDENTIFIER, *launcher.ENTRY_LOG)]
+            for path in kept:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"")
+            found = {Path(match) for pattern in patterns
+                     for match in glob.glob(os.path.join(name, pattern), recursive=True)}
+        for path in kept:
+            with self.subTest(kept=path.relative_to(top).as_posix()):
+                self.assertIn(path, found)
 
     def test_no_other_job_runs_the_entry_checks(self):
         others = {name: job for name, job in self.jobs.items() if name != LAUNCHER_JOB}
