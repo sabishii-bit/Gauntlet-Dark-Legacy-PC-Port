@@ -217,7 +217,7 @@ class PublishReleaseTests(unittest.TestCase):
                                  ("1.0.0+build.2", "stable"), ("1.0.0-Beta.2", "beta"),
                                  ("1.0.0-alpha3.x", "alpha")):
             with self.subTest(version=version):
-                self.assertEqual(changelog_folder(version), folders / channel)
+                self.assertEqual(changelog_folder(version).relative_to(folders).as_posix(), channel)
         for version in ("1.0.0-1", "1.0.0-0.alpha", "1.0.0--beta", "v1.0.0-beta", "main",
                         "../1.0.0"):
             with self.subTest(version=version), self.refused("changelog folder|no release channel"):
@@ -282,7 +282,7 @@ class PublishReleaseTests(unittest.TestCase):
         with mock.patch("publish_release.ROOT", ROOT):
             for path in notes:
                 with self.subTest(version=path.stem):
-                    self.assertEqual(path.parent, changelog_folder(path.stem))
+                    self.assertEqual(path.parent.as_posix(), changelog_folder(path.stem).as_posix())
                     self.assertTrue(changelog(f"v{path.stem}").startswith(f"# {path.stem}\n"))
 
     def test_every_checked_in_release_policy_is_valid_and_has_its_notes(self):
@@ -292,7 +292,7 @@ class PublishReleaseTests(unittest.TestCase):
             for path in policies:
                 version = path.name[:-len(".release.json")]
                 with self.subTest(version=version):
-                    self.assertEqual(path.parent, changelog_folder(version))
+                    self.assertEqual(path.parent.as_posix(), changelog_folder(version).as_posix())
                     self.assertIsInstance(publication_is_prerelease(f"v{version}"), bool)
                     self.assertTrue((path.parent / f"{version}.md").is_file())
 
