@@ -52,7 +52,7 @@ class SourceSizeTests(unittest.TestCase):
                 root / "src/game/scenes/ConsoleStage.cpp",
                 root / "src/game/scenes/play/phase/Arrival.cpp",
                 root / "tests/game/scenes/play/phase/ArrivalTests.cpp",
-                root / "src/game/players/SceneryStepAdapter.cpp",
+                root / "src/game/players/SceneryStep.cpp",
                 root / "src/engine/net/iroh/src/lib.rs",
                 root / "src/launcher/ui/play.js",
                 root / "tests/scripts/test_world.py",

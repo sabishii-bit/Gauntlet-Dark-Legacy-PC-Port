@@ -236,8 +236,8 @@ add_library(game STATIC
     players/CursorAim.cpp
     console/NoclipMotion.cpp
     players/PlayerActor.h
-    players/SceneryStepAdapter.cpp
-    players/SceneryStepAdapter.h
+    players/SceneryStep.cpp
+    players/SceneryStep.h
     players/PlayerActor.cpp
     players/PlayerCapture.h
     players/PlayerCapture.cpp

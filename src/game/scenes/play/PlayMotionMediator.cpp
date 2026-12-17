@@ -8,7 +8,7 @@
 #include "game/bosses/BossTraits.h"
 #include "game/bosses/LegendItems.h"
 #include "game/players/PowerupEffects.h"
-#include "game/players/SceneryStepAdapter.h"
+#include "game/players/SceneryStep.h"
 
 namespace gdl::game {
 namespace {
@@ -72,8 +72,8 @@ PlayMotionMediator::advancePartyMotion(s32 ticks, f32 seconds, const SessionInpu
             if (glm::distance(corrected, actor.position()) > .00001f ||
                 !std::isfinite(corrected.x) || !std::isfinite(corrected.y) ||
                 !std::isfinite(corrected.z)) {
-                SceneryStepAdapter::apply(actor, importedBefore[i], m_session.world()->collision(),
-                                          corrected, seconds);
+                sceneryStep::apply(actor, importedBefore[i], m_session.world()->collision(),
+                                   corrected, seconds);
             }
             subjects[i] = {actor.position(), actor.followPoint(), actor.height() * .5f};
         }
