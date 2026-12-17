@@ -45,6 +45,7 @@ from installer.releases import runtime_name
 from installer.versions import SEMVER
 
 ROOT = devenv.ROOT
+NINJA_BUILD_FILE = "build.ninja"  # the build file the release presets' Ninja generator writes
 
 
 def version(root=ROOT):
@@ -316,16 +317,44 @@ def same_cache_value(found: str, wanted: str) -> bool:
                                        == os.path.normcase(os.path.normpath(wanted)))
 
 
+def option_defaults() -> dict:
+    """The default of every option the root CMakeLists.txt declares, by name: what a configure
+    afresh gives each option the release entries leave alone."""
+    text = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+    return dict(re.findall(r'\boption\(\s*(GDL_\w+)\s+"[^"]*"\s+(ON|OFF)\s*\)', text))
+
+
+def current_compilers(found: dict, preset: dict) -> bool:
+    """Whether every compiler the cache values `found` name is still installed, and each one the
+    preset variables `preset` name by program is still the one the developer environment finds,
+    which a compiler update changes."""
+    path = devenv.environment().get("PATH")
+    for name, value in found.items():
+        if name.endswith("_COMPILER") and value and shutil.which(value, path=path) is None:
+            return False
+    for name, program in preset.items():
+        if name.endswith("_COMPILER"):
+            wanted = shutil.which(program, path=path)
+            if wanted is None or not same_cache_value(found.get(name, ""), wanted):
+                return False
+    return True
+
+
 def configured(binary: Path) -> bool:
-    """Whether `binary` is configured as configure_command configures it: every cache variable of
-    the release preset, but the compilers, which CMake caches as the full paths it found, and every
-    release entry."""
-    wanted = {name: value for name, value in preset_cache_variables(devenv.release_preset()).items()
-              if not name.endswith("_COMPILER")}
+    """Whether `binary` is configured as configure_command configures it: by a configure that
+    succeeded, since CMake writes the Ninja build file only then though it saves the cache of a
+    failed one; with every cache variable of the release preset, every release entry and every
+    other option at its default; and on compilers the developer environment still finds there."""
+    if not (binary / NINJA_BUILD_FILE).is_file():
+        return False
+    preset = preset_cache_variables(devenv.release_preset())
+    wanted = {name: value for name, value in preset.items() if not name.endswith("_COMPILER")}
+    wanted.update(option_defaults())
     wanted.update(cache_entries())
     found = cached_values(binary)
-    return all(name in found and same_cache_value(found[name], value)
-               for name, value in wanted.items())
+    return (all(name in found and same_cache_value(found[name], value)
+                for name, value in wanted.items())
+            and current_compilers(found, preset))
 
 
 def unit_test_command(binary: Path) -> list:

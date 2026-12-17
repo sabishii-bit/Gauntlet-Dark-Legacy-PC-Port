@@ -8,10 +8,12 @@ import hashlib
 import io
 import json
 import pathlib
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+from typing import Optional
 import unittest
 from unittest import mock
 import zipfile
@@ -23,6 +25,7 @@ import launcher  # noqa: E402
 import launcher_file  # noqa: E402
 import payload  # noqa: E402
 import release  # noqa: E402
+from release_fixtures import fake_compiler, write_release_cache  # noqa: E402
 
 VECTORS = json.loads((ROOT / "tests" / "scripts" / "data" / "launcher" / "sections-vectors.json")
                      .read_text(encoding="utf-8"))
@@ -31,6 +34,9 @@ VERSION = "1.0.0-beta"
 SYSTEM = "windows-x64"
 VERIFIED = f"Verified {VERSION} ({SYSTEM})"
 DATA_FILES = ("data/config.json", "data/text/en.json", "data/licenses/lz4.txt")
+PINNED_TOOLCHAIN = re.search(r'^channel\s*=\s*"([^"]+)"', (ROOT / "src" / "launcher" /
+                             "rust-toolchain.toml").read_text(encoding="utf-8"),
+                             re.MULTILINE).group(1)
 
 
 def sha256(path: pathlib.Path) -> str:
@@ -129,34 +135,74 @@ class GameBuildTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="gdl package game ")
         self.addCleanup(temporary.cleanup)
-        self.binary = pathlib.Path(temporary.name)
+        folder = pathlib.Path(temporary.name)
+        self.binary = folder / "build" / "release-windows-x64"
+        self.compiler = fake_compiler(folder / "msvc")
+        self.executable = self.binary / "bin" / "gauntlet.exe"
 
-    def build(self, configured: bool, tests: bool, reported: str = VERSION):
-        with mock.patch.object(release, "build_folder", return_value=self.binary), \
-                mock.patch.object(release, "configured", return_value=configured), \
-                mock.patch.object(release.devenv, "release_preset",
-                                  return_value="windows-ninja-release"), \
-                mock.patch.object(release.subprocess, "check_output",
-                                  return_value=reported + "\n"), \
-                mock.patch.object(launcher_file.devenv, "run") as run:
+    def build(self, configured: Optional[bool] = True, tests: bool = False,
+              reported: str = VERSION, caller: Optional[dict] = None):
+        """Builds the Windows game in a folder of its own that counts as configured when
+        `configured` says so, or when its cache says so where it is None, the game reporting
+        `reported`, in a developer environment that holds `caller`'s variables. Gives the result,
+        the commands run and the environments they ran in."""
+        environment = {"PATH": str(self.compiler.parent), **(caller or {})}
+        with contextlib.ExitStack() as stack:
+            if configured is not None:
+                stack.enter_context(mock.patch.object(release, "configured",
+                                                      return_value=configured))
+            stack.enter_context(mock.patch.object(release, "build_folder",
+                                                  return_value=self.binary))
+            stack.enter_context(mock.patch.object(release.devenv, "WINDOWS", True))
+            stack.enter_context(mock.patch.object(release.devenv, "release_preset",
+                                                  return_value="windows-ninja-release"))
+            stack.enter_context(mock.patch.object(release.devenv, "environment",
+                                                  return_value=environment))
+            stack.enter_context(mock.patch.object(release.subprocess, "check_output",
+                                                  return_value=reported + "\n"))
+            run = stack.enter_context(mock.patch.object(launcher_file.devenv, "run"))
             result = launcher_file.build_game(SYSTEM, VERSION, tests)
-        return result, [call.args[0] for call in run.call_args_list]
+        calls = run.call_args_list
+        return result, [call.args[0] for call in calls], [call.kwargs["env"] for call in calls]
 
     def test_a_folder_configured_as_a_release_builds_the_game_alone(self):
-        (binary, executable), commands = self.build(configured=True, tests=False)
+        (binary, executable), commands, _ = self.build(configured=True)
         self.assertEqual(commands, [["cmake", "--build", str(self.binary), "--target", "gauntlet"]])
-        self.assertEqual((binary, executable), (self.binary, release.game_executable(self.binary)))
+        self.assertEqual((binary, executable), (self.binary, self.executable))
 
     def test_a_folder_not_configured_so_is_configured_as_a_release_first(self):
-        _, commands = self.build(configured=False, tests=False)
+        _, commands, _ = self.build(configured=False)
         self.assertEqual(commands[0][:5], ["cmake", "--preset", "windows-ninja-release", "--fresh",
                                            "-B"])
         self.assertIn("-DGDL_EMBED_DISC_ICON=OFF", commands[0])
         self.assertEqual(commands[1:], [["cmake", "--build", str(self.binary), "--target",
                                          "gauntlet"]])
 
+    def test_a_folder_whose_configure_failed_is_configured_again_before_the_build(self):
+        build = ["cmake", "--build", str(self.binary), "--target", "gauntlet"]
+        write_release_cache(self.binary, self.compiler, build_file=False)
+        _, commands, _ = self.build(configured=None)
+        self.assertEqual(commands[0][:4], ["cmake", "--preset", "windows-ninja-release", "--fresh"])
+        self.assertEqual(commands[1:], [build])
+        write_release_cache(self.binary, self.compiler)
+        _, commands, _ = self.build(configured=None)
+        self.assertEqual(commands, [build])
+
+    def test_the_game_builds_on_the_rust_toolchain_the_launcher_pins(self):
+        for configured in (False, True):
+            with self.subTest(configured=configured):
+                _, commands, environments = self.build(configured=configured, tests=True)
+                self.assertEqual(len(environments), len(commands))
+                for env in environments:
+                    self.assertEqual(env["RUSTUP_TOOLCHAIN"], PINNED_TOOLCHAIN)
+                    self.assertEqual(env["PATH"], str(self.compiler.parent))
+
+    def test_a_toolchain_the_caller_names_is_kept(self):
+        _, _, environments = self.build(configured=False, caller={"RUSTUP_TOOLCHAIN": "nightly"})
+        self.assertEqual([env["RUSTUP_TOOLCHAIN"] for env in environments], ["nightly", "nightly"])
+
     def test_the_unit_tests_are_built_and_run_when_asked(self):
-        _, commands = self.build(configured=True, tests=True)
+        _, commands, _ = self.build(configured=True, tests=True)
         self.assertEqual(commands, [
             ["cmake", "--build", str(self.binary), "--target", "gauntlet", "tests"],
             ["ctest", "--test-dir", str(self.binary), "-LE", "gpu|assets|unpacked",
@@ -164,7 +210,90 @@ class GameBuildTests(unittest.TestCase):
 
     def test_a_game_of_another_version_is_refused(self):
         with self.assertRaisesRegex(ValueError, "differs from VERSION"):
-            self.build(configured=True, tests=False, reported="0.9.0")
+            self.build(configured=True, reported="0.9.0")
+
+
+class RuntimeTests(unittest.TestCase):
+    """The runtime a launcher file carries, made from a tree without git, with the launcher's
+    licence notices and never the old installer's."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="gdl package runtime ")
+        self.addCleanup(temporary.cleanup)
+        self.folder = pathlib.Path(temporary.name)
+        self.staging = self.folder / "staging"
+        self.staging.mkdir()
+        self.binary = self.folder / "build"
+        self.executable = self.folder / "gauntlet.exe"
+        self.inputs = {}
+        for name, content in {"gauntlet.exe": b"game", "config.json": b"{}",
+                              "zlib-copyright": b"zlib", "rust.txt": b"crates"}.items():
+            self.inputs[name] = self.folder / name
+            self.inputs[name].write_bytes(content)
+
+    def make(self, cargo_about: bool):
+        """Makes the runtime where cargo-about is installed or not, git refusing every question.
+        Gives the runtime's names, its build record, what was printed and the data the game's
+        files were chosen from."""
+        game_files = [(self.inputs["gauntlet.exe"], "gauntlet.exe"),
+                      (self.inputs["config.json"], "data/config.json")]
+        found = "C:/tools/cargo-about.exe" if cargo_about else None
+        which = shutil.which
+        out = io.StringIO()
+        with mock.patch.object(launcher_file, "git_output", return_value=None), \
+                mock.patch.object(release, "public_game_files",
+                                  return_value=game_files) as public, \
+                mock.patch.object(release, "dependency_notices",
+                                  return_value=[(self.inputs["zlib-copyright"],
+                                                 "licenses/vcpkg/zlib.txt")]), \
+                mock.patch.object(release, "networking_notices",
+                                  return_value=[(self.inputs["rust.txt"],
+                                                 "licenses/rust.txt")]) as networking, \
+                mock.patch.object(release, "compiler_runtime_files", return_value=[]), \
+                mock.patch.object(release, "licenses", side_effect=AssertionError("installer")), \
+                mock.patch.object(release, "installer_notices",
+                                  side_effect=AssertionError("installer")), \
+                mock.patch.object(launcher_file.shutil, "which",
+                                  side_effect=lambda name, *rest, **options: found
+                                  if name == "cargo-about" else which(name, *rest, **options)), \
+                contextlib.redirect_stdout(out):
+            runtime = launcher_file.make_runtime(self.binary, self.executable, self.staging,
+                                                 VERSION, SYSTEM)
+            tracked = launcher_file.tracked_data(ROOT)
+        self.assertEqual(runtime, self.staging / payload.RUNTIME_SECTION)
+        self.assertEqual(networking.call_count, 1 if cargo_about else 0)
+        ((binary, executable, staging, chosen_from), _) = public.call_args
+        self.assertEqual((binary, executable, staging), (self.binary, self.executable,
+                                                         self.staging))
+        self.assertEqual(chosen_from, tracked)
+        with zipfile.ZipFile(runtime) as archive:
+            names = set(archive.namelist())
+            record = json.loads(archive.read("build-info.json"))
+        return names, record, out.getvalue()
+
+    def test_the_runtime_carries_the_launchers_notices_and_the_rust_ones_with_cargo_about(self):
+        names, record, printed = self.make(cargo_about=True)
+        self.assertEqual(names, {"gauntlet.exe", "data/config.json", "licenses/project.txt",
+                                 "licenses/vcpkg/zlib.txt", "licenses/rust.txt", "VERSION",
+                                 "portable.flag", "build-info.json"})
+        self.assertEqual(printed, "")
+        self.assertEqual((record["version"], record["platform"], record["executable"]),
+                         (VERSION, SYSTEM, "gauntlet.exe"))
+
+    def test_without_cargo_about_the_rust_notices_are_left_out_in_one_line(self):
+        names, _, printed = self.make(cargo_about=False)
+        self.assertNotIn("licenses/rust.txt", names)
+        self.assertIn("licenses/project.txt", names)
+        self.assertEqual(printed.splitlines(), ["cargo-about is not installed: the runtime leaves "
+                                                "out the Rust crates' licence notices"])
+
+    def test_a_tree_without_git_names_its_runtime_source_and_chooses_from_all_its_data(self):
+        names, record, _ = self.make(cargo_about=False)
+        self.assertEqual(record["commit"], launcher_file.SOURCE_COMMIT)
+        self.assertFalse(any(name.startswith("licenses/installer") for name in names))
+        self.assertNotIn("licenses/THIRD-PARTY.txt", names)
+        self.assertEqual(record["files"]["VERSION"], sha256(ROOT / "VERSION"))
+        self.assertEqual(record["files"]["licenses/project.txt"], sha256(ROOT / "LICENSE"))
 
 
 class LauncherFileTests(unittest.TestCase):

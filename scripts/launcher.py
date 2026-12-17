@@ -61,8 +61,9 @@ its own, build/launcher/package/GauntletDarkLegacy-<VERSION>-<system>, with .exe
 builds the game in build/release-<system> as scripts/release/release.py configures a release's,
 without the release's clean-checkout and test requirements: it configures that folder only when
 it is not configured so yet, and builds the game alone, or with --tests the unit tests too, which
-then run. It checks the game's --version against VERSION, builds the window and the headless
-program in the release profile, and appends the game's runtime to the window program
+then run, on the Rust toolchain src/launcher pins unless RUSTUP_TOOLCHAIN names another. It
+checks the game's --version against VERSION, builds the window and the headless program in the
+release profile, and appends the game's runtime to the window program
 (scripts/release/launcher_file.py). The file is read back as the launcher reads it, and a copy of
 the headless program carrying the same runtime must report it verified. A checkout's commit names
 the runtime, marked -dirty for a changed tree; a tree without git, such as a downloaded source

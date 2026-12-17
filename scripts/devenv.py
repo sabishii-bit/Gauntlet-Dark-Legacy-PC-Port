@@ -195,9 +195,10 @@ def resolve(command: list[str]) -> list[str]:
 
 
 def run(command: list[str], **kwargs) -> subprocess.CompletedProcess:
-    """Runs a command in the developer environment from the repository root; exits on failure."""
-    completed = subprocess.run(resolve(command), cwd=kwargs.pop("cwd", ROOT), env=environment(),
-                               check=False, **kwargs)
+    """Runs a command in the developer environment, or in `env` when one is given, from the
+    repository root; exits on failure."""
+    completed = subprocess.run(resolve(command), cwd=kwargs.pop("cwd", ROOT),
+                               env=kwargs.pop("env", None) or environment(), check=False, **kwargs)
     if completed.returncode != 0:
         sys.exit(f"{command[0]} failed with exit code {completed.returncode}")
     return completed

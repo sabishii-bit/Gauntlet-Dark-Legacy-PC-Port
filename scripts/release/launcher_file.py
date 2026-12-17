@@ -6,8 +6,9 @@ A checkout's commit names the runtime, with -dirty when git sees changes; a tree
 as an unpacked source archive, names it SOURCE_COMMIT, and every file of its data/ folder counts
 as tracked, since an archive holds only those. The runtime carries the project's licence, the
 game's vcpkg notices and, when cargo-about is installed, the notices of the Rust crates the netplay
-transport links. The launcher file is written only where none is, or over one this module wrote,
-which the checksum line it writes beside each one marks.
+transport links. The game builds on the Rust toolchain the launcher's workspace pins, as the
+release workflow builds it. The launcher file is written only where none is, or over one this
+module wrote, which the checksum line it writes beside each one marks.
 """
 
 import os
@@ -22,6 +23,7 @@ import devenv  # noqa: E402
 from installer.install import temporary_directory  # noqa: E402
 import payload  # noqa: E402
 import release  # noqa: E402
+import setup  # noqa: E402
 
 SOURCE_COMMIT = "source"  # the commit a runtime made from a tree without git names
 NAME_PREFIX = "GauntletDarkLegacy"  # the first word of a launcher file's name
@@ -76,17 +78,28 @@ def tracked_data(root: Path) -> set:
             if path.is_file()}
 
 
+def game_environment() -> dict:
+    """The developer environment the game builds in, on the Rust toolchain the launcher's workspace
+    pins unless the caller names one: cargo builds the netplay crate from the repository root, where
+    rustup would take its own default, which may be too old or unset."""
+    env = dict(devenv.environment())
+    env.setdefault("RUSTUP_TOOLCHAIN", setup.launcher_toolchain())
+    return env
+
+
 def build_game(system: str, version: str, tests: bool) -> tuple:
     """Builds `system`'s release game in its own folder, configured first unless it is configured as
     a release configures it, so that a repeat build is incremental; with `tests`, the unit tests
     too, which then run. Gives the build folder and the game program, whose --version must be
     `version`."""
+    env = game_environment()
     binary = release.build_folder(system)
     if not release.configured(binary):
-        devenv.run(release.configure_command(binary))
-    devenv.run(["cmake", "--build", str(binary), "--target", "gauntlet", *(["tests"] if tests else [])])
+        devenv.run(release.configure_command(binary), env=env)
+    targets = ["gauntlet", *(["tests"] if tests else [])]
+    devenv.run(["cmake", "--build", str(binary), "--target", *targets], env=env)
     if tests:
-        devenv.run(release.unit_test_command(binary))
+        devenv.run(release.unit_test_command(binary), env=env)
     executable = release.game_executable(binary)
     release.check_game_version(executable, version)
     return binary, executable
