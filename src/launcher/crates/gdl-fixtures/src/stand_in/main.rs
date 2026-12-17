@@ -17,7 +17,8 @@ use std::time::{Duration, Instant};
 
 use protocol::{
     STAND_IN_ENVIRONMENT, STAND_IN_ERRORS, STAND_IN_EXIT, STAND_IN_FAILED, STAND_IN_HOLD,
-    STAND_IN_HOLD_LIMIT, STAND_IN_HOLD_WAIT, STAND_IN_OUTPUT, STAND_IN_RECORD, STAND_IN_SLEEP,
+    STAND_IN_HOLD_LIMIT, STAND_IN_HOLD_WAIT, STAND_IN_OUTPUT, STAND_IN_PROBE, STAND_IN_PROBE_EXIT,
+    STAND_IN_PROBE_STDERR, STAND_IN_RECORD, STAND_IN_SLEEP,
 };
 
 /// How often a held fixture checks for its test's release.
@@ -42,6 +43,9 @@ fn run(error_mode: Option<u32>) -> io::Result<i32> {
     if args.len() == 2 && args[1] == STAND_IN_ENVIRONMENT {
         writeln!(io::stdout().lock(), "{}", environment())?;
         return Ok(0);
+    }
+    if args.len() == 2 && args[1] == STAND_IN_PROBE {
+        return answer_probe();
     }
     let record = env::var_os(STAND_IN_RECORD)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no recording path"))?;
@@ -70,14 +74,21 @@ fn run(error_mode: Option<u32>) -> io::Result<i32> {
         fields.push(format!("\"errorMode\":{mode}"));
     }
     #[cfg(target_os = "linux")]
-    fields.push(format!(
-        "\"descriptors\":[{}]",
-        open_descriptors()?
-            .iter()
-            .map(u32::to_string)
-            .collect::<Vec<_>>()
-            .join(",")
-    ));
+    {
+        let descriptors = open_descriptors()?;
+        fields.push(format!(
+            "\"descriptors\":[{}]",
+            descriptors
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        ));
+        fields.push(format!(
+            "\"descriptorFiles\":{{{}}}",
+            descriptor_files(&descriptors)
+        ));
+    }
     fs::write(record, format!("{{{}}}", fields.join(",")))?;
     writeln!(io::stdout().lock(), "{STAND_IN_OUTPUT}")?;
     writeln!(io::stderr().lock(), "{STAND_IN_ERRORS}")?;
@@ -86,6 +97,16 @@ fn run(error_mode: Option<u32>) -> io::Result<i32> {
         wait_for_release(&marker, wait)?;
     }
     Ok(exit)
+}
+
+fn answer_probe() -> io::Result<i32> {
+    if let Some(text) = env::var_os(STAND_IN_PROBE_STDERR) {
+        writeln!(io::stderr().lock(), "{}", text.to_string_lossy())?;
+    }
+    std::thread::sleep(Duration::from_millis(
+        asked_number(STAND_IN_SLEEP)?.unwrap_or(0),
+    ));
+    Ok(asked_number(STAND_IN_PROBE_EXIT)?.unwrap_or(0))
 }
 
 /// Reads the optional test hold as a pair so an incomplete instruction cannot wait forever.
@@ -210,4 +231,26 @@ fn open_descriptors() -> io::Result<Vec<u32>> {
     }
     descriptors.sort_unstable();
     Ok(descriptors)
+}
+
+#[cfg(target_os = "linux")]
+fn descriptor_files(descriptors: &[u32]) -> String {
+    use std::os::unix::fs::MetadataExt;
+
+    let listing = Path::new(OWN_DESCRIPTORS);
+    descriptors
+        .iter()
+        .filter_map(|descriptor| {
+            let link = listing.join(descriptor.to_string());
+            let metadata = fs::metadata(&link).ok()?;
+            let target = fs::read_link(&link).ok()?;
+            Some(format!(
+                "\"{descriptor}\":{{\"dev\":{},\"ino\":{},\"target\":{}}}",
+                metadata.dev(),
+                metadata.ino(),
+                os_text(target.as_os_str())
+            ))
+        })
+        .collect::<Vec<_>>()
+        .join(",")
 }

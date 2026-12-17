@@ -5,7 +5,8 @@
 //! pidfd_open, to be waited for with poll and ended with pidfd_send_signal, so that a process that
 //! took the id of one that ended is never waited for or signalled in its place.
 
-use std::ffi::{CString, OsString, c_char, c_int, c_uint};
+use std::ffi::{CString, OsStr, OsString, c_char, c_int, c_uint};
+use std::fs::File;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::OsStrExt;
@@ -48,7 +49,7 @@ enum Marking {
 /// use them. A program or argument that holds a NUL never reaches the hook: std refuses such a
 /// command as it starts it.
 pub(crate) fn exec_directly(command: &mut Command) -> io::Result<()> {
-    install_hook(command, Marking::Range, None)
+    install_hook(command, Marking::Range, None, None)
 }
 
 /// What [`exec_directly`] does, the program started with execve and exactly `env` as its
@@ -62,14 +63,22 @@ pub(crate) fn exec_directly_with_env(
     command: &mut Command,
     env: &[(OsString, OsString)],
 ) -> io::Result<()> {
-    install_hook(command, Marking::Range, Some(env))
+    install_hook(command, Marking::Range, Some(env), None)
+}
+
+pub(crate) fn exec_named_with_env(
+    command: &mut Command,
+    name: &OsStr,
+    env: &[(OsString, OsString)],
+) -> io::Result<()> {
+    install_hook(command, Marking::Range, Some(env), Some(name))
 }
 
 /// What [`exec_directly`] does, with every descriptor marked one at a time, as on a kernel that
 /// refuses close_range.
 #[cfg(test)]
 pub(crate) fn exec_directly_marking_each(command: &mut Command) -> io::Result<()> {
-    install_hook(command, Marking::EachDescriptor, None)
+    install_hook(command, Marking::EachDescriptor, None, None)
 }
 
 /// Sets the hook that marks the descriptors as `marking` says and starts `command`'s program, with
@@ -78,6 +87,7 @@ fn install_hook(
     command: &mut Command,
     marking: Marking,
     env: Option<&[(OsString, OsString)]>,
+    name: Option<&OsStr>,
 ) -> io::Result<()> {
     if command.get_envs().next().is_some() {
         return Err(io::Error::new(
@@ -85,7 +95,7 @@ fn install_hook(
             "a program started without inherited descriptors takes no change to the environment",
         ));
     }
-    let program = Program::of(command, env)?;
+    let program = Program::of(command, env, name)?;
     let limit = descriptor_limit();
     // SAFETY: the hook runs in the child between fork and exec, where only calls safe in a
     // signal handler may be made: it calls close_range, fcntl and execv or execve, which are, and
@@ -103,11 +113,10 @@ fn install_hook(
 /// A program, its arguments and the environment it is given as execv and execve take them:
 /// NUL-terminated strings, and lists of pointers to them that a null ends.
 struct Program {
-    /// The program's path, which is also its first argument.
     path: CString,
+    _name: Option<CString>,
     /// The arguments after the first, which `argv` points into.
     _args: Vec<CString>,
-    /// Pointers to the path and to each argument, then a null.
     argv: Vec<*const c_char>,
     /// Each variable of the environment the program is given, as `name=value`, which `envp`
     /// points into.
@@ -128,35 +137,26 @@ impl Program {
     /// `command`'s program and arguments, and `env` when given, refused when one holds a NUL,
     /// which std's command, keeping a stand-in for such a string, never gives, or when a variable's
     /// name is empty or holds `=`, which would make another variable of it.
-    fn of(command: &Command, env: Option<&[(OsString, OsString)]>) -> io::Result<Program> {
-        let refused = |what: &str| io::Error::new(io::ErrorKind::InvalidInput, what);
-        let c_string = |text: &[u8]| {
-            CString::new(text).map_err(|_| refused("a string given to Linux holds a NUL"))
-        };
+    fn of(
+        command: &Command,
+        env: Option<&[(OsString, OsString)]>,
+        name: Option<&OsStr>,
+    ) -> io::Result<Program> {
         let path = c_string(command.get_program().as_bytes())?;
+        let name = name.map(|name| c_string(name.as_bytes())).transpose()?;
         let args = command
             .get_args()
             .map(|arg| c_string(arg.as_bytes()))
             .collect::<io::Result<Vec<_>>>()?;
         let mut argv = Vec::with_capacity(args.len() + 2);
-        argv.push(path.as_ptr());
+        argv.push(name.as_ref().unwrap_or(&path).as_ptr());
         argv.extend(args.iter().map(|arg| arg.as_ptr()));
         argv.push(std::ptr::null());
-        let mut variables = Vec::with_capacity(env.map_or(0, <[_]>::len));
-        for (name, value) in env.unwrap_or_default() {
-            let name = name.as_bytes();
-            if name.is_empty() || name.contains(&b'=') {
-                return Err(refused("a variable's name is empty or holds '='"));
-            }
-            variables.push(c_string(&[name, &b"="[..], value.as_bytes()].concat())?);
-        }
-        let envp = env.map(|_| {
-            let mut envp: Vec<*const c_char> = variables.iter().map(|v| v.as_ptr()).collect();
-            envp.push(std::ptr::null());
-            envp
-        });
+        let variables = variables_of(env.unwrap_or_default())?;
+        let envp = env.map(|_| pointers(&variables));
         Ok(Program {
             path,
+            _name: name,
             _args: args,
             argv,
             _variables: variables,
@@ -168,16 +168,9 @@ impl Program {
     /// why.
     fn exec(&self) -> io::Error {
         match &self.envp {
-            // SAFETY: the path, every argument and every variable are NUL-terminated strings this
-            // value owns; `argv` points at the path and each argument in turn, then at a null, and
-            // `envp` at each variable, then at a null, as execve requires; execve only reads them,
-            // and returns only when it fails.
             Some(envp) => unsafe {
                 libc::execve(self.path.as_ptr(), self.argv.as_ptr(), envp.as_ptr())
             },
-            // SAFETY: the path and every argument are NUL-terminated strings this value owns, and
-            // `argv` points at each of them in turn, then at a null, as execv requires; execv only
-            // reads them, and returns only when it fails.
             None => unsafe { libc::execv(self.path.as_ptr(), self.argv.as_ptr()) },
         };
         io::Error::last_os_error()
@@ -356,6 +349,212 @@ pub(crate) fn leak_descriptor(file: &std::fs::File) -> io::Result<OwnedFd> {
     }
     // SAFETY: `copy` is a descriptor just made, which nothing else owns or closes.
     Ok(unsafe { OwnedFd::from_raw_fd(copy) })
+}
+
+fn c_string(text: &[u8]) -> io::Result<CString> {
+    CString::new(text).map_err(|_| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a string given to Linux holds a NUL",
+        )
+    })
+}
+
+fn variables_of(env: &[(OsString, OsString)]) -> io::Result<Vec<CString>> {
+    env.iter()
+        .map(|(name, value)| {
+            let name = name.as_bytes();
+            if name.is_empty() || name.contains(&b'=') {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    "a variable's name is empty or holds '='",
+                ));
+            }
+            c_string(&[name, &b"="[..], value.as_bytes()].concat())
+        })
+        .collect()
+}
+
+fn pointers(strings: &[CString]) -> Vec<*const c_char> {
+    strings
+        .iter()
+        .map(|text| text.as_ptr())
+        .chain(std::iter::once(std::ptr::null()))
+        .collect()
+}
+
+fn entry_name(name: &OsStr) -> io::Result<CString> {
+    let bytes = name.as_bytes();
+    if bytes.is_empty() || bytes.contains(&b'/') || bytes == b"." || bytes == b".." {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a name inside a folder is empty, holds '/' or names a folder itself",
+        ));
+    }
+    c_string(bytes)
+}
+
+fn checked(result: c_int) -> io::Result<c_int> {
+    if result == -1 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(result)
+    }
+}
+
+fn adopt_opened(opened: c_int) -> io::Result<File> {
+    let descriptor = checked(opened)?;
+    Ok(unsafe { File::from_raw_fd(descriptor) })
+}
+
+pub(crate) const SEALS: c_int =
+    libc::F_SEAL_SEAL | libc::F_SEAL_SHRINK | libc::F_SEAL_GROW | libc::F_SEAL_WRITE;
+
+pub(crate) fn memfd_create(name: &str) -> io::Result<(File, bool)> {
+    let name = c_string(name.as_bytes())?;
+    let flags = libc::MFD_CLOEXEC | libc::MFD_ALLOW_SEALING;
+    let made = unsafe { libc::memfd_create(name.as_ptr(), flags | libc::MFD_EXEC) };
+    if made == -1 && io::Error::last_os_error().raw_os_error() == Some(libc::EINVAL) {
+        let made = unsafe { libc::memfd_create(name.as_ptr(), flags) };
+        return Ok((adopt_opened(made)?, true));
+    }
+    Ok((adopt_opened(made)?, false))
+}
+
+pub(crate) fn add_seals(file: &File) -> io::Result<()> {
+    checked(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_ADD_SEALS, SEALS) }).map(drop)
+}
+
+#[cfg(test)]
+pub(crate) fn seals(file: &File) -> io::Result<c_int> {
+    checked(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_GET_SEALS) })
+}
+
+pub(crate) fn open_dir_at(parent: &File, name: &OsStr) -> io::Result<File> {
+    let name = entry_name(name)?;
+    let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    adopt_opened(unsafe { libc::openat(parent.as_raw_fd(), name.as_ptr(), flags) })
+}
+
+pub(crate) fn mkdir_at(parent: &File, name: &OsStr, mode: u32) -> io::Result<()> {
+    let name = entry_name(name)?;
+    checked(unsafe { libc::mkdirat(parent.as_raw_fd(), name.as_ptr(), mode) }).map(drop)
+}
+
+pub(crate) fn open_file_at(
+    folder: &File,
+    name: &OsStr,
+    flags: c_int,
+    mode: u32,
+) -> io::Result<File> {
+    let name = entry_name(name)?;
+    let flags = flags | libc::O_CLOEXEC;
+    adopt_opened(unsafe { libc::openat(folder.as_raw_fd(), name.as_ptr(), flags, mode) })
+}
+
+pub(crate) fn rename_at(folder: &File, from: &OsStr, to: &OsStr) -> io::Result<()> {
+    let from = entry_name(from)?;
+    let to = entry_name(to)?;
+    let descriptor = folder.as_raw_fd();
+    checked(unsafe { libc::renameat(descriptor, from.as_ptr(), descriptor, to.as_ptr()) }).map(drop)
+}
+
+pub(crate) fn unlink_at(folder: &File, name: &OsStr) -> io::Result<()> {
+    let name = entry_name(name)?;
+    checked(unsafe { libc::unlinkat(folder.as_raw_fd(), name.as_ptr(), 0) }).map(drop)
+}
+
+pub(crate) fn fstatvfs_noexec(file: &File) -> io::Result<bool> {
+    let mut volume: libc::statvfs = unsafe { std::mem::zeroed() };
+    checked(unsafe { libc::fstatvfs(file.as_raw_fd(), &mut volume) })?;
+    Ok(volume.f_flag & libc::ST_NOEXEC != 0)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct EntryStat {
+    pub(crate) mode: u32,
+    pub(crate) uid: u32,
+    pub(crate) size: u64,
+    pub(crate) modified: (i64, i64),
+}
+
+impl EntryStat {
+    pub(crate) fn is_regular(&self) -> bool {
+        self.mode & libc::S_IFMT == libc::S_IFREG
+    }
+
+    pub(crate) fn is_link(&self) -> bool {
+        self.mode & libc::S_IFMT == libc::S_IFLNK
+    }
+}
+
+pub(crate) fn stat_at_no_follow(folder: &File, name: &OsStr) -> io::Result<EntryStat> {
+    let name = entry_name(name)?;
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    checked(unsafe {
+        libc::fstatat(
+            folder.as_raw_fd(),
+            name.as_ptr(),
+            &mut stat,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    })?;
+    Ok(EntryStat {
+        mode: stat.st_mode,
+        uid: stat.st_uid,
+        size: u64::try_from(stat.st_size).unwrap_or(0),
+        modified: (stat.st_mtime, stat.st_mtime_nsec),
+    })
+}
+
+pub(crate) fn inheritable_duplicate(file: &File) -> io::Result<OwnedFd> {
+    let copy = checked(unsafe { libc::fcntl(file.as_raw_fd(), libc::F_DUPFD, FIRST_INHERITED) })?;
+    Ok(unsafe { OwnedFd::from_raw_fd(copy) })
+}
+
+pub(crate) fn adopt_descriptor(descriptor: c_int) -> io::Result<File> {
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    checked(unsafe { libc::fstat(descriptor, &mut stat) })?;
+    if stat.st_mode & libc::S_IFMT != libc::S_IFREG {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the descriptor is not a regular file's",
+        ));
+    }
+    let flags = checked(unsafe { libc::fcntl(descriptor, libc::F_GETFD) })?;
+    checked(unsafe { libc::fcntl(descriptor, libc::F_SETFD, flags | libc::FD_CLOEXEC) })?;
+    Ok(unsafe { File::from_raw_fd(descriptor) })
+}
+
+#[cfg(test)]
+pub(crate) fn is_close_on_exec(descriptor: c_int) -> io::Result<bool> {
+    let flags = checked(unsafe { libc::fcntl(descriptor, libc::F_GETFD) })?;
+    Ok(flags & libc::FD_CLOEXEC != 0)
+}
+
+#[cfg(test)]
+pub(crate) fn make_fifo(path: &std::path::Path) -> io::Result<()> {
+    let path = c_string(path.as_os_str().as_bytes())?;
+    checked(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }).map(drop)
+}
+
+pub(crate) fn fexecve(file: &File, argv: &[OsString], env: &[(OsString, OsString)]) -> io::Error {
+    let prepared = argv
+        .iter()
+        .map(|arg| c_string(arg.as_bytes()))
+        .collect::<io::Result<Vec<_>>>()
+        .and_then(|args| Ok((args, variables_of(env)?)));
+    let (args, variables) = match prepared {
+        Ok(prepared) => prepared,
+        Err(error) => return error,
+    };
+    if args.is_empty() {
+        return io::Error::new(io::ErrorKind::InvalidInput, "a program is given no name");
+    }
+    let argv = pointers(&args);
+    let envp = pointers(&variables);
+    unsafe { libc::fexecve(file.as_raw_fd(), argv.as_ptr(), envp.as_ptr()) };
+    io::Error::last_os_error()
 }
 
 #[cfg(test)]

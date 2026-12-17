@@ -24,7 +24,8 @@ use crate::zip::{put_u16, put_u32, put_u64};
 
 pub use crate::stand_in_protocol::{
     STAND_IN_ENVIRONMENT, STAND_IN_ERRORS, STAND_IN_EXIT, STAND_IN_FAILED, STAND_IN_HOLD,
-    STAND_IN_HOLD_LIMIT, STAND_IN_HOLD_WAIT, STAND_IN_OUTPUT, STAND_IN_RECORD, STAND_IN_SLEEP,
+    STAND_IN_HOLD_LIMIT, STAND_IN_HOLD_WAIT, STAND_IN_OUTPUT, STAND_IN_PROBE, STAND_IN_PROBE_EXIT,
+    STAND_IN_PROBE_STDERR, STAND_IN_RECORD, STAND_IN_SLEEP,
 };
 
 /// The variables that ask the stand-in for its part.
@@ -680,12 +681,26 @@ pub struct StandInRecord {
     pub variables: BTreeMap<String, String>,
     /// The descriptors it had open, its listing's own left out, in order: Linux alone records them.
     pub descriptors: Option<Vec<u32>>,
+    pub descriptor_files: Option<BTreeMap<u32, DescriptorFile>>,
     /// Platform observations, such as the initial Windows error mode.
     pub extra: Map<String, Value>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DescriptorFile {
+    pub dev: u64,
+    pub ino: u64,
+    pub target: String,
+}
+
 /// The keys of a stand-in's record that it fills itself, beside those its test adds.
-const RECORD_KEYS: [&str; 4] = ["folder", "args", "variables", "descriptors"];
+const RECORD_KEYS: [&str; 5] = [
+    "folder",
+    "args",
+    "variables",
+    "descriptors",
+    "descriptorFiles",
+];
 
 impl StandInRecord {
     /// The record a stand-in wrote at `path`.
@@ -734,6 +749,12 @@ impl StandInRecord {
                     .ok_or_else(|| invalid("descriptors that are no numbers"))?,
             ),
         };
+        let descriptor_files = match object.get("descriptorFiles") {
+            None => None,
+            Some(listed) => {
+                Some(descriptor_files(listed).ok_or_else(|| invalid("descriptor files amiss"))?)
+            }
+        };
         for key in RECORD_KEYS {
             object.remove(key);
         }
@@ -742,6 +763,7 @@ impl StandInRecord {
             args,
             variables,
             descriptors,
+            descriptor_files,
             extra: object,
         })
     }
@@ -764,6 +786,23 @@ impl StandInRecord {
             .map(|(_, value)| value.as_str())
             .collect()
     }
+}
+
+fn descriptor_files(listed: &Value) -> Option<BTreeMap<u32, DescriptorFile>> {
+    listed
+        .as_object()?
+        .iter()
+        .map(|(descriptor, file)| {
+            Some((
+                descriptor.parse().ok()?,
+                DescriptorFile {
+                    dev: file.get("dev")?.as_u64()?,
+                    ino: file.get("ino")?.as_u64()?,
+                    target: file.get("target")?.as_str()?.to_owned(),
+                },
+            ))
+        })
+        .collect()
 }
 
 /// Places the standalone test program at `program`, replacing what is there. On Unix it gets
@@ -794,11 +833,12 @@ mod tests {
     use sha2::{Digest, Sha256};
 
     use super::{
-        FAKE_CERTIFICATE_LEN, STAND_IN_ENVIRONMENT, STAND_IN_ERRORS, STAND_IN_EXIT,
+        DescriptorFile, FAKE_CERTIFICATE_LEN, STAND_IN_ENVIRONMENT, STAND_IN_ERRORS, STAND_IN_EXIT,
         STAND_IN_FAILED, STAND_IN_HOLD, STAND_IN_HOLD_LIMIT, STAND_IN_HOLD_WAIT, STAND_IN_OUTPUT,
-        STAND_IN_RECORD, STAND_IN_SLEEP, SparseFile, StandInAsk, StandInHold, StandInRecord,
-        TRAILER_MAGIC, append_sections, append_sections_at, fake_sign, place_stand_in,
-        table_and_trailer, tiny_elf, tiny_pe,
+        STAND_IN_PROBE, STAND_IN_PROBE_EXIT, STAND_IN_PROBE_STDERR, STAND_IN_RECORD,
+        STAND_IN_SLEEP, SparseFile, StandInAsk, StandInHold, StandInRecord, TRAILER_MAGIC,
+        append_sections, append_sections_at, fake_sign, place_stand_in, table_and_trailer,
+        tiny_elf, tiny_pe,
     };
     use crate::runtime::hex;
 
@@ -1026,9 +1066,49 @@ mod tests {
         if cfg!(target_os = "linux") {
             let descriptors = found.descriptors.unwrap();
             assert!(descriptors.starts_with(&[0, 1, 2]), "{descriptors:?}");
+            let files = found.descriptor_files.unwrap();
+            assert!(
+                files
+                    .keys()
+                    .all(|descriptor| descriptors.contains(descriptor))
+            );
+            assert_eq!(files[&0].target, "/dev/null");
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                let null = fs::metadata("/dev/null").unwrap();
+                assert_eq!((files[&0].dev, files[&0].ino), (null.dev(), null.ino()));
+            }
         } else {
             assert_eq!(found.descriptors, None);
+            assert_eq!(found.descriptor_files, None);
         }
+        remove_stand_in(&program);
+    }
+
+    #[test]
+    fn a_stand_in_answers_the_probe_without_a_record() {
+        let (dir, program) = stand_in();
+        let quiet = run_stand_in_with_args(&program, dir.path(), &[], &[STAND_IN_PROBE]);
+        assert_eq!(quiet.status.code(), Some(0), "{quiet:?}");
+        assert!(
+            quiet.stdout.is_empty() && quiet.stderr.is_empty(),
+            "{quiet:?}"
+        );
+        let said = "error while loading shared libraries: libwebkit2gtk-4.1.so.0";
+        let environment = [
+            (OsString::from(STAND_IN_PROBE_EXIT), OsString::from("127")),
+            (OsString::from(STAND_IN_PROBE_STDERR), OsString::from(said)),
+        ];
+        let failed = run_stand_in_with_args(&program, dir.path(), &environment, &[STAND_IN_PROBE]);
+        assert_eq!(failed.status.code(), Some(127), "{failed:?}");
+        assert_eq!(text(&failed.stderr).trim_end(), said);
+        let asked_amiss = [(OsString::from(STAND_IN_PROBE_EXIT), OsString::from("x"))];
+        let amiss = run_stand_in_with_args(&program, dir.path(), &asked_amiss, &[STAND_IN_PROBE]);
+        assert_eq!(amiss.status.code(), Some(STAND_IN_FAILED), "{amiss:?}");
+        let other = run_stand_in_with_args(&program, dir.path(), &[], &[STAND_IN_PROBE, "x"]);
+        assert_eq!(other.status.code(), Some(STAND_IN_FAILED), "{other:?}");
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1);
         remove_stand_in(&program);
     }
 
@@ -1265,15 +1345,36 @@ mod tests {
         assert_eq!(record.args, ["/game/gauntlet"]);
         assert_eq!(record.variables["A"], "1");
         assert_eq!(record.descriptors, None);
+        assert_eq!(record.descriptor_files, None);
         let mut extra = Map::new();
         extra.insert("errorMode".to_owned(), json!(0));
         assert_eq!(record.extra, extra);
+        let written = json!({
+            "folder": "/game",
+            "args": [],
+            "variables": {},
+            "descriptors": [0, 4],
+            "descriptorFiles": {"4": {"dev": 2049, "ino": 17, "target": "/game/launcher"}},
+        });
+        fs::write(&path, written.to_string()).unwrap();
+        let record = StandInRecord::read(&path).unwrap();
+        assert_eq!(
+            record.descriptor_files.unwrap()[&4],
+            DescriptorFile {
+                dev: 2049,
+                ino: 17,
+                target: "/game/launcher".to_owned()
+            }
+        );
+        assert!(record.extra.is_empty(), "{:?}", record.extra);
         // A record that lacks what the stand-in fills, or holds it of another kind, is refused.
         for broken in [
             json!({"args": [], "variables": {}}),
             json!({"folder": "/", "args": [1], "variables": {}}),
             json!({"folder": "/", "args": [], "variables": {"A": 1}}),
             json!({"folder": "/", "args": [], "variables": {}, "descriptors": [-1]}),
+            json!({"folder": "/", "args": [], "variables": {}, "descriptorFiles": {"x": {}}}),
+            json!({"folder": "/", "args": [], "variables": {}, "descriptorFiles": {"3": {"dev": 1}}}),
         ] {
             fs::write(&path, broken.to_string()).unwrap();
             let error = StandInRecord::read(&path).unwrap_err();

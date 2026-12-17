@@ -268,7 +268,7 @@ pub(crate) fn run_probe(
     let mut child = start(&mut command, cancel)?;
     let deadline = Instant::now() + limit;
     match follow(&mut child, deadline, cancel) {
-        Ok(Followed::Ended(probe)) => Ok(probe),
+        Ok(Followed::Ended(status, output)) => Ok(output.into_probe(status)),
         Ok(Followed::TimedOut) => {
             stop(&mut child)?;
             Err(GameStartError::TimedOut)
@@ -288,7 +288,7 @@ pub(crate) fn run_probe(
 /// Starts `command`, looking at `cancel` before each attempt, and tries again every
 /// [`RETRY_INTERVAL`] for up to [`RETRY_WINDOW`] while the system refuses the program for
 /// [`is_text_busy`].
-fn start(command: &mut Command, cancel: &Cancel) -> Result<Child, GameStartError> {
+pub(crate) fn start(command: &mut Command, cancel: &Cancel) -> Result<Child, GameStartError> {
     let begun = Instant::now();
     loop {
         cancel.check().map_err(|_| GameStartError::Cancelled)?;
@@ -348,10 +348,27 @@ fn probe_command(program: &Path, args: &[&str]) -> Result<Command, GameStartErro
     Ok(command)
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn named_probe_command(
+    program: &Path,
+    name: &std::ffi::OsStr,
+    args: &[&str],
+    env: &[(std::ffi::OsString, std::ffi::OsString)],
+) -> io::Result<Command> {
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .current_dir("/")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    platform::exec_named_with_env(&mut command, name, env)?;
+    Ok(command)
+}
+
 /// How following a probed program ended.
-enum Followed {
-    /// The program ended, and answered this.
-    Ended(VersionProbe),
+pub(crate) enum Followed {
+    Ended(ExitStatus, Output),
     /// The program's time was up before it ended.
     TimedOut,
     /// The probe was asked to stop before the program ended.
@@ -360,7 +377,7 @@ enum Followed {
 
 /// Reads what `child` writes until it ends, and gives what it answered; or that `deadline`
 /// passed, or `cancel` asked the probe to stop, first.
-fn follow(
+pub(crate) fn follow(
     child: &mut Child,
     deadline: Instant,
     cancel: &Cancel,
@@ -369,7 +386,7 @@ fn follow(
     loop {
         if let Some(status) = child.try_wait().map_err(GameStartError::Io)? {
             output.drain(Instant::now() + DRAIN_LIMIT)?;
-            return Ok(Followed::Ended(output.into_probe(status)));
+            return Ok(Followed::Ended(status, output));
         }
         if cancel.is_cancelled() {
             return Ok(Followed::Cancelled);
@@ -383,13 +400,13 @@ fn follow(
 }
 
 /// Stops `child` and waits until it is gone.
-fn stop(child: &mut Child) -> Result<(), GameStartError> {
+pub(crate) fn stop(child: &mut Child) -> Result<(), GameStartError> {
     child.kill().map_err(GameStartError::Io)?;
     child.wait().map(drop).map_err(GameStartError::Io)
 }
 
 /// What a probed program writes, read by a thread for each of its pipes and kept to its bounds.
-struct Output {
+pub(crate) struct Output {
     /// The chunks the threads send, in the order they read them.
     chunks: Receiver<Chunk>,
     /// Whether a thread may still send a chunk: none can once both have reached the end of their
@@ -472,6 +489,11 @@ impl Output {
             Stream::Stderr => keep_tail(&mut self.tail, &bytes, MAX_PROBE_OUTPUT),
         }
         Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(crate) fn into_streams(self) -> (Vec<u8>, Vec<u8>) {
+        (self.head, self.tail)
     }
 
     /// What the program answered, now that it has ended with `status`.

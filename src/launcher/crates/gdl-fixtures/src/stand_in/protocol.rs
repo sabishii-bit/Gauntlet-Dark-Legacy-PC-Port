@@ -22,3 +22,6 @@ pub const STAND_IN_ERRORS: &str = "the game's stand-in writes to its errors";
 pub const STAND_IN_FAILED: i32 = 86;
 /// The argument that prints the exact environment as JSON, even when it is empty.
 pub const STAND_IN_ENVIRONMENT: &str = "--environment";
+pub const STAND_IN_PROBE: &str = "--probe";
+pub const STAND_IN_PROBE_EXIT: &str = "GDL_STAND_IN_PROBE_EXIT";
+pub const STAND_IN_PROBE_STDERR: &str = "GDL_STAND_IN_PROBE_STDERR";

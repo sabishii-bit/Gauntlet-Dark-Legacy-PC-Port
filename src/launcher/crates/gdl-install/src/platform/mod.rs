@@ -8,10 +8,15 @@ mod windows;
 
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{
-    OpenedPid, exec_directly, exec_directly_with_env, pidfd_kill, pidfd_open, pidfd_wait,
+    EntryStat, OpenedPid, add_seals, adopt_descriptor, exec_directly, exec_directly_with_env,
+    exec_named_with_env, fexecve, fstatvfs_noexec, inheritable_duplicate, memfd_create, mkdir_at,
+    open_dir_at, open_file_at, pidfd_kill, pidfd_open, pidfd_wait, rename_at, stat_at_no_follow,
+    unlink_at,
 };
 #[cfg(all(target_os = "linux", test))]
-pub(crate) use linux::{exec_directly_marking_each, leak_descriptor};
+pub(crate) use linux::{
+    SEALS, exec_directly_marking_each, is_close_on_exec, leak_descriptor, make_fifo, seals,
+};
 #[cfg(all(windows, test))]
 pub(crate) use windows::{
     MEDIUM_INTEGRITY, ProcessHandle, error_mode, execution_state, map_image, refuse_fault_dialogs,

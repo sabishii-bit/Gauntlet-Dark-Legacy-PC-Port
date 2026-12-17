@@ -64,11 +64,11 @@ pub use players::{
     players_n64_rom, players_n64_tree, repository_root,
 };
 pub use program::{
-    FAKE_CERTIFICATE_LEN, STAND_IN_ENVIRONMENT, STAND_IN_ERRORS, STAND_IN_EXIT, STAND_IN_FAILED,
-    STAND_IN_HOLD, STAND_IN_HOLD_LIMIT, STAND_IN_HOLD_WAIT, STAND_IN_OUTPUT, STAND_IN_RECORD,
-    STAND_IN_SLEEP, SparseFile, StandInAsk, StandInHold, StandInRecord, TRAILER_MAGIC,
-    append_sections, append_sections_at, fake_sign, place_stand_in, table_and_trailer, tiny_elf,
-    tiny_pe,
+    DescriptorFile, FAKE_CERTIFICATE_LEN, STAND_IN_ENVIRONMENT, STAND_IN_ERRORS, STAND_IN_EXIT,
+    STAND_IN_FAILED, STAND_IN_HOLD, STAND_IN_HOLD_LIMIT, STAND_IN_HOLD_WAIT, STAND_IN_OUTPUT,
+    STAND_IN_PROBE, STAND_IN_PROBE_EXIT, STAND_IN_PROBE_STDERR, STAND_IN_RECORD, STAND_IN_SLEEP,
+    SparseFile, StandInAsk, StandInHold, StandInRecord, TRAILER_MAGIC, append_sections,
+    append_sections_at, fake_sign, place_stand_in, table_and_trailer, tiny_elf, tiny_pe,
 };
 pub use runtime::{RuntimeFiles, pretty_json, sha256_hex, unhex};
 pub use ustar::{TarEntry, tar_gz};
