@@ -117,7 +117,7 @@ HudView PlayHudFacade::hudView(const Mat4& clip, const Mat4& canvasProjection, f
             }
             view.levelHud = imported->hudStyleId();
         } else if (m_session.world() != nullptr) {
-            const auto pads = darkLegacyPadsOf(m_travel.portals, m_session.world()->ref(),
+            const auto pads = darkLegacyPadsOf(m_travel.portals(), m_session.world()->ref(),
                                                m_party.portalVisitors(), m_party.simulation());
             for (usize seat = 0; seat < view.seats.size(); ++seat) {
                 view.seats[seat].pad = pads.at(seat);
@@ -155,7 +155,7 @@ bool PlayHudFacade::hudBrowsable(s32 seat) const {
     if (m_session.consoleTravel().has_value() || m_session.gameOver().active() ||
         m_session.switchCutscene().active() || m_dialogue.messageActive() || m_session.leaving() ||
         (m_dialogue.visiting() && (reader < 0 || reader == seat)) || m_travel.spawning() ||
-        (m_travel.ceremonies.promotion().active() && !m_session.welcome().cutting() &&
+        (m_travel.promotion().active() && !m_session.welcome().cutting() &&
          !m_travel.relicsLead()) ||
         m_travel.relicCeremonyOn() || m_session.welcome().holds() || m_travel.importedOpening() ||
         m_dialogue.gateway().holding()) {
@@ -215,7 +215,7 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
         m_canvas.fillScreen(Color::white().withAlpha(alpha));
     };
     if (!nativeDeparture || !nativeDeparture->whiteFade) {
-        m_travel.transition.draw(m_canvas, width, height);
+        m_travel.transition().draw(m_canvas, width, height);
     }
     if (m_hudHidden) {
         drawNativeCover();
@@ -254,7 +254,7 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
     if (const auto* imported = m_session.world()->imported()) {
         imported->drawEntranceTitle(m_canvas, width);
     } else if (const LevelInfo* level = m_session.world()->level(); level != nullptr) {
-        m_travel.arrival.drawTitle(m_canvas, m_dialogue.text(), level->title, width);
+        m_travel.arrival().drawTitle(m_canvas, m_dialogue.text(), level->title, width);
     }
     if (cut) {
         drawCinematicBars(m_canvas, height);
@@ -265,10 +265,10 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
     }
     m_dialogue.drawMessages(m_canvas);
     if (!m_travel.ceremoniesWaiting() && !m_travel.relicsLead()) {
-        m_travel.ceremonies.promotion().drawCaption(m_canvas, m_dialogue.text(), width, height);
+        m_travel.promotion().drawCaption(m_canvas, m_dialogue.text(), width, height);
     }
     if (m_travel.relicCeremonyOn()) {
-        m_travel.ceremonies.relics().drawCaption(m_canvas, m_dialogue.text(), width, height);
+        m_travel.relics().drawCaption(m_canvas, m_dialogue.text(), width, height);
     }
     if (hintsShown) {
         m_dialogue.drawHints(m_canvas);

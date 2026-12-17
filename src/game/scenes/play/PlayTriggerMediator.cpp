@@ -8,7 +8,7 @@ namespace gdl::game {
 void PlayTriggerMediator::advanceTriggers(f32 seconds) {
     m_session.world()->updateTriggers(seconds, visitors(), false, occupiedFloors());
     m_combat.syncFloors();
-    m_travel.transporters.syncFloors(m_session.world()->collision());
+    m_travel.syncFloors();
     handleTriggerEvents();
 }
 
@@ -108,8 +108,8 @@ void PlayTriggerMediator::updateSwitchCutscene(s32 ticks, f32 seconds) {
     m_session.dimmer().update(seconds);
     m_session.world()->setAmbientOffset(m_session.dimmer().offset());
     m_combat.updateEffects(seconds);
-    m_travel.portals.animate(seconds);
-    m_travel.transporters.animate(seconds);
+    m_travel.animatePortals(seconds);
+    m_travel.animateTransporters(seconds);
     handleTriggerEvents();
     m_session.switchCutscene().update(
         ticks, m_session.world()->triggers().settled(m_session.switchCutscene().target()));

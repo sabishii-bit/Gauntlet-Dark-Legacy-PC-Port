@@ -16,21 +16,19 @@
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlaySessionContext.h"
-#include "game/scenes/play/PlayTravelState.h"
 
 namespace gdl::game {
-class PlayMotionAdapter final : public PartyMotion::Level {
+class PlayMotionMediator final : public PartyMotion::Level {
 public:
-    ~PlayMotionAdapter() override = default;
-    GDL_NON_COPYABLE_NON_MOVABLE(PlayMotionAdapter);
-    PlayMotionAdapter(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
-                      PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
-                      PlayDialogueMediator& dialogueRef, PlayTravelState& travelRef,
-                      PlayCameraChain& camerasRef, PlayHudFacade& hudLayerRef,
-                      PlayEncounterMediator& encounterRef)
+    ~PlayMotionMediator() override = default;
+    GDL_NON_COPYABLE_NON_MOVABLE(PlayMotionMediator);
+    PlayMotionMediator(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
+                       PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
+                       PlayDialogueMediator& dialogueRef, PlayCameraChain& camerasRef,
+                       PlayHudFacade& hudLayerRef, PlayEncounterMediator& encounterRef)
         : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
-          m_dialogue(dialogueRef), m_travel(travelRef), m_cameras(camerasRef),
-          m_hudLayer(hudLayerRef), m_encounter(encounterRef) {}
+          m_dialogue(dialogueRef), m_cameras(camerasRef), m_hudLayer(hudLayerRef),
+          m_encounter(encounterRef) {}
 
     std::vector<CameraSubject> advancePartyMotion(s32 ticks, f32 seconds,
                                                   const SessionInputs::Frame& inputs, bool held);
@@ -38,7 +36,6 @@ public:
     std::vector<CameraSubject> stepParty(std::span<const PlayInput> inputs, bool held,
                                          std::span<const f32> yaws, s32 ticks, f32 seconds);
     void perform(usize i, PartyMotion::Action action) override;
-    void updateTransporters(s32 ticks, f32 seconds, bool held);
 
 private:
     LevelSoundscape& m_audio;
@@ -46,7 +43,6 @@ private:
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;
-    PlayTravelState& m_travel;
     PlayCameraChain& m_cameras;
     PlayHudFacade& m_hudLayer;
     PlayEncounterMediator& m_encounter;

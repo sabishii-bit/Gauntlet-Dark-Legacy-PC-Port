@@ -36,11 +36,7 @@ struct PlayMemento::Data {
     ChallengeHud::LocalSnapshot challengeHud;
     MechanicsFacade::LocalSnapshot mechanics;
     PlayCameraChain::Memento camera;
-    TransitionScreen::State transition;
-    SpeechTiming relicSpeech;
-    SpeechTiming promotionSpeech;
-    SoundCueToken relicCue;
-    SoundCueToken promotionCue;
+    PlayTravelFacade::Memento travel;
     PlayHudFacade::Memento names;
 };
 
@@ -75,16 +71,16 @@ const auto& PlayRewindFacade::sceneOwners() {
                       local::child([](auto& scene) { return scene.m_combat.effectsHistory(); },
                                    &Data::effects)),
         local::sample("portals",
-                      local::child([](auto& scene) -> auto& { return scene.m_travel.portals; },
+                      local::child([](auto& scene) { return scene.m_travel.portalsHistory(); },
                                    &Data::portals)),
         local::sample("transporters",
-                      local::child([](auto& scene) -> auto& { return scene.m_travel.transporters; },
+                      local::child([](auto& scene) { return scene.m_travel.transportersHistory(); },
                                    &Data::transporters)),
         local::sample("departure",
-                      local::child([](auto& scene) -> auto& { return scene.m_travel.departure; },
+                      local::child([](auto& scene) { return scene.m_travel.departureHistory(); },
                                    &Data::departure)),
         local::sample("arrival",
-                      local::child([](auto& scene) -> auto& { return scene.m_travel.arrival; },
+                      local::child([](auto& scene) { return scene.m_travel.arrivalHistory(); },
                                    &Data::arrival)),
         local::sample("sumner",
                       local::child([](auto& scene) { return scene.m_dialogue.sumnerHistory(); },
@@ -98,14 +94,12 @@ const auto& PlayRewindFacade::sceneOwners() {
             "sumner-visit",
             local::child([](auto& scene) { return scene.m_dialogue.sumnerVisitHistory(); },
                          &Data::sumnerVisit)),
-        local::sample(
-            "promotion",
-            local::child([](auto& scene) -> auto& { return scene.m_travel.ceremonies.promotion(); },
-                         &Data::promotion)),
-        local::sample(
-            "relics",
-            local::child([](auto& scene) -> auto& { return scene.m_travel.ceremonies.relics(); },
-                         &Data::relics)),
+        local::sample("promotion",
+                      local::child([](auto& scene) { return scene.m_travel.promotionHistory(); },
+                                   &Data::promotion)),
+        local::sample("relics",
+                      local::child([](auto& scene) { return scene.m_travel.relicsHistory(); },
+                                   &Data::relics)),
         local::sample("boss-sequence",
                       local::child([](auto& scene) { return scene.m_combat.bossSequenceHistory(); },
                                    &Data::bossSequence)),
@@ -157,8 +151,7 @@ bool PlayRewindFacade::appendSceneDigest(NativeStateDigest& digest, const LocalS
                                       spawned, opponents, attacks, arsenal, effects, portals,
                                       transporters, departure, arrival, sumner, hud, messages,
                                       sumnerVisit, promotion, relics, bossSequence, audio,
-                                      challengeHud, mechanics, camera, transition, relicSpeech,
-                                      promotionSpeech, relicCue, promotionCue, namesHeld] = *data;
+                                      challengeHud, mechanics, camera, travel, names] = *data;
     }
     measured("control", [&] {
         digest.string("PlayScene.native.11");
@@ -183,13 +176,11 @@ bool PlayRewindFacade::appendSceneDigest(NativeStateDigest& digest, const LocalS
     local::eachSample(sceneOwners(), child);
     measured("camera-speech", [&] {
         const auto view = data ? data->camera : m_cameras.saveView();
-        digest.values(view.camera, data ? data->transition : m_travel.transition.state(),
-                      data ? data->relicSpeech : m_travel.ceremonies.relicVoice().timing,
-                      data ? data->promotionSpeech : m_travel.ceremonies.promotionVoice().timing,
-                      data ? data->relicCue : m_travel.ceremonies.relicVoice().cue,
-                      data ? data->promotionCue : m_travel.ceremonies.promotionVoice().cue,
-                      view.previous, view.seats, view.boss,
-                      (data ? data->names : m_hudLayer.saveNames()).namesHeld);
+        const auto travel = data ? data->travel : m_travel.saveTravel();
+        const auto names = data ? data->names : m_hudLayer.saveNames();
+        digest.values(view.camera, travel.transition, travel.relicSpeech, travel.promotionSpeech,
+                      travel.relicCue, travel.promotionCue, view.previous, view.seats, view.boss,
+                      names.namesHeld);
         return digest.good();
     });
     return digest.good();
@@ -213,10 +204,8 @@ bool PlayRewindFacade::saveLocal(LocalSnapshot& saved) const {
         data.owner = nullptr;
         return false;
     }
-    m_travel.ceremonies.saveVoices(data.relicSpeech, data.promotionSpeech, data.relicCue,
-                                   data.promotionCue);
+    data.travel = m_travel.saveTravel();
     data.camera = m_cameras.saveView();
-    data.transition = m_travel.transition.state();
     data.names = m_hudLayer.saveNames();
     data.owner = this;
     return true;
@@ -229,7 +218,7 @@ bool PlayRewindFacade::canRestoreLocal(const LocalSnapshot& saved) const {
         return false;
     }
     const auto& data = *saved.m_data;
-    if (!m_party.admits(data.party, m_travel.ceremonies)) {
+    if (!m_travel.admitsParty(data.party)) {
         return false;
     }
     return local::admits(*this, sceneOwners(), data, local::noValues());
@@ -248,12 +237,11 @@ bool PlayRewindFacade::restoreLocal(const LocalSnapshot& saved) {
     }
     const auto& data = *saved.m_data;
     local::restore(*this, sceneOwners(), data, local::noValues());
-    m_travel.ceremonies.restoreVoices(data.relicSpeech, data.promotionSpeech, data.relicCue,
-                                      data.promotionCue);
+    m_travel.restoreSpeech(data.travel);
     m_session.restoreControl(data.state);
-    m_party.restoreLocal(data.party, m_travel.ceremonies);
+    m_travel.restoreParty(data.party);
     m_cameras.restoreView(data.camera);
-    m_travel.transition.restoreLocal(data.transition);
+    m_travel.restoreTransition(data.travel);
     m_hudLayer.restoreNames(data.names);
     return true;
 }
@@ -303,14 +291,14 @@ bool PlayRewindFacade::registerNativeDigestResources() {
     if (!m_party.registerFigures(resources)) {
         return false;
     }
-    if (!m_travel.ceremonies.registerRetainedFigures(resources)) {
+    if (!m_travel.registerFigures(resources)) {
         return false;
     }
     return m_combat.registerOpponents(resources, stage) &&
            m_session.world()->registerNativeResources(resources) &&
            m_combat.registerArsenal(resources) &&
-           m_travel.portals.registerNativeResources(resources) &&
-           m_travel.ceremonies.relics().registerNativeResources(resources) &&
+           m_travel.portals().registerNativeResources(resources) &&
+           m_travel.relics().registerNativeResources(resources) &&
            m_combat.effects().registerNativeResources(resources) && resources.good();
 }
 

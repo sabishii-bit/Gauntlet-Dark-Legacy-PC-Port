@@ -19,14 +19,14 @@
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayRecords.h"
 #include "game/scenes/play/PlaySessionContext.h"
-#include "game/scenes/play/PlayTravelState.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace gdl::game {
 class PlayOutputJournal {
 public:
     PlayOutputJournal(LevelSoundscape& audioRef, TriggerCues& triggerCuesRef,
                       PlaySessionContext& sessionRef, PlayPartyFacade& partyRef,
-                      PlayCombatFacade& combatRef, PlayTravelState& travelRef,
+                      PlayCombatFacade& combatRef, PlayTravelFacade& travelRef,
                       PlayCameraChain& camerasRef)
         : m_audio(audioRef), m_triggerCues(triggerCuesRef), m_session(sessionRef),
           m_party(partyRef), m_combat(combatRef), m_travel(travelRef), m_cameras(camerasRef) {}
@@ -89,13 +89,16 @@ public:
     void offerSoundtracks();
     void settleSoundtrack(bool force);
 
+    void suspendForImport();
+    void resumeAfterImport();
+
 private:
     LevelSoundscape& m_audio;
     TriggerCues& m_triggerCues;
     PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
-    PlayTravelState& m_travel;
+    PlayTravelFacade& m_travel;
     PlayCameraChain& m_cameras;
     struct OutputFrame {
         u64 epoch = 0;

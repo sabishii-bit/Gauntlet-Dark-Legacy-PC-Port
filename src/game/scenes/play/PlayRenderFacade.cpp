@@ -25,7 +25,7 @@ void PlayRenderFacade::gatherLights() {
 PartyFigures::Scene PlayRenderFacade::figureScene(f32 frameBlend) {
     return {.world = *m_session.world(),
             .weapons = m_combat.weapons(),
-            .departure = m_travel.departure,
+            .departure = m_travel.departure(),
             .frameBlend = frameBlend,
             .occupiedHand = m_combat.bossSequence().occupiedHand()};
 }
@@ -85,13 +85,12 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
     markSelection(&highlight);
     m_session.world()->drawOpaque(device, clip, camera, effectBlend);
     m_console.selectableObjects().draw(device, clip, m_session.world()->lighting());
-    m_travel.ceremonies.relics().draw(device, clip, m_session.world()->lighting(), camera,
-                                      effectBlend);
+    m_travel.relics().draw(device, clip, m_session.world()->lighting(), camera, effectBlend);
     m_dialogue.drawFigure(device, clip, effectBlend);
     m_figures.draw(device, m_party.simulation(), figureScene(frameBlend), clip, companionCamera);
-    m_travel.portals.draw(device, clip, m_session.world()->lighting(), &companionCamera,
-                          TreeModel::Pass::DepthWriting);
-    m_travel.transporters.draw(device, clip, m_session.world()->lighting(), effectBlend);
+    m_travel.portals().draw(device, clip, m_session.world()->lighting(), &companionCamera,
+                            TreeModel::Pass::DepthWriting);
+    m_travel.transporters().draw(device, clip, m_session.world()->lighting(), effectBlend);
     const CameraFrame effectCamera = companionCamera;
     m_combat.fixtures().draw(device, clip, m_session.world()->lighting(), &effectCamera,
                              effectBlend);
@@ -147,8 +146,8 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
                                         .bodies = swarm,
                                         .weapons = &m_combat.weapons()});
     }
-    m_travel.portals.draw(device, clip, m_session.world()->lighting(), &effectCamera,
-                          TreeModel::Pass::Effects);
+    m_travel.portals().draw(device, clip, m_session.world()->lighting(), &effectCamera,
+                            TreeModel::Pass::Effects);
     m_combat.fixtures().drawEffects(device, clip, m_session.world()->lighting(), &effectCamera,
                                     effectBlend);
     PartyFigures::drawEffects(device, m_party.simulation(), figureScene(frameBlend), clip,
@@ -156,12 +155,11 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
 
     if (!m_travel.ceremoniesWaiting() && !m_travel.relicsLead() &&
         !m_travel.importedScriptHolds()) {
-        m_travel.ceremonies.promotion().draw(device, clip, m_session.world()->lighting(),
-                                             effectBlend);
+        m_travel.promotion().draw(device, clip, m_session.world()->lighting(), effectBlend);
     }
     if (m_travel.relicCeremonyOn()) {
-        m_travel.ceremonies.relics().drawWizard(device, clip, m_session.world()->lighting(), camera,
-                                                effectBlend);
+        m_travel.relics().drawWizard(device, clip, m_session.world()->lighting(), camera,
+                                     effectBlend);
     }
 
     const auto drawVictoryWizard = [&] {
@@ -185,7 +183,7 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
     if (wizardNearer) {
         drawVictoryWizard();
     }
-    m_travel.arrival.drawEffects(device, clip, m_session.world()->lighting(), effectBlend);
+    m_travel.arrival().drawEffects(device, clip, m_session.world()->lighting(), effectBlend);
     if (const auto& selection = m_picking.selection();
         selection.has_value() && selection->kind == SceneSelection::Kind::Object) {
         if (const auto* imported = m_session.world()->imported()) {

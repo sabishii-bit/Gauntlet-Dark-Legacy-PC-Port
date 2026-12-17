@@ -283,7 +283,7 @@ BossCameraSubject PlayScene::bossSubject() const {
 }
 
 const StartCamera& PlayScene::startCamera() const {
-    return m_stage->m_travel.arrival.camera();
+    return m_stage->m_travel.arrival().camera();
 }
 
 SoundHandle PlayScene::music() const {
@@ -351,15 +351,15 @@ const PlayerMissiles& PlayScene::missiles() const {
 }
 
 const ExitPortals& PlayScene::portals() const {
-    return m_stage->m_travel.portals;
+    return m_stage->m_travel.portals();
 }
 
 const LevelTransporters& PlayScene::transporters() const {
-    return m_stage->m_travel.transporters;
+    return m_stage->m_travel.transporters();
 }
 
 const PortalDeparture& PlayScene::departure() const {
-    return m_stage->m_travel.departure;
+    return m_stage->m_travel.departure();
 }
 
 const SwitchCutscene& PlayScene::switchCutscene() const {
@@ -642,7 +642,7 @@ void PlayScene::blast(const Vec3& position, f32 radius, f32 damage) {
 }
 
 const TransitionScreen& PlayScene::transition() const {
-    return m_stage->m_travel.transition;
+    return m_stage->m_travel.transition();
 }
 
 bool PlayScene::leaving() const {
@@ -730,11 +730,11 @@ const AmbientSounds& PlayScene::ambience() const {
 }
 
 bool PlayScene::spawning() const {
-    return m_stage->m_travel.arrival.active();
+    return m_stage->m_travel.arrival().active();
 }
 
 usize PlayScene::spawnEffectCount() const {
-    return m_stage->m_travel.arrival.effectCount();
+    return m_stage->m_travel.arrival().effectCount();
 }
 
 std::optional<std::filesystem::path> PlayScene::seatFigureDirectory(s32 seat) const {
@@ -750,11 +750,11 @@ const SumnerFigure& PlayScene::sumner() const {
 }
 
 const TowerPromotion& PlayScene::promotion() const {
-    return m_stage->m_travel.ceremonies.promotion();
+    return m_stage->m_travel.promotion();
 }
 
 const TowerRelics& PlayScene::towerRelics() const {
-    return m_stage->m_travel.ceremonies.relics();
+    return m_stage->m_travel.relics();
 }
 
 bool PlayScene::showingRelicCeremony() const {

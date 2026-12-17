@@ -557,8 +557,8 @@ add_library(game STATIC
     scenes/play/PlayCombatFacade.cpp
     scenes/play/PlayDialogueMediator.h
     scenes/play/PlayDialogueMediator.cpp
-    scenes/play/PlayTravelState.h
-    scenes/play/PlayTravelState.cpp
+    scenes/play/PlayTravelFacade.h
+    scenes/play/PlayTravelFacade.cpp
     scenes/play/PlayCameraChain.h
     scenes/play/PlayCameraChain.cpp
     scenes/play/PlayOutputJournal.h
@@ -569,12 +569,12 @@ add_library(game STATIC
     scenes/play/PlayConsoleFacade.cpp
     scenes/play/PlayEncounterMediator.h
     scenes/play/PlayEncounterMediator.cpp
-    scenes/play/PlayMotionAdapter.h
-    scenes/play/PlayMotionAdapter.cpp
+    scenes/play/PlayMotionMediator.h
+    scenes/play/PlayMotionMediator.cpp
     scenes/play/PlayPickupMediator.h
     scenes/play/PlayPickupMediator.cpp
-    scenes/play/ImportedPlayAdapter.h
-    scenes/play/ImportedPlayAdapter.cpp
+    scenes/play/ImportedPlayMediator.h
+    scenes/play/ImportedPlayMediator.cpp
     scenes/play/PlayTriggerMediator.h
     scenes/play/PlayTriggerMediator.cpp
     scenes/play/PlayRenderFacade.h

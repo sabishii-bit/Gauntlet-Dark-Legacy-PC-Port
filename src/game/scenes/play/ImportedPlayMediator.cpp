@@ -1,4 +1,4 @@
-#include "game/scenes/play/ImportedPlayAdapter.h"
+#include "game/scenes/play/ImportedPlayMediator.h"
 
 #include <algorithm>
 #include <string>
@@ -6,52 +6,40 @@
 #include "engine/core/Types.h"
 
 namespace gdl::game {
-void ImportedPlayAdapter::suspendForImportedLevel(bool preserveImportedSpeech) {
+void ImportedPlayMediator::suspendForImportedLevel(bool preserveImportedSpeech) {
     if (!preserveImportedSpeech && m_session.world() && m_session.world()->imported()) {
         m_session.world()->imported()->stopSounds();
     }
 
-    m_output.endRecordedAudio();
-    m_output.pauseGameplaySounds();
-    m_audio.suspend();
-    m_audio.releaseSounds();
+    m_output.suspendForImport();
 }
 
-void ImportedPlayAdapter::resumeAfterImportedLevel() {
+void ImportedPlayMediator::resumeAfterImportedLevel() {
     if (!m_session.isOpen() || m_session.world() == nullptr) {
         return;
     }
-    m_audio.startMusic(m_session.services().assets, m_session.world()->level() != nullptr
-                                                        ? m_session.world()->level()->musicVolume
-                                                        : 1.0f);
-    m_audio.releaseSounds();
+    m_output.resumeAfterImport();
 }
 
-bool ImportedPlayAdapter::recoverImportedDeparture() {
+bool ImportedPlayMediator::recoverImportedDeparture() {
     auto* imported = m_session.world() ? m_session.world()->imported() : nullptr;
     if (!m_session.isOpen() || !m_session.leaving() || !imported || !imported->cancelDeparture()) {
         return false;
     }
 
     m_session.cancelDeparture();
-    m_travel.transition.clearAway();
+    m_travel.uncover();
     resumeAfterImportedLevel();
     return true;
 }
 
-void ImportedPlayAdapter::advanceImportedLevel(f32 seconds, std::vector<CameraSubject>& subjects,
-                                               const SessionInputs::Frame& inputs) {
+void ImportedPlayMediator::advanceImportedLevel(f32 seconds, std::vector<CameraSubject>& subjects,
+                                                const SessionInputs::Frame& inputs) {
     auto* imported = m_session.world()->imported();
     if (imported == nullptr) {
         return;
     }
-    std::vector<s32> opponentFloors;
-    const auto& enemies = m_combat.opponents().enemies();
-    for (s32 slot = 0; slot < enemies.most(); ++slot) {
-        if (const s32 floor = enemies.floorOf(slot); floor >= 0) {
-            opponentFloors.push_back(floor);
-        }
-    }
+    const auto opponentFloors = m_encounter.opponentFloors();
     imported->supportOpponents(opponentFloors);
     std::vector<PlayerActor*> standing;
     u32 interactionButtons = 0;
@@ -74,8 +62,7 @@ void ImportedPlayAdapter::advanceImportedLevel(f32 seconds, std::vector<CameraSu
     m_dialogue.openImportedDialogue();
     imported->affectArea(
         [&](const Vec3& position, f32 radius, f32 damage, u32 flags, std::vector<s32>& opponents) {
-            m_combat.opponents().blast(position, radius, damage, opponents, m_party.simulation(),
-                                       flags);
+            m_encounter.blastOpponents(position, radius, damage, opponents, flags);
         });
     applyImportedHazards(*imported);
     presentImportedPickups(*imported);
@@ -84,20 +71,10 @@ void ImportedPlayAdapter::advanceImportedLevel(f32 seconds, std::vector<CameraSu
         const auto& actor = m_party.members()[i].actor;
         subjects[i] = {actor.position(), actor.followPoint(), actor.height() * .5f};
     }
-    if (imported->travelRequested() && !m_session.leaving()) {
-        m_session.planDestination({});
-        m_session.depart();
-        if (!imported->departure()) {
-            m_travel.departure.begin(*m_session.device(), m_combat.weapons().textures);
-        }
-        const auto native = imported->departure();
-        if (!native || native->transportSound) {
-            m_audio.playNamed(PortalDeparture::kSound, PortalDeparture::kVolume);
-        }
-    }
+    m_travel.followImportedExit(*imported);
 }
 
-void ImportedPlayAdapter::holdImportedParty() {
+void ImportedPlayMediator::holdImportedParty() {
     auto* imported = m_session.world()->imported();
     if (imported == nullptr) {
         return;
@@ -111,7 +88,7 @@ void ImportedPlayAdapter::holdImportedParty() {
     imported->holdParty(standing);
 }
 
-void ImportedPlayAdapter::applyImportedHazards(ImportedLevel& imported) {
+void ImportedPlayMediator::applyImportedHazards(ImportedLevel& imported) {
     for (const auto& hit : imported.takeHazardHits()) {
         const auto victim = std::ranges::find_if(m_party.simulation(), [&](const auto& runtime) {
             return runtime.actor.player() == hit.player;
@@ -126,7 +103,7 @@ void ImportedPlayAdapter::applyImportedHazards(ImportedLevel& imported) {
     }
 }
 
-void ImportedPlayAdapter::presentImportedPickups(ImportedLevel& imported) {
+void ImportedPlayMediator::presentImportedPickups(ImportedLevel& imported) {
     for (const auto& receipt : imported.takePickups()) {
         const auto recipient = std::ranges::find_if(m_party.simulation(), [&](const auto& player) {
             return player.actor.player() == receipt.player;

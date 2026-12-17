@@ -11,13 +11,13 @@
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlaySessionContext.h"
-#include "game/scenes/play/PlayTravelState.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace gdl::game {
 class PlayCameraChain {
 public:
     PlayCameraChain(PlaySessionContext& sessionRef, PlayPartyFacade& partyRef,
-                    PlayCombatFacade& combatRef, PlayTravelState& travelRef)
+                    PlayCombatFacade& combatRef, PlayTravelFacade& travelRef)
         : m_session(sessionRef), m_party(partyRef), m_combat(combatRef), m_travel(travelRef) {}
 
     using SeatCameraStates = SeatCameras::States;
@@ -93,7 +93,7 @@ private:
     PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
-    PlayTravelState& m_travel;
+    PlayTravelFacade& m_travel;
 
     WorldCamera cameraOfSeat(s32 seat) const;
 };

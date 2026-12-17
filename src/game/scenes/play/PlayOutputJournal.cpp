@@ -94,10 +94,10 @@ void PlayOutputJournal::gatherRecordedAudio(const SessionInputs::Frame& inputs,
     const auto* level = m_session.world()->level();
     m_audio.gatherLoops(
         listeners, {frame.position, frame.right}, level != nullptr ? level->soundVolume : 1.0f,
-        m_session.switchCutscene().active() || m_travel.ceremonies.promotion().active() ||
+        m_session.switchCutscene().active() || m_travel.promotion().active() ||
             m_travel.relicCeremonyOn(),
         &m_session.world()->scene(),
-        m_session.leaving() ? std::nullopt : m_travel.portals.flamePosition(visitors), hourglass);
+        m_session.leaving() ? std::nullopt : m_travel.portals().flamePosition(visitors), hourglass);
     TriggerCues::gatherAudio(*m_session.world(), m_audio);
     m_combat.gatherAudio();
 }
@@ -176,8 +176,7 @@ void PlayOutputJournal::updateAmbience() {
     const LevelInfo* level = m_session.world()->level();
     m_audio.updateAmbience(listeners, AmbientEar{frame.position, frame.right},
                            level != nullptr ? level->soundVolume : 1.0f,
-                           m_session.switchCutscene().active() ||
-                               m_travel.ceremonies.promotion().active() ||
+                           m_session.switchCutscene().active() || m_travel.promotion().active() ||
                                m_travel.relicCeremonyOn(),
                            &m_session.world()->scene());
     std::optional<Vec3> hourglass;
@@ -223,5 +222,19 @@ void PlayOutputJournal::settleSoundtrack(bool force) {
     m_soundtrack = asked;
 
     m_audio.chooseSoundtrack(asked);
+}
+
+void PlayOutputJournal::suspendForImport() {
+    endRecordedAudio();
+    pauseGameplaySounds();
+    m_audio.suspend();
+    m_audio.releaseSounds();
+}
+
+void PlayOutputJournal::resumeAfterImport() {
+    m_audio.startMusic(m_session.services().assets, m_session.world()->level() != nullptr
+                                                        ? m_session.world()->level()->musicVolume
+                                                        : 1.0f);
+    m_audio.releaseSounds();
 }
 }

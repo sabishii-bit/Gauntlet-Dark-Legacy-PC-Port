@@ -9,7 +9,7 @@
 
 namespace gdl::game {
 bool PlayPassageMediator::leaveBy(usize portal) {
-    const ExitPortals::Portal& exit = m_travel.portals.portal(portal);
+    const ExitPortals::Portal& exit = m_travel.portals().portal(portal);
     if (ExitPortals::returnsToTower(m_session.world()->ref(), exit)) {
         m_session.planDestination(LevelRef::tower());
         log::info("Portal {}: back to the tower", exit.tag);
@@ -68,45 +68,45 @@ PlayOutcome PlayPassageMediator::advanceDeparture(s32 ticks, f32 seconds,
     }
     m_encounter.answerTowerPrompts(inputs);
     if (!nativeDeparture) {
-        m_travel.departure.update(ticks);
+        m_travel.advanceDeparture(ticks);
     }
-    m_travel.portals.animate(seconds);
-    if (!nativeDeparture && m_travel.departure.started()) {
+    m_travel.animatePortals(seconds);
+    if (!nativeDeparture && m_travel.departure().started()) {
         std::vector<CameraSubject> subjects;
         for (usize i = 0; i < m_party.size(); ++i) {
             if (!m_party.isDown(i)) {
                 const auto& actor = m_party.members()[i].actor;
-                subjects.push_back({actor.position() + m_travel.departure.displacement(),
-                                    actor.followPoint() + m_travel.departure.displacement(),
+                subjects.push_back({actor.position() + m_travel.departure().displacement(),
+                                    actor.followPoint() + m_travel.departure().displacement(),
                                     actor.height() * 0.5f});
             }
         }
         m_cameras.followParty(subjects, seconds);
         if (m_session.soloCameras()) {
-            m_cameras.followSeatCameras(m_cameras.partySubjects(m_travel.departure.displacement()),
-                                        seconds);
+            m_cameras.followSeatCameras(
+                m_cameras.partySubjects(m_travel.departure().displacement()), seconds);
         }
         if (imported) {
             imported->followCamera(subjects, seconds);
         }
     }
 
-    if (!nativeDeparture && m_travel.departure.started()) {
-        m_travel.transition.comeUp();
+    if (!nativeDeparture && m_travel.departure().started()) {
+        m_travel.cover();
     }
     m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
     bool nativeCovered = false;
     if (nativeDeparture) {
         if (const auto native = imported->departure(); native && native->finished) {
             if (!native->whiteFade) {
-                m_travel.transition.comeUp();
+                m_travel.cover();
             }
-            nativeCovered = native->covered(m_travel.transition.covering());
+            nativeCovered = native->covered(m_travel.transition().covering());
         }
     }
     m_combat.updateEffects(seconds);
     m_output.updateAmbience();
-    return (nativeDeparture ? nativeCovered : m_travel.transition.covering()) && !dying
+    return (nativeDeparture ? nativeCovered : m_travel.transition().covering()) && !dying
                ? PlayOutcome::Travel
                : PlayOutcome::Running;
 }
@@ -115,7 +115,7 @@ void PlayPassageMediator::advanceEntrance(s32 ticks, f32 seconds,
                                           const SessionInputs::Frame& inputs) {
     const LevelInfo* entrance = m_session.world()->level();
     m_cameras.watchOpponents(entrance != nullptr && entrance->earlyEnemies);
-    m_travel.arrival.animate(seconds);
+    m_travel.animateArrival(seconds);
     for (const PlayerRuntime& runtime : m_party.members()) {
         const std::unique_ptr<PlayerFigure>& figure = runtime.figure;
         if (figure != nullptr) {
@@ -132,22 +132,22 @@ void PlayPassageMediator::advanceEntrance(s32 ticks, f32 seconds,
     }
     m_imported.holdImportedParty();
     m_output.updateAmbience();
-    const bool cameraHandoff = m_travel.arrival.camera().active();
+    const bool cameraHandoff = m_travel.arrival().camera().active();
 
     const bool bossView = m_cameras.bossCameraOn();
-    m_travel.arrival.advance(ticks, anyButton(inputs),
-                             bossView ? m_session.bossCamera().camera().position
-                                      : m_cameras.sharedCamera().camera().position,
-                             bossView ? m_session.bossCamera().attention()
-                                      : m_cameras.sharedCamera().attention());
-    if (m_travel.arrival.takeTitleLanded()) {
+    m_travel.advanceArrival(ticks, anyButton(inputs),
+                            bossView ? m_session.bossCamera().camera().position
+                                     : m_cameras.sharedCamera().camera().position,
+                            bossView ? m_session.bossCamera().attention()
+                                     : m_cameras.sharedCamera().attention());
+    if (m_travel.takeTitleLanded()) {
         if (const LevelInfo* level = m_session.world()->level();
             level != nullptr && !m_session.world()->isTower()) {
             m_audio.announceTitle(level->flags);
         }
     }
     if (!m_travel.spawning()) {
-        if (cameraHandoff && m_travel.arrival.camera().mode() == StartCamera::Mode::Standard) {
+        if (cameraHandoff && m_travel.arrival().camera().mode() == StartCamera::Mode::Standard) {
             std::vector<CameraSubject> subjects;
             for (const auto& player : m_party.members()) {
                 if (player.life == PlayerLife::Standing) {
@@ -177,11 +177,11 @@ std::optional<PlayOutcome> PlayPassageMediator::advancePortals(s32 ticks, f32 se
         log::info("All players have fallen; back to the tower");
         return PlayOutcome::Travel;
     }
-    const std::optional<usize> reached = m_travel.portals.update(ticks, seconds, standing);
+    const std::optional<usize> reached = m_travel.portals().update(ticks, seconds, standing);
     const CameraFrame ear = CameraFrame::of(m_cameras.presentedCamera());
-    m_audio.updateExitFlame(m_travel.portals.flamePosition(standing), {ear.position, ear.right});
+    m_audio.updateExitFlame(m_travel.portals().flamePosition(standing), {ear.position, ear.right});
     const LevelInfo* level = m_session.world()->level();
-    const std::vector<s32> waiting = m_travel.portals.takeWaiting();
+    const std::vector<s32> waiting = m_travel.portals().takeWaiting();
     for (const s32 index : waiting) {
         if (level == nullptr || level->bossType < 0) {
             m_hudLayer.postHelp(HelpMessages::kEveryoneToExit, static_cast<usize>(index));
@@ -199,14 +199,14 @@ std::optional<PlayOutcome> PlayPassageMediator::advancePortals(s32 ticks, f32 se
     if (const auto portal = reached; portal.has_value() && leaveBy(*portal)) {
         m_audio.updateExitFlame(std::nullopt, {});
         m_encounter.settleOpponentRewards();
-        if (m_travel.portals.portal(*portal).secret) {
-            m_session.enterSecret(m_travel.portals.portal(*portal).departurePosition.value_or(
-                m_travel.portals.portal(*portal).position));
-            m_travel.portals.consume(*portal);
+        if (m_travel.portals().portal(*portal).secret) {
+            m_session.enterSecret(m_travel.portals().portal(*portal).departurePosition.value_or(
+                m_travel.portals().portal(*portal).position));
+            m_travel.portals().consume(*portal);
             return PlayOutcome::Travel;
         }
         m_session.depart();
-        m_travel.departure.begin(*m_session.device(), m_combat.weapons().textures);
+        m_travel.beginDeparture();
         m_audio.playNamed(PortalDeparture::kSound, PortalDeparture::kVolume);
     }
     return std::nullopt;

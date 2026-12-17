@@ -18,7 +18,7 @@
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayRecords.h"
 #include "game/scenes/play/PlaySessionContext.h"
-#include "game/scenes/play/PlayTravelState.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace gdl::game {
 class PlayRewindFacade {
@@ -26,7 +26,7 @@ public:
     PlayRewindFacade(LevelSoundscape& audioRef, TextureSet& staticTexturesRef,
                      PlaySessionContext& sessionRef, PlayPartyFacade& partyRef,
                      PlayCombatFacade& combatRef, PlayDialogueMediator& dialogueRef,
-                     PlayTravelState& travelRef, PlayCameraChain& camerasRef,
+                     PlayTravelFacade& travelRef, PlayCameraChain& camerasRef,
                      PlayHudFacade& hudLayerRef, PlayConsoleFacade& consoleRef)
         : m_audio(audioRef), m_staticTextures(staticTexturesRef), m_session(sessionRef),
           m_party(partyRef), m_combat(combatRef), m_dialogue(dialogueRef), m_travel(travelRef),
@@ -51,7 +51,7 @@ private:
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;
-    PlayTravelState& m_travel;
+    PlayTravelFacade& m_travel;
     PlayCameraChain& m_cameras;
     PlayHudFacade& m_hudLayer;
     PlayConsoleFacade& m_console;

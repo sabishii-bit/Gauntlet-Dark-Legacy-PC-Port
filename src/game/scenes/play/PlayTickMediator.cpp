@@ -42,8 +42,7 @@ PlayOutcome PlayTickMediator::advanceNative(f64 deltaSeconds, const SessionInput
         return PlayOutcome::Running;
     }
 
-    m_travel.transition.update(seconds);
-    m_travel.ceremonies.relics().animate(seconds);
+    m_travel.advanceTransition(seconds);
     if (m_session.leaving()) {
         return m_passage.advanceDeparture(ticks, seconds, inputs);
     }
@@ -65,8 +64,7 @@ PlayOutcome PlayTickMediator::advanceNative(f64 deltaSeconds, const SessionInput
         m_passage.advanceEntrance(ticks, seconds, playing);
         return PlayOutcome::Running;
     }
-    if (m_travel.ceremonies.promotion().active() && !m_session.welcome().cutting() &&
-        !m_travel.relicsLead() && !m_travel.importedScriptHolds()) {
+    if (m_travel.promotionReady()) {
         updatePromotion(ticks, seconds);
         return PlayOutcome::Running;
     }
@@ -83,11 +81,9 @@ PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
     m_combat.captureEffects();
     m_session.world()->capturePresentation();
     m_combat.captureFixtures();
-    m_travel.ceremonies.relics().capturePresentation();
-    m_travel.arrival.capturePresentation();
-    m_travel.transporters.capturePresentation();
+    m_travel.captureTravel();
     m_dialogue.capture();
-    m_travel.ceremonies.promotion().capturePresentation();
+    m_travel.capturePromotion();
     m_combat.captureBoss();
     m_session.beginFrame();
     m_cameras.capture();
@@ -102,7 +98,7 @@ PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
     m_session.world()->setPlayerCount(joinedPlayers);
     m_audio.setPlayerCount(joinedPlayers);
     m_audio.updateNarration(seconds);
-    m_travel.ceremonies.advanceSpeech(seconds);
+    m_travel.advanceSpeech(seconds);
     m_combat.advanceMusic(seconds);
     m_hudLayer.stepClocks(ticks, seconds);
     const s32 reader = m_dialogue.liveHintReader();
@@ -111,14 +107,14 @@ PlayTickMediator::TickClock PlayTickMediator::beginTick(f64 deltaSeconds) {
                              m_session.switchCutscene().active() || m_dialogue.messageActive() ||
                              m_session.welcome().cutting() ||
                              (m_dialogue.visiting() && reader < 0) ||
-                             m_travel.ceremonies.promotion().active() || m_travel.relicCeremonyOn(),
+                             m_travel.promotion().active() || m_travel.relicCeremonyOn(),
                          reader);
     return {ticks, seconds};
 }
 
 PlayOutcome PlayTickMediator::advanceGameOver(s32 ticks, f32 seconds) {
     m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
-    m_travel.portals.animate(seconds);
+    m_travel.animatePortals(seconds);
     m_combat.updateEffects(seconds);
     m_output.updateAmbience();
     if (m_session.gameOver().step(ticks)) {
@@ -208,17 +204,17 @@ void PlayTickMediator::advancePowerupsAndWorld(s32 ticks, f32 seconds, bool held
     m_combat.updateFigures(seconds);
     m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
     m_combat.opponents().syncFloors();
-    m_travel.transporters.syncFloors(m_session.world()->collision());
+    m_travel.syncFloors();
     m_session.world()->revealCrystals(seconds);
     m_hudLayer.stepPickups(ticks, seconds);
     m_dialogue.animate(seconds);
     m_combat.equipFigures();
-    m_motion.updateTransporters(ticks, seconds, held);
+    m_travel.updateTransporters(ticks, seconds, held, m_cameras, m_hudLayer);
 }
 
 void PlayTickMediator::updatePromotion(s32 ticks, f32 seconds) {
     const bool entering = m_party.animateEntrance(ticks, seconds);
-    m_travel.ceremonies.promotion().animate(seconds);
+    m_travel.animatePromotion(seconds);
     m_session.world()->update(seconds, PlayerPowerups::timeStopped(m_party.simulation()));
     m_dialogue.animate(seconds);
     m_combat.updateEffects(seconds);
@@ -226,7 +222,7 @@ void PlayTickMediator::updatePromotion(s32 ticks, f32 seconds) {
     if (entering) {
         return;
     }
-    m_travel.ceremonies.advancePromotion(m_travel.ceremonyScene(), ticks);
+    m_travel.advancePromotion(ticks);
 }
 
 void PlayTickMediator::updateTowerRelics(s32 ticks, f32 seconds) {
@@ -247,6 +243,6 @@ void PlayTickMediator::updateTowerRelics(s32 ticks, f32 seconds) {
     if (entering) {
         return;
     }
-    m_travel.ceremonies.advanceRelics(m_travel.ceremonyScene(), m_travel.portals, ticks, seconds);
+    m_travel.advanceRelics(ticks, seconds);
 }
 }

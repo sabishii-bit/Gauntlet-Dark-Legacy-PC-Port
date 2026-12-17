@@ -4,16 +4,16 @@ add_executable(tests
     game/scenes/play/PlayTickMediatorTests.cpp
     game/scenes/play/PlayRewindFacadeTests.cpp
     game/scenes/play/PlayStageFacadeTests.cpp
-    game/scenes/play/ImportedPlayAdapterTests.cpp
+    game/scenes/play/ImportedPlayMediatorTests.cpp
     game/scenes/play/PlayTriggerMediatorTests.cpp
     game/scenes/play/PlayEncounterMediatorTests.cpp
-    game/scenes/play/PlayMotionAdapterTests.cpp
+    game/scenes/play/PlayMotionMediatorTests.cpp
     game/scenes/play/PlayPickupMediatorTests.cpp
     game/scenes/play/PlayOutputJournalTests.cpp
     game/scenes/play/PlayHudFacadeTests.cpp
     game/scenes/play/PlayConsoleFacadeTests.cpp
     game/scenes/play/PlayDialogueMediatorTests.cpp
-    game/scenes/play/PlayTravelStateTests.cpp
+    game/scenes/play/PlayTravelFacadeTests.cpp
     game/scenes/play/PlayCameraChainTests.cpp
     game/scenes/play/PlayHistoryProxyTests.cpp
     game/scenes/play/PlayRecordsTests.cpp

@@ -133,7 +133,7 @@ void PlayEncounterMediator::updateVictory(s32 ticks, f32 seconds) {
         !m_session.leaving()) {
         m_session.planDestination(LevelRef::tower());
         m_session.depart();
-        m_travel.transition.comeUp();
+        m_travel.cover();
     }
 }
 
@@ -451,5 +451,16 @@ void PlayEncounterMediator::activateArena(const CombatArenaActivation& activatio
     } else {
         m_combat.fixtures().safeRocks().scheduleActivation(activation.index, activation.delay);
     }
+}
+
+std::vector<s32> PlayEncounterMediator::opponentFloors() const {
+    std::vector<s32> opponentFloors;
+    const auto& enemies = m_combat.opponents().enemies();
+    for (s32 slot = 0; slot < enemies.most(); ++slot) {
+        if (const s32 floor = enemies.floorOf(slot); floor >= 0) {
+            opponentFloors.push_back(floor);
+        }
+    }
+    return opponentFloors;
 }
 }

@@ -8,7 +8,7 @@
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
-#include "game/scenes/play/ImportedPlayAdapter.h"
+#include "game/scenes/play/ImportedPlayMediator.h"
 #include "game/scenes/play/PlayFixture.h"
 
 namespace {
@@ -40,9 +40,8 @@ TEST_CASE(
     "[play-parts][assets]") {
     test::FakeRenderDevice device;
     test::PlayFixture stage;
-    ImportedPlayAdapter subject{stage.audio,  stage.session,   stage.party,
-                                stage.combat, stage.dialogue,  stage.travel,
-                                stage.output, stage.encounter, stage.loot};
+    ImportedPlayMediator subject{stage.session, stage.party,     stage.dialogue, stage.travel,
+                                 stage.output,  stage.encounter, stage.loot};
 
     const auto root = test::assetOrSkip("PDATA/WAR.WAD").parent_path().parent_path();
 

@@ -102,9 +102,9 @@ std::optional<Vec3> PlayCameraChain::cursorAim(Vec2 cursor, const Vec3& position
 }
 
 bool PlayCameraChain::scriptedCamera() const {
-    return m_session.switchCutscene().showing() || m_travel.arrival.camera().active() ||
+    return m_session.switchCutscene().showing() || m_travel.arrival().camera().active() ||
            m_session.welcome().camera().has_value() ||
-           (m_travel.ceremonies.promotion().active() && !m_travel.importedScriptHolds()) ||
+           (m_travel.promotion().active() && !m_travel.importedScriptHolds()) ||
            m_travel.relicCeremonyOn();
 }
 
@@ -229,8 +229,8 @@ std::optional<WorldCamera> PlayCameraChain::switchView() const {
 }
 
 std::optional<WorldCamera> PlayCameraChain::arrivalView() const {
-    if (m_travel.arrival.camera().active()) {
-        return m_travel.arrival.camera().camera();
+    if (m_travel.arrival().camera().active()) {
+        return m_travel.arrival().camera().camera();
     }
     return std::nullopt;
 }
@@ -243,17 +243,16 @@ std::optional<WorldCamera> PlayCameraChain::welcomeView() const {
 }
 
 std::optional<WorldCamera> PlayCameraChain::promotionView() const {
-    if (const auto& promotion = m_travel.ceremonies.promotion().camera();
-        promotion.has_value() && !m_travel.ceremoniesWaiting() &&
-        m_travel.ceremonies.promotion().active() && !m_travel.relicsLead() &&
-        !m_travel.importedScriptHolds()) {
+    if (const auto& promotion = m_travel.promotion().camera();
+        promotion.has_value() && !m_travel.ceremoniesWaiting() && m_travel.promotion().active() &&
+        !m_travel.relicsLead() && !m_travel.importedScriptHolds()) {
         return *promotion;
     }
     return std::nullopt;
 }
 
 std::optional<WorldCamera> PlayCameraChain::ceremonyView() const {
-    if (const auto& ceremony = m_travel.ceremonies.relics().camera();
+    if (const auto& ceremony = m_travel.relics().camera();
         ceremony.has_value() && m_travel.relicCeremonyOn()) {
         return *ceremony;
     }

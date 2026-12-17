@@ -22,7 +22,7 @@
 #include "game/scenes/play/PlayHistoryProxy.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlaySessionContext.h"
-#include "game/scenes/play/PlayTravelState.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace gdl::game {
 class PlayHudFacade final : public PickupPresentation {
@@ -36,7 +36,7 @@ public:
 
     PlayHudFacade(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                   PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
-                  PlayDialogueMediator& dialogueRef, PlayTravelState& travelRef,
+                  PlayDialogueMediator& dialogueRef, PlayTravelFacade& travelRef,
                   PlayCameraChain& camerasRef)
         : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
           m_dialogue(dialogueRef), m_travel(travelRef), m_cameras(camerasRef) {}
@@ -120,7 +120,7 @@ private:
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;
-    PlayTravelState& m_travel;
+    PlayTravelFacade& m_travel;
     PlayCameraChain& m_cameras;
 
     void drawMechanicsHud();

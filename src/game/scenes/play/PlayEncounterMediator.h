@@ -17,7 +17,7 @@
 #include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlaySessionContext.h"
-#include "game/scenes/play/PlayTravelState.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace gdl::game {
 class PlayEncounterMediator final : public FixtureHost,
@@ -29,7 +29,7 @@ public:
     GDL_NON_COPYABLE_NON_MOVABLE(PlayEncounterMediator);
     PlayEncounterMediator(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                           PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
-                          PlayTravelState& travelRef, PlayCameraChain& camerasRef,
+                          PlayTravelFacade& travelRef, PlayCameraChain& camerasRef,
                           PlayOutputJournal& outputRef, PlayHudFacade& hudLayerRef)
         : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
           m_travel(travelRef), m_cameras(camerasRef), m_output(outputRef), m_hudLayer(hudLayerRef) {
@@ -49,12 +49,16 @@ public:
     void sayWithName(usize index, std::string_view line, f32 wait);
     void settleOpponentRewards();
 
+    std::vector<s32> opponentFloors() const;
+    void blastOpponents(const Vec3& position, f32 radius, f32 damage, std::vector<s32>& reached,
+                        u32 flags) override;
+
 private:
     LevelSoundscape& m_audio;
     PlaySessionContext& m_session;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
-    PlayTravelState& m_travel;
+    PlayTravelFacade& m_travel;
     PlayCameraChain& m_cameras;
     PlayOutputJournal& m_output;
     PlayHudFacade& m_hudLayer;
@@ -71,8 +75,6 @@ private:
                     const PlayerImpact& impact) override;
     bool lesson(s32 id, usize member) override;
     void card(s32 seat, std::string_view name) override;
-    void blastOpponents(const Vec3& position, f32 radius, f32 damage, std::vector<s32>& reached,
-                        u32 flags) override;
     bool releaseEnemy(s32 record, const Vec3& position, s32 count) override;
     void shatterPotion(s32 kind, const Vec3& position) override;
     void hurtByAttack(usize member, f32 damage, HurtKind kind, const PlayerImpact& impact) override;
