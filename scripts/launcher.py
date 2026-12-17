@@ -13,7 +13,7 @@
     python scripts/launcher.py check-folder <folder> [--json] [--release]   # judged for an install
     python scripts/launcher.py parity <arguments for launcher_parity.py, such as --verify>
     python scripts/launcher.py package [--tests]   # a launcher file that installs this tree's game
-    python scripts/launcher.py check-entry [--noexec DIR] [--container IMAGE] [--keep]
+    python scripts/launcher.py check-entry [--noexec DIR] [--container IMAGE]
 
 Cargo runs from src/launcher, so its rust-toolchain.toml and .cargo/config.toml apply, with its
 home in build/cargo-home (shared with the netplay crate) and its target directory in
@@ -434,8 +434,6 @@ def rehearsal_build() -> int:
 
 
 def release_tools():
-    """The release scripts' launcher file module, imported when a package is made, since no other
-    command needs the release scripts."""
     if str(RELEASE_SCRIPTS) not in sys.path:
         sys.path.insert(0, str(RELEASE_SCRIPTS))
     import launcher_file
@@ -562,10 +560,14 @@ def entry_log(env: Dict[str, str], identifier: str) -> pathlib.Path:
     return pathlib.Path(env[XDG_STATE_HOME], identifier, *ENTRY_LOG)
 
 
+def entry_files(env: Dict[str, str], identifier: str, report: str
+                ) -> Tuple[pathlib.Path, pathlib.Path]:
+    return entry_log(env, identifier), CHECK_ENTRY / "reports" / report
+
+
 def entry_window_run(program: pathlib.Path, env: Dict[str, str], identifier: str, report: str,
                      wanted: Sequence[Tuple[str, Dict[str, object]]]) -> None:
-    log = entry_log(env, identifier)
-    written = CHECK_ENTRY / "reports" / report
+    log, written = entry_files(env, identifier, report)
     before = len(logged_events(log))
     command = [*entry_display(os.environ), str(program), "--check-window", "--diagnostic-log",
                str(written)]
@@ -582,31 +584,32 @@ def placed_copy(placement: str, copy: pathlib.Path) -> List[Tuple[str, Dict[str,
             ("exec", {"copy": str(copy)})]
 
 
-def tamper(copy: pathlib.Path) -> None:
+def tamper(copy: pathlib.Path, files: Sequence[pathlib.Path]) -> None:
     with open(copy, "r+b") as stream:
         stream.seek(TAMPERED_AT)
         byte = stream.read(1)
         if not byte:
-            raise EntryCheckFailure(f"the window copy {copy} ends before byte {TAMPERED_AT}")
+            raise EntryCheckFailure(f"the window copy {copy} ends before byte {TAMPERED_AT}",
+                                    *files)
         stream.seek(TAMPERED_AT)
         stream.write(bytes([byte[0] ^ TAMPER_MASK]))
 
 
-def expect_window_copy(copy: pathlib.Path, digest: str) -> None:
+def expect_window_copy(copy: pathlib.Path, digest: str, files: Sequence[pathlib.Path]) -> None:
     if not copy.is_file() or entry_tools().file_digest(copy) != digest:
-        raise EntryCheckFailure(f"the window copy {copy} does not hold the release window")
+        raise EntryCheckFailure(f"the window copy {copy} does not hold the release window", *files)
 
 
 def entry_pass_a(member: pathlib.Path, digest: str, identifier: str, version: str) -> None:
     env = entry_environment(CHECK_ENTRY / "xdg a")
     copy = pathlib.Path(env[XDG_CACHE_HOME], identifier, COPY_FOLDER, digest)
-    runs = (("copy written", None), ("copy reused", None), ("copy replaced", tamper))
-    for number, (placement, change) in enumerate(runs, 1):
-        if change is not None:
-            change(copy)
-        entry_window_run(member, env, identifier, f"a{number}{LOG_SUFFIX}",
-                         placed_copy(placement, copy))
-        expect_window_copy(copy, digest)
+    runs = (("copy written", False), ("copy reused", False), ("copy replaced", True))
+    for number, (placement, tampered) in enumerate(runs, 1):
+        if tampered:
+            tamper(copy, entry_files(env, identifier, f"a{number - 1}{LOG_SUFFIX}"))
+        report = f"a{number}{LOG_SUFFIX}"
+        entry_window_run(member, env, identifier, report, placed_copy(placement, copy))
+        expect_window_copy(copy, digest, entry_files(env, identifier, report))
     installation = CHECK_ENTRY / "install"
     (installation / INSTALLATION_STATE).mkdir(parents=True)
     installed = installation / INSTALLED_LAUNCHER
@@ -614,9 +617,9 @@ def entry_pass_a(member: pathlib.Path, digest: str, identifier: str, version: st
     os.chmod(installed, PROGRAM_MODE)
     expect_output(installed, ["--version"], [version])
     copy = pathlib.Path(os.path.realpath(installation), INSTALLATION_STATE, COPY_FOLDER, digest)
-    entry_window_run(installed, env, identifier, f"a4{LOG_SUFFIX}",
-                     placed_copy("copy written", copy))
-    expect_window_copy(copy, digest)
+    report = f"a4{LOG_SUFFIX}"
+    entry_window_run(installed, env, identifier, report, placed_copy("copy written", copy))
+    expect_window_copy(copy, digest, entry_files(env, identifier, report))
 
 
 def entry_pass_b(member: pathlib.Path, shared: pathlib.Path, identifier: str) -> None:
@@ -737,14 +740,7 @@ def print_tail(path: pathlib.Path) -> None:
         print(f"  {line}", file=sys.stderr)
 
 
-def drop_programs(folder: pathlib.Path) -> None:
-    for top, _, names in os.walk(folder):
-        for name in names:
-            if not name.endswith(LOG_SUFFIX):
-                os.unlink(os.path.join(top, name))
-
-
-def check_entry(noexec: Optional[str], container: Optional[str], keep: bool) -> int:
+def check_entry(noexec: Optional[str], container: Optional[str]) -> int:
     if not sys.platform.startswith("linux"):
         print("check-entry runs on Linux", file=sys.stderr)
         return 2
@@ -770,8 +766,6 @@ def check_entry(noexec: Optional[str], container: Optional[str], keep: bool) -> 
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
         print(f"check-entry: failed: {error}", file=sys.stderr)
         return 1
-    if not keep:
-        drop_programs(CHECK_ENTRY)
     print("check-entry: passed")
     return 0
 
@@ -839,8 +833,6 @@ def main(argv: Optional[List[str]] = None) -> int:
                              help="a folder mounted noexec, for the memfd pass")
     entry_check.add_argument("--container", metavar="IMAGE",
                              help="a bare image, such as ubuntu:24.04, for the message pass")
-    entry_check.add_argument("--keep", action="store_true",
-                             help="keep the programs in the folder, not only the logs")
     # Listed for --help alone: every argument after the word goes to the gate unread, since
     # argparse would refuse the gate's options as ones it does not know.
     commands.add_parser("parity", add_help=False,
@@ -893,7 +885,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.command == "package":
         return package_launcher(args.tests)
     if args.command == "check-entry":
-        return check_entry(args.noexec, args.container, args.keep)
+        return check_entry(args.noexec, args.container)
     env = dict(os.environ) if gate else environment()
     if args.command == "check-window" and args.webview2_folder is not None:
         env = without_variable(env, WEBVIEW2_FOLDER_VARIABLE)

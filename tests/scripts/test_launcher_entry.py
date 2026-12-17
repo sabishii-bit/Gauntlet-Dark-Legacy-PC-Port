@@ -242,15 +242,14 @@ class CheckEntryTests(unittest.TestCase):
     def test_the_options_reach_the_check(self):
         with mock.patch.object(launcher, "stop_on_signals"), \
                 mock.patch.object(launcher, "check_entry", return_value=0) as check:
-            self.assertEqual(launcher.main(["check-entry", "--noexec", "n", "--container", IMAGE,
-                                            "--keep"]), 0)
+            self.assertEqual(launcher.main(["check-entry", "--noexec", "n", "--container", IMAGE]),
+                             0)
             launcher.main(["check-entry"])
-        self.assertEqual(check.call_args_list, [mock.call("n", IMAGE, True),
-                                                mock.call(None, None, False)])
+        self.assertEqual(check.call_args_list, [mock.call("n", IMAGE), mock.call(None, None)])
 
     def test_the_plan_builds_the_programs_then_runs_every_pass(self):
         code, out, err, entry, output = self.checked(
-            ["--noexec", str(self.noexec), "--container", IMAGE, "--keep"])
+            ["--noexec", str(self.noexec), "--container", IMAGE])
         self.assertEqual((code, err), (0, ""))
         self.assertTrue(out.endswith("check-entry: passed\n"), out)
         member = self.member()
@@ -391,10 +390,24 @@ class CheckEntryTests(unittest.TestCase):
             copy = Path(next(value for key, value in events[3][1] if key == "path"))
             copy.write_bytes(b"spoiled")
             return events
-        code, _, err, entry, _ = self.checked([], entry=FakeEntry(changes={2: spoiled}))
-        self.assertEqual(code, 1)
-        self.assertEqual(entry.windows, 2)
-        self.assertIn("does not hold the release window", err)
+        for number in (2, 4):
+            with self.subTest(run=number):
+                code, _, err, entry, _ = self.checked([],
+                                                      entry=FakeEntry(changes={number: spoiled}))
+                self.assertEqual(code, 1)
+                self.assertEqual(entry.windows, number)
+                self.assertIn("does not hold the release window", err)
+                self.assertIn("entry.log:", err)
+                self.assertIn(f"a{number}.log", err)
+
+    def test_a_copy_too_short_to_tamper_with_names_the_runs_files(self):
+        copy = program(self.root / "short", ELF)
+        files = (self.root / "entry.log", self.root / "a2.log")
+        with self.assertRaises(launcher.EntryCheckFailure) as refused:
+            launcher.tamper(copy, files)
+        self.assertEqual(refused.exception.files, files)
+        self.assertIn(f"ends before byte {launcher.TAMPERED_AT}", str(refused.exception))
+        self.assertEqual(copy.read_bytes(), ELF)
 
     def test_pass_zero_fails_on_another_version(self):
         code, _, err, entry, _ = self.checked([], output=FakeOutput(version="9.9.9"))
@@ -403,18 +416,28 @@ class CheckEntryTests(unittest.TestCase):
         self.assertIn("--version exited 0", err)
 
     def test_a_container_case_that_answers_otherwise_fails(self):
-        cases = {
-            ("ubuntu", True, ()): (1, "", "gdl-launcher: rule=webkitMissing\n"
-                                          "gdl-launcher: missing=libwebkit2gtk-4.1.so.0\n"
-                                          "gdl-launcher: dialog=none\n"),
-            ("root", True, ()): (1, "", "gdl-launcher: rule=root package=x\n"
-                                        "gdl-launcher: dialog=none\n"),
-            ("ubuntu", False, ()): (1, "", "gdl-launcher: rule=noDisplay\n"
-                                           "gdl-launcher: dialog=none\n"),
-            ("ubuntu", False, ("--bogus",)): (2, "", "gdl-launcher: rule=windowArgs\n"),
-            ("root", False, ("--version",)): (1, "", ""),
-        }
-        for case, answer in cases.items():
+        webkit = ("ubuntu", True, ())
+        code, out, err = CONTAINER_ANSWERS[webkit]
+        cases = [
+            (webkit, (1, "", "gdl-launcher: rule=webkitMissing\n"
+                             "gdl-launcher: missing=libwebkit2gtk-4.1.so.0\n"
+                             "gdl-launcher: dialog=none\n")),
+            (webkit, (code, out, err.replace("dialog=none", "dialog=zenity"))),
+            (webkit, (code, out, err.replace("missing=libwebkit2gtk-4.1.so.0,", "missing="))),
+            (("root", True, ()), (1, "", "gdl-launcher: rule=root package=x\n"
+                                         "gdl-launcher: dialog=none\n")),
+            (("ubuntu", False, ()), (1, "", "gdl-launcher: rule=noDisplay\n"
+                                            "gdl-launcher: dialog=none\n")),
+            (("ubuntu", False, ("--bogus",)), (2, "", "gdl-launcher: rule=windowArgs\n")),
+            (("ubuntu", False, ("--bogus",)), (
+                2, "", "start refused: windowArgs: the window does not take --bogus\n"
+                       "gdl-launcher: rule=windowArgs\n")),
+            (("ubuntu", False, ("--check-payload",)), (
+                0, "Verified 9.9.9 (linux-x64)\nFeatures: none\n", "")),
+            (("ubuntu", False, ("--version",)), (0, "9.9.9\n", "")),
+            (("root", False, ("--version",)), (1, "", "")),
+        ]
+        for case, answer in cases:
             with self.subTest(case=case):
                 code, _, err, _, _ = self.checked(["--container", IMAGE],
                                                   output=FakeOutput({case: answer}))
@@ -436,13 +459,22 @@ class CheckEntryTests(unittest.TestCase):
         self.assertIn("failed twice", err)
         self.assertFalse([command for command in output.calls if command[0] == "docker"])
 
-    def test_only_the_logs_stay_without_keep(self):
-        code, _, _, _, _ = self.checked([])
+    def test_the_folder_stays_after_a_run_and_is_renewed_at_the_next(self):
+        code, _, _, entry, _ = self.checked([])
         self.assertEqual(code, 0)
-        left = sorted(path.relative_to(self.folder).as_posix()
-                      for path in self.folder.rglob("*") if path.is_file())
-        self.assertEqual(left, [f"xdg a/state/{IDENTIFIER}/logs/entry.log"])
-        self.assertFalse(self.member().exists())
+        installation = self.folder / "install"
+        kept = [self.member(), installation / launcher.INSTALLED_LAUNCHER,
+                self.folder / payload.RUNTIME_SECTION,
+                self.folder / "xdg a" / "cache" / IDENTIFIER / "bin" / entry.digest,
+                installation / launcher.INSTALLATION_STATE / "bin" / entry.digest,
+                self.folder / "xdg a" / "state" / IDENTIFIER / "logs" / "entry.log"]
+        for path in kept:
+            self.assertTrue(path.is_file(), path)
+        stray = program(self.folder / "stray", b"")
+        code, _, err, entry, _ = self.checked([])
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(entry.windows, 4)
+        self.assertFalse(stray.exists())
 
     def test_a_just_written_program_is_started_again_while_its_text_is_busy(self):
         busy = OSError(errno.ETXTBSY, "Text file busy")
@@ -790,7 +822,7 @@ class EntryWorkflowTests(unittest.TestCase):
         with mock.patch.object(launcher, "stop_on_signals"), \
                 mock.patch.object(launcher, "check_entry", return_value=0) as check:
             self.assertEqual(launcher.main(self.script(ENTRY_STEP)), 0)
-        check.assert_called_once_with(folder, IMAGE, False)
+        check.assert_called_once_with(folder, IMAGE)
 
     def test_the_logs_artifact_keeps_the_reports_and_both_entry_logs(self):
         step = self.named[LOGS_STEP]
