@@ -381,8 +381,9 @@ def release_markers(staging: Path) -> list:
 
 
 def require_clean_launcher_source():
-    listed = subprocess.check_output(["git", "status", "--porcelain", "--ignored", "--",
-                                      LAUNCHER_SOURCE], cwd=ROOT, text=True).splitlines()
+    listed = subprocess.check_output(["git", "status", "--porcelain", "--ignored=traditional",
+                                      "--untracked-files=normal", "--", LAUNCHER_SOURCE],
+                                     cwd=ROOT, text=True).splitlines()
     unexpected = [line for line in listed if line != GENERATED_LAUNCHER_SOURCE]
     if unexpected:
         raise ValueError("Release builds require the launcher's source as committed, without "

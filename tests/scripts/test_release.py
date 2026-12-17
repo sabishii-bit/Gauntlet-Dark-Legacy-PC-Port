@@ -376,7 +376,8 @@ class ReleaseTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "launcher's source"):
                         release.require_clean_launcher_source()
             self.assertEqual(check_output.call_args.args[0],
-                             ["git", "status", "--porcelain", "--ignored", "--", "src/launcher"])
+                             ["git", "status", "--porcelain", "--ignored=traditional",
+                              "--untracked-files=normal", "--", "src/launcher"])
 
     def test_the_launcher_must_link_its_c_runtime_and_webview2_loader_statically(self):
         allowed = ("kernel32.dll", "api-ms-win-crt-runtime-l1-1-0.dll", "api-ms-win-crt-heap-l1-1-0.dll")
@@ -461,7 +462,7 @@ class ReleaseBuildTests(unittest.TestCase):
         if command[:2] == ["git", "rev-parse"]:
             return "0123abcd\n"
         if command[:2] == ["git", "status"]:
-            return release.GENERATED_LAUNCHER_SOURCE + "\n" if "--ignored" in command else ""
+            return release.GENERATED_LAUNCHER_SOURCE + "\n" if "--ignored=traditional" in command else ""
         if command[:2] == ["git", "ls-files"]:
             return "data/config.json\n"
         if command[-1] == "--version":
