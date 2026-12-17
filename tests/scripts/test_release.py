@@ -426,6 +426,22 @@ class ReleaseTests(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             release.main()
 
+    def test_check_launcher_tools_refuses_a_notice_larger_than_the_licence_page_shows(self):
+        notice = self.root / "notice.txt"
+        notice.write_text("notice", encoding="utf-8")
+        oversized = self.root / "oversized.txt"
+        oversized.write_bytes(b"n" * (release.MAX_NOTICE_LEN + 1))
+        out = io.StringIO()
+        with mock.patch("release.ROOT", self.root), mock.patch(
+                "release.networking_notices", return_value=[(notice, "licenses/rust.txt")]), mock.patch(
+                "release.launcher_program_notices", return_value=[(oversized, "licenses/launcher/rust.txt")]), \
+                mock.patch.object(sys, "argv", ["release.py", "check-launcher-tools"]), \
+                contextlib.redirect_stdout(out):
+            with self.assertRaisesRegex(ValueError, "licence page"):
+                release.main()
+        self.assertEqual(out.getvalue(), "")
+        self.assertEqual(list((self.root / "build").iterdir()), [])
+
     def test_version_and_tag_are_semver_and_identical(self):
         path = self.root / "VERSION"
         path.write_text("0.1.0-alpha.1\n")
@@ -454,6 +470,10 @@ class ReleaseBuildTests(unittest.TestCase):
         self.calls = []
         self.windows_checked = []
         self.window_check_fails = False
+        self.launcher_status = release.GENERATED_LAUNCHER_SOURCE + "\n"
+        self.features = launcher_file.NO_FEATURES
+        self.notice = b"GNU GENERAL PUBLIC LICENSE\n"
+        self.sections = "  [ 1] .text PROGBITS 0000000000001000 001000 000010 00 AX 0 0 16\n"
 
     def system(self, windows):
         return payload.WINDOWS_PLATFORM if windows else payload.LINUX_PLATFORM
@@ -463,13 +483,13 @@ class ReleaseBuildTests(unittest.TestCase):
         if command[:2] == ["git", "rev-parse"]:
             return "0123abcd\n"
         if command[:2] == ["git", "status"]:
-            return release.GENERATED_LAUNCHER_SOURCE + "\n" if "--ignored=traditional" in command else ""
+            return self.launcher_status if "--ignored=traditional" in command else ""
         if command[:2] == ["git", "ls-files"]:
             return "data/config.json\n"
         if command[-1] == "--version":
             return BETA + "\n"
         if command[0] == "readelf":
-            return "  [ 1] .text PROGBITS 0000000000001000 001000 000010 00 AX 0 0 16\n"
+            return self.sections
         raise AssertionError(f"unexpected command: {command}")
 
     def run_program(self, command, **options):
@@ -482,7 +502,7 @@ class ReleaseBuildTests(unittest.TestCase):
             self.assertTrue(os.access(command[0], os.X_OK))
             record = payload.runtime_build_info(Path(command[0]))
             return subprocess.CompletedProcess(
-                command, 0, f"Verified {record['version']} ({record['platform']})\nFeatures: none\n", "")
+                command, 0, f"Verified {record['version']} ({record['platform']})\n{self.features}\n", "")
         elif "--check-window" in command:
             program = Path(command[command.index("--check-window") - 1])
             self.assertTrue(os.access(program, os.X_OK))
@@ -509,7 +529,7 @@ class ReleaseBuildTests(unittest.TestCase):
         config.parent.mkdir(exist_ok=True)
         config.write_text("{}", encoding="utf-8")
         notice = self.root / "project-notice.txt"
-        notice.write_text("GNU GENERAL PUBLIC LICENSE\n", encoding="utf-8")
+        notice.write_bytes(self.notice)
         args = SimpleNamespace(output=self.output, allow_dirty=False, debug_output=self.debug_output)
         display = {name: value for name, value in os.environ.items()
                    if name not in ("DISPLAY", "WAYLAND_DISPLAY")}
@@ -529,6 +549,8 @@ class ReleaseBuildTests(unittest.TestCase):
             self.devenv_run = stack.enter_context(mock.patch("release.devenv.run"))
             self.imports = stack.enter_context(mock.patch(
                 "release.package.pe_imports", return_value=("kernel32.dll", "api-ms-win-crt-runtime-l1-1-0.dll")))
+            self.check_sections = stack.enter_context(mock.patch.object(
+                launcher_file, "check_sections", wraps=launcher_file.check_sections))
             stack.enter_context(mock.patch("release.subprocess.check_output", side_effect=self.check_output))
             stack.enter_context(mock.patch("release.subprocess.run", side_effect=self.run_program))
             stack.enter_context(mock.patch.dict(os.environ, display, clear=True))
@@ -556,6 +578,15 @@ class ReleaseBuildTests(unittest.TestCase):
         with zipfile.ZipFile(io.BytesIO(data)) as archive:
             return json.loads(archive.read("build-info.json")), archive.read(self.game.name)
 
+    def assert_runtime_checked(self, windows):
+        (twin,) = [command for command in self.calls if command[1:] == ["--check-payload"]]
+        self.assertEqual(Path(twin[0]).name, "gdl-launcher-headless")
+        (call,) = self.check_sections.call_args_list
+        staged, *rest = call.args
+        self.assertEqual(staged.parent, Path(twin[0]).parent)
+        self.assertEqual(staged.name, self.outputs(windows)[0].name if windows else payload.linux_member(BETA))
+        self.assertEqual(rest, [BETA, self.system(windows)])
+
     def test_a_windows_build_writes_the_launcher_its_licences_and_their_checksum_list(self):
         self.build(windows=True)
         launcher, _, _ = self.outputs(True)
@@ -571,6 +602,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertEqual((record["commit"], record["executable"]), ("0123abcd", "gauntlet.exe"))
         self.assertEqual(game, b"game with debug information")
         self.assertEqual(self.windows_checked, [launcher.name])
+        self.assert_runtime_checked(True)
         self.imports.assert_called_once()
         commands = [call.args[0] for call in self.devenv_run.call_args_list]
         self.assertEqual([command[:2] for command in commands], [["cmake", "--preset"], ["cmake", "--build"],
@@ -601,6 +633,7 @@ class ReleaseBuildTests(unittest.TestCase):
         debug = self.debug_output / f"gauntlet-{BETA}-linux-x64.debug"
         self.assertEqual(debug.read_bytes(), b"debug information")
         self.assertEqual(self.windows_checked, [payload.linux_member(BETA)])
+        self.assert_runtime_checked(False)
         self.imports.assert_not_called()
         names = [command[0] for command in self.calls]
         objcopy, strip = names.index("objcopy"), names.index("strip")
@@ -640,6 +673,57 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assert_checksum_list(False)
         self.assertEqual((self.debug_output / f"gauntlet-{BETA}-linux-x64.debug").read_bytes(),
                          b"debug information")
+
+    def assert_nothing_written(self):
+        self.assertEqual(list(self.output.iterdir()), [])
+        self.assertFalse(self.debug_output.exists())
+        self.assertEqual(self.windows_checked, [])
+
+    def test_a_launcher_source_with_other_files_is_refused_before_anything_is_built(self):
+        self.launcher_status = "?? src/launcher/desktop/stray.rs\n"
+        for windows in (True, False):
+            with self.subTest(windows=windows):
+                with self.assertRaisesRegex(ValueError, "launcher's source"):
+                    self.build(windows)
+                self.devenv_run.assert_not_called()
+                self.assertFalse(self.output.exists())
+
+    def test_a_headless_program_that_reports_an_optional_feature_is_refused(self):
+        self.features = "Features: test-hooks"
+        for windows in (True, False):
+            with self.subTest(windows=windows):
+                with self.assertRaisesRegex(ValueError, "not 'Features: none'"):
+                    self.build(windows)
+                self.assert_nothing_written()
+                self.check_sections.assert_not_called()
+
+    def test_a_notice_larger_than_the_licence_page_shows_is_refused_before_the_runtime_is_packed(self):
+        self.notice = b"n" * (release.MAX_NOTICE_LEN + 1)
+        for windows in (True, False):
+            with self.subTest(windows=windows):
+                with self.assertRaisesRegex(ValueError, "licence page"):
+                    self.build(windows)
+                self.assert_nothing_written()
+                self.assertNotIn(["--check-payload"], [command[1:] for command in self.calls])
+
+    def test_a_launcher_file_that_carries_another_runtime_than_the_one_checked_is_refused(self):
+        def digest(path):
+            if path.name == payload.RUNTIME_SECTION:
+                return "0" * 64
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+        for windows in (True, False):
+            with self.subTest(windows=windows), mock.patch("release.digest", side_effect=digest):
+                with self.assertRaisesRegex(ValueError, "another runtime"):
+                    self.build(windows)
+                self.assert_nothing_written()
+                self.imports.assert_not_called()
+
+    def test_a_stripped_game_that_still_carries_debug_sections_is_refused(self):
+        self.sections = "  [27] .debug_info PROGBITS 0000000000000000 004000 000100 00 0 0 1\n"
+        with self.assertRaisesRegex(ValueError, "debug sections"):
+            self.build(windows=False)
+        self.assert_nothing_written()
+        self.assertNotIn(["--check-payload"], [command[1:] for command in self.calls])
 
     def test_debug_information_never_lands_in_the_published_folder(self):
         for debug_output in (self.output, self.output / "debug"):
