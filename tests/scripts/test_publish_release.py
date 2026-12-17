@@ -1,4 +1,6 @@
 from pathlib import Path
+import contextlib
+import fnmatch
 import io
 import json
 import os
@@ -20,6 +22,7 @@ from publish_release import (ALPHA_TAGS, CI_LAUNCHER_JOBS, RETAINED_RELEASES, ch
                              check_publication, is_alpha, main as publish_main,
                              publication_is_prerelease, prune_releases, require_green_ci,
                              require_new_version, retired_releases, validated_assets)
+import release
 from release import digest, make_payload
 
 SECTIONS_VECTORS = json.loads((ROOT / "tests" / "scripts" / "data" / "launcher" / "sections-vectors.json")
@@ -38,6 +41,8 @@ LIVE_TAGS = ("v1.4.1-alpha.3", "v1.4.2-alpha.3", "v1.4.3-alpha.3", "v2.0.0-alpha
 FIRST_BETA = "v1.0.0-beta"
 GREEN_RUN = "1\tcompleted\tsuccess\n"
 GREEN_JOBS = "".join(f"{job}\tsuccess\n" for job in CI_LAUNCHER_JOBS)
+RELEASE_WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
+RUNNER_PLATFORMS = {"windows-latest": payload.WINDOWS_PLATFORM, "ubuntu-24.04": payload.LINUX_PLATFORM}
 DOCS_ONLY_JOBS = ("What changed\tsuccess\nWindows (MSVC)\tskipped\nLinux (GCC)\tskipped\n"
                   "Netplay transport (${{ matrix.os }})\tskipped\nLauncher (${{ matrix.os }})\tskipped\n"
                   "Lint (clang-tidy)\tsuccess\n")
@@ -54,6 +59,12 @@ def github(tags=(), run=GREEN_RUN, jobs=GREEN_JOBS, published=()):
             return "".join(f"{tag}\n" for tag in tags)
         return "".join(f"{tag}\t{str(draft).lower()}\n" for tag, draft in published)
     return answer
+
+
+def release_workflow_jobs():
+    workflow = RELEASE_WORKFLOW.read_text(encoding="utf-8")
+    build = workflow.split("\n  launchers:\n", 1)[1].split("\n  publish:\n", 1)[0]
+    return workflow, build, workflow.split("\n  publish:\n", 1)[1]
 
 
 def tar_member(name, data=b"", kind=tarfile.REGTYPE, link="", mode=payload.LAUNCHER_MODE):
@@ -481,18 +492,57 @@ class PublishReleaseTests(unittest.TestCase):
         self.assertIn("needs: preflight", workflow)
         publication = workflow.split("  publish:", 1)[1]
         self.assertIn("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')", publication)
-        self.assertIn("needs: installers", publication)
+        self.assertIn("needs: launchers", publication)
 
     def test_manual_rebuild_can_select_source_without_bypassing_publication_guard(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()
         inputs = workflow.split("  workflow_dispatch:", 1)[1].split("permissions:", 1)[0]
         self.assertIn("source_ref:", inputs)
         self.assertIn("required: false", inputs)
-        installers = workflow.split("  installers:", 1)[1].split("  publish:", 1)[0]
-        self.assertIn("ref: ${{ inputs.source_ref || github.ref }}", installers)
+        launchers = workflow.split("  launchers:", 1)[1].split("  publish:", 1)[0]
+        self.assertIn("ref: ${{ inputs.source_ref || github.ref }}", launchers)
         publication = workflow.split("  publish:", 1)[1]
         self.assertIn("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')", publication)
         self.assertNotIn("inputs.source_ref", publication)
+
+    def test_the_release_build_runs_once_for_each_released_platform(self):
+        _, build, _ = release_workflow_jobs()
+        systems = re.search(r"^        os: \[(.+)\]$", build, re.MULTILINE)[1].split(", ")
+        self.assertEqual(tuple(RUNNER_PLATFORMS.get(system, system) for system in systems),
+                         payload.RELEASE_PLATFORMS)
+
+    def test_the_publish_job_downloads_only_the_launcher_assets(self):
+        _, build, publication = release_workflow_jobs()
+        uploads = {}
+        for step in build.split("\n      - ")[1:]:
+            if "uses: actions/upload-artifact@" in step:
+                name = re.search(r"^          name: (.+)$", step, re.MULTILINE)[1]
+                uploads[name] = re.search(r"^          path: (.+)$", step, re.MULTILINE)[1]
+        pattern = re.search(r"^          pattern: (.+)$", publication, re.MULTILINE)[1]
+        downloaded = [name for name in uploads if fnmatch.fnmatchcase(name, pattern)]
+        self.assertEqual([uploads[name] for name in downloaded], ["out/releases/*"])
+        self.assertEqual("out/debug/*" in uploads.values(),
+                         payload.LINUX_PLATFORM in payload.RELEASE_PLATFORMS)
+
+    def test_the_release_build_sets_up_the_launcher_and_installs_no_python_packages(self):
+        workflow, build, _ = release_workflow_jobs()
+        self.assertEqual(re.findall(r"run: python scripts/setup\.py (.+)$", build, re.MULTILINE),
+                         ["--yes --no-build --launcher"])
+        for word in ("pip install", "requirements.txt", "QT_QPA_PLATFORM"):
+            self.assertNotIn(word, workflow)
+
+    def test_every_release_command_the_workflow_runs_is_one_release_py_accepts(self):
+        workflow, _, _ = release_workflow_jobs()
+        commands = sorted(set(re.findall(r"python scripts/release/release\.py ([\w-]+)", workflow)))
+        self.assertIn("check-launcher-tools", commands)
+        exits = [(command, 0) for command in commands] + [("check-installer-tools", 2)]
+        for command, code in exits:
+            with self.subTest(command=command), mock.patch.object(
+                    sys, "argv", ["release.py", command, "--help"]), contextlib.redirect_stdout(
+                    io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                with self.assertRaises(SystemExit) as stop:
+                    release.main()
+                self.assertEqual(stop.exception.code, code)
 
     def test_each_platform_ships_its_launcher_file_licences_and_checksum_list(self):
         assets = validated_assets(self.assets, self.tag)
