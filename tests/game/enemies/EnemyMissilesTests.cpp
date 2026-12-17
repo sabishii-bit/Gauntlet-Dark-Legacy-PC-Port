@@ -1821,4 +1821,45 @@ TEST_CASE("Maze of Illusion's archer shoots through the invisible fence on the r
     CHECK(hits[0].player == 0);
 }
 
+TEST_CASE("the Fields zombie's lob skims a lofted post by its half-size sweep onto the player on "
+          "the spikes, where a lob twice its size bursts on the post",
+          "[game][enemies][assets][missile-sweep]") {
+    const auto dir = test::assetOrSkip("LEVELS/LEVELG1/WORLDS.PS2").parent_path();
+    WorldLayout layout;
+    REQUIRE(layout.load(dir));
+    WorldCollision collision;
+    REQUIRE(collision.load(dir, layout));
+    const auto& objects = layout.objects();
+    const auto named = std::ranges::find_if(
+        objects, [](const WorldObject& object) { return object.name == "G1LOFTEDSU#151"; });
+    REQUIRE(named != objects.end());
+    const auto post = static_cast<s32>(named - objects.begin());
+    const Vec3 thrownFrom{-26.184f, 33.605f, -139.026f};
+    const Vec3 spikeBedMiddle{-36.2f, 29.95f, -125.3f};
+    const std::array party{characterAt(Vec3{-36.2f, 26.117f, -125.3f})};
+    constexpr f32 kSceneTick = 1.0f / 60.0f;
+    constexpr s32 kMostTicks = 120;
+    const auto firstHits = [&](f32 radius) {
+        EnemyMissileKind bomb = EnemyMissileKind::bomb();
+        bomb.radius = radius;
+        EnemyMissiles missiles;
+        missiles.launch(bomb, thrownFrom, spikeBedMiddle, 1.0f, nullptr, 0);
+        std::vector<EnemyMissileHit> hits;
+        for (s32 tick = 0; tick < kMostTicks && hits.empty(); ++tick) {
+            missiles.update(kSceneTick, &collision, party);
+            hits = missiles.takeHits();
+        }
+        return hits;
+    };
+    const f32 bombRadius = EnemyMissileKind::bomb().radius;
+    const auto skimmed = firstHits(bombRadius);
+    REQUIRE_FALSE(skimmed.empty());
+    CHECK_FALSE(skimmed[0].worldContact);
+    CHECK(skimmed[0].player == 0);
+    const auto stopped = firstHits(2.0f * bombRadius);
+    REQUIRE_FALSE(stopped.empty());
+    CHECK(stopped[0].worldContact);
+    CHECK(stopped[0].worldObject == post);
+}
+
 } // namespace

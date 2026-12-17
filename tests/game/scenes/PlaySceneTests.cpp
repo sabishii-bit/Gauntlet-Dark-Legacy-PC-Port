@@ -48,6 +48,7 @@
 #include "game/enemies/Enemies.h"
 #include "game/enemies/EnemyAnimator.h"
 #include "game/enemies/EnemyKinds.h"
+#include "game/enemies/EnemyMissiles.h"
 #include "game/enemies/Generators.h"
 #include "game/hud/ChallengeHud.h"
 #include "game/level/ItemFigure.h"
@@ -2556,10 +2557,13 @@ TEST_CASE("spikes make whoever they catch flinch where they stand",
     PlayScene scene;
     const std::vector<PartyMember> party{PartyMember{0, save}};
     REQUIRE(scene.open(device, context, world, party, options));
+    scene.setCheats(0, PlayScene::ConsoleCheats{.noTarget = true});
     const PlayScene::Inputs still{};
     for (s32 i = 0; i < 600 && scene.actor(0)->save().health() == 400; ++i) {
         scene.update(1.0 / 60.0, still);
     }
+    REQUIRE(scene.enemyMissiles().count() == 0);
+    REQUIRE(scene.enemyMissiles().burstCount() == 0);
     ClassDataSet classes;
     REQUIRE(classes.load(root / "PDATA"));
     const ClassStats* stats = classes.stats(save.character);
@@ -3004,6 +3008,7 @@ TEST_CASE("in the fields a turbo attack breaks what is about it, a charge rams, 
     const std::vector<PartyMember> third{member};
     options.position = Vec3{-36.2f, 26.5f, -125.3f};
     REQUIRE(scene.open(device, context, world, third, options));
+    scene.setCheats(0, PlayScene::ConsoleCheats{.noTarget = true});
     for (s32 i = 0; i < 400 && awaitingEntrance(scene); ++i) {
         scene.update(1.0 / 60.0, still);
     }
