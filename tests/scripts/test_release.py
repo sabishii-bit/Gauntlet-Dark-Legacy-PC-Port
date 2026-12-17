@@ -16,6 +16,7 @@ from installer.install import retry_locked
 from publish_release import RETAINED_RELEASES, changelog, check_publication, main as publish_main, publication_is_prerelease, prune_releases, require_green_ci, require_new_version, retired_releases, validated_assets
 from release import build_release, check_frozen_installer, dependency_notices, digest, installer_notices, make_payload, networking_notices, project_notices, public_runtime_files
 from installer.releases import runtime_name
+import release
 
 
 class ReleaseTests(unittest.TestCase):
@@ -155,6 +156,82 @@ class ReleaseTests(unittest.TestCase):
         command = run.call_args.args[0]
         self.assertEqual(command[:4], ["cmake", "--preset", "windows-ninja-release", "--fresh"])
         self.assertEqual(command[command.index("-B") + 1], str(self.root / "build/release-windows-x64"))
+
+    def test_release_configures_every_release_entry_on_each_system(self):
+        common = ["-DGDL_ENABLE_NETPLAY=ON", "-DGDL_EMBED_DISC_ICON=OFF",
+                  "-DGDL_ENABLE_VULKAN_VALIDATION=OFF", "-DGDL_ASSET_DIR=", "-DGDL_UNPACKED_DIR=",
+                  f"-DGDL_DATA_DIR={self.root / 'data'}",
+                  "-DGDL_TEST_DISCOVERY_FILTER=~[gpu]~[assets]~[unpacked]"]
+        for windows, preset, system, extra in (
+                (True, "windows-ninja-release", "win32", []),
+                (False, "linux-ninja-release", "linux", ["-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON"])):
+            args = SimpleNamespace(output=self.root / "publication", allow_dirty=False)
+            with self.subTest(system=system), mock.patch("release.ROOT", self.root), mock.patch(
+                    "release.platform.machine", return_value="x86_64"), mock.patch(
+                    "release.sys.platform", system), mock.patch("release.devenv.WINDOWS", windows), mock.patch(
+                    "release.version", return_value=self.tag[1:]), mock.patch(
+                    "release.subprocess.check_output", side_effect=["commit\n", ""]), mock.patch(
+                    "release.devenv.release_preset", return_value=preset), mock.patch(
+                    "release.devenv.run", side_effect=RuntimeError("stop before configure")) as run:
+                with self.assertRaisesRegex(RuntimeError, "stop before configure"):
+                    build_release(args)
+            binary = self.root / "build" / f"release-{'windows' if windows else 'linux'}-x64"
+            self.assertEqual(run.call_args.args[0], ["cmake", "--preset", preset, "--fresh", "-B",
+                                                     str(binary), *common, *extra])
+
+    def test_presets_inherit_cache_variables_as_cmake_reads_them(self):
+        presets = {"configurePresets": [
+            {"name": "base", "cacheVariables": {"SHARED": "base", "DROPPED": "set"}},
+            {"name": "other", "cacheVariables": {"SHARED": "other", "OTHER": "yes"}},
+            {"name": "child", "inherits": ["other", "base"],
+             "cacheVariables": {"OWN": {"type": "BOOL", "value": "ON"}, "DROPPED": None}},
+            {"name": "grandchild", "inherits": "child", "cacheVariables": {"OTHER": "no"}}]}
+        (self.root / "CMakePresets.json").write_text(json.dumps(presets), encoding="utf-8")
+        with mock.patch("release.ROOT", self.root):
+            self.assertEqual(release.preset_cache_variables("grandchild"),
+                             {"SHARED": "other", "OTHER": "no", "OWN": "ON"})
+
+    def configured_cache(self, binary, **changes):
+        """A CMake cache as the Windows release preset and the release entries leave it, with
+        `changes` to its values, a value of None dropping the entry."""
+        values = {"CMAKE_EXPORT_COMPILE_COMMANDS:UNINITIALIZED": "ON",
+                  "CMAKE_BUILD_TYPE:STRING": "RelWithDebInfo",
+                  "CMAKE_CXX_COMPILER:FILEPATH": "C:/Program Files/MSVC/bin/cl.exe",
+                  "VCPKG_TARGET_TRIPLET:STRING": "x64-windows-static",
+                  "CMAKE_MSVC_RUNTIME_LIBRARY:UNINITIALIZED": "MultiThreaded",
+                  "GDL_ENABLE_NETPLAY:BOOL": "ON", "GDL_EMBED_DISC_ICON:BOOL": "OFF",
+                  "GDL_ENABLE_VULKAN_VALIDATION:BOOL": "OFF", "GDL_ASSET_DIR:PATH": "",
+                  "GDL_UNPACKED_DIR:PATH": "", "GDL_DATA_DIR:PATH": (release.ROOT / "data").as_posix(),
+                  "GDL_TEST_DISCOVERY_FILTER:STRING": "~[gpu]~[assets]~[unpacked]",
+                  "GDL_CARGO_HOME:PATH": "C:/elsewhere/cargo-home"}
+        for key, value in changes.items():
+            name = next(entry for entry in values if entry.split(":")[0] == key)
+            if value is None:
+                del values[name]
+            else:
+                values[name] = value
+        binary.mkdir(parents=True, exist_ok=True)
+        (binary / "CMakeCache.txt").write_text(
+            "# This is the CMakeCache file.\n\n//Build type\n"
+            + "".join(f"{name}={value}\n" for name, value in values.items()), encoding="utf-8")
+
+    def test_a_folder_counts_as_configured_only_with_every_release_entry(self):
+        binary = self.root / "build" / "release-windows-x64"
+        with mock.patch("release.devenv.WINDOWS", True), mock.patch(
+                "release.devenv.release_preset", return_value="windows-ninja-release"):
+            self.assertFalse(release.configured(binary))
+            self.configured_cache(binary)
+            self.assertTrue(release.configured(binary))
+            for changes in ({"GDL_EMBED_DISC_ICON": "ON"}, {"GDL_ENABLE_NETPLAY": "OFF"},
+                            {"GDL_ASSET_DIR": "W:/disc/Gauntlet"}, {"GDL_ASSET_DIR": None},
+                            {"GDL_DATA_DIR": (self.root / "data").as_posix()},
+                            {"GDL_TEST_DISCOVERY_FILTER": "~[gpu]"},
+                            {"VCPKG_TARGET_TRIPLET": "x64-windows"},
+                            {"CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreadedDLL"},
+                            {"CMAKE_BUILD_TYPE": "Debug"}):
+                with self.subTest(changes=changes):
+                    self.configured_cache(binary, **changes)
+                    self.assertFalse(release.configured(binary))
 
     def test_project_license_and_attribution_ship_verbatim_in_payload(self):
         root = Path(__file__).resolve().parents[2]

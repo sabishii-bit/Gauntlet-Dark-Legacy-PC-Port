@@ -245,9 +245,146 @@ def networking_notices(staging):
     return [(notice, "licenses/rust.txt")]
 
 
-def build_release(args):
+def system_name() -> str:
+    """The release platform this machine builds: x86-64 Windows or Linux, never another."""
     if platform.machine().lower() not in ("amd64", "x86_64") or sys.platform not in ("win32", "linux"):
         raise ValueError("Build on x86-64 Windows or Linux; cross-compilation is not supported")
+    return "windows-x64" if devenv.WINDOWS else "linux-x64"
+
+
+def build_folder(system: str) -> Path:
+    """The build folder dedicated to `system`'s release game."""
+    return ROOT / "build" / f"release-{system}"
+
+
+def cache_entries() -> dict:
+    """The cache entries a release game is configured with beyond its preset's: netplay on, no
+    disc icon, retail inputs or Vulkan validation, the checked-in data, and unit tests that leave
+    out the private tiers."""
+    entries = {"GDL_ENABLE_NETPLAY": "ON", "GDL_EMBED_DISC_ICON": "OFF",
+               "GDL_ENABLE_VULKAN_VALIDATION": "OFF", "GDL_ASSET_DIR": "", "GDL_UNPACKED_DIR": "",
+               "GDL_DATA_DIR": str(ROOT / "data"),
+               "GDL_TEST_DISCOVERY_FILTER": "~[gpu]~[assets]~[unpacked]"}
+    if not devenv.WINDOWS:
+        entries["CMAKE_BUILD_RPATH_USE_ORIGIN"] = "ON"
+    return entries
+
+
+def configure_command(binary: Path) -> list:
+    """The command that configures `binary` afresh as a release game on the release preset, so
+    that an older dynamic-CRT cache keeps none of its toolchain or runtime selections; built
+    source artifacts are kept."""
+    return ["cmake", "--preset", devenv.release_preset(), "--fresh", "-B", str(binary),
+            *(f"-D{name}={value}" for name, value in cache_entries().items())]
+
+
+def preset_cache_variables(name: str) -> dict:
+    """The cache variables configure preset `name` sets, with those of the presets it inherits:
+    its own win, then the earlier of its parents, as CMake reads them."""
+    presets = {preset["name"]: preset for preset in json.loads(
+        (ROOT / "CMakePresets.json").read_text(encoding="utf-8"))["configurePresets"]}
+    preset = presets[name]
+    parents = preset.get("inherits", [])
+    values = {}
+    for parent in reversed([parents] if isinstance(parents, str) else parents):
+        values.update(preset_cache_variables(parent))
+    for variable, value in (preset.get("cacheVariables") or {}).items():
+        if isinstance(value, dict):
+            value = value.get("value")
+        if value is None:
+            values.pop(variable, None)
+        else:
+            values[variable] = str(value)
+    return values
+
+
+def cached_values(binary: Path) -> dict:
+    """Every entry of `binary`'s CMake cache by name, its value as written; none when unconfigured."""
+    cache = binary / "CMakeCache.txt"
+    if not cache.is_file():
+        return {}
+    return dict(re.findall(r"^([^#/\n][^:\n]*):[A-Z]+=(.*)$", cache.read_text(encoding="utf-8"),
+                           re.MULTILINE))
+
+
+def same_cache_value(found: str, wanted: str) -> bool:
+    """Whether a cached value is the one wanted, a path compared as the system compares paths, since
+    CMake writes them with forward slashes."""
+    if found == wanted:
+        return True
+    return bool(found and wanted) and (os.path.normcase(os.path.normpath(found))
+                                       == os.path.normcase(os.path.normpath(wanted)))
+
+
+def configured(binary: Path) -> bool:
+    """Whether `binary` is configured as configure_command configures it: every cache variable of
+    the release preset, but the compilers, which CMake caches as the full paths it found, and every
+    release entry."""
+    wanted = {name: value for name, value in preset_cache_variables(devenv.release_preset()).items()
+              if not name.endswith("_COMPILER")}
+    wanted.update(cache_entries())
+    found = cached_values(binary)
+    return all(name in found and same_cache_value(found[name], value)
+               for name, value in wanted.items())
+
+
+def unit_test_command(binary: Path) -> list:
+    """The command that runs `binary`'s unit tests, without the GPU and the private asset tiers:
+    no retail data is on the machine that builds a release."""
+    return ["ctest", "--test-dir", str(binary), "-LE", "gpu|assets|unpacked", "--output-on-failure"]
+
+
+def game_executable(binary: Path) -> Path:
+    """The game program a build in `binary` makes."""
+    return binary / "bin" / ("gauntlet.exe" if devenv.WINDOWS else "gauntlet")
+
+
+def check_game_version(executable: Path, expected: str) -> None:
+    """Refuses a game program whose --version is not `expected`."""
+    reported = subprocess.check_output([str(executable), "--version"], text=True).strip()
+    if reported != expected:
+        raise ValueError(f"Executable version {reported!r} differs from VERSION")
+
+
+def public_game_files(binary: Path, executable: Path, staging: Path, tracked_data: set) -> list:
+    """The game's runtime files a release ships, by their names in the runtime: the program, its
+    libraries and shaders, and the checked-in data `tracked_data` names, never local debug or test
+    data. A Windows game must be the static-CRT release build."""
+    if devenv.WINDOWS and not package.windows_static_crt(binary):
+        raise ValueError("Windows releases require the configured static-CRT release preset")
+    plan = package.make_plan(executable, None, ROOT / "data", staging / "unused",
+                             static_crt=devenv.WINDOWS)
+    return public_runtime_files(plan.files, tracked_data)
+
+
+def compiler_runtime_files() -> list:
+    """The compiler's runtime libraries a Linux game carries, with the GCC notices; none on Windows,
+    whose release game links its runtime statically."""
+    if devenv.WINDOWS:
+        return []
+    files = []
+    for library in ("libstdc++.so.6", "libgcc_s.so.1"):
+        compiler = devenv.environment().get("CXX", "g++")
+        path = Path(subprocess.check_output([compiler, f"-print-file-name={library}"], text=True).strip())
+        if not path.is_absolute() or not path.is_file():
+            raise ValueError(f"Missing compiler runtime: {library}")
+        files.append((path.resolve(), f"lib/{library}"))
+    notices = sorted(Path("/usr/share/doc").glob("gcc-*-base/copyright"))
+    if not notices:
+        raise ValueError("Missing GCC runtime license notices")
+    files.extend((path, f"licenses/gcc/{path.parent.name}.txt") for path in notices)
+    return files
+
+
+def release_markers(staging: Path) -> list:
+    """The runtime's VERSION and the portable flag that keeps config/ and saves/ beside the game."""
+    portable = staging / "portable.flag"
+    portable.write_text("Use config/ and saves/ beside the game executable.\n", encoding="utf-8")
+    return [(ROOT / "VERSION", "VERSION"), (portable, "portable.flag")]
+
+
+def build_release(args):
+    system = system_name()
     release_version = version()
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip()
@@ -255,7 +392,6 @@ def build_release(args):
         raise ValueError("Release builds require a clean checkout (local testing: --allow-dirty)")
     if dirty:
         commit += "-dirty"
-    system = "windows-x64" if devenv.WINDOWS else "linux-x64"
     name = f"GauntletDarkLegacy-{release_version}-{system}-setup"
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -263,51 +399,21 @@ def build_release(args):
     for artifact in (final_name, runtime_name(release_version, system), f"{name}-licenses.zip", f"{name}.sha256"):
         if (output / artifact).exists():
             raise ValueError(f"Release artifact already exists: {output / artifact}")
-    # Recreate the dedicated cache so an older dynamic-CRT release build cannot
-    # retain its toolchain/runtime selections. Built source artifacts are kept.
-    # No disc icon, retail inputs or developer-specific fallback paths.
-    binary = ROOT / "build" / f"release-{system}"
-    configure = ["cmake", "--preset", devenv.release_preset(), "--fresh", "-B", str(binary),
-                 "-DGDL_ENABLE_NETPLAY=ON",
-                 "-DGDL_EMBED_DISC_ICON=OFF", "-DGDL_ENABLE_VULKAN_VALIDATION=OFF",
-                 "-DGDL_ASSET_DIR=", "-DGDL_UNPACKED_DIR=", f"-DGDL_DATA_DIR={ROOT / 'data'}",
-                 "-DGDL_TEST_DISCOVERY_FILTER=~[gpu]~[assets]~[unpacked]"]
-    if not devenv.WINDOWS:
-        configure.append("-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON")
-    devenv.run(configure)
+    binary = build_folder(system)
+    devenv.run(configure_command(binary))
     devenv.run(["cmake", "--build", str(binary), "--target", "gauntlet", "tests"])
-    # Unit tests deliberately exclude the private asset tier; no retail data is on the runner.
-    devenv.run(["ctest", "--test-dir", str(binary), "-LE", "gpu|assets|unpacked",
-                "--output-on-failure"])
-    executable = binary / "bin" / ("gauntlet.exe" if devenv.WINDOWS else "gauntlet")
-    reported = subprocess.check_output([str(executable), "--version"], text=True).strip()
-    if reported != release_version:
-        raise ValueError(f"Executable version {reported!r} differs from VERSION")
+    devenv.run(unit_test_command(binary))
+    executable = game_executable(binary)
+    check_game_version(executable, release_version)
     with temporary_directory(ROOT / "build", "gdl-release-") as temporary:
         staging = Path(temporary)
-        if devenv.WINDOWS and not package.windows_static_crt(binary):
-            raise ValueError("Windows releases require the configured static-CRT release preset")
-        plan = package.make_plan(executable, None, ROOT / "data", staging / "unused",
-                                 static_crt=devenv.WINDOWS)
         # Public packages use the checked-in defaults only, never local debug/test data.
         tracked_data = set(subprocess.check_output(
             ["git", "ls-files", "data"], cwd=ROOT, text=True).splitlines())
-        files = public_runtime_files(plan.files, tracked_data)
+        files = public_game_files(binary, executable, staging, tracked_data)
         files.extend(licenses(binary, staging))
-        if not devenv.WINDOWS:
-            for library in ("libstdc++.so.6", "libgcc_s.so.1"):
-                compiler = devenv.environment().get("CXX", "g++")
-                path = Path(subprocess.check_output([compiler, f"-print-file-name={library}"], text=True).strip())
-                if not path.is_absolute() or not path.is_file():
-                    raise ValueError(f"Missing compiler runtime: {library}")
-                files.append((path.resolve(), f"lib/{library}"))
-            notices = sorted(Path("/usr/share/doc").glob("gcc-*-base/copyright"))
-            if not notices:
-                raise ValueError("Missing GCC runtime license notices")
-            files.extend((path, f"licenses/gcc/{path.parent.name}.txt") for path in notices)
-        portable = staging / "portable.flag"
-        portable.write_text("Use config/ and saves/ beside the game executable.\n", encoding="utf-8")
-        files.extend(((ROOT / "VERSION", "VERSION"), (portable, "portable.flag")))
+        files.extend(compiler_runtime_files())
+        files.extend(release_markers(staging))
         payload = staging / "runtime.zip"
         make_payload(payload, files, release_version, commit, system, executable.name)
         freezer = [sys.executable, "-m", "PyInstaller", "--noconfirm", "--clean", "--onefile", "--noupx",

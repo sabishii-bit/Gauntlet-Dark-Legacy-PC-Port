@@ -12,6 +12,7 @@
     python scripts/launcher.py extract <n64|dreamcast> <dump> --output <new folder> [--install] [--release]
     python scripts/launcher.py check-folder <folder> [--json] [--release]   # judged for an install
     python scripts/launcher.py parity <arguments for launcher_parity.py, such as --verify>
+    python scripts/launcher.py package [--tests]   # a launcher file that installs this tree's game
 
 Cargo runs from src/launcher, so its rust-toolchain.toml and .cargo/config.toml apply, with its
 home in build/cargo-home (shared with the netplay crate) and its target directory in
@@ -54,6 +55,19 @@ folder, a minute old or more. It writes nothing in a folder the launcher must no
 such as the alpha installer's or another installation's. parity runs the parity gate,
 scripts/checks/launcher_parity.py, with this Python and every argument after the word, from the
 folder and in the environment this script was started in.
+
+package makes a launcher file that installs this tree's game as a release's launcher file installs
+its own, build/launcher/package/GauntletDarkLegacy-<VERSION>-<system>, with .exe on Windows. It
+builds the game in build/release-<system> as scripts/release/release.py configures a release's,
+without the release's clean-checkout and test requirements: it configures that folder only when
+it is not configured so yet, and builds the game alone, or with --tests the unit tests too, which
+then run. It checks the game's --version against VERSION, builds the window and the headless
+program in the release profile, and appends the game's runtime to the window program
+(scripts/release/launcher_file.py). The file is read back as the launcher reads it, and a copy of
+the headless program carrying the same runtime must report it verified. A checkout's commit names
+the runtime, marked -dirty for a changed tree; a tree without git, such as a downloaded source
+archive, is named source. It replaces only a launcher file it made, which the checksum file it
+writes beside each one names; the netplay crates' licence notices need cargo-about.
 
 check-window runs the hidden self-check, under Xvfb on Linux when no display is set, with a
 300-second timeout including the build. It prints the fresh report in build/launcher/check-window
@@ -106,6 +120,14 @@ CHECK_WINDOW_TIMEOUT = 300  # seconds, including cargo's build and the page's re
 MAX_MEASURE_SECONDS = 120  # the window's longest preview measurement
 WEBVIEW2_FOLDER_VARIABLE = "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER"
 WEBKIT_CPU_VARIABLE = "WEBKIT_SKIA_ENABLE_CPU_RENDERING"
+WINDOW_PROGRAM = WINDOW_PACKAGE + (".exe" if devenv.WINDOWS else "")
+RELEASE_PROGRAMS = TARGET / "release"  # where a build in the release profile puts the programs
+PACKAGE_FOLDER = TARGET / "package"  # the launcher files package makes
+RELEASE_SCRIPTS = ROOT / "scripts" / "release"
+PACKAGE_NEXT_STEP = (
+    "Run it, choose a folder and your USA GameCube disc image (.iso, .gcm or .ciso), and install. "
+    "The N64 (.z64, .n64 or .v64) and Dreamcast (.cue or .gdi) Legends dumps are optional, on "
+    "the same page or later.")
 
 # A semantic version as semver.org gives it, build metadata included; ASCII digits alone.
 _NUMBER = r"(?:0|[1-9][0-9]*)"
@@ -368,6 +390,44 @@ def rehearsal_build() -> int:
     return 0
 
 
+def release_tools():
+    """The release scripts' launcher file module, imported when a package is made, since no other
+    command needs the release scripts."""
+    if str(RELEASE_SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(RELEASE_SCRIPTS))
+    import launcher_file
+    return launcher_file
+
+
+def package_launcher(tests: bool) -> int:
+    """Builds the release game and the launcher's programs, then writes the launcher file that
+    carries the game's runtime, and prints the check's line, the file and what to do with it. A
+    file that is in the way is refused before anything is built."""
+    tools = release_tools()
+    try:
+        system = tools.release.system_name()
+        version = tools.release.version()
+        output = PACKAGE_FOLDER / tools.output_name(version, system)
+        tools.claim(output)
+        binary, executable = tools.build_game(system, version, tests)
+        env = without_version_override(environment())
+        for name in (WINDOW_PACKAGE, HEADLESS_PACKAGE):
+            (command,) = plan("build", [name], release=True)
+            code = run(command, env)
+            if code != 0:
+                return code
+        verified = tools.make_launcher_file(binary, executable, RELEASE_PROGRAMS / WINDOW_PROGRAM,
+                                            RELEASE_PROGRAMS / HEADLESS_PROGRAM, output, version,
+                                            system)
+    except (ValueError, OSError, subprocess.SubprocessError) as error:
+        print(f"package: {error}", file=sys.stderr)
+        return 1
+    print(verified)
+    print(f"Launcher file: {output}")
+    print(PACKAGE_NEXT_STEP)
+    return 0
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     argv = sys.argv[1:] if argv is None else list(argv)
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -421,6 +481,10 @@ def main(argv: Optional[List[str]] = None) -> int:
     check_folder.add_argument("folder", help="the folder to judge, which need not exist yet")
     check_folder.add_argument("--json", action="store_true", help="the report as JSON")
     check_folder.add_argument("--release", action="store_true", help="the optimised profile")
+    package = commands.add_parser("package", help="build the game and the launcher, and pack the "
+                                                  "game into a launcher file that installs it")
+    package.add_argument("--tests", action="store_true",
+                         help="build the game's unit tests too, and run them")
     # Listed for --help alone: every argument after the word goes to the gate unread, since
     # argparse would refuse the gate's options as ones it does not know.
     commands.add_parser("parity", add_help=False,
@@ -470,6 +534,8 @@ def main(argv: Optional[List[str]] = None) -> int:
     stop_on_signals()
     if args.command == "rehearsal-build":
         return rehearsal_build()
+    if args.command == "package":
+        return package_launcher(args.tests)
     env = dict(os.environ) if gate else environment()
     if args.command == "check-window" and args.webview2_folder is not None:
         env = without_variable(env, WEBVIEW2_FOLDER_VARIABLE)

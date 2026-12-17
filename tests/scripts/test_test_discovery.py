@@ -3,11 +3,14 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 HELPER = ROOT / "cmake/GdlTestDiscovery.cmake"
+sys.path.insert(0, str(ROOT / "scripts" / "release"))
+import release  # noqa: E402
 
 
 @unittest.skipUnless(shutil.which("cmake"), "CMake is required for script-only contract checks")
@@ -65,12 +68,11 @@ class TestDiscoverySpecsTests(unittest.TestCase):
 
     def test_the_configured_filters_are_accepted(self):
         tests = (ROOT / "tests/CMakeLists.txt").read_text(encoding="utf-8")
-        release = (ROOT / "scripts/release/release.py").read_text(encoding="utf-8")
         default = re.search(r'set\(GDL_TEST_DISCOVERY_FILTER "([^"]*)" CACHE', tests)
-        public = re.search(r'-DGDL_TEST_DISCOVERY_FILTER=([^"]*)"', release)
+        public = release.cache_entries().get("GDL_TEST_DISCOVERY_FILTER")
         self.assertIsNotNone(default)
         self.assertIsNotNone(public)
-        for value in (default.group(1), public.group(1)):
+        for value in (default.group(1), public):
             with self.subTest(value=value):
                 result = self.run_specs(value)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
