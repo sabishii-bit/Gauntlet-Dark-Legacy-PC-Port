@@ -22,7 +22,7 @@ add_executable(tests
     game/scenes/play/PlayAttackFacadeTests.cpp
     game/scenes/play/PlayOpponentFacadeTests.cpp
     game/scenes/play/PlayCombatFacadeTests.cpp
-    game/players/SceneryStepTests.cpp
+    game/players/SceneryStepCommandTests.cpp
     expansions/n64/level/LegendsUnlocksTests.cpp
     expansions/n64/level/LegendsPortalAppearanceTests.cpp
     expansions/n64/bosses/LegendsBossesTests.cpp

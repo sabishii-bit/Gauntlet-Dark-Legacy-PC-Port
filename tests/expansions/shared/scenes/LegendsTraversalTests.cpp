@@ -207,8 +207,7 @@ TEST_CASE("Imported scenery motion correction never rewinds gameplay awards or i
     SECTION("an invalid correction") {
         corrected.y += 2;
     }
-    CHECK(correctImportedSceneryStep(actor, before, traversal.collision(), corrected, 1.0f / 60) ==
-          valid);
+    CHECK(traversal.correctSceneryStep(before, corrected, 1.0f / 60) == valid);
     CHECK(actor.save() == afterEvents);
 }
 
