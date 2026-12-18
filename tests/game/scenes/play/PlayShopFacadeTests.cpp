@@ -122,7 +122,7 @@ TEST_CASE("A shop receipt keeps an identity apart from the class unlocks", "[pla
     test::PlayFixture stage;
     const auto recorded = stage.output.record(1, 1, {}, [&](auto&) {
         stage.output.emitOutput(PlayOutputJournal::UnlockClassesCommand{4});
-        stage.output.emitOutput(PlayOutputJournal::ShopReceipt{.seat = 0});
+        stage.output.emitOutput(PlayOutputJournal::ShopReceipt{.seat = 0, .profile = {}});
     });
     REQUIRE(recorded.journal.events.size() == 2);
     const auto& unlock = recorded.journal.events[0];
@@ -130,6 +130,6 @@ TEST_CASE("A shop receipt keeps an identity apart from the class unlocks", "[pla
     CHECK_FALSE(receipt.id.emitter == unlock.id.emitter);
     CHECK(receipt.id.occurrence == 0);
     CHECK(receipt.policy == Ledger::Policy::Confirmed);
-    stage.output.emitOutput(PlayOutputJournal::ShopReceipt{.seat = 0});
+    stage.output.emitOutput(PlayOutputJournal::ShopReceipt{.seat = 0, .profile = {}});
 }
 }
