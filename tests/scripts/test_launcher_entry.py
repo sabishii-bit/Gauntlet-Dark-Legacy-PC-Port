@@ -199,6 +199,7 @@ class CheckEntryTests(unittest.TestCase):
         self.programs = programs
         self.audits: List[Tuple[Path, Path, List[Path], int]] = []
         self.imports_refused: Optional[str] = None
+        self.bundled: List[tuple] = []
 
     def statvfs(self, path) -> SimpleNamespace:
         return SimpleNamespace(f_flag=NOEXEC_FLAG if Path(path) == self.noexec else 0)
@@ -227,6 +228,7 @@ class CheckEntryTests(unittest.TestCase):
                                 ("CHECK_ENTRY", self.folder), ("RELEASE_PROGRAMS", self.programs),
                                 ("SHARED_MEMORY", self.root / "shm"),
                                 ("stop_on_signals", lambda: None),
+                                ("entry_pass_bundled", lambda *given: self.bundled.append(given)),
                                 ("environment", lambda: {"PATH": "", "TAURI_CONFIG": "{}"})):
                 stack.enter_context(mock.patch.object(launcher, name, value))
             stack.enter_context(mock.patch.object(elf_imports, "require_linux_imports", audited))
@@ -278,6 +280,10 @@ class CheckEntryTests(unittest.TestCase):
         ])
         self.assertEqual(self.audits, [(self.programs / launcher.HEADLESS_PACKAGE,
                                         self.programs / launcher.WINDOW_PACKAGE, [], 2)])
+        self.assertEqual(self.bundled, [(self.programs / launcher.HEADLESS_PACKAGE,
+                                         self.programs / launcher.WINDOW_PACKAGE,
+                                         self.folder / "runtime.zip", member.name,
+                                         "io.github.sabishii-bit.gdl-launcher", VERSION)])
         for command, env, _, _ in entry.calls[:2]:
             self.assertEqual(env, {"PATH": ""})
         homes = self.folder / "xdg a"

@@ -489,8 +489,9 @@ class LauncherFileTests(unittest.TestCase):
     def test_the_launcher_file_is_assembled_from_both_programs_by_the_table(self):
         with mock.patch.object(launcher_file, "assemble", wraps=launcher_file.assemble) as assemble:
             self.assertEqual(self.make(), VERIFIED)
-        (system, window, headless, runtime, staged), _ = assemble.call_args
+        (system, window, headless, runtime, staged), given = assemble.call_args
         self.assertEqual((system, window, headless), (SYSTEM, self.program, self.headless))
+        self.assertEqual(given, {"bundled": False})
         self.assertEqual((runtime.name, staged.name), (payload.RUNTIME_SECTION, self.output.name))
         self.assertEqual(runtime.parent, staged.parent)
         assemble.assert_called_once()
@@ -596,12 +597,14 @@ class CommandTests(unittest.TestCase):
                 if name in ("tools.claim", "tools.build_game", "run", "tools.make_launcher_file")]
 
     def test_the_command_line_names_the_package_and_its_test_build(self):
-        for argv, tests in ((["package"], False), (["package", "--tests"], True)):
+        for argv, tests, bundled in ((["package"], False, False),
+                                     (["package", "--tests"], True, False),
+                                     (["package", "--bundled"], False, True)):
             with self.subTest(argv=argv), \
                     mock.patch.object(launcher, "stop_on_signals"), \
                     mock.patch.object(launcher, "package_launcher", return_value=0) as package:
                 self.assertEqual(launcher.main(argv), 0)
-            package.assert_called_once_with(tests)
+            package.assert_called_once_with(tests, bundled)
 
     def test_the_package_module_is_the_release_scripts_one(self):
         self.assertIs(launcher.release_tools(), launcher_file)
@@ -620,7 +623,7 @@ class CommandTests(unittest.TestCase):
             ("tools.make_launcher_file", (self.binary, self.executable,
                                           programs / launcher.WINDOW_PROGRAM,
                                           programs / launcher.HEADLESS_PROGRAM, self.output,
-                                          VERSION, SYSTEM)),
+                                          VERSION, SYSTEM, False)),
         ])
         self.assertEqual(out.splitlines(), [VERIFIED, f"Launcher file: {self.output}",
                                             launcher.PACKAGE_NEXT_STEP])

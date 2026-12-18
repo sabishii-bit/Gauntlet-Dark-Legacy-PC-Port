@@ -12,7 +12,7 @@
     python scripts/launcher.py extract <n64|dreamcast> <dump> --output <new folder> [--install] [--release]
     python scripts/launcher.py check-folder <folder> [--json] [--release]   # judged for an install
     python scripts/launcher.py parity <arguments for launcher_parity.py, such as --verify>
-    python scripts/launcher.py package [--tests]   # a launcher file that installs this tree's game
+    python scripts/launcher.py package [--tests] [--bundled]   # a launcher file that installs this tree's game
     python scripts/launcher.py check-entry [--noexec DIR] [--container IMAGE]
 
 Cargo runs from src/launcher, so its rust-toolchain.toml and .cargo/config.toml apply, with its
@@ -449,7 +449,7 @@ def build_release_programs() -> int:
     return 0
 
 
-def package_launcher(tests: bool) -> int:
+def package_launcher(tests: bool, bundled: bool = False) -> int:
     """Builds the release game and the launcher's programs, then writes the launcher file that
     carries the game's runtime, and prints the check's line, the file and what to do with it. A
     file that is in the way is refused before anything is built."""
@@ -465,7 +465,7 @@ def package_launcher(tests: bool) -> int:
             return code
         verified = tools.make_launcher_file(binary, executable, RELEASE_PROGRAMS / WINDOW_PROGRAM,
                                             RELEASE_PROGRAMS / HEADLESS_PROGRAM, output, version,
-                                            system)
+                                            system, bundled)
     except (ValueError, OSError, subprocess.SubprocessError) as error:
         print(f"package: {error}", file=sys.stderr)
         return 1
@@ -634,6 +634,18 @@ def entry_pass_a(member: pathlib.Path, digest: str, identifier: str, version: st
     expect_window_copy(copy, digest, entry_files(env, identifier, report))
 
 
+def entry_pass_bundled(headless: pathlib.Path, window: pathlib.Path, runtime: pathlib.Path,
+                       member: str, identifier: str, version: str) -> None:
+    release_tools()
+    import bundle_entry_checks
+    env = entry_environment(CHECK_ENTRY / "xdg-bundle")
+    bundle_entry_checks.bundled_pass(
+        headless, window, runtime, CHECK_ENTRY, member, version,
+        pathlib.Path(env[XDG_CACHE_HOME]), identifier,
+        lambda program, report, wanted: entry_window_run(program, env, identifier, report, wanted),
+        placed_copy)
+
+
 def entry_pass_b(member: pathlib.Path, shared: pathlib.Path, identifier: str) -> None:
     scratch = pathlib.Path(tempfile.mkdtemp(prefix="gdl-check-entry-", dir=shared))
     try:
@@ -734,6 +746,7 @@ def checked_entry(shared: Optional[pathlib.Path], container: Optional[str]) -> N
     print(f"check-entry: {member}", flush=True)
     entry_pass_zero(member, version)
     entry_pass_a(member, tools.file_digest(window), identifier, version)
+    entry_pass_bundled(headless, window, runtime, member.name, identifier, version)
     if shared is None:
         print("pass B skipped: no noexec folder", flush=True)
     else:
@@ -840,6 +853,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                                                   "game into a launcher file that installs it")
     package.add_argument("--tests", action="store_true",
                          help="build the game's unit tests too, and run them")
+    package.add_argument("--bundled", action="store_true",
+                         help="on Ubuntu 24.04, carry WebKitGTK and its libraries in the file")
     entry_check = commands.add_parser("check-entry", help="assemble a Linux launcher file around "
                                                           "the entry program and check it")
     entry_check.add_argument("--noexec", metavar="DIR",
@@ -896,7 +911,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     if args.command == "rehearsal-build":
         return rehearsal_build()
     if args.command == "package":
-        return package_launcher(args.tests)
+        return package_launcher(args.tests, args.bundled)
     if args.command == "check-entry":
         return check_entry(args.noexec, args.container)
     env = dict(os.environ) if gate else environment()
