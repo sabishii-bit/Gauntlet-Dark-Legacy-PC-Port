@@ -5,6 +5,8 @@
 
 #include "engine/math/PortableMath.h"
 
+#include "game/audio/LevelSoundscape.h"
+#include "game/audio/SceneSoundEvents.h"
 #include "game/characters/Progression.h"
 #include "game/characters/Vitality.h"
 #include "game/combat/DamageTypes.h"
@@ -17,6 +19,10 @@
 namespace gdl::game {
 namespace {
 constexpr f32 kLostLevelWait = 3.0f; ///< seconds the line waits behind narration (AudioExp)
+
+bool beganInAnotherEpoch(const SoundCueToken& cue, const LevelSoundscape& audio) {
+    return cue && audio.recorder() != nullptr && cue.event.epoch != audio.recorder()->epoch();
+}
 } // namespace
 
 bool LevelOpponents::releaseDeath(s32 record, const Vec3& position, s32 count) {
@@ -73,11 +79,14 @@ void LevelOpponents::gatherLoops() const {
         return;
     }
     auto& audio = m_resources->audio;
-    if (m_sim.deathContact && m_sim.deathSound) {
+    if (m_sim.deathContact && m_sim.deathSound && !beganInAnotherEpoch(m_sim.deathSound, audio)) {
         audio.desireNamedLoop({{20, Enemies::kMost, 1}, 1, 1}, "S_DEATHSUCK",
                               SceneSoundPlayback::PlayOnceUntilCancelled, 1, 0, m_sim.deathSound);
     }
     for (const auto& yell : m_sim.yells) {
+        if (beganInAnotherEpoch(yell.start, audio)) {
+            continue;
+        }
         // The shared state keeps where the cry began; this machine's listener pans it.
         audio.desireNamedLoop({yell.emitter, 2, yell.instance}, "S_SUICIDE_YELL",
                               SceneSoundPlayback::PlayOnceUntilCancelled, yell.volume,
@@ -211,7 +220,8 @@ void LevelOpponents::NativeCues::deathCue(const DeathEvent& cue) {
 CueOwner LevelOpponents::NativeCues::deathContact(bool contact) {
     auto& audio = m_owner.m_resources->audio;
     if (audio.recordingSounds()) {
-        if (contact && !m_owner.m_sim.deathContact) {
+        if (contact &&
+            (!m_owner.m_sim.deathContact || beganInAnotherEpoch(m_owner.m_sim.deathSound, audio))) {
             auto scope = audio.soundScope({20, Enemies::kMost, 1}, 1);
             m_owner.m_sim.deathSound = audio.beginNamedCue("S_DEATHSUCK");
         } else if (!contact) {
