@@ -6,6 +6,7 @@
 
 #include "game/audio/LevelSoundscape.h"
 #include "game/bosses/BossSequence.h"
+#include "game/bosses/LegendItems.h"
 #include "game/effects/EffectTrees.h"
 #include "game/enemies/LevelOpponents.h"
 #include "game/level/LevelFixtures.h"
@@ -13,16 +14,16 @@
 #include "game/party/PlayerArsenal.h"
 #include "game/party/PlayerAttacks.h"
 #include "game/scenes/play/PlayHistoryProxy.h"
+#include "game/scenes/play/PlayLevelContext.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionContext.h"
 
 namespace gdl::game {
 class PlayOutputJournal;
 class PlayCombatFacade {
 public:
-    PlayCombatFacade(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
+    PlayCombatFacade(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
                      PlayPartyFacade& partyRef)
-        : m_audio(audioRef), m_session(sessionRef), m_party(partyRef) {}
+        : m_audio(audioRef), m_level(levelRef), m_party(partyRef) {}
 
     void setPartyCountOverride(std::optional<s32> count);
     void syncMechanics();
@@ -34,7 +35,7 @@ public:
         m_mechanics.open(services.mechanics, {.tower = tower});
         syncMechanics();
     }
-    void loadWeapons() { m_weapons.load(m_session.services().unpackedRoot / "WEAPONS"); }
+    void loadWeapons() { m_weapons.load(m_level.services().unpackedRoot / "WEAPONS"); }
     void releaseWeapons() { m_weapons.release(); }
     void clearFixtures() { m_fixtures.clear(); }
     void close();
@@ -119,7 +120,51 @@ public:
                m_arsenal.registerNativeResources(resources);
     }
 
+    void beginFrame() {
+        m_opponentsAdvanced = false;
+        m_projectilesAdvanced = false;
+    }
+    void recordMotion(bool moved) { m_movementUpdated = moved; }
+    void recordOpponents(f32 seconds) { m_opponentsAdvanced = seconds > 0; }
+    void recordProjectiles(f32 seconds) { m_projectilesAdvanced = seconds > 0; }
+    void advanceTime(f32 seconds) { m_playSeconds += seconds; }
+
+    f32 playSeconds() const { return m_playSeconds; }
+    bool opponentsAdvanced() const { return m_opponentsAdvanced; }
+    bool projectilesAdvanced() const { return m_projectilesAdvanced; }
+    const AmbientDimmer& dimmer() const { return m_dimmer; }
+    const CameraShake& shake() const { return m_shake; }
+    void advanceShake(s32 ticks) { m_shake.update(ticks); }
+    void startShake() { m_shake.start(); }
+    void shakeAttention() { m_shake.start(CameraShake::Target::Attention, 0, 180, 0.1f, 100); }
+    void clearShake() { m_shake.clear(); }
+    void darkenForLegend() { m_dimmer.ask(LegendRite::kDarkening); }
+    void advanceLighting(f32 seconds) {
+        m_dimmer.update(seconds);
+        m_level.world()->setAmbientOffset(m_dimmer.offset());
+    }
+    void clearLighting() {
+        m_dimmer.reset();
+        if (m_level.world()) {
+            m_level.world()->setAmbientOffset(0.0f);
+        }
+    }
+    void clearClocks() {
+        beginFrame();
+        m_playSeconds = 0;
+    }
+
+    void saveControl(PlayControlState& out) const;
+    void restoreControl(const PlayControlState& in);
+
 private:
+    AmbientDimmer m_dimmer;
+    CameraShake m_shake;
+    f32 m_playSeconds = 0.0f;
+    bool m_opponentsAdvanced = false;
+    bool m_projectilesAdvanced = false;
+    bool m_movementUpdated = false;
+
     ItemArchive m_weapons;
     EffectTrees m_effects;
     MechanicsFacade m_mechanics;
@@ -130,7 +175,7 @@ private:
     PlayerAttacks m_attacks;
 
     LevelSoundscape& m_audio;
-    PlaySessionContext& m_session;
+    PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
 };
 }

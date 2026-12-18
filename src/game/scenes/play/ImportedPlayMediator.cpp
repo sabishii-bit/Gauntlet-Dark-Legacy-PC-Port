@@ -7,27 +7,27 @@
 
 namespace gdl::game {
 void ImportedPlayMediator::suspendForImportedLevel(bool preserveImportedSpeech) {
-    if (!preserveImportedSpeech && m_session.world() && m_session.world()->imported()) {
-        m_session.world()->imported()->stopSounds();
+    if (!preserveImportedSpeech && m_level.world() && m_level.world()->imported()) {
+        m_level.world()->imported()->stopSounds();
     }
 
     m_output.suspendForImport();
 }
 
 void ImportedPlayMediator::resumeAfterImportedLevel() {
-    if (!m_session.isOpen() || m_session.world() == nullptr) {
+    if (!m_level.isOpen() || m_level.world() == nullptr) {
         return;
     }
     m_output.resumeAfterImport();
 }
 
 bool ImportedPlayMediator::recoverImportedDeparture() {
-    auto* imported = m_session.world() ? m_session.world()->imported() : nullptr;
-    if (!m_session.isOpen() || !m_session.leaving() || !imported || !imported->cancelDeparture()) {
+    auto* imported = m_level.world() ? m_level.world()->imported() : nullptr;
+    if (!m_level.isOpen() || !m_travel.leaving() || !imported || !imported->cancelDeparture()) {
         return false;
     }
 
-    m_session.cancelDeparture();
+    m_travel.cancelDeparture();
     m_travel.uncover();
     resumeAfterImportedLevel();
     return true;
@@ -35,7 +35,7 @@ bool ImportedPlayMediator::recoverImportedDeparture() {
 
 void ImportedPlayMediator::advanceImportedLevel(f32 seconds, std::vector<CameraSubject>& subjects,
                                                 const SessionInputs::Frame& inputs) {
-    auto* imported = m_session.world()->imported();
+    auto* imported = m_level.world()->imported();
     if (imported == nullptr) {
         return;
     }
@@ -57,8 +57,8 @@ void ImportedPlayMediator::advanceImportedLevel(f32 seconds, std::vector<CameraS
     }
     imported->interactionButtons(interactionButtons);
     imported->updateParty(standing, seconds,
-                          m_session.services().config == nullptr ||
-                              m_session.services().config->combat.autoActivateItems);
+                          m_level.services().config == nullptr ||
+                              m_level.services().config->combat.autoActivateItems);
     m_dialogue.openImportedDialogue();
     imported->affectArea(
         [&](const Vec3& position, f32 radius, f32 damage, u32 flags, std::vector<s32>& opponents) {
@@ -75,7 +75,7 @@ void ImportedPlayMediator::advanceImportedLevel(f32 seconds, std::vector<CameraS
 }
 
 void ImportedPlayMediator::holdImportedParty() {
-    auto* imported = m_session.world()->imported();
+    auto* imported = m_level.world()->imported();
     if (imported == nullptr) {
         return;
     }
@@ -110,11 +110,11 @@ void ImportedPlayMediator::presentImportedPickups(ImportedLevel& imported) {
         });
         if (recipient != m_party.simulation().end()) {
             if (!receipt.scrollPages.empty()) {
-                if (receipt.scrollKeys && m_session.services().strings) {
+                if (receipt.scrollKeys && m_level.services().strings) {
                     std::vector<std::string> pages;
                     pages.reserve(receipt.scrollPages.size());
                     for (const auto& key : receipt.scrollPages) {
-                        pages.emplace_back(m_session.services().strings->get(key));
+                        pages.emplace_back(m_level.services().strings->get(key));
                     }
                     m_dialogue.openPages(pages);
                 } else if (!receipt.scrollKeys) {
@@ -122,10 +122,9 @@ void ImportedPlayMediator::presentImportedPickups(ImportedLevel& imported) {
                 }
             }
 
-            m_session.pickups().presentTaken(
-                receipt.offer, receipt.taking, receipt.name,
-                static_cast<usize>(recipient - m_party.simulation().begin()), m_party.simulation(),
-                m_loot.pickupServices());
+            m_party.presentTaken(receipt.offer, receipt.taking, receipt.name,
+                                 static_cast<usize>(recipient - m_party.simulation().begin()),
+                                 m_loot.pickupServices());
         }
     }
 }

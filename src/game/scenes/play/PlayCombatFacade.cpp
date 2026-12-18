@@ -13,25 +13,25 @@
 
 namespace gdl::game {
 void PlayCombatFacade::setPartyCountOverride(std::optional<s32> count) {
-    m_session.overridePartyCount(
-        count.has_value() ? std::optional{std::clamp(*count, 1, PlaySessionContext::kPlayerCount)}
+    m_party.overridePartyCount(
+        count.has_value() ? std::optional{std::clamp(*count, 1, PlayLevelContext::kPlayerCount)}
                           : std::nullopt);
-    m_opponents.setPartyCount(m_session.partyCountOverride());
-    if (m_session.isOpen()) {
-        m_fixtures.setPlayerCount(m_session.partyCount(static_cast<s32>(m_party.size())));
+    m_opponents.setPartyCount(m_party.partyCountOverride());
+    if (m_level.isOpen()) {
+        m_fixtures.setPlayerCount(m_party.partyCount(static_cast<s32>(m_party.size())));
     }
 }
 
 void PlayCombatFacade::syncMechanics() {
-    m_mechanics.configure(m_session.services().config != nullptr ? m_session.services().config->game
-                                                                 : GameOptionsConfig{});
+    m_mechanics.configure(m_level.services().config != nullptr ? m_level.services().config->game
+                                                               : GameOptionsConfig{});
 }
 
 void PlayCombatFacade::setCheats(s32 player, const ConsoleCheats& cheats) {
-    if (player < 0 || player >= PlaySessionContext::kPlayerCount) {
+    if (player < 0 || player >= PlayLevelContext::kPlayerCount) {
         return;
     }
-    m_session.setCheats(player, cheats);
+    m_party.setCheats(player, cheats);
     m_opponents.setUnseen(player, cheats.noTarget);
     m_party.setGhost(player, cheats.noclip);
 }
@@ -40,7 +40,7 @@ void PlayCombatFacade::prepareArena(RenderDevice& device, LevelWorld& world,
                                     const GameServices& services, s32 partySize) {
     m_fixtures.setPlayerCount(partySize);
 
-    m_opponents.setPartyCount(m_session.partyCountOverride());
+    m_opponents.setPartyCount(m_party.partyCountOverride());
     m_opponents.open({device, world, m_weapons, m_effects, m_audio, services.unpackedRoot,
                       services.config != nullptr ? services.config->difficulty.gain() : 1.0f, true},
                      m_party.simulation());
@@ -78,7 +78,7 @@ void PlayCombatFacade::bindAttacks(RenderDevice& device, LevelWorld& world,
          std::move(strikeMuzzleObject)},
         effectTextures);
     m_attacks.bind({device, m_party.classes(), world, m_weapons, m_effects, m_audio,
-                    services.sounds, m_arsenal, m_session.dimmer(), &m_session.shake(),
+                    services.sounds, m_arsenal, m_dimmer, &m_shake,
                     services.config != nullptr ? &services.config->multiplayer.mode : nullptr,
                     services.config != nullptr && services.config->difficulty.level == "easy"
                         ? TargetAssist::kEasyFacingDot
@@ -118,11 +118,11 @@ void PlayCombatFacade::advanceMusic(f32 seconds) {
 }
 
 void PlayCombatFacade::updateFigures(f32 seconds) {
-    if (m_session.device() != nullptr) {
-        PartyFigures::greetGems(*m_session.device(), m_party.simulation(),
-                                m_session.world()->powerups(), m_effects);
-        PartyFigures::updateDecoys(*m_session.device(), m_party.simulation(),
-                                   m_session.world()->powerups(), seconds, m_effects);
+    if (m_level.device() != nullptr) {
+        PartyFigures::greetGems(*m_level.device(), m_party.simulation(),
+                                m_level.world()->powerups(), m_effects);
+        PartyFigures::updateDecoys(*m_level.device(), m_party.simulation(),
+                                   m_level.world()->powerups(), seconds, m_effects);
     }
 }
 
@@ -132,7 +132,7 @@ void PlayCombatFacade::equipFigures() {
             const auto* stats = m_party.classes().stats(player.actor.save().character);
             player.figure->setGuardArmor(
                 stats != nullptr ? armorDefense(*stats, player.actor.save()) : 0.0f);
-            player.figure->setCompanionPowerups(*m_session.device(), m_session.world()->powerups(),
+            player.figure->setCompanionPowerups(*m_level.device(), m_level.world()->powerups(),
                                                 player.actor.save().progress().inventory,
                                                 &m_weapons);
         }
@@ -145,5 +145,21 @@ bool PlayCombatFacade::registerOpponents(NativeStateResources& resources,
            m_opponents.bosses().registerNativeResources(resources, stage + "/bosses") &&
            m_opponents.generators().registerNativeResources(resources) &&
            m_opponents.statues().registerNativeResources(resources);
+}
+void PlayCombatFacade::saveControl(PlayControlState& out) const {
+    out.dimmer = m_dimmer;
+    out.shake = m_shake;
+    out.playSeconds = m_playSeconds;
+    out.opponentsAdvanced = m_opponentsAdvanced;
+    out.projectilesAdvanced = m_projectilesAdvanced;
+    out.movementUpdated = m_movementUpdated;
+}
+void PlayCombatFacade::restoreControl(const PlayControlState& in) {
+    m_dimmer = in.dimmer;
+    m_shake = in.shake;
+    m_playSeconds = in.playSeconds;
+    m_opponentsAdvanced = in.opponentsAdvanced;
+    m_projectilesAdvanced = in.projectilesAdvanced;
+    m_movementUpdated = in.movementUpdated;
 }
 }

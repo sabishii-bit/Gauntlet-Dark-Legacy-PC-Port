@@ -14,9 +14,9 @@ TEST_CASE("HUD seats reflect the local mask independently of the shared roster",
 
     stage.add(3);
     stage.add(1);
-    stage.session.setLocalSeats(2);
-    stage.session.setFixedRoster(true);
-    stage.session.advanceTime(12.5f);
+    stage.party.setLocalSeats(2);
+    stage.party.setFixedRoster(true);
+    stage.combat.advanceTime(12.5f);
     const auto view = subject.hudView(Mat4(1), Mat4(1), 512, 384, false);
     CHECK(view.joined == 2);
     CHECK_FALSE(view.quitOffered);

@@ -11,9 +11,8 @@ TEST_CASE(
     "Trigger visitors leave gaps for downed players and ghosts and keep moving floor ownership",
     "[play-parts]") {
     test::PlayFixture stage;
-    const PlayTriggerMediator subject{stage.audio,  stage.triggerCues, stage.session,
-                                      stage.party,  stage.combat,      stage.dialogue,
-                                      stage.travel, stage.hudLayer};
+    const PlayTriggerMediator subject{stage.triggerCues, stage.session, stage.party,   stage.combat,
+                                      stage.dialogue,    stage.travel,  stage.hudLayer};
 
     stage.add(1);
     stage.add(3);

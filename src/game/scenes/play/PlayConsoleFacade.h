@@ -14,15 +14,15 @@
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayHistoryProxy.h"
+#include "game/scenes/play/PlayLevelContext.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionContext.h"
 
 namespace gdl::game {
 class PlayConsoleFacade {
 public:
-    PlayConsoleFacade(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
+    PlayConsoleFacade(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
                       PlayPartyFacade& partyRef, PlayCombatFacade& combatRef)
-        : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef) {}
+        : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_combat(combatRef) {}
 
     bool spawnObject(const LevelRef& level, std::string_view name, const Vec3& position, f32 yaw);
     ItemArchive* borrowItems(const LevelRef& level);
@@ -53,12 +53,21 @@ public:
 
     auto spawnedHistory() { return PlayHistoryProxy{m_spawned}; }
 
+    void countSpawn() { ++m_consoleSpawns; }
+    u32 consoleSpawns() const { return m_consoleSpawns; }
+    void resetSpawns() { m_consoleSpawns = 0; }
+
+    void saveControl(PlayControlState& out) const;
+    void restoreControl(const PlayControlState& in);
+
 private:
+    u32 m_consoleSpawns = 0;
+
     SpawnedObjects m_spawned;
     std::vector<std::pair<std::string, std::unique_ptr<LevelItemArchives>>> m_borrowedItems;
 
     LevelSoundscape& m_audio;
-    PlaySessionContext& m_session;
+    PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
 };

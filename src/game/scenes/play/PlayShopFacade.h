@@ -6,26 +6,36 @@
 
 #include "game/characters/ClassData.h"
 #include "game/rollback/SessionInputs.h"
+#include "game/scenes/play/PlayLevelContext.h"
 #include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionContext.h"
 
 namespace gdl::game {
 class PlayShopFacade {
 public:
-    PlayShopFacade(PlaySessionContext& sessionRef, PlayPartyFacade& partyRef,
+    PlayShopFacade(PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
                    PlayOutputJournal& outputRef)
-        : m_session(sessionRef), m_party(partyRef), m_output(outputRef) {}
+        : m_level(levelRef), m_party(partyRef), m_output(outputRef) {}
 
     void setCatalog(ShopCatalog catalog);
     const ShopCatalog* catalog() const { return m_catalog ? &*m_catalog : nullptr; }
     bool takesOrders(s32 seat) const;
     const ClassStats* classStats(s32 character) const { return m_party.classes().stats(character); }
     void applyOrders(u64 epoch, u64 tick, const SessionInputs::Frame& inputs);
-    void close() { m_catalog.reset(); }
+    void close() {
+        disableOrders();
+        m_catalog.reset();
+    }
+
+    u16 towerShopRows() const { return m_towerShopRows; }
+    void disableOrders() { m_towerShopRows = 0; }
+    void saveControl(PlayControlState& out) const;
+    void restoreControl(const PlayControlState& in);
 
 private:
-    PlaySessionContext& m_session;
+    u16 m_towerShopRows = 0;
+
+    PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayOutputJournal& m_output;
     std::optional<ShopCatalog> m_catalog;

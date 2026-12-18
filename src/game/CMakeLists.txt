@@ -554,8 +554,8 @@ add_library(game STATIC
     party/PlayerHealth.cpp
     scenes/play/PlayHistoryProxy.h
     scenes/play/PlayRecords.h
-    scenes/play/PlaySessionContext.h
-    scenes/play/PlaySessionContext.cpp
+    scenes/play/PlayLevelContext.h
+    scenes/play/PlayLevelContext.cpp
     scenes/play/PlayPartyFacade.h
     scenes/play/PlayPartyFacade.cpp
     scenes/play/PlayCombatFacade.h
@@ -564,8 +564,8 @@ add_library(game STATIC
     scenes/play/PlayDialogueMediator.cpp
     scenes/play/PlayTravelFacade.h
     scenes/play/PlayTravelFacade.cpp
-    scenes/play/PlayCameraChain.h
-    scenes/play/PlayCameraChain.cpp
+    scenes/play/PlayCameraFacade.h
+    scenes/play/PlayCameraFacade.cpp
     scenes/play/PlayOutputJournal.h
     scenes/play/PlayOutputJournal.cpp
     scenes/play/PlayShopFacade.h

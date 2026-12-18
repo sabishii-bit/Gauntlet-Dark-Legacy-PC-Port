@@ -7,17 +7,17 @@
 #include "game/audio/LevelSoundscape.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/play/ImportedPlayMediator.h"
-#include "game/scenes/play/PlayCameraChain.h"
+#include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayEncounterMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
+#include "game/scenes/play/PlayLevelContext.h"
 #include "game/scenes/play/PlayMotionMediator.h"
 #include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayPickupMediator.h"
 #include "game/scenes/play/PlayPortalMediator.h"
-#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelFacade.h"
 #include "game/scenes/play/PlayTriggerMediator.h"
 
@@ -38,7 +38,7 @@ public:
     class GameOverStrategy final : public Strategy {
     public:
         bool active(const PlayTickContext& context) const override {
-            return context.m_session.gameOver().active();
+            return context.m_party.gameOver().active();
         }
         PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
     };
@@ -48,7 +48,7 @@ public:
                                PlayTriggerMediator& triggersRef)
             : m_motion(motionRef), m_encounter(encounterRef), m_triggers(triggersRef) {}
         bool active(const PlayTickContext& context) const override {
-            return context.m_session.switchCutscene().active();
+            return context.m_travel.switchCutscene().active();
         }
         PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
 
@@ -69,7 +69,7 @@ public:
         LeavingStrategy(PlayMotionMediator& motionRef, PlayEncounterMediator& encounterRef)
             : m_motion(motionRef), m_encounter(encounterRef) {}
         bool active(const PlayTickContext& context) const override {
-            return context.m_session.leaving();
+            return context.m_travel.leaving();
         }
         PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
 
@@ -166,12 +166,12 @@ public:
         RelicsStrategy m_relics;
         PlayingStrategy m_playing;
     };
-    PlayTickContext(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
+    PlayTickContext(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
                     PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                     PlayDialogueMediator& dialogueRef, PlayTravelFacade& travelRef,
-                    PlayCameraChain& camerasRef, PlayOutputJournal& outputRef,
+                    PlayCameraFacade& camerasRef, PlayOutputJournal& outputRef,
                     PlayHudFacade& hudLayerRef, StrategySelector strategies)
-        : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
+        : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_combat(combatRef),
           m_dialogue(dialogueRef), m_travel(travelRef), m_cameras(camerasRef), m_output(outputRef),
           m_hudLayer(hudLayerRef), m_strategies(std::move(strategies)) {}
     void startGameOver();
@@ -179,12 +179,12 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlaySessionContext& m_session;
+    PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;
     PlayTravelFacade& m_travel;
-    PlayCameraChain& m_cameras;
+    PlayCameraFacade& m_cameras;
     PlayOutputJournal& m_output;
     PlayHudFacade& m_hudLayer;
     StrategySelector m_strategies;

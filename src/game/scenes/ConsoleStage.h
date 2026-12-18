@@ -18,13 +18,13 @@
 #include "game/level/LevelCatalog.h"
 #include "game/players/PlayerActor.h"
 #include "game/rollback/ConsoleAction.h"
-#include "game/scenes/play/PlayCameraChain.h"
+#include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayEncounterMediator.h"
+#include "game/scenes/play/PlayLevelContext.h"
 #include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionContext.h"
 
 namespace gdl::game {
 class ConsoleStageFacade {
@@ -84,20 +84,21 @@ public:
 
 private:
     friend class PlayScene;
-    ConsoleStageFacade(PlaySessionContext& session, PlayPartyFacade& party,
-                       PlayCombatFacade& combat, PlayConsoleFacade& console,
-                       PlayCameraChain& cameras, PlayEncounterMediator& encounter,
+    ConsoleStageFacade(PlayLevelContext& session, PlayPartyFacade& party, PlayCombatFacade& combat,
+                       PlayConsoleFacade& console, PlayCameraFacade& cameras,
+                       PlayEncounterMediator& encounter, PlayTravelFacade& travel,
                        PlayOutputJournal::ConsolePlay play)
-        : m_session(session), m_party(party), m_combat(combat), m_console(console),
-          m_cameras(cameras), m_encounter(encounter), m_play(play) {}
+        : m_level(session), m_party(party), m_combat(combat), m_console(console),
+          m_cameras(cameras), m_encounter(encounter), m_travel(travel), m_play(play) {}
     std::string apply(const ConsoleAction& action);
 
-    PlaySessionContext& m_session;
+    PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayConsoleFacade& m_console;
-    PlayCameraChain& m_cameras;
+    PlayCameraFacade& m_cameras;
     PlayEncounterMediator& m_encounter;
+    PlayTravelFacade& m_travel;
     PlayOutputJournal::ConsolePlay m_play;
 };
 

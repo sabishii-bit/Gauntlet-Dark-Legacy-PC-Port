@@ -10,13 +10,13 @@
 
 namespace gdl::game {
 void PlayShopFacade::setCatalog(ShopCatalog catalog) {
-    m_session.setTowerShopRows(static_cast<u16>(catalog.items().size()));
+    m_towerShopRows = static_cast<u16>(catalog.items().size());
     m_catalog = std::move(catalog);
 }
 
 bool PlayShopFacade::takesOrders(s32 seat) const {
-    const LevelWorld* world = m_session.world();
-    if (m_session.towerShopRows() == 0 || !m_catalog || world == nullptr || !world->isTower() ||
+    const LevelWorld* world = m_level.world();
+    if (m_towerShopRows == 0 || !m_catalog || world == nullptr || !world->isTower() ||
         world->imported() != nullptr) {
         return false;
     }
@@ -25,12 +25,12 @@ bool PlayShopFacade::takesOrders(s32 seat) const {
 }
 
 void PlayShopFacade::applyOrders(u64 epoch, u64 tick, const SessionInputs::Frame& inputs) {
-    if (!m_session.isOpen()) {
+    if (!m_level.isOpen()) {
         return;
     }
     for (PlayerRuntime& member : m_party.simulation()) {
         const s32 seat = member.actor.player();
-        if (seat < 0 || seat >= PlaySessionContext::kPlayerCount) {
+        if (seat < 0 || seat >= PlayLevelContext::kPlayerCount) {
             continue;
         }
         const ShopOrder order = inputs[static_cast<usize>(seat)].shopOrder;
@@ -39,7 +39,7 @@ void PlayShopFacade::applyOrders(u64 epoch, u64 tick, const SessionInputs::Frame
         }
         const bool leaves = order.kind == ShopOrder::Kind::Leave;
         if (!leaves) {
-            if (m_session.gameOver().active() || member.life != PlayerLife::Standing) {
+            if (m_party.gameOver().active() || member.life != PlayerLife::Standing) {
                 continue;
             }
             CharacterSave& save = member.actor.save();
@@ -60,5 +60,11 @@ void PlayShopFacade::applyOrders(u64 epoch, u64 tick, const SessionInputs::Frame
                 .seat = static_cast<u8>(seat), .leaves = leaves, .profile = std::move(*profile)});
         }
     }
+}
+void PlayShopFacade::saveControl(PlayControlState& out) const {
+    out.towerShopRows = m_towerShopRows;
+}
+void PlayShopFacade::restoreControl(const PlayControlState& in) {
+    m_towerShopRows = in.towerShopRows;
 }
 }

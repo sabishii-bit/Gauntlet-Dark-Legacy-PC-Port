@@ -11,22 +11,22 @@
 #include "game/level/TriggerCues.h"
 #include "game/rollback/FrameEventLedger.h"
 #include "game/rollback/SessionInputs.h"
-#include "game/scenes/play/PlayCameraChain.h"
+#include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayCombatFacade.h"
+#include "game/scenes/play/PlayLevelContext.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayRecords.h"
-#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelFacade.h"
 
 namespace gdl::game {
 class PlayOutputJournal {
 public:
     PlayOutputJournal(LevelSoundscape& audioRef, TriggerCues& triggerCuesRef,
-                      PlaySessionContext& sessionRef, PlayPartyFacade& partyRef,
+                      PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
                       PlayCombatFacade& combatRef, PlayTravelFacade& travelRef,
-                      PlayCameraChain& camerasRef)
-        : m_audio(audioRef), m_triggerCues(triggerCuesRef), m_session(sessionRef),
-          m_party(partyRef), m_combat(combatRef), m_travel(travelRef), m_cameras(camerasRef) {}
+                      PlayCameraFacade& camerasRef)
+        : m_audio(audioRef), m_triggerCues(triggerCuesRef), m_level(levelRef), m_party(partyRef),
+          m_combat(combatRef), m_travel(travelRef), m_cameras(camerasRef) {}
 
     using RumbleCommand = play_records::RumbleCommand;
     using UnlockClassesCommand = play_records::UnlockClassesCommand;
@@ -93,11 +93,11 @@ public:
 private:
     LevelSoundscape& m_audio;
     TriggerCues& m_triggerCues;
-    PlaySessionContext& m_session;
+    PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayTravelFacade& m_travel;
-    PlayCameraChain& m_cameras;
+    PlayCameraFacade& m_cameras;
     struct OutputFrame {
         u64 epoch = 0;
         u64 tick = 0;

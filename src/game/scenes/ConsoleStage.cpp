@@ -13,7 +13,7 @@
 
 namespace gdl::game {
 ConsoleCheats ConsoleStageFacade::cheats(s32 seat) const {
-    return m_session.cheats(seat);
+    return m_party.cheats(seat);
 }
 
 void ConsoleStageFacade::setCheats(s32 seat, const ConsoleCheats& cheats) {
@@ -31,7 +31,7 @@ const PlayerActor* ConsoleStageFacade::actor(s32 seat) const {
 }
 
 std::optional<s32> ConsoleStageFacade::fittingAward(const CharacterSave& save, s32 amount) const {
-    return PartyRecords::fittingAward(m_session.world()->level(), save, amount);
+    return PartyRecords::fittingAward(m_level.world()->level(), save, amount);
 }
 
 std::vector<const CharacterSave*> ConsoleStageFacade::comboPartners(s32 seat) const {
@@ -68,7 +68,7 @@ std::vector<CharacterSave*> ConsoleStageFacade::presentSaves() {
 
 s32 ConsoleStageFacade::killEveryone() {
     s32 fallen = 0;
-    for (s32 seat = 0; seat < PlaySessionContext::kPlayerCount; ++seat) {
+    for (s32 seat = 0; seat < PlayLevelContext::kPlayerCount; ++seat) {
         fallen += m_encounter.kill(seat) ? 1 : 0;
     }
     return fallen;
@@ -79,35 +79,35 @@ bool ConsoleStageFacade::relocate(const Vec3& position) {
 }
 
 void ConsoleStageFacade::requestTravel(const ConsoleTravelRequest& request, s32 seat) {
-    m_session.requestTravel(request, m_party.actor(seat));
+    m_travel.requestTravel(request, m_party.actor(seat));
 }
 
 bool ConsoleStageFacade::isTower() const {
-    return m_session.world()->isTower();
+    return m_level.world()->isTower();
 }
 
 const LevelRef& ConsoleStageFacade::level() const {
-    return m_session.world()->ref();
+    return m_level.world()->ref();
 }
 
 std::optional<LevelRef> ConsoleStageFacade::levelNamed(std::string_view name) const {
     if (name == "TOWER") {
         return LevelRef::tower();
     }
-    const LevelCatalog* levels = m_session.services().levels;
+    const LevelCatalog* levels = m_level.services().levels;
     return levels != nullptr ? levels->byName(name) : std::nullopt;
 }
 
 const WorldCollision& ConsoleStageFacade::collision() const {
-    return m_session.world()->collision();
+    return m_level.world()->collision();
 }
 
 RenderDevice& ConsoleStageFacade::device() {
-    return *m_session.device();
+    return *m_level.device();
 }
 
 bool ConsoleStageFacade::placeItem(std::string_view name, const Vec3& position) {
-    return m_session.world()->placeItem(*m_session.device(), name, position);
+    return m_level.world()->placeItem(*m_level.device(), name, position);
 }
 
 bool ConsoleStageFacade::spawnObject(const LevelRef& level, std::string_view name,
@@ -121,7 +121,7 @@ ItemArchive* ConsoleStageFacade::borrowItems(const LevelRef& level) {
 
 bool ConsoleStageFacade::borrowVoices(const LevelRef& from) {
     WorldData data;
-    if (!data.load(m_session.services().unpackedRoot / from.worldDataFile())) {
+    if (!data.load(m_level.services().unpackedRoot / from.worldDataFile())) {
         return false;
     }
     const LevelInfo* level = data.level(from.name);
@@ -130,16 +130,16 @@ bool ConsoleStageFacade::borrowVoices(const LevelRef& from) {
 }
 
 bool ConsoleStageFacade::loadLayout(const LevelRef& from, WorldLayout& layout) const {
-    return layout.load(m_session.services().unpackedRoot / from.directory);
+    return layout.load(m_level.services().unpackedRoot / from.directory);
 }
 
 bool ConsoleStageFacade::spawnRoom() const {
     return m_play == PlayOutputJournal::ConsolePlay::Offline ||
-           m_session.consoleSpawns() < kMaximumConsoleSpawns;
+           m_console.consoleSpawns() < kMaximumConsoleSpawns;
 }
 
 void ConsoleStageFacade::countSpawn() {
-    m_session.countSpawn();
+    m_console.countSpawn();
 }
 
 Enemies& ConsoleStageFacade::enemies() {
@@ -160,7 +160,7 @@ std::vector<EnemyView> ConsoleStageFacade::opponentViews() const {
 
 std::string ConsoleStageFacade::apply(const ConsoleAction& action) {
     if (!(m_play == PlayOutputJournal::ConsolePlay::Shared ? action.valid() : action.admitted()) ||
-        !m_session.isOpen() || m_session.world() == nullptr || m_session.device() == nullptr) {
+        !m_level.isOpen() || m_level.world() == nullptr || m_level.device() == nullptr) {
         return "No active scene for that console command.";
     }
     std::vector<std::string> words = splitConsoleWords(action.line);
@@ -174,7 +174,7 @@ std::string ConsoleStageFacade::apply(const ConsoleAction& action) {
     if (m_party.liveSave(player) == nullptr) {
         return "That player is no longer in the party.";
     }
-    if (m_session.consoleTravel() || m_session.leaving()) {
+    if (m_travel.consoleTravel() || m_travel.leaving()) {
         return "The party is already on its way.";
     }
     const SharedConsoleVerb* verb = sharedConsoleVerb(words.front());

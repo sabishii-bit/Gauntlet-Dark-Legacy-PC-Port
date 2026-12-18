@@ -1,0 +1,63 @@
+#include <catch2/catch_test_macros.hpp>
+
+#include "game/scenes/play/PlayFixture.h"
+#include "game/scenes/play/PlayLevelContext.h"
+
+namespace {
+using namespace gdl;
+using namespace gdl::game;
+
+TEST_CASE("Play overrides are bounded without changing the natural party size or granting unknown "
+          "seats cheats",
+          "[play-parts]") {
+
+    PlayLevelContext session;
+    PlayPartyFacade party{session};
+    CHECK(party.partyCount(0) == 0);
+    party.overridePartyCount(0);
+    CHECK(party.partyCount(3) == 1);
+    party.overridePartyCount(7);
+    CHECK(party.partyCount(2) == 4);
+    party.setCheats(3, {.god = true});
+    CHECK(party.cheats(3).god);
+    CHECK_FALSE(party.cheats(-1).god);
+    CHECK_FALSE(party.cheats(4).god);
+    party.overridePartyCount(std::nullopt);
+    CHECK(party.partyCount(2) == 2);
+}
+
+TEST_CASE("Control history restores simulation flags without reconnecting a closed session",
+          "[play-parts]") {
+    test::PlayFixture stage;
+    auto& session = stage.session;
+    auto& party = stage.party;
+    auto& travel = stage.travel;
+    auto& combat = stage.combat;
+    session.markOpen();
+    party.setCheats(2, {.noclip = true});
+    travel.depart();
+    combat.advanceTime(3.5f);
+    PlayControlState saved;
+    auto control = [&] {
+        PlayControlState state;
+        party.saveControl(state);
+        travel.saveControl(state);
+        combat.saveControl(state);
+        return state;
+    };
+    saved = control();
+    party.clearCheats();
+    travel.cancelDeparture();
+    combat.clearClocks();
+    session.close();
+    CHECK_FALSE((control() == saved));
+    party.restoreControl(saved);
+    travel.restoreControl(saved);
+    combat.restoreControl(saved);
+    CHECK((control() == saved));
+    CHECK_FALSE(session.isOpen());
+    CHECK(travel.leaving());
+    CHECK(party.cheats(2).noclip);
+    CHECK(combat.playSeconds() == 3.5f);
+}
+}

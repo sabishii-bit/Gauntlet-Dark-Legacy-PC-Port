@@ -9,24 +9,24 @@
 #include "game/audio/LevelSoundscape.h"
 #include "game/party/PartyMotion.h"
 #include "game/rollback/SessionInputs.h"
-#include "game/scenes/play/PlayCameraChain.h"
+#include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayEncounterMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
+#include "game/scenes/play/PlayLevelContext.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionContext.h"
 
 namespace gdl::game {
 class PlayMotionMediator final : public PartyMotion::Level {
 public:
     ~PlayMotionMediator() override = default;
     GDL_NON_COPYABLE_NON_MOVABLE(PlayMotionMediator);
-    PlayMotionMediator(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
+    PlayMotionMediator(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
                        PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
-                       PlayDialogueMediator& dialogueRef, PlayCameraChain& camerasRef,
+                       PlayDialogueMediator& dialogueRef, PlayCameraFacade& camerasRef,
                        PlayHudFacade& hudLayerRef, PlayEncounterMediator& encounterRef)
-        : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
+        : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_combat(combatRef),
           m_dialogue(dialogueRef), m_cameras(camerasRef), m_hudLayer(hudLayerRef),
           m_encounter(encounterRef) {}
 
@@ -39,11 +39,11 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlaySessionContext& m_session;
+    PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;
-    PlayCameraChain& m_cameras;
+    PlayCameraFacade& m_cameras;
     PlayHudFacade& m_hudLayer;
     PlayEncounterMediator& m_encounter;
 

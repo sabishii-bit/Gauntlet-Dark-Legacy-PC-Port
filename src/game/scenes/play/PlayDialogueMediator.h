@@ -8,8 +8,8 @@
 #include "game/hud/LevelMessages.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/play/PlayHistoryProxy.h"
+#include "game/scenes/play/PlayLevelContext.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionContext.h"
 #include "game/tower/GatewayDeparture.h"
 #include "game/tower/SumnerFigure.h"
 #include "game/tower/SumnerVisit.h"
@@ -17,9 +17,9 @@
 namespace gdl::game {
 class PlayDialogueMediator {
 public:
-    PlayDialogueMediator(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
+    PlayDialogueMediator(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
                          PlayPartyFacade& partyRef)
-        : m_audio(audioRef), m_session(sessionRef), m_party(partyRef) {}
+        : m_audio(audioRef), m_level(levelRef), m_party(partyRef) {}
 
     void clearGateways() {
         m_gatewayHere = {};
@@ -61,10 +61,10 @@ public:
     void drawMessages(Canvas& canvas) const { m_messages.draw(canvas); }
     void drawHints(Canvas& canvas) { m_sumnerVisit.draw(canvas, m_messages.text()); }
     void drawFigure(RenderDevice& device, const Mat4& clip, f32 blend) {
-        m_sumner.draw(device, clip, m_session.world()->lighting(), blend);
+        m_sumner.draw(device, clip, m_level.world()->lighting(), blend);
     }
     void openPages(std::span<const std::string> pages) {
-        m_messages.openImported(*m_session.device(), pages, m_session.services().strings);
+        m_messages.openImported(*m_level.device(), pages, m_level.services().strings);
     }
     void arrive();
     void loadMessages(RenderDevice& device, TextureSet& textures);
@@ -72,7 +72,7 @@ public:
     bool prepare(RenderDevice& device);
     bool nativeReady() const {
         return m_messages.nativeReady() &&
-               (!m_session.world()->isTower() || m_sumnerVisit.nativeReady(m_messages.text()));
+               (!m_level.world()->isTower() || m_sumnerVisit.nativeReady(m_messages.text()));
     }
 
     auto sumnerHistory() { return PlayHistoryProxy{m_sumner}; }
@@ -81,14 +81,31 @@ public:
 
     auto sumnerVisitHistory() { return PlayHistoryProxy{m_sumnerVisit}; }
 
+    const TowerWelcome& welcome() const { return m_welcome; }
+    void beginWelcome(const PlayOptions& options, std::span<const PartyMember> party);
+    void clearWelcome() {
+        m_welcome.clear();
+        m_levelBeaten.reset();
+    }
+    bool holdWelcome(s32 ticks) { return m_welcome.hold(ticks); }
+    const auto& levelBeaten() const { return m_levelBeaten; }
+    void setLiveHints(bool live) { m_liveHints = live; }
+
+    void saveControl(PlayControlState& out) const;
+    void restoreControl(const PlayControlState& in);
+
 private:
+    std::optional<LevelBeaten> m_levelBeaten;
+    TowerWelcome m_welcome;
+    bool m_liveHints = false;
+
     SumnerFigure m_sumner;
     LevelMessages m_messages;
     SumnerVisit m_sumnerVisit;
     GatewayDeparture m_gatewayDeparture;
 
     LevelSoundscape& m_audio;
-    PlaySessionContext& m_session;
+    PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     GatewayDestination m_gatewayHere;
     std::vector<GatewayChoice> m_gatewayChoices;

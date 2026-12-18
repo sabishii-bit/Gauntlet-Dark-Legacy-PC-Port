@@ -5,34 +5,43 @@
 #include "engine/core/Types.h"
 
 #include "game/party/PartyTeleport.h"
-#include "game/scenes/play/PlayCameraChain.h"
+#include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayHudFacade.h"
 
 namespace gdl::game {
+bool PlayTravelFacade::takeSecretExit(usize portal) {
+    const auto& exit = m_portals.portal(portal);
+    if (!exit.secret) {
+        return false;
+    }
+    enterSecret(exit.departurePosition.value_or(exit.position));
+    m_portals.consume(portal);
+    return true;
+}
+
 bool PlayTravelFacade::cinematicBars() const {
-    return m_session.welcome().cutting() ||
+    return m_dialogue.welcome().cutting() ||
            (m_ceremonies.promotion().active() && !ceremoniesWaiting()) || relicCeremonyOn() ||
-           m_session.switchCutscene().showing();
+           switchCutscene().showing();
 }
 
 bool PlayTravelFacade::canPause(s32 player) const {
-    return m_session.isOpen() && !m_session.leaving() && !m_dialogue.gateway().active() &&
-           !m_session.gameOver().active() && !m_session.switchCutscene().active() &&
-           (m_session.world()->imported() == nullptr || !m_dialogue.visiting()) &&
+    return m_level.isOpen() && !leaving() && !m_dialogue.gateway().active() &&
+           !m_party.gameOver().active() && !switchCutscene().active() &&
+           (m_level.world()->imported() == nullptr || !m_dialogue.visiting()) &&
            !m_dialogue.messageActive() && !m_ceremonies.promotion().active() &&
            !m_ceremonies.relics().active() && m_party.actor(player) != nullptr &&
            !m_party.fallen(player);
 }
 
 bool PlayTravelFacade::canJoin(s32 player) const {
-    return m_session.isOpen() && m_session.world() != nullptr && m_session.world()->isTower() &&
+    return m_level.isOpen() && m_level.world() != nullptr && m_level.world()->isTower() &&
            m_party.actor(player) == nullptr &&
-           m_party.size() < static_cast<usize>(PlaySessionContext::kPlayerCount) &&
-           !m_session.leaving() && !m_dialogue.gateway().active() &&
-           !m_session.gameOver().active() && !m_session.switchCutscene().active() && !spawning() &&
-           !m_dialogue.messageActive() && !m_dialogue.visiting() &&
-           !m_session.welcome().cutting() && !m_ceremonies.promotion().active() &&
-           !relicCeremonyOn();
+           m_party.size() < static_cast<usize>(PlayLevelContext::kPlayerCount) && !leaving() &&
+           !m_dialogue.gateway().active() && !m_party.gameOver().active() &&
+           !switchCutscene().active() && !spawning() && !m_dialogue.messageActive() &&
+           !m_dialogue.visiting() && !m_dialogue.welcome().cutting() &&
+           !m_ceremonies.promotion().active() && !relicCeremonyOn();
 }
 
 bool PlayTravelFacade::ceremoniesWaiting() const {
@@ -40,14 +49,14 @@ bool PlayTravelFacade::ceremoniesWaiting() const {
 }
 
 bool PlayTravelFacade::importedScriptHolds() const {
-    const auto* imported = m_session.world() != nullptr ? m_session.world()->imported() : nullptr;
+    const auto* imported = m_level.world() != nullptr ? m_level.world()->imported() : nullptr;
     return imported != nullptr && !imported->opponentsReady();
 }
 
 bool PlayTravelFacade::relicCeremonyOn() const {
     return m_ceremonies.relics().active() && !ceremoniesWaiting() &&
            (!m_ceremonies.promotion().active() || relicsLead()) &&
-           m_session.welcome().intro() != TowerWelcome::Intro::Crystal;
+           m_dialogue.welcome().intro() != TowerWelcome::Intro::Crystal;
 }
 
 bool PlayTravelFacade::relicsLead() const {
@@ -55,13 +64,8 @@ bool PlayTravelFacade::relicsLead() const {
 }
 
 TowerCeremonies::Scene PlayTravelFacade::ceremonyScene() {
-    return {*m_session.device(),
-            *m_session.world(),
-            m_party.simulation(),
-            m_audio,
-            m_combat.effects(),
-            m_combat.weapons(),
-            m_session.services().unpackedRoot};
+    return {*m_level.device(),  *m_level.world(),   m_party.simulation(),           m_audio,
+            m_combat.effects(), m_combat.weapons(), m_level.services().unpackedRoot};
 }
 
 bool PlayTravelFacade::advanceGatewayDeparture(s32 ticks) {
@@ -69,24 +73,24 @@ bool PlayTravelFacade::advanceGatewayDeparture(s32 ticks) {
         return false;
     }
     const GatewayDeparture::Step step = m_dialogue.stepGateway(ticks);
-    if (step.sparkle && m_session.device() != nullptr) {
-        PartyTeleport::sparkle(*m_session.device(), m_combat.effects(), m_combat.weapons(),
+    if (step.sparkle && m_level.device() != nullptr) {
+        PartyTeleport::sparkle(*m_level.device(), m_combat.effects(), m_combat.weapons(),
                                m_party.simulation());
     }
     if (step.leave) {
-        m_session.planDestination({});
-        m_session.depart();
+        planDestination({});
+        depart();
         m_transition.comeUp();
     }
     return true;
 }
 
 bool PlayTravelFacade::cancelGatewayDeparture() {
-    if (!m_session.isOpen() || !m_dialogue.gateway().active()) {
+    if (!m_level.isOpen() || !m_dialogue.gateway().active()) {
         return false;
     }
     if (m_dialogue.gateway().departed()) {
-        m_session.cancelDeparture();
+        cancelDeparture();
         m_transition.clearAway();
     }
     m_dialogue.cancelGateway();
@@ -94,7 +98,7 @@ bool PlayTravelFacade::cancelGatewayDeparture() {
 }
 
 bool PlayTravelFacade::importedOpening() const {
-    const auto* imported = m_session.world() ? m_session.world()->imported() : nullptr;
+    const auto* imported = m_level.world() ? m_level.world()->imported() : nullptr;
     return imported != nullptr &&
            (spawning() || !imported->opponentsReady() ||
             std::ranges::any_of(m_party.simulation(), [](const PlayerRuntime& player) {
@@ -103,14 +107,14 @@ bool PlayTravelFacade::importedOpening() const {
             }));
 }
 
-PlayTravelFacade::Memento PlayTravelFacade::saveTravel() const {
-    Memento saved{};
+PlayTravelFacade::HistoryRecord PlayTravelFacade::saveTravel() const {
+    HistoryRecord saved{};
     m_ceremonies.saveVoices(saved.relicSpeech, saved.promotionSpeech, saved.relicCue,
                             saved.promotionCue);
     saved.transition = m_transition.state();
     return saved;
 }
-void PlayTravelFacade::restoreSpeech(const Memento& saved) {
+void PlayTravelFacade::restoreSpeech(const HistoryRecord& saved) {
     m_ceremonies.restoreVoices(saved.relicSpeech, saved.promotionSpeech, saved.relicCue,
                                saved.promotionCue);
 }
@@ -118,7 +122,7 @@ void PlayTravelFacade::restoreSpeech(const Memento& saved) {
 void PlayTravelFacade::openCeremonies(LevelWorld& world, const MessageTable& hudStrings) {
     if (world.isTower()) {
         m_ceremonies.open(ceremonyScene(), hudStrings, m_dialogue.strings(), m_portals,
-                          m_session.levelBeaten());
+                          m_dialogue.levelBeaten());
     } else if (const auto* imported = world.imported(); imported != nullptr && !m_party.empty()) {
         Vec3 centre{0};
         for (const auto& runtime : m_party.members()) {
@@ -150,7 +154,7 @@ void PlayTravelFacade::beginSpawn(RenderDevice& device, const std::optional<Worl
             standing.push_back(&runtime.actor);
         }
     }
-    auto* imported = m_session.world()->imported();
+    auto* imported = m_level.world()->imported();
     const bool placed = imported != nullptr && imported->placeOpeningParty(standing);
     const std::span<const Vec3> materialising =
         placed ? std::span<const Vec3>{} : std::span<const Vec3>{positions};
@@ -166,7 +170,7 @@ void PlayTravelFacade::bindPortals(RenderDevice& device, LevelWorld& world,
                                    const GameServices& services) {
     if (services.levels != nullptr) {
         m_portals.bind(device, world.layout(), world.itemScope(), *services.levels,
-                       &world.collision(), world.isTower() ? &m_session.towerAccess() : nullptr);
+                       &world.collision(), world.isTower() ? &m_party.towerAccess() : nullptr);
         for (const ExitPortals::ShutGate& gate : m_portals.shutGates()) {
             world.shutPortalGlow(gate.world, gate.gate);
         }
@@ -178,7 +182,7 @@ void PlayTravelFacade::bindTransporters(RenderDevice& device, LevelWorld& world,
 }
 
 void PlayTravelFacade::updateTransporters(s32 ticks, f32 seconds, bool held,
-                                          const PlayCameraChain& cameras, PlayHudFacade& hud) {
+                                          const PlayCameraFacade& cameras, PlayHudFacade& hud) {
     m_transporters.animate(seconds);
     if (held) {
         return;
@@ -194,7 +198,7 @@ void PlayTravelFacade::updateTransporters(s32 ticks, f32 seconds, bool held,
         if (transport.active()) {
             if (auto destination = transport.update(ticks)) {
                 if (const auto floor =
-                        m_session.world()->collision().floorAt(*destination, 4.0f, 10.0f)) {
+                        m_level.world()->collision().floorAt(*destination, 4.0f, 10.0f)) {
                     destination->y = floor->y + PlayerActor::kFootClearance;
                     actor.place(*destination);
                     hud.postHelp(HelpMessages::kTransporter, i);
@@ -212,10 +216,10 @@ void PlayTravelFacade::updateTransporters(s32 ticks, f32 seconds, bool held,
             continue;
         }
         if (const auto destination =
-                m_transporters.landing(*source, actor.radius(), m_session.world()->collision(),
-                                       cameras.cameraFor(actor), PlayCameraChain::cameraView());
+                m_transporters.landing(*source, actor.radius(), m_level.world()->collision(),
+                                       cameras.cameraFor(actor), PlayCameraFacade::cameraView());
             destination && transport.begin(*destination)) {
-            const auto sound = LevelTransporters::soundForRealm(m_session.world()->ref().realmId);
+            const auto sound = LevelTransporters::soundForRealm(m_level.world()->ref().realmId);
             if (!sound.empty()) {
                 const auto audioScope =
                     m_audio.soundScope({43, 0, 1, static_cast<u8>(actor.player())}, 1);
@@ -226,9 +230,9 @@ void PlayTravelFacade::updateTransporters(s32 ticks, f32 seconds, bool held,
 }
 
 void PlayTravelFacade::followImportedExit(ImportedLevel& imported) {
-    if (imported.travelRequested() && !m_session.leaving()) {
-        m_session.planDestination({});
-        m_session.depart();
+    if (imported.travelRequested() && !leaving()) {
+        planDestination({});
+        depart();
         if (!imported.departure()) {
             beginDeparture();
         }
@@ -237,5 +241,34 @@ void PlayTravelFacade::followImportedExit(ImportedLevel& imported) {
             m_audio.playNamed(PortalDeparture::kSound, PortalDeparture::kVolume);
         }
     }
+}
+void PlayTravelFacade::requestTravel(const ConsoleTravelRequest& request,
+                                     const PlayerActor* owner) {
+    m_consoleTravel = request;
+    m_destination = request.destination;
+    m_secretTravel = request.destination.isSecret();
+    if (m_secretTravel && owner) {
+        m_secretReturnPosition = owner->position();
+    }
+}
+void PlayTravelFacade::saveControl(PlayControlState& out) const {
+    out.destination = m_destination;
+    out.refusedPortal = m_refusedPortal;
+    out.leaving = m_leaving;
+    out.secretTravel = m_secretTravel;
+    out.secretReturnPosition = m_secretReturnPosition;
+    out.consoleTravel = m_consoleTravel;
+    out.challenge = m_challenge;
+    out.switchCutscene = m_switchCutscene;
+}
+void PlayTravelFacade::restoreControl(const PlayControlState& in) {
+    m_destination = in.destination;
+    m_refusedPortal = in.refusedPortal;
+    m_leaving = in.leaving;
+    m_secretTravel = in.secretTravel;
+    m_secretReturnPosition = in.secretReturnPosition;
+    m_consoleTravel = in.consoleTravel;
+    m_challenge = in.challenge;
+    m_switchCutscene = in.switchCutscene;
 }
 }

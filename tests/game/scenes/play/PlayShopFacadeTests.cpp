@@ -64,14 +64,14 @@ TEST_CASE("The tower shop takes a seat's orders only under its rule, from a seat
     CHECK_FALSE(shop.takesOrders(kSeat));
     shop.setCatalog(towerCatalog());
     REQUIRE(shop.catalog() != nullptr);
-    CHECK(stage.session.towerShopRows() == 3);
+    CHECK(shop.towerShopRows() == 3);
     CHECK(shop.takesOrders(kSeat));
     CHECK_FALSE(shop.takesOrders(0));
     stage.party.simulation()[0].departed = true;
     CHECK_FALSE(shop.takesOrders(kSeat));
     stage.party.simulation()[0].departed = false;
-    stage.session.resetSeats();
-    CHECK(stage.session.towerShopRows() == 0);
+    shop.disableOrders();
+    CHECK(shop.towerShopRows() == 0);
     CHECK_FALSE(shop.takesOrders(kSeat));
     shop.close();
     CHECK(shop.catalog() == nullptr);

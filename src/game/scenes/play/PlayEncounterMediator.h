@@ -11,12 +11,12 @@
 #include "game/party/AttackHost.h"
 #include "game/party/PlayerPowerups.h"
 #include "game/rollback/SessionInputs.h"
-#include "game/scenes/play/PlayCameraChain.h"
+#include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayHudFacade.h"
+#include "game/scenes/play/PlayLevelContext.h"
 #include "game/scenes/play/PlayOutputJournal.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelFacade.h"
 
 namespace gdl::game {
@@ -27,11 +27,11 @@ class PlayEncounterMediator final : public FixtureHost,
 public:
     ~PlayEncounterMediator() override = default;
     GDL_NON_COPYABLE_NON_MOVABLE(PlayEncounterMediator);
-    PlayEncounterMediator(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
+    PlayEncounterMediator(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
                           PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
-                          PlayTravelFacade& travelRef, PlayCameraChain& camerasRef,
+                          PlayTravelFacade& travelRef, PlayCameraFacade& camerasRef,
                           PlayOutputJournal& outputRef, PlayHudFacade& hudLayerRef)
-        : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
+        : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_combat(combatRef),
           m_travel(travelRef), m_cameras(camerasRef), m_output(outputRef), m_hudLayer(hudLayerRef) {
     }
 
@@ -57,14 +57,13 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlaySessionContext& m_session;
+    PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayTravelFacade& m_travel;
-    PlayCameraChain& m_cameras;
+    PlayCameraFacade& m_cameras;
     PlayOutputJournal& m_output;
     PlayHudFacade& m_hudLayer;
-    static constexpr s32 kLevelUpHealth = 100;
     void updateFixtures(s32 ticks, f32 seconds);
     void settleBlasts() override;
     void updateLevels() override;

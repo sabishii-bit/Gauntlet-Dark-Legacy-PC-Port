@@ -22,7 +22,7 @@ constexpr f32 kLevelUpEffectSeconds = 3.0f;
 }
 
 PlayerPowerups::Clock PlayEncounterMediator::powerupClock(bool held) const {
-    const auto& world = *m_session.world();
+    const auto& world = *m_level.world();
     const BossView boss = m_combat.bosses().view();
     if (held || world.isTower()) {
         return PlayerPowerups::Clock::Paused;
@@ -57,8 +57,8 @@ PlayerAttacks::Targets PlayEncounterMediator::attackTargets() {
             m_combat.fixtures(),
             *this,
             *this,
-            m_session.services().config != nullptr ? m_session.services().config->multiplayer.mode
-                                                   : MultiplayerMode::Normal,
+            m_level.services().config != nullptr ? m_level.services().config->multiplayer.mode
+                                                 : MultiplayerMode::Normal,
             m_party.simulation(),
             m_combat.bossSequence().occupiedHand(),
             &m_combat.mechanics()};
@@ -67,7 +67,7 @@ PlayerAttacks::Targets PlayEncounterMediator::attackTargets() {
 void PlayEncounterMediator::updateFixtures(s32 ticks, f32 seconds) {
     m_combat.fixtures().update(ticks, seconds, m_party.simulation(), *this);
     const CameraFrame ear = CameraFrame::of(m_cameras.presentedCamera());
-    const Vec3 attention = m_cameras.bossCameraOn() ? m_session.bossCamera().attention()
+    const Vec3 attention = m_cameras.bossCameraOn() ? m_cameras.bossCamera().attention()
                                                     : m_cameras.sharedCamera().attention();
     for (const usize index : m_combat.fixtures().traps().wakes()) {
         const auto& trap = m_combat.fixtures().traps().trap(index);
@@ -96,30 +96,28 @@ void PlayEncounterMediator::settleBlasts() {
 
 void PlayEncounterMediator::updateLevels() {
     for (usize i = 0; i < m_party.size(); ++i) {
-        CharacterSave& save = m_party.actorAt(i).save();
-        const auto change = m_session.levels().observe(m_party.member(i).actor.player(),
-                                                       experienceLevel(save.experience()));
-        if (!change.has_value() || !change->gained()) {
+        const auto level = m_party.applyLevelGain(i);
+        if (!level) {
             continue;
         }
-        addHealth(save, kLevelUpHealth);
-        if (m_session.device() != nullptr && m_combat.weapons().loaded()) {
+        const auto& save = m_party.member(i).actor.save();
+        if (m_level.device() != nullptr && m_combat.weapons().loaded()) {
             const std::string tree = std::format("LEVELUP_{}", colorCode(save.color));
             if (m_combat.weapons().trees.find(tree).has_value()) {
                 EffectTrees::Setting setting;
                 setting.seconds = kLevelUpEffectSeconds;
                 const u32 effect =
-                    m_combat.effects().startSet(*m_session.device(), m_combat.weapons(), tree,
+                    m_combat.effects().startSet(*m_level.device(), m_combat.weapons(), tree,
                                                 m_party.member(i).actor.position(), setting);
                 m_combat.effects().moveTo(effect, m_party.member(i).actor.position());
             }
         }
-        m_hudLayer.postHelp(HelpMessages::kLevelUp, i, change->to);
+        m_hudLayer.postHelp(HelpMessages::kLevelUp, i, *level);
     }
 }
 
 void PlayEncounterMediator::holdHealthToLimit() {
-    const ImportedLevel* imported = m_session.world()->imported();
+    const ImportedLevel* imported = m_level.world()->imported();
     for (PlayerRuntime& player : m_party.simulation()) {
         const s32 level = experienceLevel(player.actor.save().experience());
         PlayerHealth::holdToLimit(std::span{&player, 1}, imported != nullptr
@@ -130,9 +128,9 @@ void PlayEncounterMediator::holdHealthToLimit() {
 
 void PlayEncounterMediator::updateVictory(s32 ticks, f32 seconds) {
     if (m_combat.advanceVictory(ticks, seconds, m_hudLayer.hud().strings()) &&
-        !m_session.leaving()) {
-        m_session.planDestination(LevelRef::tower());
-        m_session.depart();
+        !m_travel.leaving()) {
+        m_travel.planDestination(LevelRef::tower());
+        m_travel.depart();
         m_travel.cover();
     }
 }
@@ -140,12 +138,12 @@ void PlayEncounterMediator::updateVictory(s32 ticks, f32 seconds) {
 void PlayEncounterMediator::updateEnemies(s32 ticks, f32 seconds) {
     m_cameras.watchOpponents();
     advanceOpponents(ticks, seconds);
-    m_session.recordOpponents(seconds);
-    for (const Vec3& position : m_session.world()->takeWorldExplosions()) {
+    m_combat.recordOpponents(seconds);
+    for (const Vec3& position : m_level.world()->takeWorldExplosions()) {
         m_combat.fixtures().worldExplosion(position, m_party.simulation(), *this);
     }
     for (const RockHit& hit : m_combat.opponents().takeRockHits()) {
-        if (auto* imported = m_session.world()->imported();
+        if (auto* imported = m_level.world()->imported();
             imported && hit.rock >= kImportedArenaBase) {
             imported->strike(static_cast<s32>(hit.rock), hit.damage, 0, -1);
         } else {
@@ -168,21 +166,21 @@ void PlayEncounterMediator::updateEnemies(s32 ticks, f32 seconds) {
 }
 
 void PlayEncounterMediator::advanceCombat(s32 ticks, f32 seconds, bool held) {
-    m_session.advanceTime(seconds);
+    m_combat.advanceTime(seconds);
     if (!held) {
         PartyRecords::advanceTime(m_party.simulation(), seconds);
     }
-    m_session.shake().update(ticks);
+    m_combat.advanceShake(ticks);
     m_hudLayer.updateHelp(ticks);
     updateFixtures(ticks, seconds);
     if (!held) {
         updateHazardSurfaces(seconds);
-        if (const auto beat = PlayerHealth::heartbeat(m_party.simulation(), ticks,
-                                                      m_session.world()->isTower())) {
+        if (const auto beat =
+                PlayerHealth::heartbeat(m_party.simulation(), ticks, m_level.world()->isTower())) {
             m_audio.playNamed(PlayerHealth::kHeartbeatSound, beat->volume);
         }
     }
-    if (m_session.world()->imported() == nullptr || !held) {
+    if (m_level.world()->imported() == nullptr || !held) {
         updateEnemies(ticks, seconds);
     }
     advanceProjectiles(seconds);
@@ -190,12 +188,12 @@ void PlayEncounterMediator::advanceCombat(s32 ticks, f32 seconds, bool held) {
     m_combat.attacks().strikeFrameTargets(seconds, m_party.simulation(), attackTargets());
 
     PlayerPowerups::runClock(m_party.simulation(), seconds, powerupClock(held));
-    if (auto* imported = m_session.world()->imported()) {
+    if (auto* imported = m_level.world()->imported()) {
         imported->updateGenerators(m_combat.opponents().importedGeneratorStates());
     }
 
     if (m_combat.bosses().legend().darkens()) {
-        m_session.dimmer().ask(LegendRite::kDarkening);
+        m_combat.darkenForLegend();
 
         for (PlayerRuntime& runtime : m_party.simulation()) {
             runtime.glow.raise(runtime.actor.player() == m_combat.bosses().legend().player()
@@ -203,8 +201,7 @@ void PlayEncounterMediator::advanceCombat(s32 ticks, f32 seconds, bool held) {
                                    : BodyGlow::kOthers);
         }
     }
-    m_session.dimmer().update(seconds);
-    m_session.world()->setAmbientOffset(m_session.dimmer().offset());
+    m_combat.advanceLighting(seconds);
     m_combat.updateEffects(seconds);
 }
 
@@ -217,36 +214,35 @@ void PlayEncounterMediator::hurtPlayer(s32 player, f32 damage, HurtKind kind) {
 }
 
 void PlayEncounterMediator::answerTowerPrompts(const SessionInputs::Frame& inputs) {
-    PlayerHealth::answerTowerPrompts(m_party.simulation(), inputs, !m_session.fixedRoster());
+    PlayerHealth::answerTowerPrompts(m_party.simulation(), inputs, !m_party.fixedRoster());
 }
 
 void PlayEncounterMediator::hurt(usize index, f32 damage, HurtKind kind, HurtSource source,
                                  const PlayerImpact& impact, bool armorAbsorbed) {
-    if (index >= m_party.size() || m_session.switchCutscene().active() ||
-        (m_session.world()->imported() && m_session.world()->imported()->protectsParty())) {
+    if (index >= m_party.size() || m_travel.switchCutscene().active() ||
+        (m_level.world()->imported() && m_level.world()->imported()->protectsParty())) {
         return;
     }
-    if (m_session.cheats(m_party.member(index).actor.player()).god) {
+    if (m_party.cheats(m_party.member(index).actor.player()).god) {
         return;
     }
-    const LevelInfo* level = m_session.world()->level();
+    const LevelInfo* level = m_level.world()->level();
     PlayerRuntime& runtime = m_party.simulation()[index];
     const auto audioScope = m_audio.soundScope({31, 0, 1, static_cast<u8>(runtime.actor.player())},
                                                static_cast<u32>(kind) + 1);
     const PartyDamage::Context context{
-        .setting = {.tower = m_session.world()->isTower(),
+        .setting = {.tower = m_level.world()->isTower(),
                     .damageScale = level != nullptr ? level->tuning.damage : 1.0f,
                     .bossEncounter = (level != nullptr && level->bossType >= 0) ||
-                                     (m_session.world()->imported() != nullptr &&
-                                      m_session.world()->imported()->importedBoss() != nullptr)},
-        .cutscene = m_session.switchCutscene().active(),
-        .lastRealmLevel = m_session.services().levels != nullptr &&
-                          m_session.services().levels->isLastLevel(m_session.world()->ref()),
-        .realm = m_session.world()->ref().realmId,
-        .playSeconds = m_session.playSeconds()};
-    PartyDamage::hurt(
-        m_session.health(), runtime, damage, kind, source, context, healthEvents(index, runtime),
-        impact, armorAbsorbed ? nullptr : m_party.classes().stats(runtime.actor.save().character));
+                                     (m_level.world()->imported() != nullptr &&
+                                      m_level.world()->imported()->importedBoss() != nullptr)},
+        .cutscene = m_travel.switchCutscene().active(),
+        .lastRealmLevel = m_level.services().levels != nullptr &&
+                          m_level.services().levels->isLastLevel(m_level.world()->ref()),
+        .realm = m_level.world()->ref().realmId,
+        .playSeconds = m_combat.playSeconds()};
+    m_party.hurt(index, damage, kind, source, context, healthEvents(index, runtime), impact,
+                 armorAbsorbed);
 }
 
 PlayerHealth::Events PlayEncounterMediator::healthEvents(usize index, PlayerRuntime& runtime) {
@@ -270,7 +266,7 @@ PlayerHealth::Events PlayEncounterMediator::healthEvents(usize index, PlayerRunt
 }
 
 bool PlayEncounterMediator::kill(s32 player) {
-    if (m_session.world() == nullptr || m_session.world()->isTower()) {
+    if (m_level.world() == nullptr || m_level.world()->isTower()) {
         return false;
     }
     for (usize i = 0; i < m_party.size(); ++i) {
@@ -296,14 +292,14 @@ void PlayEncounterMediator::updateHazardSurfaces(f32 seconds) {
             continue;
         }
         const PlayerActor& actor = runtime.actor;
-        const auto touch = m_session.world()->hazards().touching(
-            m_session.world()->collision(), actor.position(), actor.radius(), actor.height(),
+        const auto touch = m_level.world()->hazards().touching(
+            m_level.world()->collision(), actor.position(), actor.radius(), actor.height(),
             actor.wallContacts());
         if (!touch) {
             continue;
         }
         m_party.holdSurfaceDamage(i);
-        if (touch->harm.jolts && m_session.world()->ref().realmId == kMineRealm) {
+        if (touch->harm.jolts && m_level.world()->ref().realmId == kMineRealm) {
             const auto audioScope = m_audio.soundScope(
                 {44, static_cast<u64>(touch->object), 1, static_cast<u8>(actor.player())}, 1);
             m_audio.playNamed(kMineCartSound);
@@ -333,7 +329,7 @@ void PlayEncounterMediator::advanceOpponents(s32 ticks, f32 seconds) {
             ticks, seconds, m_party.simulation(), m_combat.fixtures().obstacles(), *this, *this,
             cover, m_combat.fixtures().missileStops(), m_combat.fixtures().critterObstacles());
     };
-    if (const auto* imported = m_session.world()->imported()) {
+    if (const auto* imported = m_level.world()->imported()) {
         advance(ImportedCover{*imported});
     } else {
         advance(SafeRockCover{m_combat.fixtures().safeRocks()});
@@ -397,7 +393,7 @@ void PlayEncounterMediator::destroyedGenerator(s32 player) {
 }
 
 void PlayEncounterMediator::shake() {
-    m_session.shake().start();
+    m_combat.startShake();
 }
 
 void PlayEncounterMediator::legend(const LegendEvent& event) {
@@ -413,7 +409,7 @@ void PlayEncounterMediator::spew(const CombatSpew& spew) {
 }
 
 void PlayEncounterMediator::fallen(const Vec3& where) {
-    if (auto* imported = m_session.world()->imported()) {
+    if (auto* imported = m_level.world()->imported()) {
         std::vector<PlayerActor*> survivors;
         for (auto& player : m_party.simulation()) {
             if (!player.departed && player.life == PlayerLife::Standing) {
@@ -432,17 +428,17 @@ void PlayEncounterMediator::advanceVictory(s32 ticks, f32 seconds) {
 }
 
 std::vector<Mat4> PlayEncounterMediator::arenaAnchors() const {
-    return m_session.world()->imported() ? m_session.world()->imported()->arenaAnchors()
-                                         : m_combat.fixtures().safeRocks().attackAnchors();
+    return m_level.world()->imported() ? m_level.world()->imported()->arenaAnchors()
+                                       : m_combat.fixtures().safeRocks().attackAnchors();
 }
 
 std::vector<CombatArenaTarget> PlayEncounterMediator::arenaTargets() const {
-    return m_session.world()->imported() ? m_session.world()->imported()->arenaTargets()
-                                         : m_combat.fixtures().safeRocks().arenaTargets();
+    return m_level.world()->imported() ? m_level.world()->imported()->arenaTargets()
+                                       : m_combat.fixtures().safeRocks().arenaTargets();
 }
 
 void PlayEncounterMediator::activateArena(const CombatArenaActivation& activation) {
-    if (auto* imported = m_session.world()->imported()) {
+    if (auto* imported = m_level.world()->imported()) {
         imported->activateArena(activation);
     } else {
         m_combat.fixtures().safeRocks().scheduleActivation(activation.index, activation.delay);
@@ -462,7 +458,7 @@ std::vector<s32> PlayEncounterMediator::opponentFloors() const {
 
 void PlayEncounterMediator::advanceProjectiles(f32 seconds) {
     m_combat.attacks().updateProjectiles(seconds, m_party.simulation(), attackTargets());
-    m_session.recordProjectiles(seconds);
+    m_combat.recordProjectiles(seconds);
     m_combat.attacks().updateStrikes(seconds, m_party.simulation(), attackTargets());
 }
 }

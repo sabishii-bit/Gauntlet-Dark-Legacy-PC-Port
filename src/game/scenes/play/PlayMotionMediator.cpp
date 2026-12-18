@@ -27,7 +27,7 @@ void PlayMotionMediator::launchWeapon(usize index, const Vec3& direction, f32 sc
 }
 
 std::optional<Vec3> PlayMotionMediator::assistedAim(usize index, const Vec3& direction) const {
-    if (m_session.services().config != nullptr && !m_session.services().config->combat.autoAim) {
+    if (m_level.services().config != nullptr && !m_level.services().config->combat.autoAim) {
         return std::nullopt;
     }
 
@@ -38,10 +38,10 @@ std::optional<Vec3> PlayMotionMediator::assistedAim(usize index, const Vec3& dir
 std::vector<CameraSubject>
 PlayMotionMediator::advancePartyMotion(s32 ticks, f32 seconds, const SessionInputs::Frame& inputs,
                                        bool held) {
-    m_session.recordMotion(!held);
+    m_combat.recordMotion(!held);
     std::vector<PlayerActor> importedBefore;
     std::vector<bool> importedCaptured;
-    if (m_session.world()->imported()) {
+    if (m_level.world()->imported()) {
         importedBefore.reserve(m_party.size());
         importedCaptured.reserve(m_party.size());
         for (const auto& player : m_party.members()) {
@@ -49,12 +49,12 @@ PlayMotionMediator::advancePartyMotion(s32 ticks, f32 seconds, const SessionInpu
             importedCaptured.push_back(player.capture.active());
         }
     }
-    const f32 sharedYaw = m_session.world()->imported() ? m_cameras.simulationCamera().yaw
-                          : m_cameras.bossCameraOn()    ? m_session.bossCamera().yaw()
-                                                        : m_cameras.sharedCamera().yaw();
+    const f32 sharedYaw = m_level.world()->imported() ? m_cameras.simulationCamera().yaw
+                          : m_cameras.bossCameraOn()  ? m_cameras.bossCamera().yaw()
+                                                      : m_cameras.sharedCamera().yaw();
     const std::vector<f32> yaws = m_cameras.movementYaws(sharedYaw);
     std::vector<CameraSubject> subjects = stepParty(inputs, held, yaws, ticks, seconds);
-    if (auto* imported = m_session.world()->imported()) {
+    if (auto* imported = m_level.world()->imported()) {
         for (usize i = 0; i < m_party.size(); ++i) {
             auto& player = m_party.simulation()[i];
             if (player.departed || player.life != PlayerLife::Standing || player.ghost ||
@@ -72,7 +72,7 @@ PlayMotionMediator::advancePartyMotion(s32 ticks, f32 seconds, const SessionInpu
             if (glm::distance(corrected, actor.position()) > .00001f ||
                 !std::isfinite(corrected.x) || !std::isfinite(corrected.y) ||
                 !std::isfinite(corrected.z)) {
-                scenery_step::apply(actor, importedBefore[i], m_session.world()->collision(),
+                scenery_step::apply(actor, importedBefore[i], m_level.world()->collision(),
                                     corrected, seconds);
             }
             subjects[i] = {actor.position(), actor.followPoint(), actor.height() * .5f};
@@ -98,7 +98,7 @@ std::vector<CameraSubject> PlayMotionMediator::stepParty(std::span<const PlayInp
                                                          bool held, std::span<const f32> yaws,
                                                          s32 ticks, f32 seconds) {
     return PartyMotion::step(m_party.simulation(), inputs, held, yaws, ticks, seconds,
-                             m_session.world()->collision(), *this);
+                             m_level.world()->collision(), *this);
 }
 
 void PlayMotionMediator::perform(usize i, PartyMotion::Action action) {
@@ -150,7 +150,7 @@ void PlayMotionMediator::perform(usize i, PartyMotion::Action action) {
     case PartyMotion::Action::SecondFoot: {
         const auto& actor = m_party.members()[i].actor;
         const auto water =
-            m_session.world()->collision().liquidAt(actor.position(), actor.height(), 0);
+            m_level.world()->collision().liquidAt(actor.position(), actor.height(), 0);
         m_audio.playFootstep(
             action == PartyMotion::Action::SecondFoot,
             LevelSoundscape::footingOf(m_party.member(i).floor.flags,
@@ -215,7 +215,7 @@ PlayerDeed PlayMotionMediator::attackDeed(usize i, bool strong, bool moved,
 }
 
 PlayerDeed PlayMotionMediator::automaticMeleeDeed(usize i, const Vec3& facing) const {
-    if (m_session.services().config == nullptr || !m_session.services().config->combat.autoMelee) {
+    if (m_level.services().config == nullptr || !m_level.services().config->combat.autoMelee) {
         return PlayerDeed::None;
     }
     return m_combat.attacks().automaticMeleeDeed(m_party.actorAt(i), m_encounter.attackTargets(),
@@ -239,7 +239,7 @@ std::optional<Vec3> PlayMotionMediator::grabDeath(usize i, s32 ticks, bool allow
 }
 
 bool PlayMotionMediator::chainsHeldMelee() const {
-    return m_session.services().config != nullptr && m_session.services().config->combat.autoMelee;
+    return m_level.services().config != nullptr && m_level.services().config->combat.autoMelee;
 }
 
 Vec3 PlayMotionMediator::itemStep(usize i, const Vec3& from, const Vec3& to) const {
@@ -258,7 +258,7 @@ CreatureStep PlayMotionMediator::resolveMovement(usize i, const Vec3& from, cons
 }
 
 std::optional<Vec3> PlayMotionMediator::startPoint() const {
-    if (const WorldLocator* start = m_session.world()->startPoint(0)) {
+    if (const WorldLocator* start = m_level.world()->startPoint(0)) {
         return start->position;
     }
     return std::nullopt;
@@ -271,7 +271,7 @@ ComboImpact PlayMotionMediator::comboImpact(usize flier, usize thrower, f32 blow
 }
 
 bool PlayMotionMediator::flying(usize i) const {
-    return m_session.cheats(m_party.member(i).actor.player()).noclip;
+    return m_party.cheats(m_party.member(i).actor.player()).noclip;
 }
 
 bool PlayMotionMediator::bearsLegend(usize i) const {
@@ -300,12 +300,12 @@ PartyMotion::Restraint PlayMotionMediator::restraint(usize i) const {
 }
 
 bool PlayMotionMediator::autoAttacks(usize i) const {
-    return m_session.services().config != nullptr &&
-           m_session.services().config->combat.autoMelee && m_party.actorAt(i).save().autoAttack;
+    return m_level.services().config != nullptr && m_level.services().config->combat.autoMelee &&
+           m_party.actorAt(i).save().autoAttack;
 }
 
 bool PlayMotionMediator::riteRestrains() const {
-    const ImportedLevel* imported = m_session.world()->imported();
+    const ImportedLevel* imported = m_level.world()->imported();
     return imported == nullptr || imported->legendRiteRestrainsParty();
 }
 }

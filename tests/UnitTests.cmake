@@ -15,10 +15,10 @@ add_executable(tests
     game/scenes/play/PlayConsoleFacadeTests.cpp
     game/scenes/play/PlayDialogueMediatorTests.cpp
     game/scenes/play/PlayTravelFacadeTests.cpp
-    game/scenes/play/PlayCameraChainTests.cpp
+    game/scenes/play/PlayCameraFacadeTests.cpp
     game/scenes/play/PlayHistoryProxyTests.cpp
     game/scenes/play/PlayRecordsTests.cpp
-    game/scenes/play/PlaySessionContextTests.cpp
+    game/scenes/play/PlayLevelContextTests.cpp
     game/scenes/play/PlayPartyFacadeTests.cpp
     game/scenes/play/PlayCombatFacadeTests.cpp
     game/players/SceneryStepTests.cpp

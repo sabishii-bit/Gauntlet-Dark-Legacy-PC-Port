@@ -5,8 +5,6 @@
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
 
-#include "game/characters/Progression.h"
-
 namespace gdl::game {
 namespace {
 constexpr std::string_view kTempleLight = "L1XPLIGHTRAY01";
@@ -17,11 +15,11 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
                            std::span<const PartyMember> party, const PlayOptions& options,
                            const PlaySceneLinks& links) {
     close();
-    m_session.bindServices(services, links);
+    m_level.bindServices(services, links);
     m_combat.openMechanics(services, world.isTower());
-    m_session.overridePartyCount(options.partyCount);
-    m_session.bindDevice(device);
-    m_session.bindWorld(world);
+    m_party.overridePartyCount(options.partyCount);
+    m_level.bindDevice(device);
+    m_level.bindWorld(world);
 
     if ((!world.built() || world.isTower()) && !world.load(device, services.unpackedRoot)) {
         return false;
@@ -49,7 +47,7 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
     bindLevel(device, world, services, party);
     m_party.spawnParty(party, options);
     m_hudLayer.greetParty(world.ref().isSecret());
-    const s32 partySize = m_session.partyCount(static_cast<s32>(m_party.size()));
+    const s32 partySize = m_party.partyCount(static_cast<s32>(m_party.size()));
     m_travel.bindTransporters(device, world, partySize);
     for (const DroppedItem& item : options.items) {
         world.placeItem(device, item.name, item.position);
@@ -58,17 +56,13 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
     m_hudLayer.beginRunes(device, world, partySize, party, m_staticTextures);
     m_loot.beginChallenge();
     if (world.ref().isSecret() &&
-        m_session.challenge().state() == SecretChallenge::State::Inactive) {
+        m_travel.challenge().state() == SecretChallenge::State::Inactive) {
         close();
         return false;
     }
     m_combat.prepareArena(device, world, services, partySize);
-    m_session.levels().clear();
-    for (const PlayerRuntime& runtime : m_party.members()) {
-        const PlayerActor& actor = runtime.actor;
-        m_session.levels().observe(actor.player(), experienceLevel(actor.save().experience()));
-    }
-    world.startTriggers(m_triggers.visitors(), &m_session.towerAccess());
+    m_party.observeLevels();
+    world.startTriggers(m_triggers.visitors(), &m_party.towerAccess());
     m_audio.bindAmbience(world.layout(), &world.scene());
     loadFigures(device, world);
     m_output.offerSoundtracks();
@@ -76,23 +70,22 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
     m_audio.startMusic(services.assets,
                        world.level() != nullptr ? world.level()->musicVolume : 1.0f);
 
-    m_session.beginWelcome(options, party);
-    const WorldLocator* arrival =
-        world.arrivalPoint(options.arrivalWorld, &m_session.towerAccess());
+    m_dialogue.beginWelcome(options, party);
+    const WorldLocator* arrival = world.arrivalPoint(options.arrivalWorld, &m_party.towerAccess());
     m_travel.beginSpawn(device,
                         options.position.has_value()
                             ? std::nullopt
                             : world.entranceCamera(arrival != nullptr ? arrival->next : 0),
                         m_cameras.bossCameraOn());
     m_combat.bindAttacks(device, world, services, effectTextures, m_staticTextures, m_output);
-    m_session.markOpen();
+    m_level.markOpen();
     m_travel.openCeremonies(world, m_hudLayer.hud().strings());
     log::info("Tower: {} in the party", m_party.size());
     log::info("Level {} ({}): {} exit portals", world.ref().name, world.ref().title,
               m_travel.portals().size());
     m_rendering.gatherLights();
 
-    for (s32 seat = 0; seat < PlaySessionContext::kPlayerCount; ++seat) {
+    for (s32 seat = 0; seat < PlayLevelContext::kPlayerCount; ++seat) {
         m_combat.setCheats(seat, options.consoleCheats[static_cast<usize>(seat)]);
     }
 
@@ -101,45 +94,53 @@ bool PlayStageFacade::open(RenderDevice& device, const GameServices& services, L
 }
 
 void PlayStageFacade::close() {
-    m_session.invalidateSnapshots();
+    m_level.invalidateSnapshots();
     m_rendering.select(std::nullopt);
     m_rewind.clear();
-    m_session.disconnect();
+    m_level.disconnect();
     m_cameras.clearPresentation();
-    m_session.clearChallenge();
+    m_travel.clearChallenge();
+    m_combat.clearShake();
     m_hudLayer.clearChallenge();
     m_output.endRecordedAudio();
     m_audio.stopCues();
     m_dialogue.clearVisit();
     m_console.clearObjects();
-    m_session.clearConsole();
+    m_party.clearCheats();
+    m_travel.clearRequest();
+    m_console.resetSpawns();
     m_console.releaseArchives();
     m_travel.clearCeremonies();
     m_dialogue.clearMessages();
-    if (m_session.world() != nullptr) {
-        m_session.world()->setPlayerCount(0);
+    if (m_level.world() != nullptr) {
+        m_level.world()->setPlayerCount(0);
     }
     m_dialogue.clearFigure();
     m_travel.clearRoutes();
-    m_session.switchCutscene().clear();
+    m_travel.clearCutscene();
     m_combat.clearFixtures();
     m_travel.clearDeparture();
     m_rendering.clearFigures();
     m_hudLayer.clearCompass();
-    m_session.resetDeparture();
+    m_travel.resetDeparture();
     m_combat.close();
-    m_session.clearClocks();
+    m_combat.clearClocks();
+    m_party.restartTowerNotice();
     m_hudLayer.close();
-    m_session.resetSeats();
+    m_party.resetSeats();
+    m_cameras.setSoloCameras(false);
+    m_dialogue.setLiveHints(false);
     m_shop.close();
     m_staticTextures.releaseTextures();
-    m_session.clearWelcome();
+    m_dialogue.clearWelcome();
+    m_combat.clearLighting();
+    m_party.clearGameOver();
     m_audio.close();
     m_travel.releaseFigures();
     m_party.clear();
     m_travel.clearArrival();
     m_combat.releaseWeapons();
-    m_session.close();
+    m_level.close();
 }
 
 void PlayStageFacade::loadFigures(RenderDevice& device, LevelWorld& world) {
@@ -149,11 +150,11 @@ void PlayStageFacade::loadFigures(RenderDevice& device, LevelWorld& world) {
 
 void PlayStageFacade::bindLevel(RenderDevice& device, LevelWorld& world,
                                 const GameServices& services, std::span<const PartyMember> party) {
-    m_session.openAccess(party);
+    m_party.openAccess(party);
     m_travel.bindPortals(device, world, services);
     m_combat.bindFixtures(device, world, services);
-    m_session.refusePortal(-1);
-    m_session.resetDeparture();
+    m_travel.refusePortal(-1);
+    m_travel.resetDeparture();
 
     m_travel.loadTransition(device);
 
