@@ -167,6 +167,7 @@ class DriverTests(unittest.TestCase):
         self.contexts = contextlib.ExitStack()
         self.addCleanup(self.contexts.close)
         for patcher in (
+            mock.patch.object(lint, "source_size_findings", return_value=[]),
             mock.patch.object(lint, "find_clang_tidy", return_value="clang-tidy"),
             mock.patch.object(lint, "translation_units", return_value=self.units),
             contextlib.redirect_stdout(io.StringIO()),
