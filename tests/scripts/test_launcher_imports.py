@@ -15,60 +15,15 @@ import unittest
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
 import elf_imports
+sys.path.insert(0, str(ROOT / "tests" / "scripts"))
+from elf_fixtures import IDENT, Versions, elf_image
 
 VECTORS = json.loads((ROOT / "tests" / "scripts" / "data" / "launcher" / "sections-vectors.json")
                      .read_text(encoding="utf-8"))
 LAUNCHER_VARIABLE = "GDL_LAUNCHER_BIN"
 WINDOW_NAME = "gdl-launcher"
-IDENT = elf_imports.ELF_MAGIC + bytes([elf_imports.ELF_CLASS_64, elf_imports.ELF_LITTLE_ENDIAN,
-                                       1]) + bytes(9)
-ET_DYN = 3
-SHT_STRTAB = 3
-ALIGNMENT = 8
 LIBC = "libc.so.6"
 WEBKIT = "libwebkit2gtk-4.1.so.0"
-Versions = Sequence[Tuple[str, Sequence[str]]]
-
-
-def aligned(data: bytearray) -> int:
-    data.extend(bytes(-len(data) % ALIGNMENT))
-    return len(data)
-
-
-def elf_image(needed: Sequence[str], versions: Versions = (), machine: int = 62,
-              ident: bytes = IDENT) -> bytes:
-    strings = bytearray(b"\0")
-
-    def string(text: str) -> int:
-        strings.extend(text.encode("ascii") + b"\0")
-        return len(strings) - len(text) - 1
-
-    dynamic = b"".join(elf_imports.DYNAMIC_ENTRY.pack(elf_imports.DT_NEEDED, string(name))
-                       for name in needed) + elf_imports.DYNAMIC_ENTRY.pack(elf_imports.DT_NULL, 0)
-    needs = bytearray()
-    for index, (library, names) in enumerate(versions):
-        length = elf_imports.VERSION_NEED.size + elf_imports.VERSION_NEED_AUX.size * len(names)
-        following = 0 if index == len(versions) - 1 else length
-        needs += elf_imports.VERSION_NEED.pack(1, len(names), string(library),
-                                               elf_imports.VERSION_NEED.size, following)
-        for position, name in enumerate(names):
-            step = 0 if position == len(names) - 1 else elf_imports.VERSION_NEED_AUX.size
-            needs += elf_imports.VERSION_NEED_AUX.pack(0, 0, 2 + position, string(name), step)
-    image = bytearray(elf_imports.ELF_HEADER.size)
-    tables = []
-    for kind, data, link, info in ((SHT_STRTAB, bytes(strings), 0, 0),
-                                   (elf_imports.SHT_DYNAMIC, dynamic, 1, 0),
-                                   (elf_imports.SHT_GNU_VERNEED, bytes(needs), 1, len(versions))):
-        tables.append((kind, aligned(image), len(data), link, info))
-        image += data
-    headers = aligned(image)
-    image += bytes(elf_imports.SECTION_HEADER.size)
-    for kind, offset, size, link, info in tables:
-        image += elf_imports.SECTION_HEADER.pack(0, kind, 0, 0, offset, size, link, info, 1, 0)
-    image[:elf_imports.ELF_HEADER.size] = elf_imports.ELF_HEADER.pack(
-        ident, ET_DYN, machine, 1, 0, 0, headers, 0, elf_imports.ELF_HEADER.size, 0, 0,
-        elf_imports.SECTION_HEADER.size, len(tables) + 1, 0)
-    return bytes(image)
 
 
 def glibc(*versions: str) -> Versions:
@@ -112,6 +67,23 @@ class ReaderTests(ImportsTestCase):
         self.assertEqual(elf_imports.read_imports(path).glibc, (2, 39))
         self.assertGreater(elf_imports.highest_glibc(["GLIBC_2.40"]), elf_imports.GLIBC_CEILING)
         self.assertEqual(elf_imports.highest_glibc(["GLIBC_2.2.5", "GLIBC_2.3"]), (2, 3))
+
+    def test_the_dynamic_reader_gives_the_search_paths_and_every_familys_highest_version(self):
+        versions = [(LIBC, ["GLIBC_2.2.5", "GLIBC_2.38", "GLIBC_PRIVATE"]),
+                    ("libstdc++.so.6", ["GLIBCXX_3.4.9", "GLIBCXX_3.4.30", "CXXABI_1.3.7",
+                                        "CXXABI_TM_1"]),
+                    ("libgcc_s.so.1", ["GCC_3.0", "GCC_4.0.0"])]
+        path = self.written("library", elf_image([LIBC, "libstdc++.so.6"], versions,
+                                                 runpath="$ORIGIN", rpath="/opt/old"))
+        found = elf_imports.read_dynamic(path)
+        self.assertEqual(found.needed, (LIBC, "libstdc++.so.6"))
+        self.assertEqual((found.runpath, found.rpath), ("$ORIGIN", "/opt/old"))
+        self.assertEqual(found.versions, {"GLIBC": (2, 38), "GLIBCXX": (3, 4, 30),
+                                          "CXXABI": (1, 3, 7), "GCC": (4, 0, 0)})
+
+    def test_a_program_without_search_paths_has_none(self):
+        found = elf_imports.read_dynamic(self.written("program", elf_image([LIBC])))
+        self.assertEqual((found.runpath, found.rpath, found.versions), (None, None, {}))
 
     def test_a_program_without_version_needs_needs_no_glibc(self):
         path = self.written("program", elf_image([LIBC]))

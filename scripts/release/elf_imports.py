@@ -19,8 +19,13 @@ SHT_DYNAMIC = 6
 SHT_GNU_VERNEED = 0x6FFFFFFE
 DT_NULL = 0
 DT_NEEDED = 1
+DT_RPATH = 15
+DT_RUNPATH = 29
+DYNAMIC_STRINGS = (DT_NEEDED, DT_RPATH, DT_RUNPATH)
 MAX_TABLE = 16 << 20
 GLIBC_VERSION = re.compile(r"GLIBC_([0-9]+(?:\.[0-9]+)+)")
+VERSION_FAMILIES = ("GLIBC", "GLIBCXX", "CXXABI", "GCC")
+FAMILY_VERSION = re.compile(r"(GLIBC|GLIBCXX|CXXABI|GCC)_([0-9]+(?:\.[0-9]+)+)")
 GLIBC_CEILING = (2, 39)
 ENTRY_NEEDED = frozenset({"libgcc_s.so.1", "libc.so.6", "ld-linux-x86-64.so.2"})
 WINDOW_NEEDED = frozenset({
@@ -37,6 +42,13 @@ class ImportsError(ValueError):
 class ElfImports(NamedTuple):
     needed: Tuple[str, ...]
     glibc: Tuple[int, ...]
+
+
+class ElfDynamic(NamedTuple):
+    needed: Tuple[str, ...]
+    runpath: Optional[str]
+    rpath: Optional[str]
+    versions: Dict[str, Tuple[int, ...]]
 
 
 class Section(NamedTuple):
@@ -97,15 +109,19 @@ def linked_strings(stream: BinaryIO, length: int, path: Path, sections: List[Sec
     return read[section.link]
 
 
-def needed_names(data: bytes, strings: bytes, path: Path) -> List[str]:
-    names = []
+def dynamic_strings(data: bytes, strings: bytes, path: Path) -> List[Tuple[int, str]]:
+    found = []
     for start in range(0, len(data) - DYNAMIC_ENTRY.size + 1, DYNAMIC_ENTRY.size):
         tag, value = DYNAMIC_ENTRY.unpack_from(data, start)
         if tag == DT_NULL:
             break
-        if tag == DT_NEEDED:
-            names.append(string_at(strings, value, path))
-    return names
+        if tag in DYNAMIC_STRINGS:
+            found.append((tag, string_at(strings, value, path)))
+    return found
+
+
+def needed_names(data: bytes, strings: bytes, path: Path) -> List[str]:
+    return [name for tag, name in dynamic_strings(data, strings, path) if tag == DT_NEEDED]
 
 
 def needed_versions(data: bytes, count: int, strings: bytes, path: Path) -> List[str]:
@@ -132,13 +148,22 @@ def highest_glibc(names: Iterable[str]) -> Tuple[int, ...]:
     return max(found, default=())
 
 
-def read_imports(path: Path) -> ElfImports:
+def highest_versions(names: Iterable[str]) -> Dict[str, Tuple[int, ...]]:
+    highest: Dict[str, Tuple[int, ...]] = {}
+    for match in map(FAMILY_VERSION.fullmatch, names):
+        if match:
+            version = tuple(int(part) for part in match.group(2).split("."))
+            highest[match.group(1)] = max(highest.get(match.group(1), ()), version)
+    return highest
+
+
+def read_dynamic(path: Path) -> ElfDynamic:
     with open(path, "rb") as stream:
         length = os.fstat(stream.fileno()).st_size
         try:
             sections = section_headers(stream, length, path)
             read: Dict[int, bytes] = {}
-            needed: List[str] = []
+            entries: List[Tuple[int, str]] = []
             versions: List[str] = []
             for section in sections:
                 if section.kind not in (SHT_DYNAMIC, SHT_GNU_VERNEED):
@@ -146,12 +171,20 @@ def read_imports(path: Path) -> ElfImports:
                 strings = linked_strings(stream, length, path, sections, section, read)
                 data = table_bytes(stream, length, path, section.offset, section.size)
                 if section.kind == SHT_DYNAMIC:
-                    needed += needed_names(data, strings, path)
+                    entries += dynamic_strings(data, strings, path)
                 else:
                     versions += needed_versions(data, section.info, strings, path)
         except (struct.error, UnicodeDecodeError) as error:
             raise ImportsError(f"{path} has unreadable ELF import tables: {error}") from None
-    return ElfImports(tuple(needed), highest_glibc(versions))
+    first = {tag: next((name for kind, name in entries if kind == tag), None)
+             for tag in (DT_RPATH, DT_RUNPATH)}
+    return ElfDynamic(tuple(name for tag, name in entries if tag == DT_NEEDED),
+                      first[DT_RUNPATH], first[DT_RPATH], highest_versions(versions))
+
+
+def read_imports(path: Path) -> ElfImports:
+    found = read_dynamic(path)
+    return ElfImports(found.needed, found.versions.get("GLIBC", ()))
 
 
 def refusals(path: Path, found: ElfImports, allowed: Optional[FrozenSet[str]],
