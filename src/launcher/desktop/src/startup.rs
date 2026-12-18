@@ -597,6 +597,9 @@ fn checked_start(
                     );
                     return headless::EXIT_OK;
                 }
+                if matches!(previous, Previous::Unknown) {
+                    outlast_the_game(system, predecessor);
+                }
                 StartHint::AutomaticRun
             }
             Predecessor::Updated(_) | Predecessor::PlayAfterUpdate(_) => {
@@ -1414,6 +1417,7 @@ mod tests {
 
     use super::*;
 
+    mod game_wait;
     mod refusals;
     mod web_engine;
 

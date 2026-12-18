@@ -600,12 +600,18 @@ fn an_automatic_refusal_plays_after_the_game_or_the_old_launcher() {
     );
     assert_eq!(system.plays, [PathBuf::from(FOLDER)]);
     assert_eq!(system.calls, [waited.clone(), play.clone()]);
-    let (code, system) = refused(&["--after-game", "4242"], |system| system.game = None);
-    assert_eq!((code, system.outlasted, system.plays.len()), (0, 1, 1));
-    assert_eq!(
-        system.calls,
-        [waited.clone(), "outlast".to_owned(), play.clone()]
-    );
+    for (code, system) in [
+        refused(&["--after-game", "4242"], |system| system.game = None),
+        refused(&["--after-game", "4242"], |system| {
+            system.game = Some(Previous::Unknown);
+        }),
+    ] {
+        assert_eq!((code, system.outlasted, system.plays.len()), (0, 1, 1));
+        assert_eq!(
+            system.calls,
+            [waited.clone(), "outlast".to_owned(), play.clone()]
+        );
+    }
     let (code, system) = refused(&["--after-game", "4242"], |system| {
         system.game = Some(Previous::Lingering(Linger::NotALauncher));
     });

@@ -486,8 +486,8 @@ impl<S: EntrySystem> EntryFacade<S> {
         match automatic {
             Automatic::Game(pid) => match self.system.wait_game(pid) {
                 Ok(Previous::Lingering(_)) => return EXIT_OK,
+                Ok(Previous::Unknown) | Err(_) => self.system.outlast_accept_wait(),
                 Ok(_) => {}
-                Err(_) => self.system.outlast_accept_wait(),
             },
             Automatic::PlayAfterUpdate(pid) => {
                 let _ = self.system.wait_previous(pid, &root);
