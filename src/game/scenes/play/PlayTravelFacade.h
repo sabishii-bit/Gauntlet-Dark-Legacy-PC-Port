@@ -21,7 +21,8 @@ class PlayCameraFacade;
 class PlayHudFacade;
 class PlayTravelFacade {
 public:
-    PlayTravelFacade(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
+    void connectLevel(LevelWorld* world) { m_world = world; }
+    PlayTravelFacade(LevelSoundscape& audioRef, const PlayLevelContext& levelRef,
                      PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                      PlayDialogueMediator& dialogueRef)
         : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_combat(combatRef),
@@ -144,7 +145,7 @@ public:
     void updateTransporters(s32 ticks, f32 seconds, bool held, const PlayCameraFacade& cameras,
                             PlayHudFacade& hud);
 
-    void syncFloors() { m_transporters.syncFloors(m_level.world()->collision()); }
+    void syncFloors() { m_transporters.syncFloors(m_world->collision()); }
     void animateTransporters(f32 seconds) { m_transporters.animate(seconds); }
     void animatePortals(f32 seconds) { m_portals.animate(seconds); }
     void animatePromotion(f32 seconds) { m_ceremonies.promotion().animate(seconds); }
@@ -158,10 +159,6 @@ public:
         m_destination = {};
     }
     void refusePortal(s32 portal) { m_refusedPortal = portal; }
-    void enterSecret(const Vec3& position) {
-        m_secretTravel = true;
-        m_secretReturnPosition = position;
-    }
     void finishChallenge() {
         m_destination = LevelRef::tower();
         m_secretTravel = true;
@@ -193,17 +190,21 @@ public:
     const SwitchCutscene& switchCutscene() const { return m_switchCutscene; }
     void clearCutscene() { m_switchCutscene.clear(); }
     void advanceCutscene(s32 ticks) {
-        m_switchCutscene.update(ticks,
-                                m_level.world()->triggers().settled(m_switchCutscene.target()));
+        m_switchCutscene.update(ticks, m_world->triggers().settled(m_switchCutscene.target()));
     }
     void handleTriggers(TriggerCues& cues, const TriggerCues::Events& events) {
-        cues.handle(*m_level.world(), m_audio, m_level.services().sounds, m_switchCutscene, events);
+        cues.handle(*m_world, m_audio, m_level.services().sounds, m_switchCutscene, events);
     }
 
     void saveControl(PlayControlState& out) const;
     void restoreControl(const PlayControlState& in);
 
 private:
+    void enterSecret(const Vec3& position) {
+        m_secretTravel = true;
+        m_secretReturnPosition = position;
+    }
+    LevelWorld* m_world = nullptr;
     LevelRef m_destination;
     s32 m_refusedPortal = -1;
     bool m_leaving = false;
@@ -221,7 +222,7 @@ private:
     TransitionScreen m_transition;
 
     LevelSoundscape& m_audio;
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;

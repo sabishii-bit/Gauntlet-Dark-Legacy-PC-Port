@@ -28,6 +28,10 @@
 namespace gdl::game {
 class PlayHudFacade final : public PickupPresentation {
 public:
+    void connectLevel(LevelWorld* world, RenderDevice* device) {
+        m_world = world;
+        m_device = device;
+    }
     ~PlayHudFacade() override = default;
     GDL_NON_COPYABLE_NON_MOVABLE(PlayHudFacade);
     void addCard(s32 seat, std::string_view texture) override;
@@ -35,9 +39,10 @@ public:
     void focusPickup(const PlayerActor& actor, s32 kind, u32 flags) override;
     void showRelics() override;
 
-    PlayHudFacade(LevelSoundscape& audioRef, PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
-                  PlayCombatFacade& combatRef, PlayDialogueMediator& dialogueRef,
-                  PlayTravelFacade& travelRef, PlayCameraFacade& camerasRef)
+    PlayHudFacade(LevelSoundscape& audioRef, const PlayLevelContext& levelRef,
+                  PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
+                  PlayDialogueMediator& dialogueRef, PlayTravelFacade& travelRef,
+                  PlayCameraFacade& camerasRef)
         : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_combat(combatRef),
           m_dialogue(dialogueRef), m_travel(travelRef), m_cameras(camerasRef) {}
 
@@ -46,8 +51,6 @@ public:
     std::optional<ChallengeHud::Look> hourglassLook() const;
     HudView hudView(const Mat4& clip, const Mat4& canvasProjection, f32 width, f32 height,
                     bool otherLook) const;
-    std::string_view configuredHudStyle() const;
-    std::vector<HudMember> hudMembers() const;
     void browseHud(s32 seat, const SelectorInput& presses);
     void overlay(RenderDevice& device, const Mat4& frameProjection, f32 frameWidth, f32 frameHeight,
                  bool optionsOpen, f32 frameBlend, const Mat4& clip, const WorldCamera& camera,
@@ -72,15 +75,15 @@ public:
     }
     void clearCompass() { m_compass.clear(); }
     void close();
-    void openStyle();
+    void openStyle(HudStyles* styles);
     void settleStyle();
     bool load(RenderDevice& device, const GameServices& services);
     void loadNames(RenderDevice& device, TextureSet& textures) {
         m_names.load(device, m_level.services().unpackedRoot, textures);
     }
-    void bindIndicators(RenderDevice& device, LevelWorld& world) {
+    void bindIndicators(RenderDevice& device, LevelWorld& world, f32* sharedTotal) {
         m_compass.bind(device, world.powerups());
-        m_hud.bindHourglass(device, world.powerups(), m_level.links().stopTimeTotal);
+        m_hud.bindHourglass(device, world.powerups(), sharedTotal);
     }
     void bindArt(RenderDevice& device, TextureSet& textures);
     void greetParty(bool secret);
@@ -112,6 +115,10 @@ public:
     void restoreControl(const PlayControlState& in);
 
 private:
+    std::vector<HudMember> hudMembers() const;
+    std::string_view configuredHudStyle() const;
+    LevelWorld* m_world = nullptr;
+    RenderDevice* m_device = nullptr;
     RuneMeter m_runeMeter;
     std::optional<usize> m_runeItem;
 
@@ -128,7 +135,7 @@ private:
     CompassHud m_compass;
 
     LevelSoundscape& m_audio;
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;

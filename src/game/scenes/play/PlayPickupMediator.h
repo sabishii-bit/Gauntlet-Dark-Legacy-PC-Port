@@ -19,7 +19,7 @@ class PlayPickupMediator {
 public:
     ~PlayPickupMediator() = default;
     GDL_NON_COPYABLE_NON_MOVABLE(PlayPickupMediator);
-    PlayPickupMediator(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
+    PlayPickupMediator(LevelSoundscape& audioRef, const PlayLevelContext& levelRef,
                        PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                        PlayDialogueMediator& dialogueRef, PlayOutputFacade& outputRef,
                        PlayHudFacade& hudLayerRef, PlayTravelFacade& travel)
@@ -44,7 +44,7 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;

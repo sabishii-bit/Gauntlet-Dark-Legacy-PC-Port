@@ -17,9 +17,10 @@
 namespace gdl::game {
 class PlayCameraFacade {
 public:
-    PlayCameraFacade(PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
-                     PlayCombatFacade& combatRef, PlayTravelFacade& travelRef)
-        : m_level(levelRef), m_party(partyRef), m_combat(combatRef), m_travel(travelRef) {}
+    void connectLevel(LevelWorld* world) { m_world = world; }
+    PlayCameraFacade(PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
+                     PlayTravelFacade& travelRef)
+        : m_party(partyRef), m_combat(combatRef), m_travel(travelRef) {}
 
     using SeatCameraStates = SeatCameras::States;
     static_assert(SeatCameras::kSeats == PlayOptions::kSeats);
@@ -32,16 +33,11 @@ public:
     bool cameraContinuous() const;
     const std::optional<WorldCamera>& previousViewCamera() const;
     WorldCamera viewCamera() const;
-    bool soloViewActive() const;
-    const TowerCamera& seatCamera(s32 seat) const;
     WorldCamera presentedCamera() const;
     WorldCamera cameraFor(const PlayerActor& actor) const;
     std::vector<f32> movementYaws(f32 shared) const;
     u8 arrowOwnSeats() const;
-    SeatCameraStates seatCameraStates() const;
     std::vector<CameraSubject> partySubjects(const Vec3& displacement) const;
-    void resetSeatCameras(std::span<const CameraSubject> subjects,
-                          std::span<const WorldLocator> markers, const CameraRange& range);
     void followSeatCameras(std::span<const CameraSubject> subjects, f32 seconds);
     void snapSeatCameras(std::span<const CameraSubject> subjects);
     WorldCamera simulationCamera() const;
@@ -85,6 +81,12 @@ public:
     void restoreControl(const PlayControlState& in);
 
 private:
+    void resetSeatCameras(std::span<const CameraSubject> subjects,
+                          std::span<const WorldLocator> markers, const CameraRange& range);
+    SeatCameraStates seatCameraStates() const;
+    bool soloViewActive() const;
+    const TowerCamera& seatCamera(s32 seat) const;
+    LevelWorld* m_world = nullptr;
     BossCamera m_bossCamera;
     bool m_soloCameras = false;
 
@@ -105,7 +107,6 @@ private:
     std::optional<WorldCamera> m_viewOverride;
     bool m_previousBossCamera = false;
 
-    PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayTravelFacade& m_travel;

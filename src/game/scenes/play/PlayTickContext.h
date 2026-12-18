@@ -24,6 +24,7 @@
 namespace gdl::game {
 class PlayTickContext {
 public:
+    void connectLevel(LevelWorld* world) { m_world = world; }
     struct Tick {
         s32 ticks;
         f32 seconds;
@@ -166,7 +167,7 @@ public:
         RelicsStrategy m_relics;
         PlayingStrategy m_playing;
     };
-    PlayTickContext(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
+    PlayTickContext(LevelSoundscape& audioRef, const PlayLevelContext& levelRef,
                     PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                     PlayDialogueMediator& dialogueRef, PlayTravelFacade& travelRef,
                     PlayCameraFacade& camerasRef, PlayOutputFacade& outputRef,
@@ -178,8 +179,9 @@ public:
     PlayOutcome advanceNative(f64 deltaSeconds, const SessionInputs::Frame& inputs);
 
 private:
+    LevelWorld* m_world = nullptr;
     LevelSoundscape& m_audio;
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;

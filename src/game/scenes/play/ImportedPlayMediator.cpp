@@ -7,22 +7,22 @@
 
 namespace gdl::game {
 void ImportedPlayMediator::suspendForImportedLevel(bool preserveImportedSpeech) {
-    if (!preserveImportedSpeech && m_level.world() && m_level.world()->imported()) {
-        m_level.world()->imported()->stopSounds();
+    if (!preserveImportedSpeech && m_world && m_world->imported()) {
+        m_world->imported()->stopSounds();
     }
 
     m_output.suspendForImport();
 }
 
 void ImportedPlayMediator::resumeAfterImportedLevel() {
-    if (!m_level.isOpen() || m_level.world() == nullptr) {
+    if (!m_level.isOpen() || m_world == nullptr) {
         return;
     }
     m_output.resumeAfterImport();
 }
 
 bool ImportedPlayMediator::recoverImportedDeparture() {
-    auto* imported = m_level.world() ? m_level.world()->imported() : nullptr;
+    auto* imported = m_world ? m_world->imported() : nullptr;
     if (!m_level.isOpen() || !m_travel.leaving() || !imported || !imported->cancelDeparture()) {
         return false;
     }
@@ -35,7 +35,7 @@ bool ImportedPlayMediator::recoverImportedDeparture() {
 
 void ImportedPlayMediator::advanceImportedLevel(f32 seconds, std::vector<CameraSubject>& subjects,
                                                 const SessionInputs::Frame& inputs) {
-    auto* imported = m_level.world()->imported();
+    auto* imported = m_world->imported();
     if (imported == nullptr) {
         return;
     }
@@ -58,7 +58,7 @@ void ImportedPlayMediator::advanceImportedLevel(f32 seconds, std::vector<CameraS
 }
 
 void ImportedPlayMediator::holdImportedParty() {
-    auto* imported = m_level.world()->imported();
+    auto* imported = m_world->imported();
     if (imported == nullptr) {
         return;
     }

@@ -11,7 +11,7 @@
 
 namespace gdl::game {
 PlayerPowerups::Clock PlayEncounterMediator::powerupClock(bool held) const {
-    const auto& world = *m_level.world();
+    const auto& world = *m_world;
     const BossView boss = m_combat.bosses().view();
     if (held || world.isTower()) {
         return PlayerPowerups::Clock::Paused;
@@ -101,7 +101,7 @@ void PlayEncounterMediator::advanceCombat(s32 ticks, f32 seconds, bool held) {
             m_audio.playNamed(PlayerHealth::kHeartbeatSound, beat->volume);
         }
     }
-    if (m_level.world()->imported() == nullptr || !held) {
+    if (m_world->imported() == nullptr || !held) {
         updateEnemies(ticks, seconds);
     }
     advanceProjectiles(seconds);
@@ -109,7 +109,7 @@ void PlayEncounterMediator::advanceCombat(s32 ticks, f32 seconds, bool held) {
     m_combat.attacksFor(*this).strikeFrameTargets(seconds);
 
     m_party.runPowerupClock(seconds, powerupClock(held));
-    if (auto* imported = m_level.world()->imported()) {
+    if (auto* imported = m_world->imported()) {
         imported->updateGenerators(m_combat.opponents().importedGeneratorStates());
     }
 
@@ -137,26 +137,26 @@ void PlayEncounterMediator::answerTowerPrompts(const SessionInputs::Frame& input
 void PlayEncounterMediator::hurt(usize index, f32 damage, HurtKind kind, HurtSource source,
                                  const PlayerImpact& impact, bool armorAbsorbed) {
     if (index >= m_party.size() || m_travel.switchCutscene().active() ||
-        (m_level.world()->imported() && m_level.world()->imported()->protectsParty())) {
+        (m_world->imported() && m_world->imported()->protectsParty())) {
         return;
     }
     if (m_party.cheats(m_party.member(index).actor.player()).god) {
         return;
     }
-    const LevelInfo* level = m_level.world()->level();
+    const LevelInfo* level = m_world->level();
     const PlayerRuntime& runtime = m_party.members()[index];
     const auto audioScope = m_audio.soundScope({31, 0, 1, static_cast<u8>(runtime.actor.player())},
                                                static_cast<u32>(kind) + 1);
     const PartyDamage::Context context{
-        .setting = {.tower = m_level.world()->isTower(),
+        .setting = {.tower = m_world->isTower(),
                     .damageScale = level != nullptr ? level->tuning.damage : 1.0f,
                     .bossEncounter = (level != nullptr && level->bossType >= 0) ||
-                                     (m_level.world()->imported() != nullptr &&
-                                      m_level.world()->imported()->importedBoss() != nullptr)},
+                                     (m_world->imported() != nullptr &&
+                                      m_world->imported()->importedBoss() != nullptr)},
         .cutscene = m_travel.switchCutscene().active(),
         .lastRealmLevel = m_level.services().levels != nullptr &&
-                          m_level.services().levels->isLastLevel(m_level.world()->ref()),
-        .realm = m_level.world()->ref().realmId,
+                          m_level.services().levels->isLastLevel(m_world->ref()),
+        .realm = m_world->ref().realmId,
         .playSeconds = m_combat.playSeconds()};
     m_party.hurt(index, damage, kind, source, context, healthEvents(index, runtime), impact,
                  armorAbsorbed);
@@ -181,7 +181,7 @@ PlayerHealth::Events PlayEncounterMediator::healthEvents(usize index,
 }
 
 bool PlayEncounterMediator::kill(s32 player) {
-    if (m_level.world() == nullptr || m_level.world()->isTower()) {
+    if (m_world == nullptr || m_world->isTower()) {
         return false;
     }
     for (usize i = 0; i < m_party.size(); ++i) {
@@ -207,14 +207,14 @@ void PlayEncounterMediator::updateHazardSurfaces(f32 seconds) {
             continue;
         }
         const PlayerActor& actor = runtime.actor;
-        const auto touch = m_level.world()->hazards().touching(
-            m_level.world()->collision(), actor.position(), actor.radius(), actor.height(),
-            actor.wallContacts());
+        const auto touch =
+            m_world->hazards().touching(m_world->collision(), actor.position(), actor.radius(),
+                                        actor.height(), actor.wallContacts());
         if (!touch) {
             continue;
         }
         m_party.holdSurfaceDamage(i);
-        if (touch->harm.jolts && m_level.world()->ref().realmId == kMineRealm) {
+        if (touch->harm.jolts && m_world->ref().realmId == kMineRealm) {
             const auto audioScope = m_audio.soundScope(
                 {44, static_cast<u64>(touch->object), 1, static_cast<u8>(actor.player())}, 1);
             m_audio.playNamed(kMineCartSound);
@@ -309,7 +309,7 @@ void PlayEncounterMediator::spew(const CombatSpew& spew) {
 }
 
 void PlayEncounterMediator::fallen(const Vec3& where) {
-    if (auto* imported = m_level.world()->imported()) {
+    if (auto* imported = m_world->imported()) {
         m_party.defeatImportedBoss(*imported, m_combat.bosses().keySpot().value_or(where));
     } else {
         m_combat.bossFallen(where);
@@ -321,17 +321,17 @@ void PlayEncounterMediator::advanceVictory(s32 ticks, f32 seconds) {
 }
 
 std::vector<Mat4> PlayEncounterMediator::arenaAnchors() const {
-    return m_level.world()->imported() ? m_level.world()->imported()->arenaAnchors()
-                                       : m_combat.fixtures().safeRocks().attackAnchors();
+    return m_world->imported() ? m_world->imported()->arenaAnchors()
+                               : m_combat.fixtures().safeRocks().attackAnchors();
 }
 
 std::vector<CombatArenaTarget> PlayEncounterMediator::arenaTargets() const {
-    return m_level.world()->imported() ? m_level.world()->imported()->arenaTargets()
-                                       : m_combat.fixtures().safeRocks().arenaTargets();
+    return m_world->imported() ? m_world->imported()->arenaTargets()
+                               : m_combat.fixtures().safeRocks().arenaTargets();
 }
 
 void PlayEncounterMediator::activateArena(const CombatArenaActivation& activation) {
-    if (auto* imported = m_level.world()->imported()) {
+    if (auto* imported = m_world->imported()) {
         imported->activateArena(activation);
     } else {
         m_combat.scheduleActivation(activation);

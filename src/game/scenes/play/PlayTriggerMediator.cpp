@@ -4,7 +4,7 @@
 
 namespace gdl::game {
 void PlayTriggerMediator::advanceTriggers(f32 seconds) {
-    m_level.world()->updateTriggers(seconds, visitors(), false, occupiedFloors());
+    m_world->updateTriggers(seconds, visitors(), false, occupiedFloors());
     m_combat.syncFloors();
     m_travel.syncFloors();
     handleTriggerEvents();
@@ -30,7 +30,7 @@ std::vector<TriggerVisitor> PlayTriggerMediator::visitors() const {
 
         if (m_party.member(i).floor.object >= 0) {
             visitor.floorObject = m_party.member(i).floor.object;
-        } else if (const auto floor = m_level.world()->collision().floorAt(
+        } else if (const auto floor = m_world->collision().floorAt(
                        visitor.position, 0.5f, 1.0f, 0.0f, WorldCollision::kPlayerSide,
                        WorldCollision::Prober::Player)) {
             visitor.floorObject = floor->object;
@@ -54,7 +54,7 @@ std::vector<s32> PlayTriggerMediator::occupiedFloors() const {
             if (state && !state->asleep) {
                 if (const s32 floor = enemies.floorOf(enemy); floor >= 0) {
                     out.push_back(floor);
-                } else if (const auto contact = m_level.world()->collision().floorAt(
+                } else if (const auto contact = m_world->collision().floorAt(
                                enemies.positionOf(enemy), 0.1f, 0.1f)) {
                     out.push_back(contact->object);
                 }
@@ -68,7 +68,7 @@ std::vector<s32> PlayTriggerMediator::occupiedFloors() const {
             continue;
         }
         if (const auto contact =
-                m_level.world()->collision().floorAt(critters.positionOf(critter), 0.1f, 0.1f)) {
+                m_world->collision().floorAt(critters.positionOf(critter), 0.1f, 0.1f)) {
             out.push_back(contact->object);
         }
     }

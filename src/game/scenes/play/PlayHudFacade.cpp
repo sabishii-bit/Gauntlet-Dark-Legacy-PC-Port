@@ -36,7 +36,7 @@ void PlayHudFacade::drawMechanicsHud() {
 }
 
 bool PlayHudFacade::postHelp(s32 id, usize index, s32 number) {
-    if (m_level.world() != nullptr && m_level.world()->isTower() && HelpMessages::gameplayTip(id)) {
+    if (m_world != nullptr && m_world->isTower() && HelpMessages::gameplayTip(id)) {
         return false;
     }
     return m_party.postHelp(m_hud, m_audio, id, index, number);
@@ -44,7 +44,7 @@ bool PlayHudFacade::postHelp(s32 id, usize index, s32 number) {
 
 void PlayHudFacade::advanceRuneMeter() {
     if (m_runeItem) {
-        const auto& items = m_level.world()->placedItems();
+        const auto& items = m_world->placedItems();
         const bool available = *m_runeItem < items.size() && !items.item(*m_runeItem).taken;
         const auto cue = m_runeMeter.update(m_cameras.sharedCamera().attention(), available);
         if (cue != RuneMeter::Cue::None) {
@@ -104,8 +104,7 @@ HudView PlayHudFacade::hudView(const Mat4& clip, const Mat4& canvasProjection, f
     view.largeText = &m_dialogue.text();
     if (otherLook) {
         view.bossCount = hudBossReadingsOf(m_combat.bosses().healthMeters(), view.bossReadings);
-        if (const ImportedLevel* imported =
-                m_level.world() != nullptr ? m_level.world()->imported() : nullptr) {
+        if (const ImportedLevel* imported = m_world != nullptr ? m_world->imported() : nullptr) {
             const auto exits = importedExitsOf(*imported);
             for (usize seat = 0; seat < view.seats.size(); ++seat) {
                 const std::optional<ImportedExit>& exit = exits.at(seat);
@@ -113,8 +112,8 @@ HudView PlayHudFacade::hudView(const Mat4& clip, const Mat4& canvasProjection, f
                 view.seats[seat].pad = exit ? importedPadOf(*exit) : std::nullopt;
             }
             view.levelHud = imported->hudStyleId();
-        } else if (m_level.world() != nullptr) {
-            const auto pads = darkLegacyPadsOf(m_travel.portals(), m_level.world()->ref(),
+        } else if (m_world != nullptr) {
+            const auto pads = darkLegacyPadsOf(m_travel.portals(), m_world->ref(),
                                                m_party.portalVisitors(), m_party.members());
             for (usize seat = 0; seat < view.seats.size(); ++seat) {
                 view.seats[seat].pad = pads.at(seat);
@@ -144,7 +143,7 @@ std::vector<HudMember> PlayHudFacade::hudMembers() const {
 }
 
 bool PlayHudFacade::hudBrowsable(s32 seat) const {
-    if (!m_level.isOpen() || m_level.world() == nullptr) {
+    if (!m_level.isOpen() || m_world == nullptr) {
         return false;
     }
 
@@ -191,7 +190,7 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
     const auto height = static_cast<f32>(config.display.virtualHeight);
     const Mat4 canvasProjection =
         makeVirtualScreenTransform(frameProjection, width, height, frameWidth, frameHeight);
-    m_level.presentCanvas(canvasProjection);
+    m_dialogue.presentCanvas(canvasProjection);
     m_canvas.begin(device, canvasProjection);
     if (m_party.gameOver().active()) {
         m_party.gameOver().draw(m_canvas, m_dialogue.text(), width);
@@ -227,8 +226,8 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
     };
     drawHud(&HudPainter::prepare);
 
-    const bool hudOff = cut || (m_level.world()->imported() != nullptr &&
-                                m_level.world()->imported()->cutscenePlaying());
+    const bool hudOff =
+        cut || (m_world->imported() != nullptr && m_world->imported()->cutscenePlaying());
 
     if (!m_travel.spawning() && (cut || !hudOff)) {
         m_names.draw(m_canvas, m_party.members(), clip, canvasProjection, frameBlend);
@@ -247,9 +246,9 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
                                                       width, height);
         drawMechanicsHud();
     }
-    if (const auto* imported = m_level.world()->imported()) {
+    if (const auto* imported = m_world->imported()) {
         imported->drawEntranceTitle(m_canvas, width);
-    } else if (const LevelInfo* level = m_level.world()->level(); level != nullptr) {
+    } else if (const LevelInfo* level = m_world->level(); level != nullptr) {
         m_travel.arrival().drawTitle(m_canvas, m_dialogue.text(), level->title, width);
     }
     if (cut) {
@@ -290,15 +289,15 @@ void PlayHudFacade::showRelics() {
 }
 
 void PlayHudFacade::bindChallenge() {
-    m_challengeHud.bind(*m_level.device(), m_level.world()->powerups());
-    m_darkLegacyHud.setCountTextures(&m_level.world()->items().textures);
+    m_challengeHud.bind(*m_device, m_world->powerups());
+    m_darkLegacyHud.setCountTextures(&m_world->items().textures);
 }
 
 void PlayHudFacade::settleStyle() {
     const std::string_view look = configuredHudStyle();
     if (m_hudStyle.unsettled(look)) {
-        m_level.device()->waitIdle();
-        m_hudStyle.settle(look, *m_level.device(), m_darkLegacyHud, hudMembers());
+        m_device->waitIdle();
+        m_hudStyle.settle(look, *m_device, m_darkLegacyHud, hudMembers());
     }
 }
 
@@ -327,10 +326,9 @@ void PlayHudFacade::greetParty(bool secret) {
     }
 }
 
-void PlayHudFacade::openStyle() {
-    auto& device = *m_level.device();
-    const auto& links = m_level.links();
-    m_hudStyle.open(links.hudStyles, configuredHudStyle(), device, m_darkLegacyHud, hudMembers());
+void PlayHudFacade::openStyle(HudStyles* styles) {
+    auto& device = *m_device;
+    m_hudStyle.open(styles, configuredHudStyle(), device, m_darkLegacyHud, hudMembers());
 }
 
 void PlayHudFacade::close() {
@@ -380,7 +378,7 @@ void PlayHudFacade::stepSelector(usize i, const SelectorInput& input, s32 elapse
 void PlayHudFacade::drawCompass(RenderDevice& device, const Mat4& clip, const WorldCamera& camera,
                                 f32 horizontalFov, f32 aspect) {
     if (!m_menuOver && !m_party.gameOver().active() && !m_hudHidden) {
-        m_compass.draw(device, clip, camera, horizontalFov, aspect, m_level.world()->lighting());
+        m_compass.draw(device, clip, camera, horizontalFov, aspect, m_world->lighting());
     }
 }
 void PlayHudFacade::saveControl(PlayControlState& out) const {

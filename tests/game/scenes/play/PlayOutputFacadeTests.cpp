@@ -20,7 +20,7 @@ TEST_CASE("Only a confirmed unlock command reaches the receiver", "[play-parts]"
     };
     Unlocks unlocks;
     test::PlayFixture stage;
-    stage.session.bindServices(GameServices::none(), {.unlocks = &unlocks});
+    stage.output.bindReceivers(nullptr, &unlocks, nullptr);
     stage.session.markOpen();
     using Ledger = PlayOutputFacade::OutputLedger;
     const auto recorded = stage.output.record(1, 1, {}, [&](auto&) {
@@ -31,6 +31,9 @@ TEST_CASE("Only a confirmed unlock command reaches the receiver", "[play-parts]"
     CHECK_FALSE(stage.output.dispatchOutput({Ledger::ActionKind::Present, event}));
     CHECK(unlocks.received() == 0);
     CHECK(stage.output.dispatchOutput({Ledger::ActionKind::Commit, event}));
+    CHECK(unlocks.received() == 8);
+    stage.output.disconnect();
+    stage.output.emitOutput(PlayOutputFacade::UnlockClassesCommand{1});
     CHECK(unlocks.received() == 8);
 }
 TEST_CASE("Recording counts repeated cues and releases its collector on an exception",

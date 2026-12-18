@@ -93,7 +93,7 @@ const WorldCollision& ConsoleStageFacade::collision() const {
 }
 
 bool ConsoleStageFacade::placeItem(std::string_view name, const Vec3& position) {
-    return m_level.world()->placeItem(*m_level.device(), name, position);
+    return m_console.placeItem(name, position);
 }
 
 bool ConsoleStageFacade::spawnObject(const LevelRef& level, std::string_view name,
@@ -138,7 +138,7 @@ std::vector<EnemyView> ConsoleStageFacade::opponentViews() const {
 
 std::string ConsoleStageFacade::apply(const ConsoleAction& action) {
     if (!(m_play == PlayOutputFacade::ConsolePlay::Shared ? action.valid() : action.admitted()) ||
-        !m_level.isOpen() || m_level.world() == nullptr || m_level.device() == nullptr) {
+        !m_level.isOpen() || m_level.world() == nullptr || !m_level.hasDevice()) {
         return "No active scene for that console command.";
     }
     std::vector<std::string> words = splitConsoleWords(action.line);

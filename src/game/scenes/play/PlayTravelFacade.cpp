@@ -28,14 +28,14 @@ bool PlayTravelFacade::cinematicBars() const {
 bool PlayTravelFacade::canPause(s32 player) const {
     return m_level.isOpen() && !leaving() && !m_dialogue.gateway().active() &&
            !m_party.gameOver().active() && !switchCutscene().active() &&
-           (m_level.world()->imported() == nullptr || !m_dialogue.visiting()) &&
+           (m_world->imported() == nullptr || !m_dialogue.visiting()) &&
            !m_dialogue.messageActive() && !m_ceremonies.promotion().active() &&
            !m_ceremonies.relics().active() && m_party.actor(player) != nullptr &&
            !m_party.fallen(player);
 }
 
 bool PlayTravelFacade::canJoin(s32 player) const {
-    return m_level.isOpen() && m_level.world() != nullptr && m_level.world()->isTower() &&
+    return m_level.isOpen() && m_world != nullptr && m_world->isTower() &&
            m_party.actor(player) == nullptr &&
            m_party.size() < static_cast<usize>(PlayLevelContext::kPlayerCount) && !leaving() &&
            !m_dialogue.gateway().active() && !m_party.gameOver().active() &&
@@ -49,7 +49,7 @@ bool PlayTravelFacade::ceremoniesWaiting() const {
 }
 
 bool PlayTravelFacade::importedScriptHolds() const {
-    const auto* imported = m_level.world() != nullptr ? m_level.world()->imported() : nullptr;
+    const auto* imported = m_world != nullptr ? m_world->imported() : nullptr;
     return imported != nullptr && !imported->opponentsReady();
 }
 
@@ -68,7 +68,7 @@ bool PlayTravelFacade::advanceGatewayDeparture(s32 ticks) {
         return false;
     }
     const GatewayDeparture::Step step = m_dialogue.stepGateway(ticks);
-    if (step.sparkle && m_level.device() != nullptr) {
+    if (step.sparkle && m_level.hasDevice()) {
         m_combat.sparkle();
     }
     if (step.leave) {
@@ -92,7 +92,7 @@ bool PlayTravelFacade::cancelGatewayDeparture() {
 }
 
 bool PlayTravelFacade::importedOpening() const {
-    const auto* imported = m_level.world() ? m_level.world()->imported() : nullptr;
+    const auto* imported = m_world ? m_world->imported() : nullptr;
     return imported != nullptr &&
            (spawning() || !imported->opponentsReady() ||
             std::ranges::any_of(m_party.members(), [](const PlayerRuntime& player) {
@@ -144,7 +144,7 @@ void PlayTravelFacade::beginSpawn(RenderDevice& device, const std::optional<Worl
         high = low ? glm::max(high, follow) : follow;
         low = low ? glm::min(*low, follow) : follow;
     }
-    auto* imported = m_level.world()->imported();
+    auto* imported = m_world->imported();
     const bool placed = imported != nullptr && m_party.placeOpeningParty(*imported);
     const std::span<const Vec3> materialising =
         placed ? std::span<const Vec3>{} : std::span<const Vec3>{positions};
@@ -184,7 +184,7 @@ void PlayTravelFacade::updateTransporters(s32 ticks, f32 seconds, bool held,
         }
         if (transfer == PlayPartyFacade::Transfer::Left) {
             const auto& actor = m_party.member(i).actor;
-            const auto sound = LevelTransporters::soundForRealm(m_level.world()->ref().realmId);
+            const auto sound = LevelTransporters::soundForRealm(m_world->ref().realmId);
             if (!sound.empty()) {
                 const auto audioScope =
                     m_audio.soundScope({43, 0, 1, static_cast<u8>(actor.player())}, 1);

@@ -41,7 +41,7 @@ PlayScene::PlayScene()
       m_dialogue(std::make_unique<PlayDialogueMediator>(*m_audio, *m_level, *m_party)),
       m_travel(
           std::make_unique<PlayTravelFacade>(*m_audio, *m_level, *m_party, *m_combat, *m_dialogue)),
-      m_cameras(std::make_unique<PlayCameraFacade>(*m_level, *m_party, *m_combat, *m_travel)),
+      m_cameras(std::make_unique<PlayCameraFacade>(*m_party, *m_combat, *m_travel)),
       m_output(std::make_unique<PlayOutputFacade>(*m_audio, *m_triggerCues, *m_level, *m_party,
                                                   *m_combat, *m_travel, *m_cameras)),
       m_shop(std::make_unique<PlayShopFacade>(*m_level, *m_party, *m_output)),
@@ -60,8 +60,8 @@ PlayScene::PlayScene()
                                                   *m_dialogue, *m_output, *m_hudLayer, *m_travel)),
       m_imported(std::make_unique<ImportedPlayMediator>(*m_level, *m_party, *m_dialogue, *m_travel,
                                                         *m_output, *m_encounter, *m_loot)),
-      m_triggers(std::make_unique<PlayTriggerMediator>(
-          *m_triggerCues, *m_level, *m_party, *m_combat, *m_dialogue, *m_travel, *m_hudLayer)),
+      m_triggers(std::make_unique<PlayTriggerMediator>(*m_triggerCues, *m_party, *m_combat,
+                                                       *m_dialogue, *m_travel, *m_hudLayer)),
       m_passage(std::make_unique<PlayPortalMediator>(*m_audio, *m_level, *m_party, *m_travel,
                                                      *m_cameras, *m_output, *m_hudLayer,
                                                      *m_encounter)),
@@ -106,14 +106,7 @@ PlayScene::LocalStep PlayScene::step(f64 deltaSeconds, const Inputs& inputs,
     }
 
     auto recorded = advanceStep(1, 1, deltaSeconds, inputs, actions, ConsolePlay::Offline);
-    if (m_level->world() && m_level->services().sounds && m_level->world()->imported()) {
-        const Vec3 listener = m_party->empty() ? m_cameras->simulationCamera().position
-                                               : m_party->members().front().actor.position();
-        m_level->world()->imported()->playSounds(*m_level->services().sounds, listener);
-        if (const auto duck = m_level->world()->imported()->ambientMusicDuck()) {
-            m_audio->duckAmbientMusic(duck->seconds, duck->scale);
-        }
-    }
+    m_output->playImportedSounds();
     for (const auto& event : recorded.journal.events) {
         const auto kind = event.policy == OutputLedger::Policy::Confirmed
                               ? OutputLedger::ActionKind::Commit
@@ -169,7 +162,9 @@ bool PlayScene::open(RenderDevice& device, const GameServices& services, LevelWo
                      std::span<const PartyMember> party, const PlayOptions& options,
                      const PlaySceneLinks& links) {
     close();
-    m_level->bindServices(services, links);
+    m_level->bindServices(services);
+    m_output->bindReceivers(links.haptics, links.unlocks, links.soundtracks);
+    m_dialogue->bindGateways(links.gateways);
     m_combat->openMechanics(services, world.isTower());
     m_party->overridePartyCount(options.partyCount);
     connectLevel(&world, &device);
@@ -193,7 +188,7 @@ bool PlayScene::open(RenderDevice& device, const GameServices& services, LevelWo
     m_hudLayer->loadNames(device, *m_staticTextures);
     m_combat->loadWeapons();
     m_rendering->loadSkins(device, world.powerups());
-    m_hudLayer->bindIndicators(device, world);
+    m_hudLayer->bindIndicators(device, world, links.stopTimeTotal);
     m_combat->bindTextures(world, *m_staticTextures);
     m_hudLayer->bindArt(device, *m_staticTextures);
     m_dialogue->loadGuide(device, *m_staticTextures, world);
@@ -242,7 +237,7 @@ bool PlayScene::open(RenderDevice& device, const GameServices& services, LevelWo
         m_combat->setCheats(seat, options.consoleCheats[static_cast<usize>(seat)]);
     }
 
-    m_hudLayer->openStyle();
+    m_hudLayer->openStyle(links.hudStyles);
     return true;
 }
 
@@ -250,7 +245,9 @@ void PlayScene::close() {
     m_level->invalidateSnapshots();
     m_rendering->select(std::nullopt);
     m_rewind->clear();
-    m_level->disconnect();
+    m_output->disconnect();
+    m_dialogue->bindGateways(nullptr);
+    m_dialogue->clearCanvas();
     m_cameras->clearPresentation();
     m_travel->clearChallenge();
     m_combat->clearShake();
@@ -265,9 +262,7 @@ void PlayScene::close() {
     m_console->releaseArchives();
     m_travel->clearCeremonies();
     m_dialogue->clearMessages();
-    if (m_level->world() != nullptr) {
-        m_level->world()->setPlayerCount(0);
-    }
+    m_level->clearPopulation();
     m_dialogue->clearFigure();
     m_travel->clearRoutes();
     m_travel->clearCutscene();
@@ -299,6 +294,20 @@ void PlayScene::close() {
 
 void PlayScene::connectLevel(LevelWorld* world, RenderDevice* device) {
     m_level->connect(world, device);
+    m_combat->connectLevel(world, device);
+    m_party->connectLevel(world, device);
+    m_hudLayer->connectLevel(world, device);
+    m_console->connectLevel(world, device);
+    m_rewind->connectLevel(world, device);
+    m_dialogue->connectLevel(world, device);
+    m_cameras->connectLevel(world);
+    m_triggers->connectLevel(world);
+    m_travel->connectLevel(world);
+    m_tick->connectLevel(world);
+    m_rendering->connectLevel(world);
+    m_encounter->connectLevel(world);
+    m_imported->connectLevel(world);
+    m_output->connectLevel(world);
 }
 
 void PlayScene::loadFigures(RenderDevice& device, LevelWorld& world) {

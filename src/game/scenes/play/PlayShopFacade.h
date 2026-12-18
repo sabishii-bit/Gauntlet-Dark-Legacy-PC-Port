@@ -13,7 +13,7 @@
 namespace gdl::game {
 class PlayShopFacade {
 public:
-    PlayShopFacade(PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
+    PlayShopFacade(const PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
                    PlayOutputFacade& outputRef)
         : m_level(levelRef), m_party(partyRef), m_output(outputRef) {}
 
@@ -35,7 +35,7 @@ public:
 private:
     u16 m_towerShopRows = 0;
 
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayOutputFacade& m_output;
     std::optional<ShopCatalog> m_catalog;

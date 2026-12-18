@@ -30,7 +30,7 @@ struct PlayFixture {
     game::PlayCombatFacade combat{audio, session, party};
     game::PlayDialogueMediator dialogue{audio, session, party};
     game::PlayTravelFacade travel{audio, session, party, combat, dialogue};
-    game::PlayCameraFacade cameras{session, party, combat, travel};
+    game::PlayCameraFacade cameras{party, combat, travel};
     game::PlayOutputFacade output{audio, triggerCues, session, party, combat, travel, cameras};
     game::PlayHudFacade hudLayer{audio, session, party, combat, dialogue, travel, cameras};
     game::PlayConsoleFacade console{audio, session, party, combat};
@@ -41,7 +41,18 @@ struct PlayFixture {
     game::PlayPickupMediator loot{audio,    session, party,    combat,
                                   dialogue, output,  hudLayer, travel};
 
-    PlayFixture() { session.connect(&world, nullptr); }
+    PlayFixture() {
+        session.connect(&world, nullptr);
+        combat.connectLevel(&world, nullptr);
+        party.connectLevel(&world, nullptr);
+        hudLayer.connectLevel(&world, nullptr);
+        console.connectLevel(&world, nullptr);
+        dialogue.connectLevel(&world, nullptr);
+        cameras.connectLevel(&world);
+        travel.connectLevel(&world);
+        encounter.connectLevel(&world);
+        output.connectLevel(&world);
+    }
     void arrange(usize index, auto setup) {
         game::PlayPartyFacade::HistoryRecord saved;
         party.saveLocal(saved);

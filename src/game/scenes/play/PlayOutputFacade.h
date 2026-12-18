@@ -21,8 +21,9 @@
 namespace gdl::game {
 class PlayOutputFacade {
 public:
+    void connectLevel(LevelWorld* world) { m_world = world; }
     PlayOutputFacade(LevelSoundscape& audioRef, TriggerCues& triggerCuesRef,
-                     PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
+                     const PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
                      PlayCombatFacade& combatRef, PlayTravelFacade& travelRef,
                      PlayCameraFacade& camerasRef)
         : m_audio(audioRef), m_triggerCues(triggerCuesRef), m_level(levelRef), m_party(partyRef),
@@ -71,6 +72,13 @@ public:
         return result;
     }
 
+    void bindReceivers(Haptics* haptics, ClassUnlocks* unlocks, LevelSoundtracks* soundtracks) {
+        m_haptics = haptics;
+        m_unlocks = unlocks;
+        m_soundtracks = soundtracks;
+    }
+    void disconnect();
+    void playImportedSounds();
     void pauseGameplaySounds();
     bool beginRecordedAudio(u64 epoch);
     void endRecordedAudio();
@@ -91,9 +99,13 @@ public:
     void resumeAfterImport();
 
 private:
+    LevelWorld* m_world = nullptr;
+    Haptics* m_haptics = nullptr;
+    ClassUnlocks* m_unlocks = nullptr;
+    LevelSoundtracks* m_soundtracks = nullptr;
     LevelSoundscape& m_audio;
     TriggerCues& m_triggerCues;
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayTravelFacade& m_travel;

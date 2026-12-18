@@ -14,11 +14,11 @@
 namespace gdl::game {
 class PlayTriggerMediator {
 public:
-    PlayTriggerMediator(TriggerCues& triggerCuesRef, PlayLevelContext& levelRef,
-                        PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
-                        PlayDialogueMediator& dialogueRef, PlayTravelFacade& travelRef,
-                        PlayHudFacade& hudLayerRef)
-        : m_triggerCues(triggerCuesRef), m_level(levelRef), m_party(partyRef), m_combat(combatRef),
+    void connectLevel(LevelWorld* world) { m_world = world; }
+    PlayTriggerMediator(TriggerCues& triggerCuesRef, PlayPartyFacade& partyRef,
+                        PlayCombatFacade& combatRef, PlayDialogueMediator& dialogueRef,
+                        PlayTravelFacade& travelRef, PlayHudFacade& hudLayerRef)
+        : m_triggerCues(triggerCuesRef), m_party(partyRef), m_combat(combatRef),
           m_dialogue(dialogueRef), m_travel(travelRef), m_hudLayer(hudLayerRef) {}
 
     void advanceTriggers(f32 seconds);
@@ -27,8 +27,8 @@ public:
     void handleTriggerEvents();
 
 private:
+    LevelWorld* m_world = nullptr;
     TriggerCues& m_triggerCues;
-    PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;

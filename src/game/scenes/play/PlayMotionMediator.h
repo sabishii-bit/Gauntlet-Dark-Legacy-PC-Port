@@ -22,7 +22,7 @@ class PlayMotionMediator final : public PartyMotion::Level {
 public:
     ~PlayMotionMediator() override = default;
     GDL_NON_COPYABLE_NON_MOVABLE(PlayMotionMediator);
-    PlayMotionMediator(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
+    PlayMotionMediator(LevelSoundscape& audioRef, const PlayLevelContext& levelRef,
                        PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                        PlayDialogueMediator& dialogueRef, PlayCameraFacade& camerasRef,
                        PlayHudFacade& hudLayerRef, PlayEncounterMediator& encounterRef)
@@ -39,7 +39,7 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;

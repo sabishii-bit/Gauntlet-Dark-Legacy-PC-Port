@@ -25,9 +25,10 @@ class PlayEncounterMediator final : public FixtureHost,
                                     public OpponentHost,
                                     public BossEncounterHost {
 public:
+    void connectLevel(LevelWorld* world) { m_world = world; }
     ~PlayEncounterMediator() override = default;
     GDL_NON_COPYABLE_NON_MOVABLE(PlayEncounterMediator);
-    PlayEncounterMediator(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
+    PlayEncounterMediator(LevelSoundscape& audioRef, const PlayLevelContext& levelRef,
                           PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                           PlayTravelFacade& travelRef, PlayCameraFacade& camerasRef,
                           PlayOutputFacade& outputRef, PlayHudFacade& hudLayerRef)
@@ -55,8 +56,9 @@ public:
     void advanceProjectiles(f32 seconds);
 
 private:
+    LevelWorld* m_world = nullptr;
     LevelSoundscape& m_audio;
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayTravelFacade& m_travel;

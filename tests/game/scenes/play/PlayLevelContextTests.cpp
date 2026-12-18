@@ -1,11 +1,36 @@
+#include <type_traits>
+
 #include <catch2/catch_test_macros.hpp>
 
+#include "FakeRenderDevice.h"
 #include "game/scenes/play/PlayFixture.h"
 #include "game/scenes/play/PlayLevelContext.h"
 
 namespace {
 using namespace gdl;
 using namespace gdl::game;
+
+TEST_CASE("A level connection exposes a read-only world until the scene releases the device",
+          "[play-parts]") {
+    test::FakeRenderDevice device;
+    LevelWorld world;
+    PlayLevelContext level;
+    static_assert(std::is_same_v<decltype(level.world()), const LevelWorld*>);
+    CHECK_FALSE(level.hasDevice());
+    level.connect(&world, &device);
+    CHECK(level.world() == &world);
+    CHECK(level.hasDevice());
+    CHECK_FALSE(level.isOpen());
+    level.markOpen();
+    const auto generation = level.generation();
+    level.invalidateSnapshots();
+    CHECK(level.generation() == generation + 1);
+    CHECK(level.isOpen());
+    level.close();
+    CHECK_FALSE(level.isOpen());
+    CHECK_FALSE(level.hasDevice());
+    CHECK(level.world() == nullptr);
+}
 
 TEST_CASE("Play overrides are bounded without changing the natural party size or granting unknown "
           "seats cheats",

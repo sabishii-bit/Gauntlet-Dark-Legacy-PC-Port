@@ -10,17 +10,16 @@
 
 namespace gdl::game {
 bool PlayCameraFacade::relocate(const Vec3& position) {
-    if (m_level.world() == nullptr) {
+    if (m_world == nullptr) {
         return false;
     }
     const auto subjects = m_party.relocate(position);
     if (subjects.empty()) {
         return false;
     }
-    m_follow.reset(subjects, m_level.world()->cameraMarkers(), m_level.world()->cameraRange(),
-                   cameraView());
-    resetSeatCameras(subjects, m_level.world()->cameraMarkers(), m_level.world()->cameraRange());
-    if (auto* imported = m_level.world()->imported()) {
+    m_follow.reset(subjects, m_world->cameraMarkers(), m_world->cameraRange(), cameraView());
+    resetSeatCameras(subjects, m_world->cameraMarkers(), m_world->cameraRange());
+    if (auto* imported = m_world->imported()) {
         imported->resetCamera(subjects);
     }
     return true;
@@ -34,7 +33,7 @@ void PlayCameraFacade::watchOpponents(bool standPlaced) {
     CameraView view = cameraView();
     const WorldCamera camera = simulationCamera();
     Vec3 attention = bossCameraOn() ? m_bossCamera.attention() : m_follow.attention();
-    if (const auto* imported = m_level.world()->imported()) {
+    if (const auto* imported = m_world->imported()) {
         attention = imported->cameraAttention().value_or(attention);
         view.horizontalFov = imported->horizontalFov(view.horizontalFov);
     }
@@ -42,7 +41,7 @@ void PlayCameraFacade::watchOpponents(bool standPlaced) {
         attention = camera.position;
     }
     const auto volume = ViewVolume::of(camera, view.horizontalFov, view.aspect);
-    if (auto* imported = m_level.world()->imported()) {
+    if (auto* imported = m_world->imported()) {
         imported->watch(volume);
     }
     if (soloViewActive() && !scriptedCamera()) {
@@ -70,19 +69,18 @@ void PlayCameraFacade::advanceCameras(f32 seconds, const std::vector<CameraSubje
             followed.push_back(subjects[i]);
         }
     }
-    if (const LevelInfo* level = m_level.world()->level();
+    if (const LevelInfo* level = m_world->level();
         level != nullptr && level->bossCamera.has_value() && bossCameraOn()) {
         m_bossCamera.update(bossSubject(), followed.empty() ? subjects : followed,
-                            *level->bossCamera, cameraView(), seconds,
-                            m_level.world()->cameraMarkers());
+                            *level->bossCamera, cameraView(), seconds, m_world->cameraMarkers());
     } else {
-        m_follow.update(followed.empty() ? subjects : followed, m_level.world()->cameraMarkers(),
-                        m_level.world()->cameraRange(), cameraView(), seconds);
+        m_follow.update(followed.empty() ? subjects : followed, m_world->cameraMarkers(),
+                        m_world->cameraRange(), cameraView(), seconds);
     }
     if (m_soloCameras) {
         followSeatCameras(subjects, seconds);
     }
-    if (auto* imported = m_level.world()->imported()) {
+    if (auto* imported = m_world->imported()) {
         const auto& boss = m_combat.bosses();
         const auto view = boss.view();
         if (view.alive && boss.position()) {
@@ -95,7 +93,7 @@ void PlayCameraFacade::advanceCameras(f32 seconds, const std::vector<CameraSubje
 }
 
 std::optional<Vec3> PlayCameraFacade::cursorAim(Vec2 cursor, const Vec3& position) const {
-    return m_level.world() != nullptr && m_presentedClip
+    return m_world != nullptr && m_presentedClip
                ? cursorAimDirection(cursor, *m_presentedClip, position)
                : std::nullopt;
 }
@@ -121,8 +119,7 @@ WorldCamera PlayCameraFacade::viewCamera() const {
 }
 
 bool PlayCameraFacade::soloViewActive() const {
-    return m_soloCameras && m_level.world() != nullptr && m_level.world()->imported() == nullptr &&
-           !bossCameraOn();
+    return m_soloCameras && m_world != nullptr && m_world->imported() == nullptr && !bossCameraOn();
 }
 
 const TowerCamera& PlayCameraFacade::seatCamera(s32 seat) const {
@@ -197,12 +194,12 @@ void PlayCameraFacade::resetSeatCameras(std::span<const CameraSubject> subjects,
 }
 
 void PlayCameraFacade::followSeatCameras(std::span<const CameraSubject> subjects, f32 seconds) {
-    m_seats.follow(m_party.members(), subjects, m_level.world()->cameraMarkers(),
-                   m_level.world()->cameraRange(), cameraView(), seconds);
+    m_seats.follow(m_party.members(), subjects, m_world->cameraMarkers(), m_world->cameraRange(),
+                   cameraView(), seconds);
 }
 
 void PlayCameraFacade::snapSeatCameras(std::span<const CameraSubject> subjects) {
-    m_seats.snap(m_party.members(), subjects, m_level.world()->cameraRange());
+    m_seats.snap(m_party.members(), subjects, m_world->cameraRange());
 }
 
 WorldCamera PlayCameraFacade::simulationCamera() const {
@@ -256,8 +253,8 @@ std::optional<WorldCamera> PlayCameraFacade::ceremonyView() const {
 }
 
 std::optional<WorldCamera> PlayCameraFacade::importedView() const {
-    if (m_level.world() != nullptr) {
-        if (const auto* imported = m_level.world()->imported()) {
+    if (m_world != nullptr) {
+        if (const auto* imported = m_world->imported()) {
             if (const auto camera = imported->camera()) {
                 const f32 distance =
                     std::max(1.0f, glm::distance(camera->position, m_follow.attention()));
@@ -277,7 +274,7 @@ std::optional<WorldCamera> PlayCameraFacade::bossView() const {
 }
 
 bool PlayCameraFacade::bossCameraOn() const {
-    const LevelInfo* level = m_level.world() != nullptr ? m_level.world()->level() : nullptr;
+    const LevelInfo* level = m_world != nullptr ? m_world->level() : nullptr;
     return level != nullptr && level->bossCamera.has_value() &&
            (m_combat.bosses().present() || m_combat.bossSequence().fallen());
 }
@@ -318,11 +315,11 @@ Vec3 PlayCameraFacade::limitStep(usize index, const Vec3& before, const Vec3& af
     }
 
     auto camera = bossCameraOn() ? m_bossCamera.camera()
-                                 : m_follow.heldView(standing, m_level.world()->cameraMarkers(),
-                                                     m_level.world()->cameraRange());
+                                 : m_follow.heldView(standing, m_world->cameraMarkers(),
+                                                     m_world->cameraRange());
     auto attention = bossCameraOn() ? m_bossCamera.attention() : m_follow.attention();
     auto projection = cameraView();
-    if (const auto* imported = m_level.world()->imported()) {
+    if (const auto* imported = m_world->imported()) {
         projection.horizontalFov = imported->horizontalFov(projection.horizontalFov);
         if (const auto native = imported->camera()) {
             camera = *native;
@@ -357,11 +354,11 @@ void PlayCameraFacade::frameParty(std::span<const CameraSubject> subjects, Level
 }
 
 void PlayCameraFacade::followParty(std::span<const CameraSubject> subjects, f32 seconds) {
-    m_follow.update(subjects, m_level.world()->cameraMarkers(), m_level.world()->cameraRange(),
-                    cameraView(), seconds);
+    m_follow.update(subjects, m_world->cameraMarkers(), m_world->cameraRange(), cameraView(),
+                    seconds);
 }
 void PlayCameraFacade::snapAttention(std::span<const CameraSubject> subjects) {
-    m_follow.snapAttention(subjects, m_level.world()->cameraRange());
+    m_follow.snapAttention(subjects, m_world->cameraRange());
 }
 void PlayCameraFacade::present(const Mat4& clip, const WorldCamera& view, f32 blend) {
     m_presentedClip = clip;

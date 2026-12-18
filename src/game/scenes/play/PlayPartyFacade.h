@@ -43,7 +43,11 @@ namespace gdl::game {
 class PlayCameraFacade;
 class PlayPartyFacade {
 public:
-    explicit PlayPartyFacade(PlayLevelContext& levelRef) : m_level(levelRef) {}
+    void connectLevel(LevelWorld* world, RenderDevice* device) {
+        m_world = world;
+        m_device = device;
+    }
+    explicit PlayPartyFacade(const PlayLevelContext& levelRef) : m_level(levelRef) {}
 
     bool isDown(usize index) const {
         return index < m_players.size() && m_players[index].life != PlayerLife::Standing;
@@ -152,7 +156,7 @@ public:
               const PartyDamage::Context& context, const PlayerHealth::Events& events,
               const PlayerImpact& impact, bool armorAbsorbed);
     void collect(const PartyPickups::Services& services) {
-        m_pickups.collect(*m_level.device(), m_players, services);
+        m_pickups.collect(*m_device, m_players, services);
     }
     void presentTaken(const ItemOffer& offer, const ItemTaking& taking, std::string_view name,
                       usize index, const PartyPickups::Services& services) {
@@ -185,7 +189,7 @@ public:
         PlayerHealth::advanceSurfaceGap(m_players[index], seconds);
     }
     auto heartbeat(s32 ticks) {
-        return PlayerHealth::heartbeat(m_players, ticks, m_level.world()->isTower());
+        return PlayerHealth::heartbeat(m_players, ticks, m_world->isTower());
     }
     void recordTime(f32 seconds) { PartyRecords::advanceTime(m_players, seconds); }
     void destroyedGenerator(s32 player) { PartyRecords::destroyedGenerator(m_players, player); }
@@ -200,8 +204,7 @@ public:
     }
     void stepSelector(PartyHud& hud, LevelSoundscape& audio, usize index,
                       const SelectorInput& input, s32 ticks) {
-        hud.stepSelector(m_players[index].actor, input, ticks, audio,
-                         m_level.world()->ref().isSecret());
+        hud.stepSelector(m_players[index].actor, input, ticks, audio, m_world->ref().isSecret());
     }
     bool trade(usize index, const ShopCatalog& catalog, const ShopOrder& order, u64 epoch,
                u64 tick);
@@ -214,7 +217,7 @@ public:
                                     std::span<const f32> yaws, s32 ticks, f32 seconds,
                                     PartyMotion::Level& level) {
         return PartyMotion::step(m_players, inputs, held, yaws, ticks, seconds,
-                                 m_level.world()->collision(), level);
+                                 m_world->collision(), level);
     }
     std::vector<CameraSubject> move(std::span<const PlayInput> inputs, bool held,
                                     std::span<const f32> yaws, s32 ticks, f32 seconds,
@@ -312,6 +315,8 @@ public:
     }
 
 private:
+    LevelWorld* m_world = nullptr;
+    RenderDevice* m_device = nullptr;
     CharacterSave* mutableSave(s32 player);
     TowerCeremonies::Scene ceremonyScene(LevelSoundscape& audio, EffectTrees& effects,
                                          ItemArchive& weapons);
@@ -332,6 +337,6 @@ private:
     ClassDataSet m_classes;
     std::vector<PlayerRuntime> m_players;
 
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
 };
 }

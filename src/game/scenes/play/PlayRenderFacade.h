@@ -18,7 +18,8 @@
 namespace gdl::game {
 class PlayRenderFacade {
 public:
-    PlayRenderFacade(PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
+    void connectLevel(LevelWorld* world) { m_world = world; }
+    PlayRenderFacade(const PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
                      PlayCombatFacade& combatRef, PlayDialogueMediator& dialogueRef,
                      PlayTravelFacade& travelRef, PlayCameraFacade& camerasRef,
                      PlayHudFacade& hudLayerRef, PlayConsoleFacade& consoleRef)
@@ -40,11 +41,12 @@ public:
     const auto& selection() const { return m_picking.selection(); }
 
 private:
+    LevelWorld* m_world = nullptr;
     PartyFigures m_figures;
     std::vector<PointLight> m_lights;
     ScenePicking m_picking;
 
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;

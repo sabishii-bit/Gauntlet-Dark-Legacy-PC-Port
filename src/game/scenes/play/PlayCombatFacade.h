@@ -28,7 +28,11 @@ class PlayPickupMediator;
 class PlayEncounterMediator;
 class PlayCombatFacade {
 public:
-    PlayCombatFacade(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
+    void connectLevel(LevelWorld* world, RenderDevice* device) {
+        m_world = world;
+        m_device = device;
+    }
+    PlayCombatFacade(LevelSoundscape& audioRef, const PlayLevelContext& levelRef,
                      PlayPartyFacade& partyRef)
         : m_audio(audioRef), m_level(levelRef), m_party(partyRef) {}
 
@@ -145,12 +149,12 @@ public:
     void darkenForLegend() { m_dimmer.ask(LegendRite::kDarkening); }
     void advanceLighting(f32 seconds) {
         m_dimmer.update(seconds);
-        m_level.world()->setAmbientOffset(m_dimmer.offset());
+        m_world->setAmbientOffset(m_dimmer.offset());
     }
     void clearLighting() {
         m_dimmer.reset();
-        if (m_level.world()) {
-            m_level.world()->setAmbientOffset(0.0f);
+        if (m_world) {
+            m_world->setAmbientOffset(0.0f);
         }
     }
     void clearClocks() {
@@ -216,7 +220,7 @@ public:
     }
 
     void beginDeparture(PortalDeparture& departure) {
-        departure.begin(*m_level.device(), m_weapons.textures);
+        departure.begin(*m_device, m_weapons.textures);
     }
     void beginArrival(LevelArrivalPresentation& arrival, RenderDevice& device,
                       std::span<const Vec3> positions, const std::optional<WorldCamera>& marker,
@@ -258,7 +262,7 @@ public:
     void drawEffects(RenderDevice& device, const Mat4& clip, const CameraFrame& effectCamera,
                      f32 opponentBlend, f32 effectBlend) {
         const auto bossAttachments = m_opponents.presentedBossEffects(opponentBlend);
-        m_effects.draw(device, clip, m_level.world()->fullLighting(), &effectCamera, effectBlend,
+        m_effects.draw(device, clip, m_world->fullLighting(), &effectCamera, effectBlend,
                        bossAttachments);
     }
     void borrowRoster(const LevelInfo& source) { m_opponents.borrowRoster(source.enemies); }
@@ -289,9 +293,11 @@ public:
     }
 
 private:
+    LevelWorld* m_world = nullptr;
+    RenderDevice* m_device = nullptr;
     PartyFigures::Scene figureScene(const PortalDeparture& departure, f32 frameBlend);
     ScenePicking::Scene pickingScene(SpawnedObjects& objects) {
-        return {m_level.world(), m_opponents, m_fixtures, m_party.members(), objects};
+        return {m_world, m_opponents, m_fixtures, m_party.members(), objects};
     }
     PartyPickups::Services pickupServices(PlayPickupMediator& pickup,
                                           PickupPresentation& presentation);
@@ -321,7 +327,7 @@ private:
     PlayerAttacks m_attacks;
 
     LevelSoundscape& m_audio;
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
 };
 }

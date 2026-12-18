@@ -16,7 +16,7 @@
 namespace gdl::game {
 class PlayPortalMediator {
 public:
-    PlayPortalMediator(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
+    PlayPortalMediator(LevelSoundscape& audioRef, const PlayLevelContext& levelRef,
                        PlayPartyFacade& partyRef, PlayTravelFacade& travelRef,
                        PlayCameraFacade& camerasRef, PlayOutputFacade& outputRef,
                        PlayHudFacade& hudLayerRef, PlayEncounterMediator& encounterRef)
@@ -30,7 +30,7 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayTravelFacade& m_travel;
     PlayCameraFacade& m_cameras;

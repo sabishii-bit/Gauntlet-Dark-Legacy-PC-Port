@@ -18,15 +18,33 @@ constexpr u32 kTradeCue = 1;
 constexpr u32 kLeaveCue = 2;
 }
 
+void PlayOutputFacade::disconnect() {
+    if (m_haptics) {
+        m_haptics->stopRumble();
+    }
+    bindReceivers(nullptr, nullptr, nullptr);
+}
+
+void PlayOutputFacade::playImportedSounds() {
+    if (m_world && m_level.services().sounds && m_world->imported()) {
+        const Vec3 listener = m_party.empty() ? m_cameras.simulationCamera().position
+                                              : m_party.members().front().actor.position();
+        m_world->imported()->playSounds(*m_level.services().sounds, listener);
+        if (const auto duck = m_world->imported()->ambientMusicDuck()) {
+            m_audio.duckAmbientMusic(duck->seconds, duck->scale);
+        }
+    }
+}
+
 void PlayOutputFacade::pauseGameplaySounds() {
-    if (m_level.links().haptics != nullptr) {
-        m_level.links().haptics->stopRumble();
+    if (m_haptics != nullptr) {
+        m_haptics->stopRumble();
     }
     m_audio.pauseAmbience();
     m_triggerCues.pause(m_audio);
     m_combat.stopDeathSounds();
-    if (m_level.world() && m_level.world()->imported()) {
-        m_level.world()->imported()->pauseSounds();
+    if (m_world && m_world->imported()) {
+        m_world->imported()->pauseSounds();
     }
 }
 
@@ -77,7 +95,7 @@ void PlayOutputFacade::serviceRecordedAudio(f32 seconds) {
 
 void PlayOutputFacade::gatherRecordedAudio(const SessionInputs::Frame& inputs,
                                            PlayOutcome outcome) {
-    if (!m_level.isOpen() || m_level.world() == nullptr || outcome != PlayOutcome::Running) {
+    if (!m_level.isOpen() || m_world == nullptr || outcome != PlayOutcome::Running) {
         return;
     }
     std::vector<Vec3> listeners;
@@ -99,14 +117,14 @@ void PlayOutputFacade::gatherRecordedAudio(const SessionInputs::Frame& inputs,
         }
     }
     const auto frame = CameraFrame::of(m_cameras.presentedCamera());
-    const auto* level = m_level.world()->level();
+    const auto* level = m_world->level();
     m_audio.gatherLoops(
         listeners, {frame.position, frame.right}, level != nullptr ? level->soundVolume : 1.0f,
         m_travel.switchCutscene().active() || m_travel.promotion().active() ||
             m_travel.relicCeremonyOn(),
-        &m_level.world()->scene(),
+        &m_world->scene(),
         m_travel.leaving() ? std::nullopt : m_travel.portals().flamePosition(visitors), hourglass);
-    TriggerCues::gatherAudio(*m_level.world(), m_audio);
+    TriggerCues::gatherAudio(*m_world, m_audio);
     m_combat.gatherAudio();
 }
 
@@ -125,9 +143,9 @@ void play_records::UnlockClassesCommand::execute(const PlaySceneLinks& links) co
 void PlayOutputFacade::emitOutput(OutputPayload payload) {
     if (m_outputFrame == nullptr) {
         if (const auto* rumble = std::get_if<RumbleCommand>(&payload)) {
-            rumble->execute(m_level.links());
+            rumble->execute({.haptics = m_haptics});
         } else if (const auto* unlock = std::get_if<UnlockClassesCommand>(&payload)) {
-            unlock->execute(m_level.links());
+            unlock->execute({.unlocks = m_unlocks});
         }
         return;
     }
@@ -171,13 +189,13 @@ bool PlayOutputFacade::dispatchOutput(const OutputLedger::Action& action) const 
             rumble->player >= PlayLevelContext::kPlayerCount) {
             return false;
         }
-        rumble->execute(m_level.links());
+        rumble->execute({.haptics = m_haptics});
     } else if (const auto* unlock = std::get_if<UnlockClassesCommand>(&action.event.payload)) {
         if (action.kind != OutputLedger::ActionKind::Commit ||
             action.event.policy != OutputLedger::Policy::Confirmed) {
             return false;
         }
-        unlock->execute(m_level.links());
+        unlock->execute({.unlocks = m_unlocks});
     } else if (std::holds_alternative<ShopReceipt>(action.event.payload)) {
         return action.kind == OutputLedger::ActionKind::Commit &&
                action.event.policy == OutputLedger::Policy::Confirmed;
@@ -194,12 +212,12 @@ void PlayOutputFacade::updateAmbience() {
         }
     }
     const CameraFrame frame = CameraFrame::of(m_cameras.presentedCamera());
-    const LevelInfo* level = m_level.world()->level();
+    const LevelInfo* level = m_world->level();
     m_audio.updateAmbience(listeners, AmbientEar{frame.position, frame.right},
                            level != nullptr ? level->soundVolume : 1.0f,
                            m_travel.switchCutscene().active() || m_travel.promotion().active() ||
                                m_travel.relicCeremonyOn(),
-                           &m_level.world()->scene());
+                           &m_world->scene());
     std::optional<Vec3> hourglass;
     for (const auto& runtime : m_party.members()) {
         if (!runtime.departed && runtime.life == PlayerLife::Standing &&
@@ -210,16 +228,16 @@ void PlayOutputFacade::updateAmbience() {
         }
     }
     m_audio.updateHourglass(hourglass, {frame.position, frame.right});
-    m_audio.updateMusicAreas(listeners, &m_level.world()->scene());
+    m_audio.updateMusicAreas(listeners, &m_world->scene());
 }
 
 void PlayOutputFacade::offerSoundtracks() {
     std::vector<LevelSoundscape::Soundtrack> tracks;
-    LevelSoundtracks* offered = m_level.links().soundtracks;
+    LevelSoundtracks* offered = m_soundtracks;
 
-    if (offered != nullptr && m_level.world() != nullptr &&
-        m_level.world()->imported() == nullptr && !m_level.world()->ref().name.empty()) {
-        const std::string& level = m_level.world()->ref().name;
+    if (offered != nullptr && m_world != nullptr && m_world->imported() == nullptr &&
+        !m_world->ref().name.empty()) {
+        const std::string& level = m_world->ref().name;
         for (SoundtrackOffer& offer : offered->offers(level)) {
             if (!offer.usable()) {
                 continue;
@@ -253,9 +271,8 @@ void PlayOutputFacade::suspendForImport() {
 }
 
 void PlayOutputFacade::resumeAfterImport() {
-    m_audio.startMusic(m_level.services().assets, m_level.world()->level() != nullptr
-                                                      ? m_level.world()->level()->musicVolume
-                                                      : 1.0f);
+    m_audio.startMusic(m_level.services().assets,
+                       m_world->level() != nullptr ? m_world->level()->musicVolume : 1.0f);
     m_audio.releaseSounds();
 }
 }

@@ -85,16 +85,16 @@ public:
 
     std::vector<EnemyView> opponentViews() const;
 
-    ConsoleStageFacade(PlayLevelContext& session, PlayPartyFacade& party, PlayCombatFacade& combat,
-                       PlayConsoleFacade& console, PlayCameraFacade& cameras,
-                       PlayEncounterMediator& encounter, PlayTravelFacade& travel,
-                       PlayOutputFacade::ConsolePlay play)
+    ConsoleStageFacade(const PlayLevelContext& session, PlayPartyFacade& party,
+                       PlayCombatFacade& combat, PlayConsoleFacade& console,
+                       PlayCameraFacade& cameras, PlayEncounterMediator& encounter,
+                       PlayTravelFacade& travel, PlayOutputFacade::ConsolePlay play)
         : m_level(session), m_party(party), m_combat(combat), m_console(console),
           m_cameras(cameras), m_encounter(encounter), m_travel(travel), m_play(play) {}
     std::string apply(const ConsoleAction& action);
 
 private:
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayConsoleFacade& m_console;

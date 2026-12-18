@@ -133,7 +133,7 @@ void PlayCombatFacade::equipFigures() {
             const auto* stats = m_party.classes().stats(player.actor.save().character);
             player.figure->setGuardArmor(
                 stats != nullptr ? armorDefense(*stats, player.actor.save()) : 0.0f);
-            player.figure->setCompanionPowerups(*m_level.device(), m_level.world()->powerups(),
+            player.figure->setCompanionPowerups(*m_device, m_world->powerups(),
                                                 player.actor.save().progress().inventory,
                                                 &m_weapons);
         }
@@ -179,7 +179,7 @@ void PlayCombatFacade::advanceOpponents(s32 ticks, f32 seconds, PlayEncounterMed
     const auto advance = [&](const CombatCover& cover) {
         m_party.advanceOpponents(m_opponents, m_fixtures, ticks, seconds, host, host, cover);
     };
-    if (const auto* imported = m_level.world()->imported()) {
+    if (const auto* imported = m_world->imported()) {
         advance(ImportedCover{*imported});
     } else {
         advance(SafeRockCover{m_fixtures.safeRocks()});
@@ -189,15 +189,14 @@ void PlayCombatFacade::settleOpponentRewards(PlayEncounterMediator& host) {
     m_opponents.settleRewards(m_party.members(), host, host);
 }
 void PlayCombatFacade::sparkle() {
-    PartyTeleport::sparkle(*m_level.device(), m_effects, m_weapons, m_party.members());
+    PartyTeleport::sparkle(*m_device, m_effects, m_weapons, m_party.members());
 }
 void PlayCombatFacade::resolveImpacts(FixtureHost& host) {
-    for (const Vec3& position : m_level.world()->takeWorldExplosions()) {
+    for (const Vec3& position : m_world->takeWorldExplosions()) {
         m_party.worldExplosion(m_fixtures, position, host);
     }
     for (const RockHit& hit : m_opponents.takeRockHits()) {
-        if (auto* imported = m_level.world()->imported();
-            imported && hit.rock >= kImportedArenaBase) {
+        if (auto* imported = m_world->imported(); imported && hit.rock >= kImportedArenaBase) {
             imported->strike(static_cast<s32>(hit.rock), hit.damage, 0, -1);
         } else {
             m_fixtures.strikeSafeRock(hit.rock, hit.damage);
@@ -220,12 +219,12 @@ void PlayCombatFacade::resolveImpacts(FixtureHost& host) {
 void PlayCombatFacade::showLevelGain(usize i) {
     constexpr f32 kLevelUpEffectSeconds = 3.0f;
     const auto& save = m_party.member(i).actor.save();
-    if (m_level.device() != nullptr && m_weapons.loaded()) {
+    if (m_device != nullptr && m_weapons.loaded()) {
         const std::string tree = std::format("LEVELUP_{}", colorCode(save.color));
         if (m_weapons.trees.find(tree).has_value()) {
             EffectTrees::Setting setting;
             setting.seconds = kLevelUpEffectSeconds;
-            const u32 effect = m_effects.startSet(*m_level.device(), m_weapons, tree,
+            const u32 effect = m_effects.startSet(*m_device, m_weapons, tree,
                                                   m_party.member(i).actor.position(), setting);
             m_effects.moveTo(effect, m_party.member(i).actor.position());
         }
@@ -234,7 +233,7 @@ void PlayCombatFacade::showLevelGain(usize i) {
 
 PartyFigures::Scene PlayCombatFacade::figureScene(const PortalDeparture& departure,
                                                   f32 frameBlend) {
-    return {.world = *m_level.world(),
+    return {.world = *m_world,
             .weapons = m_weapons,
             .departure = departure,
             .frameBlend = frameBlend,
@@ -245,28 +244,26 @@ void PlayCombatFacade::drawFighters(const PartyFigures& figures, RenderDevice& d
                                     const Mat4& clip, const CameraFrame& effectCamera,
                                     f32 opponentBlend, f32 effectBlend,
                                     bool importedOpponentsReady) {
-    m_fixtures.draw(device, clip, m_level.world()->lighting(), &effectCamera, effectBlend);
-    m_opponents.statues().draw(device, clip, m_level.world()->lighting(), &effectCamera);
+    m_fixtures.draw(device, clip, m_world->lighting(), &effectCamera, effectBlend);
+    m_opponents.statues().draw(device, clip, m_world->lighting(), &effectCamera);
 
     if (importedOpponentsReady) {
-        m_opponents.importedActors().draw(device, clip, m_level.world()->lighting(), &effectCamera,
+        m_opponents.importedActors().draw(device, clip, m_world->lighting(), &effectCamera,
                                           TreeModel::Pass::DepthWriting, opponentBlend);
     }
-    m_opponents.generators().draw(device, clip, m_level.world()->lighting(), opponentBlend,
+    m_opponents.generators().draw(device, clip, m_world->lighting(), opponentBlend,
                                   TreeModel::Pass::Opaque);
-    m_opponents.enemies().draw(device, clip, m_level.world()->lighting(), figures.hitFlash(),
-                               &m_weapons, &effectCamera, opponentBlend,
-                               TreeModel::Pass::DepthWriting);
-    m_opponents.critters().draw(device, clip, m_level.world()->lighting(), nullptr, &effectCamera,
+    m_opponents.enemies().draw(device, clip, m_world->lighting(), figures.hitFlash(), &m_weapons,
+                               &effectCamera, opponentBlend, TreeModel::Pass::DepthWriting);
+    m_opponents.critters().draw(device, clip, m_world->lighting(), nullptr, &effectCamera,
                                 opponentBlend, m_level.services().config->combat.enemyHealthBars);
 
     m_opponents.bosses().draw(device, clip,
-                              m_opponents.bosses().legend().darkens()
-                                  ? m_level.world()->fullLighting()
-                                  : m_level.world()->lighting(),
+                              m_opponents.bosses().legend().darkens() ? m_world->fullLighting()
+                                                                      : m_world->lighting(),
                               m_bossSequence.frozenTexture(), opponentBlend);
 
-    m_opponents.generators().draw(device, clip, m_level.world()->lighting(), opponentBlend,
+    m_opponents.generators().draw(device, clip, m_world->lighting(), opponentBlend,
                                   TreeModel::Pass::Blended);
 }
 void PlayCombatFacade::drawFighterEffects(const PartyFigures& figures, RenderDevice& device,
@@ -274,12 +271,12 @@ void PlayCombatFacade::drawFighterEffects(const PartyFigures& figures, RenderDev
                                           f32 opponentBlend, bool importedOpponentsReady,
                                           bool optionsOpen) {
     if (importedOpponentsReady) {
-        m_opponents.importedActors().draw(device, clip, m_level.world()->lighting(), &effectCamera,
+        m_opponents.importedActors().draw(device, clip, m_world->lighting(), &effectCamera,
                                           TreeModel::Pass::Effects, opponentBlend);
     }
 
-    m_opponents.enemies().draw(device, clip, m_level.world()->lighting(), figures.hitFlash(),
-                               &m_weapons, &effectCamera, opponentBlend, TreeModel::Pass::Effects);
+    m_opponents.enemies().draw(device, clip, m_world->lighting(), figures.hitFlash(), &m_weapons,
+                               &effectCamera, opponentBlend, TreeModel::Pass::Effects);
     if (!m_mechanics.empty()) {
         const std::vector<SwarmBodyView> swarm = m_opponents.swarmBodies();
         m_mechanics.drawWorld({.device = device,
@@ -292,7 +289,7 @@ void PlayCombatFacade::drawFighterEffects(const PartyFigures& figures, RenderDev
 }
 PartyPickups::Services PlayCombatFacade::pickupServices(PlayPickupMediator& pickup,
                                                         PickupPresentation& presentation) {
-    return {.world = *m_level.world(),
+    return {.world = *m_world,
             .fixtures = m_fixtures,
             .presentation = presentation,
             .audio = m_audio,

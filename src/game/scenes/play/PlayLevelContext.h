@@ -73,33 +73,29 @@ public:
 
     void connect(LevelWorld* world, RenderDevice* device) {
         m_world = world;
-        m_device = device;
+        m_hasDevice = device != nullptr;
     }
-    void bindServices(const GameServices& services, const PlaySceneLinks& links) {
-        m_services = &services;
-        m_links = links;
-    }
+    void bindServices(const GameServices& services) { m_services = &services; }
     void markOpen() { m_open = true; }
     bool isOpen() const { return m_open; }
-    LevelWorld* world() const { return m_world; }
-    RenderDevice* device() const { return m_device; }
+    const LevelWorld* world() const { return m_world; }
+    bool hasDevice() const { return m_hasDevice; }
     const GameServices& services() const { return *m_services; }
-    const PlaySceneLinks& links() const { return m_links; }
     u64 generation() const { return m_openGeneration; }
-    const auto& presentedCanvas() const { return m_presentedCanvas; }
-    void presentCanvas(const Mat4& projection) { m_presentedCanvas = projection; }
+    void clearPopulation() {
+        if (m_world) {
+            m_world->setPlayerCount(0);
+        }
+    }
 
     void invalidateSnapshots();
-    void disconnect();
     void close();
 
 private:
-    RenderDevice* m_device = nullptr;
+    bool m_hasDevice = false;
     const GameServices* m_services = &GameServices::none();
-    PlaySceneLinks m_links;
     LevelWorld* m_world = nullptr;
     bool m_open = false;
     u64 m_openGeneration = 0;
-    std::optional<Mat4> m_presentedCanvas;
 };
 }

@@ -43,6 +43,7 @@ TEST_CASE(
     ImportedPlayMediator subject{stage.session, stage.party,     stage.dialogue, stage.travel,
                                  stage.output,  stage.encounter, stage.loot};
 
+    subject.connectLevel(&stage.world);
     const auto root = test::assetOrSkip("PDATA/WAR.WAD").parent_path().parent_path();
 
     auto imported = std::make_shared<RelocatingMap>();

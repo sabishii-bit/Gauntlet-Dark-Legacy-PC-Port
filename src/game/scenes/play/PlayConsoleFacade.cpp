@@ -13,27 +13,26 @@
 namespace gdl::game {
 bool PlayConsoleFacade::spawnObject(const LevelRef& level, std::string_view name,
                                     const Vec3& position, f32 yaw) {
-    if (m_level.device() == nullptr) {
+    if (m_device == nullptr) {
         return false;
     }
     const Mat4 transform =
         portable::rotate(glm::translate(Mat4{1.0f}, position), yaw, Vec3{0.0f, 1.0f, 0.0f});
-    return m_spawned.spawn(*m_level.device(), m_level.services().unpackedRoot, level, name,
-                           transform);
+    return m_spawned.spawn(*m_device, m_level.services().unpackedRoot, level, name, transform);
 }
 
 std::optional<s32> PlayConsoleFacade::spawnGenerator(s32 kind, s32 tier, const Vec3& position,
                                                      f32 yaw, const LevelRef* source,
                                                      const ItemInfo* record) {
-    if (!m_level.device()) {
+    if (!m_device) {
         return std::nullopt;
     }
     auto* items = source ? loadItems(*source) : nullptr;
     if (source && !items) {
         return std::nullopt;
     }
-    return m_combat.directOpponents().spawnGenerator(*m_level.device(), kind, tier, position, yaw,
-                                                     items, record);
+    return m_combat.directOpponents().spawnGenerator(*m_device, kind, tier, position, yaw, items,
+                                                     record);
 }
 ItemArchive* PlayConsoleFacade::loadItems(const LevelRef& level) {
     for (auto& [name, archives] : m_borrowedItems) {
@@ -50,7 +49,7 @@ ItemArchive* PlayConsoleFacade::loadItems(const LevelRef& level) {
 }
 
 bool PlayConsoleFacade::borrowOpponentSounds(const LevelInfo& source, const LevelAudioInfo* audio) {
-    if (m_level.world() == nullptr) {
+    if (m_world == nullptr) {
         return false;
     }
     m_combat.borrowRoster(source);
@@ -87,7 +86,7 @@ void PlayConsoleFacade::advanceConsoleFlight(f64 deltaSeconds, const SessionInpu
 }
 
 bool PlayConsoleFacade::pressSwitch(usize index) const {
-    return m_level.isOpen() && m_level.world() != nullptr && m_level.world()->pressTrigger(index);
+    return m_level.isOpen() && m_world != nullptr && m_world->pressTrigger(index);
 }
 
 bool PlayConsoleFacade::unlockGate(usize index) const {

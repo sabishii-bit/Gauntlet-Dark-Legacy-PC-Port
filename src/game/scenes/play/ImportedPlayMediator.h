@@ -16,7 +16,8 @@
 namespace gdl::game {
 class ImportedPlayMediator {
 public:
-    ImportedPlayMediator(PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
+    void connectLevel(LevelWorld* world) { m_world = world; }
+    ImportedPlayMediator(const PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
                          PlayDialogueMediator& dialogueRef, PlayTravelFacade& travelRef,
                          PlayOutputFacade& outputRef, PlayEncounterMediator& encounterRef,
                          PlayPickupMediator& lootRef)
@@ -31,7 +32,8 @@ public:
     void holdImportedParty();
 
 private:
-    PlayLevelContext& m_level;
+    LevelWorld* m_world = nullptr;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayDialogueMediator& m_dialogue;
     PlayTravelFacade& m_travel;

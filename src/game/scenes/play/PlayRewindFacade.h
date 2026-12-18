@@ -20,8 +20,12 @@
 namespace gdl::game {
 class PlayRewindFacade {
 public:
+    void connectLevel(LevelWorld* world, RenderDevice* device) {
+        m_world = world;
+        m_device = device;
+    }
     PlayRewindFacade(LevelSoundscape& audioRef, TextureSet& staticTexturesRef,
-                     PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
+                     const PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
                      PlayCombatFacade& combatRef, PlayDialogueMediator& dialogueRef,
                      PlayTravelFacade& travelRef, PlayCameraFacade& camerasRef,
                      PlayHudFacade& hudLayerRef, PlayConsoleFacade& consoleRef,
@@ -43,9 +47,11 @@ public:
     void clear() { m_nativeDigestResources.clear(); }
 
 private:
+    LevelWorld* m_world = nullptr;
+    RenderDevice* m_device = nullptr;
     LevelSoundscape& m_audio;
     TextureSet& m_staticTextures;
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;

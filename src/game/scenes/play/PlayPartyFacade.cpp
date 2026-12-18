@@ -20,7 +20,7 @@
 
 namespace gdl::game {
 void PlayPartyFacade::spawnParty(std::span<const PartyMember> party, const PlayOptions& options) {
-    const WorldLocator* start = m_level.world()->arrivalPoint(options.arrivalWorld, &m_towerAccess);
+    const WorldLocator* start = m_world->arrivalPoint(options.arrivalWorld, &m_towerAccess);
     Vec3 origin{0.0f, 0.0f, 0.0f};
     f32 yaw = 0.0f;
     if (start != nullptr) {
@@ -44,14 +44,14 @@ void PlayPartyFacade::spawnParty(std::span<const PartyMember> party, const PlayO
         runtime.actor.spawn(member.player, save, m_classes.stats(save.character), position, yaw);
         auto& progress = runtime.actor.save().progress();
         progress.promotedLevel = progress.appearanceLevel();
-        runtime.actor.settle(m_level.world()->collision());
+        runtime.actor.settle(m_world->collision());
         runtime.slot = member.slot;
 
-        runtime.life = member.fallen && !m_level.world()->isTower() ? PlayerLife::InTower
-                                                                    : PlayerLife::Standing;
+        runtime.life =
+            member.fallen && !m_world->isTower() ? PlayerLife::InTower : PlayerLife::Standing;
         runtime.entrySave = save;
 
-        if (!m_level.world()->isTower()) {
+        if (!m_world->isTower()) {
             runtime.resultsCheckpoint = member.resultsCheckpoint;
         }
         runtime.turbo.add(member.turbo);
@@ -91,7 +91,7 @@ const TurboMeter* PlayPartyFacade::turboMeter(s32 player) const {
 }
 
 void PlayPartyFacade::awardExperience(s32 player, s32 amount, bool kill) {
-    PartyRecords::award(m_players, player, amount, kill, m_level.world()->level());
+    PartyRecords::award(m_players, player, amount, kill, m_world->level());
 }
 
 const CharacterSave* PlayPartyFacade::liveSave(s32 player) const {
@@ -128,7 +128,7 @@ std::vector<LevelResults> PlayPartyFacade::levelResults() const {
 
 std::vector<PartyMember> PlayPartyFacade::party() const {
     auto party = PartyRecords::members(m_players);
-    if (m_level.world() != nullptr && m_level.world()->isTower()) {
+    if (m_world != nullptr && m_world->isTower()) {
         for (auto& member : party) {
             member.resultsCheckpoint.reset();
         }
@@ -166,7 +166,7 @@ void PlayPartyFacade::setSaveSlot(s32 player, std::optional<usize> slot) {
 
 PlayOptions PlayPartyFacade::reentry() const {
     PlayOptions options;
-    if (!m_level.isOpen() || m_level.world() == nullptr || !m_level.world()->isTower()) {
+    if (!m_level.isOpen() || m_world == nullptr || !m_world->isTower()) {
         return options;
     }
 
@@ -183,7 +183,7 @@ PlayOptions PlayPartyFacade::reentry() const {
     }
     if (standing > 0) {
         const u32 marker = LevelWorld::closestTowerMarker(
-            m_level.world()->layout(), total / static_cast<f32>(standing), TowerAccess{party()});
+            m_world->layout(), total / static_cast<f32>(standing), TowerAccess{party()});
 
         options.arrivalWorld = static_cast<u32>(TowerAccess::kMarkerWorlds[marker]);
     }
@@ -364,7 +364,7 @@ std::vector<CameraSubject> PlayPartyFacade::relocate(const Vec3& position) {
 
         const auto apart = static_cast<f32>(subjects.size()) * PartyMotion::kStartSpacing;
         runtime.actor.place(position + Vec3{apart, kLift, 0.0f});
-        runtime.actor.settle(m_level.world()->collision());
+        runtime.actor.settle(m_world->collision());
         runtime.fixtureSpot.reset();
         subjects.push_back(CameraSubject{runtime.actor.position(), runtime.actor.followPoint(),
                                          runtime.actor.height() * 0.5f});
@@ -413,11 +413,11 @@ bool PlayPartyFacade::timeStopped() const {
 void PlayPartyFacade::onFallen(usize i) {
     m_players[i].mikey.clear();
     m_players[i].mikeyFigure.reset();
-    if (m_level.device() != nullptr) {
-        PartyPickups::dropKeys(*m_level.device(), *m_level.world(), m_players[i]);
+    if (m_device != nullptr) {
+        PartyPickups::dropKeys(*m_device, *m_world, m_players[i]);
     }
 
-    m_players[i].towerPrompt = !m_level.world()->isTower();
+    m_players[i].towerPrompt = !m_world->isTower();
 }
 
 void PlayPartyFacade::waitInTower(usize i, PartyMotion::Level& level) {
@@ -472,7 +472,7 @@ void PlayPartyFacade::restoreChallengeParty(std::span<const PartyMember> party,
             runtime.actor.place(
                 returnPosition +
                 Vec3{static_cast<f32>(standing++) * PartyMotion::kStartSpacing, 0, 0});
-            runtime.actor.settle(m_level.world()->collision());
+            runtime.actor.settle(m_world->collision());
         }
     }
 }
@@ -490,7 +490,7 @@ void PlayPartyFacade::setCheats(s32 seat, const ConsoleCheats& cheats) {
     }
 }
 void PlayPartyFacade::openAccess(std::span<const PartyMember> party) {
-    m_towerAccess = m_level.world()->isTower() ? TowerAccess{party} : TowerAccess{};
+    m_towerAccess = m_world->isTower() ? TowerAccess{party} : TowerAccess{};
 }
 bool PlayPartyFacade::towerNoticeDue(f32 seconds) {
     constexpr f32 kDelay = 3.0f;
@@ -580,7 +580,7 @@ bool PlayPartyFacade::noclipMove(s32 player, const Vec3& offset, std::optional<f
     return false;
 }
 void PlayPartyFacade::holdHealthToLimit() {
-    const ImportedLevel* imported = m_level.world()->imported();
+    const ImportedLevel* imported = m_world->imported();
     for (PlayerRuntime& player : m_players) {
         const s32 level = experienceLevel(player.actor.save().experience());
         PlayerHealth::holdToLimit(std::span{&player, 1}, imported != nullptr
@@ -616,7 +616,7 @@ std::vector<CameraSubject> PlayPartyFacade::move(std::span<const PlayInput> inpu
                                                  PartyMotion::Level& level) {
     std::vector<PlayerActor> importedBefore;
     std::vector<bool> importedCaptured;
-    if (m_level.world()->imported()) {
+    if (m_world->imported()) {
         importedBefore.reserve(m_players.size());
         importedCaptured.reserve(m_players.size());
         for (const auto& player : m_players) {
@@ -625,7 +625,7 @@ std::vector<CameraSubject> PlayPartyFacade::move(std::span<const PlayInput> inpu
         }
     }
     std::vector<CameraSubject> subjects = step(inputs, held, yaws, ticks, seconds, level);
-    if (auto* imported = m_level.world()->imported()) {
+    if (auto* imported = m_world->imported()) {
         for (usize i = 0; i < m_players.size(); ++i) {
             auto& player = m_players[i];
             if (player.departed || player.life != PlayerLife::Standing || player.ghost ||
@@ -643,8 +643,8 @@ std::vector<CameraSubject> PlayPartyFacade::move(std::span<const PlayInput> inpu
             if (glm::distance(corrected, actor.position()) > .00001f ||
                 !std::isfinite(corrected.x) || !std::isfinite(corrected.y) ||
                 !std::isfinite(corrected.z)) {
-                scenery_step::apply(actor, importedBefore[i], m_level.world()->collision(),
-                                    corrected, seconds);
+                scenery_step::apply(actor, importedBefore[i], m_world->collision(), corrected,
+                                    seconds);
             }
             subjects[i] = {actor.position(), actor.followPoint(), actor.height() * .5f};
         }
@@ -707,8 +707,7 @@ PlayPartyFacade::Transfer PlayPartyFacade::transport(usize i, s32 ticks,
     }
     if (transport.active()) {
         if (auto destination = transport.update(ticks)) {
-            if (const auto floor =
-                    m_level.world()->collision().floorAt(*destination, 4.0f, 10.0f)) {
+            if (const auto floor = m_world->collision().floorAt(*destination, 4.0f, 10.0f)) {
                 destination->y = floor->y + PlayerActor::kFootClearance;
                 actor.place(*destination);
                 return Transfer::Arrived;
@@ -725,8 +724,8 @@ PlayPartyFacade::Transfer PlayPartyFacade::transport(usize i, s32 ticks,
         return Transfer::None;
     }
     if (const auto destination =
-            gates.landing(*source, actor.radius(), m_level.world()->collision(),
-                          cameras.cameraFor(actor), PlayCameraFacade::cameraView());
+            gates.landing(*source, actor.radius(), m_world->collision(), cameras.cameraFor(actor),
+                          PlayCameraFacade::cameraView());
         destination && transport.begin(*destination)) {
         return Transfer::Left;
     }
@@ -734,22 +733,16 @@ PlayPartyFacade::Transfer PlayPartyFacade::transport(usize i, s32 ticks,
 }
 
 void PlayPartyFacade::updateFigures(f32 seconds, EffectTrees& effects) {
-    if (m_level.device() != nullptr) {
-        PartyFigures::greetGems(*m_level.device(), m_players, m_level.world()->powerups(), effects);
-        PartyFigures::updateDecoys(*m_level.device(), m_players, m_level.world()->powerups(),
-                                   seconds, effects);
+    if (m_device != nullptr) {
+        PartyFigures::greetGems(*m_device, m_players, m_world->powerups(), effects);
+        PartyFigures::updateDecoys(*m_device, m_players, m_world->powerups(), seconds, effects);
     }
 }
 
 TowerCeremonies::Scene PlayPartyFacade::ceremonyScene(LevelSoundscape& audio, EffectTrees& effects,
                                                       ItemArchive& weapons) {
-    return {*m_level.device(),
-            *m_level.world(),
-            m_players,
-            audio,
-            effects,
-            weapons,
-            m_level.services().unpackedRoot};
+    return {
+        *m_device, *m_world, m_players, audio, effects, weapons, m_level.services().unpackedRoot};
 }
 
 }

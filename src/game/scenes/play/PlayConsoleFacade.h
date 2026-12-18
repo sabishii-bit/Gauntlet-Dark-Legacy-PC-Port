@@ -20,10 +20,17 @@
 namespace gdl::game {
 class PlayConsoleFacade {
 public:
-    PlayConsoleFacade(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
+    void connectLevel(LevelWorld* world, RenderDevice* device) {
+        m_world = world;
+        m_device = device;
+    }
+    PlayConsoleFacade(LevelSoundscape& audioRef, const PlayLevelContext& levelRef,
                       PlayPartyFacade& partyRef, PlayCombatFacade& combatRef)
         : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_combat(combatRef) {}
 
+    bool placeItem(std::string_view name, const Vec3& position) {
+        return m_world && m_device && m_world->placeItem(*m_device, name, position);
+    }
     bool spawnObject(const LevelRef& level, std::string_view name, const Vec3& position, f32 yaw);
     const ItemArchive* borrowItems(const LevelRef& level) { return loadItems(level); }
     std::optional<s32> spawnGenerator(s32 kind, s32 tier, const Vec3& position, f32 yaw,
@@ -41,7 +48,7 @@ public:
     const SpawnedObjects& objects() const { return m_spawned; }
 
     void drawObjects(RenderDevice& device, const Mat4& clip) {
-        m_spawned.draw(device, clip, m_level.world()->lighting());
+        m_spawned.draw(device, clip, m_world->lighting());
     }
     std::optional<SceneSelection> pick(Vec2 cursor, const Mat4& clip, const WorldCamera& view,
                                        f32 alpha) {
@@ -73,6 +80,8 @@ public:
     void restoreControl(const PlayControlState& in);
 
 private:
+    LevelWorld* m_world = nullptr;
+    RenderDevice* m_device = nullptr;
     ItemArchive* loadItems(const LevelRef& level);
     u32 m_consoleSpawns = 0;
 
@@ -80,7 +89,7 @@ private:
     std::vector<std::pair<std::string, std::unique_ptr<LevelItemArchives>>> m_borrowedItems;
 
     LevelSoundscape& m_audio;
-    PlayLevelContext& m_level;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
 };

@@ -11,30 +11,30 @@
 namespace gdl::game {
 void PlayRenderFacade::gatherLights() {
     PartyLighting::gather(m_lights, m_combat.effects(), m_combat.opponents(), m_party.members(),
-                          m_level.world()->level());
-    if (const auto* imported = m_level.world()->imported()) {
+                          m_world->level());
+    if (const auto* imported = m_world->imported()) {
         const auto native = imported->pointLights();
         m_lights.insert(m_lights.begin(), native.begin(), native.end());
         if (m_lights.size() > WorldLighting::kMostPoints) {
             m_lights.resize(WorldLighting::kMostPoints);
         }
     }
-    m_level.world()->setPointLights(m_lights);
+    m_world->setPointLights(m_lights);
 }
 
 void PlayRenderFacade::drawShadows(RenderDevice& device, const Mat4& clip, const Vec3& eye,
                                    f32 frameBlend, f32 opponentBlend) {
     m_combat.drawPartyShadows(device, m_travel.departure(), frameBlend, clip, eye);
-    m_combat.opponents().enemies().drawShadows(device, clip, eye, m_level.world()->lighting(),
+    m_combat.opponents().enemies().drawShadows(device, clip, eye, m_world->lighting(),
                                                opponentBlend);
-    m_combat.opponents().critters().drawShadows(device, clip, eye, m_level.world()->lighting(),
+    m_combat.opponents().critters().drawShadows(device, clip, eye, m_world->lighting(),
                                                 opponentBlend);
-    m_combat.bosses().drawShadow(device, clip, eye, m_level.world()->lighting(), opponentBlend);
+    m_combat.bosses().drawShadow(device, clip, eye, m_world->lighting(), opponentBlend);
 }
 
 void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection, f32 frameWidth,
                               f32 frameHeight, bool optionsOpen, f32 frameBlend) {
-    if (!m_level.isOpen() || m_level.world() == nullptr || m_level.services().config == nullptr) {
+    if (!m_level.isOpen() || m_world == nullptr || m_level.services().config == nullptr) {
         return;
     }
     const GameConfig& config = *m_level.services().config;
@@ -50,7 +50,7 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
                              ? currentCamera.interpolate(*previousView, frameBlend)
                              : currentCamera;
     if (!m_cameras.overridden() && !m_cameras.scriptedCamera()) {
-        if (const auto* imported = m_level.world()->imported()) {
+        if (const auto* imported = m_world->imported()) {
             if (const auto sampled = imported->camera(effectBlend)) {
                 const f32 distance = std::max(
                     1.0f, glm::distance(sampled->position, m_cameras.sharedCamera().attention()));
@@ -60,28 +60,26 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
         }
     }
     const f32 horizontalFov =
-        m_level.world()->imported()
-            ? m_level.world()->imported()->horizontalFov(config.horizontalFovRadians())
-            : config.horizontalFovRadians();
+        m_world->imported() ? m_world->imported()->horizontalFov(config.horizontalFovRadians())
+                            : config.horizontalFovRadians();
     const Mat4 clip = camera.clipTransform(horizontalFov, frameWidth, frameHeight, frameProjection);
     m_cameras.present(clip, camera, effectBlend);
     const CameraFrame companionCamera = CameraFrame::of(camera);
     const SelectionHighlight highlight{camera.position};
-    const auto nativeDeparture = m_level.world()->imported()
-                                     ? m_level.world()->imported()->departure(frameBlend)
-                                     : std::nullopt;
+    const auto nativeDeparture =
+        m_world->imported() ? m_world->imported()->departure(frameBlend) : std::nullopt;
     const SceneFog previousFog = device.sceneFog();
     device.setSceneFog(nativeDeparture && nativeDeparture->fog ? *nativeDeparture->fog
                                                                : SceneFog{});
     markSelection(&highlight);
-    m_level.world()->drawOpaque(device, clip, camera, effectBlend);
+    m_world->drawOpaque(device, clip, camera, effectBlend);
     m_console.drawObjects(device, clip);
-    m_travel.relics().draw(device, clip, m_level.world()->lighting(), camera, effectBlend);
+    m_travel.relics().draw(device, clip, m_world->lighting(), camera, effectBlend);
     m_dialogue.drawFigure(device, clip, effectBlend);
     m_combat.drawBodies(m_figures, device, m_travel.departure(), frameBlend, clip, companionCamera);
-    m_travel.portals().draw(device, clip, m_level.world()->lighting(), &companionCamera,
+    m_travel.portals().draw(device, clip, m_world->lighting(), &companionCamera,
                             TreeModel::Pass::DepthWriting);
-    m_travel.transporters().draw(device, clip, m_level.world()->lighting(), effectBlend);
+    m_travel.transporters().draw(device, clip, m_world->lighting(), effectBlend);
     const CameraFrame effectCamera = companionCamera;
     const bool importedOpponentsReady = !m_travel.importedOpening();
     m_combat.drawFighters(m_figures, device, clip, effectCamera, opponentBlend, effectBlend,
@@ -95,26 +93,24 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
     }
 
     drawShadows(device, clip, camera.position, frameBlend, opponentBlend);
-    m_level.world()->drawDeferred(device, clip, camera, effectBlend);
+    m_world->drawDeferred(device, clip, camera, effectBlend);
     m_combat.drawFighterEffects(m_figures, device, clip, effectCamera, opponentBlend,
                                 importedOpponentsReady, optionsOpen);
-    m_travel.portals().draw(device, clip, m_level.world()->lighting(), &effectCamera,
+    m_travel.portals().draw(device, clip, m_world->lighting(), &effectCamera,
                             TreeModel::Pass::Effects);
-    m_combat.drawFixtureEffects(device, clip, m_level.world()->lighting(), &effectCamera,
-                                effectBlend);
+    m_combat.drawFixtureEffects(device, clip, m_world->lighting(), &effectCamera, effectBlend);
     m_combat.drawPartyEffects(device, m_travel.departure(), frameBlend, clip, effectCamera);
 
     if (!m_travel.ceremoniesWaiting() && !m_travel.relicsLead() &&
         !m_travel.importedScriptHolds()) {
-        m_travel.promotion().draw(device, clip, m_level.world()->lighting(), effectBlend);
+        m_travel.promotion().draw(device, clip, m_world->lighting(), effectBlend);
     }
     if (m_travel.relicCeremonyOn()) {
-        m_travel.relics().drawWizard(device, clip, m_level.world()->lighting(), camera,
-                                     effectBlend);
+        m_travel.relics().drawWizard(device, clip, m_world->lighting(), camera, effectBlend);
     }
 
     const auto drawVictoryWizard = [&] {
-        m_combat.bossSequence().victory().drawWizard(device, clip, m_level.world()->lighting(),
+        m_combat.bossSequence().victory().drawWizard(device, clip, m_world->lighting(),
                                                      &effectCamera, effectBlend);
     };
     const bool wizardNearer =
@@ -124,21 +120,20 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
     if (!wizardNearer) {
         drawVictoryWizard();
     }
-    m_combat.opponents().missiles().draw(device, clip, m_level.world()->lighting(), &effectCamera);
-    m_combat.missiles().draw(device, clip, m_level.world()->lighting(), &effectCamera,
-                             projectileBlend);
+    m_combat.opponents().missiles().draw(device, clip, m_world->lighting(), &effectCamera);
+    m_combat.missiles().draw(device, clip, m_world->lighting(), &effectCamera, projectileBlend);
     m_combat.drawEffects(device, clip, effectCamera, opponentBlend, effectBlend);
     if (wizardNearer) {
         drawVictoryWizard();
     }
-    m_travel.arrival().drawEffects(device, clip, m_level.world()->lighting(), effectBlend);
+    m_travel.arrival().drawEffects(device, clip, m_world->lighting(), effectBlend);
     if (const auto& selection = m_picking.selection();
         selection.has_value() && selection->kind == SceneSelection::Kind::Object) {
-        if (const auto* imported = m_level.world()->imported()) {
+        if (const auto* imported = m_world->imported()) {
             imported->highlightObject(device, clip, camera, effectBlend, selection->id, highlight);
         } else {
-            m_level.world()->scene().drawHighlight(device, clip, static_cast<usize>(selection->id),
-                                                   highlight);
+            m_world->scene().drawHighlight(device, clip, static_cast<usize>(selection->id),
+                                           highlight);
         }
     }
     markSelection(nullptr);
@@ -172,7 +167,7 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
 }
 
 std::optional<SceneSelection> PlayRenderFacade::pick(Vec2 cursor) {
-    if (!m_level.isOpen() || m_level.world() == nullptr || !m_cameras.presentedClip().has_value()) {
+    if (!m_level.isOpen() || m_world == nullptr || !m_cameras.presentedClip().has_value()) {
         return std::nullopt;
     }
     return m_console.pick(cursor, *m_cameras.presentedClip(), m_cameras.presentedView(),
