@@ -53,8 +53,9 @@ TEST_CASE(
     collision.build({{{0, 1, 0}, {Vec3{-20, 0, -20}, Vec3{-20, 0, 20}, Vec3{20, 0, -20}}, 0, 4}});
     auto layout = WorldLayout::fromDecoded(
         {}, {{.kind = LocatorKind::Start, .position = {0, 0, 0}}}, {-20, 0, -20}, {20, 10, 20});
-    REQUIRE(stage.world.loadImported(device, root, level, std::move(layout), std::move(collision),
-                                     imported));
+    const bool loaded = stage.world.loadImported(device, root, level, std::move(layout),
+                                                 std::move(collision), imported);
+    REQUIRE(loaded);
     stage.add(1);
     stage.add(3);
     stage.party.simulation()[0].ghost = true;
