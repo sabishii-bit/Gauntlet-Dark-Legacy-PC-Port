@@ -1,5 +1,6 @@
 from pathlib import Path
 import contextlib
+import errno
 import hashlib
 import io
 import json
@@ -19,6 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts" / "releas
 from release import build_release, dependency_notices, make_payload, networking_notices, project_notices, public_runtime_files, validate_tag, version
 import release
 import elf_imports
+import launcher
 import launcher_file
 import payload
 from release_fixtures import fake_compiler, write_release_cache
@@ -566,6 +568,8 @@ class ReleaseBuildTests(unittest.TestCase):
         self.game_libraries = []
         self.imports_refused = None
         self.member_report = None
+        self.member_busy = 0
+        self.payload_timeouts = []
 
     def system(self, windows):
         return payload.WINDOWS_PLATFORM if windows else payload.LINUX_PLATFORM
@@ -591,10 +595,14 @@ class ReleaseBuildTests(unittest.TestCase):
         elif command[0] == "strip":
             Path(command[command.index("-o") + 1]).write_bytes(b"stripped game")
         elif "--check-payload" in command:
+            self.payload_timeouts.append((command[0], options.get("timeout")))
             self.assertTrue(os.access(command[0], os.X_OK))
             if os.name != "nt":
                 self.assertEqual(stat.S_IMODE(os.stat(command[0]).st_mode), payload.LAUNCHER_MODE)
             member = Path(command[0]).name == payload.linux_member(BETA)
+            if member and self.member_busy:
+                self.member_busy -= 1
+                raise OSError(errno.ETXTBSY, "Text file busy")
             if member and self.member_report is not None:
                 return subprocess.CompletedProcess(command, *self.member_report)
             record = payload.runtime_build_info(Path(command[0]))
@@ -693,6 +701,9 @@ class ReleaseBuildTests(unittest.TestCase):
         (call,) = self.check_sections.call_args_list
         staged, *rest = call.args
         self.assertEqual(members, [] if windows else [[str(staged), "--check-payload"]])
+        self.assertEqual(self.payload_timeouts,
+                         [(twin[0], launcher_file.CHECK_TIMEOUT),
+                          *((str(staged), launcher_file.CHECK_TIMEOUT) for _ in members)])
         self.assertEqual(staged.parent, Path(twin[0]).parent)
         self.assertEqual(staged.name, self.outputs(windows)[0].name if windows else payload.linux_member(BETA))
         self.assertEqual(rest, [BETA, self.system(windows)])
@@ -788,6 +799,20 @@ class ReleaseBuildTests(unittest.TestCase):
     def staged_member(self):
         (call,) = self.assemble.call_args_list
         return call.args[-1]
+
+    def test_a_linux_member_started_while_its_file_is_busy_is_started_again(self):
+        self.member_busy = 1
+        with mock.patch.object(launcher.time, "sleep") as slept:
+            self.build(windows=False)
+        member = [str(self.staged_member()), "--check-payload"]
+        starts = [index for index, command in enumerate(self.calls) if command == member]
+        self.assertEqual(len(starts), 2)
+        slept.assert_called()
+        window_check = next(index for index, command in enumerate(self.calls)
+                            if "--check-window" in command)
+        self.assertLess(starts[-1], window_check)
+        self.assertEqual(self.windows_checked, [payload.linux_member(BETA)])
+        self.assertTrue(self.outputs(False)[0].is_file())
 
     def test_a_linux_member_whose_own_check_fails_is_refused_before_its_window_check(self):
         verified = f"Verified {BETA} ({payload.LINUX_PLATFORM})\n"

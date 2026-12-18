@@ -1,8 +1,3 @@
-"""launcher.py package makes a launcher file that installs this tree's game: the release game's
-runtime appended to the launcher program and read back as the launcher reads it, from a checkout
-or from a tree without git, and never over a file it did not make. The programs are the launcher
-tests' tiny PE, which is never run; a stand-in answers for the headless program's check."""
-
 import contextlib
 import hashlib
 import io

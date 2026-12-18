@@ -434,11 +434,12 @@ def linux_runtime_programs(files, executable_name):
 
 
 def check_member(member, release_version, system):
+    import launcher
     import launcher_file
     expected = [f"Verified {release_version} ({system})", launcher_file.NO_FEATURES]
-    completed = subprocess.run([str(member), "--check-payload"], capture_output=True,
-                               encoding="utf-8", errors="replace",
-                               timeout=launcher_file.CHECK_TIMEOUT, check=False)
+    completed = launcher.text_busy_retried(lambda: subprocess.run(
+        [str(member), "--check-payload"], capture_output=True, encoding="utf-8", errors="replace",
+        timeout=launcher_file.CHECK_TIMEOUT, check=False))
     reported = completed.stdout.splitlines()
     if completed.returncode != 0 or reported != expected:
         detail = completed.stderr.strip()
