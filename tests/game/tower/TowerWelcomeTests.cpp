@@ -404,7 +404,7 @@ TEST_CASE("Sumner's word of his gateways fits his scroll as GarmMessage's pages 
                   "In each of these worlds, my brother succeeded in finding the elusive "
                   "thirteenth Runestone.\n"
                   "Alas, even with all thirteen stones in his possession, Garm was unable to "
-                  "control the Demon Prince.\n"
+                  "control Skorne.\n"
                   "Now, strengthened by the very power his counterpart lost in our world, Skorne "
                   "threatens to bring these realms to ruin.\n"
                   "I can use the Runestones to send you along the same path his power has "
