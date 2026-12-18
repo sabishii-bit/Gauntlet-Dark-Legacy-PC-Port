@@ -23,7 +23,7 @@
 #include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayEncounterMediator.h"
 #include "game/scenes/play/PlayLevelContext.h"
-#include "game/scenes/play/PlayOutputJournal.h"
+#include "game/scenes/play/PlayOutputFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 
 namespace gdl::game {
@@ -31,7 +31,7 @@ class ConsoleStageFacade {
 public:
     static constexpr u32 kMaximumConsoleSpawns = 256;
 
-    PlayOutputJournal::ConsolePlay play() const { return m_play; }
+    PlayOutputFacade::ConsolePlay play() const { return m_play; }
 
     ConsoleCheats cheats(s32 seat) const;
     void setCheats(s32 seat, const ConsoleCheats& cheats);
@@ -65,13 +65,14 @@ public:
 
     std::optional<LevelRef> levelNamed(std::string_view name) const;
     const WorldCollision& collision() const;
-    RenderDevice& device();
 
     bool placeItem(std::string_view name, const Vec3& position);
 
     bool spawnObject(const LevelRef& level, std::string_view name, const Vec3& position, f32 yaw);
 
-    ItemArchive* borrowItems(const LevelRef& level);
+    bool borrowItems(const LevelRef& level);
+    std::optional<s32> spawnGenerator(s32 kind, s32 tier, const Vec3& spot, f32 yaw,
+                                      const LevelRef* source, const ItemInfo* record);
 
     bool borrowVoices(const LevelRef& from);
 
@@ -80,22 +81,19 @@ public:
     bool spawnRoom() const;
 
     void countSpawn();
-    Enemies& enemies();
-    Critters& critters();
-    Generators& generators();
+    PlayOpponentFacade directOpponents() { return m_combat.directOpponents(); }
 
     std::vector<EnemyView> opponentViews() const;
 
-private:
-    friend class PlayScene;
     ConsoleStageFacade(PlayLevelContext& session, PlayPartyFacade& party, PlayCombatFacade& combat,
                        PlayConsoleFacade& console, PlayCameraFacade& cameras,
                        PlayEncounterMediator& encounter, PlayTravelFacade& travel,
-                       PlayOutputJournal::ConsolePlay play)
+                       PlayOutputFacade::ConsolePlay play)
         : m_level(session), m_party(party), m_combat(combat), m_console(console),
           m_cameras(cameras), m_encounter(encounter), m_travel(travel), m_play(play) {}
     std::string apply(const ConsoleAction& action);
 
+private:
     PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
@@ -103,8 +101,7 @@ private:
     PlayCameraFacade& m_cameras;
     PlayEncounterMediator& m_encounter;
     PlayTravelFacade& m_travel;
-    PlayOutputJournal::ConsolePlay m_play;
+    PlayOutputFacade::ConsolePlay m_play;
 };
 
-using ConsoleStage = ConsoleStageFacade;
 }

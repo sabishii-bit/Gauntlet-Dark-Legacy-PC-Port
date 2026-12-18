@@ -71,12 +71,14 @@ public:
         return m_services->config != nullptr ? m_services->config->timing.tickRate : 60;
     }
 
-    void bindWorld(LevelWorld& world) { m_world = &world; }
+    void connect(LevelWorld* world, RenderDevice* device) {
+        m_world = world;
+        m_device = device;
+    }
     void bindServices(const GameServices& services, const PlaySceneLinks& links) {
         m_services = &services;
         m_links = links;
     }
-    void bindDevice(RenderDevice& device) { m_device = &device; }
     void markOpen() { m_open = true; }
     bool isOpen() const { return m_open; }
     LevelWorld* world() const { return m_world; }

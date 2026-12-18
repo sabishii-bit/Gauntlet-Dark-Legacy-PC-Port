@@ -23,6 +23,7 @@
 #include "game/level/LevelWorld.h"
 #include "game/level/TowerAccess.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/tower/LevelBeaten.h"
 #include "game/tower/TowerWelcome.h"
 #include "game/widgets/ScrollBox.h"
@@ -98,7 +99,7 @@ struct GatewayTower {
     bool tellingGateways() const {
         const std::vector<std::string> pages = game::TowerWelcome::gatewayPages(&strings);
         const game::ScrollBox& scroll = scene.scroll();
-        return scroll.active() && !scene.scrollLook() && !pages.empty() &&
+        return scroll.active() && !scene.dialogue().look() && !pages.empty() &&
                scroll.pageCount() == pages.size() &&
                scroll.lines() == game::ScrollBox::splitLines(pages[scroll.page()]);
     }

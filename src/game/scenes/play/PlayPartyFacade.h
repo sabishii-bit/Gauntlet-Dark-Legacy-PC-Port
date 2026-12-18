@@ -62,7 +62,8 @@ public:
     bool fallen(s32 player) const;
     const TurboMeter* turboMeter(s32 player) const;
     void awardExperience(s32 player, s32 amount, bool kill = true);
-    CharacterSave* liveSave(s32 player);
+    const CharacterSave* liveSave(s32 player) const;
+    bool replaceSave(s32 player, CharacterSave save);
     void restat(s32 player);
     std::vector<LevelResults> levelResults() const;
     std::vector<PartyMember> party() const;
@@ -303,14 +304,15 @@ public:
         return opened;
     }
     void grantLevel(s32 seat, s32 level) {
-        liveSave(seat)->progress().experience = levelExperience(level);
+        mutableSave(seat)->progress().experience = levelExperience(level);
         restat(seat);
     }
     ItemTaking grantItem(s32 seat, const ItemOffer& offer) {
-        return takeItem(*liveSave(seat), offer, 1.0f, true);
+        return takeItem(*mutableSave(seat), offer, 1.0f, true);
     }
 
 private:
+    CharacterSave* mutableSave(s32 player);
     TowerCeremonies::Scene ceremonyScene(LevelSoundscape& audio, EffectTrees& effects,
                                          ItemArchive& weapons);
 

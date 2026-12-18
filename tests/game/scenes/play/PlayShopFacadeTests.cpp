@@ -17,7 +17,7 @@ namespace {
 using namespace gdl;
 using namespace gdl::game;
 using Kind = ShopOrder::Kind;
-using Ledger = PlayOutputJournal::OutputLedger;
+using Ledger = PlayOutputFacade::OutputLedger;
 
 constexpr s32 kSeat = 1;
 constexpr u8 kKeyRow = 1;
@@ -89,7 +89,7 @@ TEST_CASE("A trade and a leaving each record a confirmed receipt of the seat's o
     const auto bought = runOrder(stage, shop, 3, {.kind = Kind::Buy, .row = kKeyRow});
     REQUIRE(bought.events.size() == 1);
     const auto& trade = bought.events.front();
-    const auto* receipt = std::get_if<PlayOutputJournal::ShopReceipt>(&trade.payload);
+    const auto* receipt = std::get_if<PlayOutputFacade::ShopReceipt>(&trade.payload);
     REQUIRE(receipt != nullptr);
     CHECK(receipt->seat == kSeat);
     CHECK_FALSE(receipt->leaves);
@@ -110,7 +110,7 @@ TEST_CASE("A trade and a leaving each record a confirmed receipt of the seat's o
     const auto left = runOrder(stage, shop, 6, {.kind = Kind::Leave});
     REQUIRE(left.events.size() == 1);
     const auto& leaving = left.events.front();
-    const auto* exit = std::get_if<PlayOutputJournal::ShopReceipt>(&leaving.payload);
+    const auto* exit = std::get_if<PlayOutputFacade::ShopReceipt>(&leaving.payload);
     REQUIRE(exit != nullptr);
     CHECK(exit->leaves);
     CHECK(leaving.id.emitter == trade.id.emitter);
@@ -121,8 +121,8 @@ TEST_CASE("A trade and a leaving each record a confirmed receipt of the seat's o
 TEST_CASE("A shop receipt keeps an identity apart from the class unlocks", "[play-parts]") {
     test::PlayFixture stage;
     const auto recorded = stage.output.record(1, 1, {}, [&](auto&) {
-        stage.output.emitOutput(PlayOutputJournal::UnlockClassesCommand{4});
-        stage.output.emitOutput(PlayOutputJournal::ShopReceipt{.seat = 0, .profile = {}});
+        stage.output.emitOutput(PlayOutputFacade::UnlockClassesCommand{4});
+        stage.output.emitOutput(PlayOutputFacade::ShopReceipt{.seat = 0, .profile = {}});
     });
     REQUIRE(recorded.journal.events.size() == 2);
     const auto& unlock = recorded.journal.events[0];
@@ -130,6 +130,6 @@ TEST_CASE("A shop receipt keeps an identity apart from the class unlocks", "[pla
     CHECK_FALSE(receipt.id.emitter == unlock.id.emitter);
     CHECK(receipt.id.occurrence == 0);
     CHECK(receipt.policy == Ledger::Policy::Confirmed);
-    stage.output.emitOutput(PlayOutputJournal::ShopReceipt{.seat = 0, .profile = {}});
+    stage.output.emitOutput(PlayOutputFacade::ShopReceipt{.seat = 0, .profile = {}});
 }
 }

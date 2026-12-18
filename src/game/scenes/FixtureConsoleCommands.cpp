@@ -46,7 +46,7 @@ std::vector<ConsoleFixture> consoleFixtures(const FixtureConsoleAccess& access) 
         return fixtures;
     }
     const WorldLayout& layout = world->layout();
-    const LockedGates& gates = scene->gates();
+    const LockedGates& gates = scene->fixtures().gates();
     for (usize i = 0; i < gates.size(); ++i) {
         if (gates.gate(i).shown) {
             fixtures.push_back(
@@ -55,7 +55,7 @@ std::vector<ConsoleFixture> consoleFixtures(const FixtureConsoleAccess& access) 
                  {std::format("gate#{}", i), instanceName(layout, gates.gate(i).instance)}});
         }
     }
-    const Chests& chests = scene->chests();
+    const Chests& chests = scene->fixtures().chests();
     for (usize i = 0; i < chests.size(); ++i) {
         if (chests.chest(i).shown && !chests.chest(i).gone) {
             fixtures.push_back(

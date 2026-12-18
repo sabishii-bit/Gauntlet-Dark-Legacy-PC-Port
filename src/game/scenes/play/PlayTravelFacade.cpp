@@ -148,9 +148,9 @@ void PlayTravelFacade::beginSpawn(RenderDevice& device, const std::optional<Worl
     const bool placed = imported != nullptr && m_party.placeOpeningParty(*imported);
     const std::span<const Vec3> materialising =
         placed ? std::span<const Vec3>{} : std::span<const Vec3>{positions};
-    m_arrival.begin(device, m_combat.weapons(), materialising, marker,
-                    bossView ? StartCamera::Mode::Legacy : StartCamera::Mode::Standard,
-                    low ? std::optional<Vec3>{(*low + high) * 0.5f} : std::nullopt);
+    m_combat.beginArrival(m_arrival, device, materialising, marker,
+                          bossView ? StartCamera::Mode::Legacy : StartCamera::Mode::Standard,
+                          low ? std::optional<Vec3>{(*low + high) * 0.5f} : std::nullopt);
     if (!positions.empty() && !placed) {
         m_audio.playEntrance();
     }

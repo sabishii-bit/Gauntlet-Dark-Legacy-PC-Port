@@ -3,7 +3,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "game/scenes/play/PlayFixture.h"
-#include "game/scenes/play/PlayOutputJournal.h"
+#include "game/scenes/play/PlayOutputFacade.h"
 
 namespace {
 using namespace gdl;
@@ -22,9 +22,9 @@ TEST_CASE("Only a confirmed unlock command reaches the receiver", "[play-parts]"
     test::PlayFixture stage;
     stage.session.bindServices(GameServices::none(), {.unlocks = &unlocks});
     stage.session.markOpen();
-    using Ledger = PlayOutputJournal::OutputLedger;
+    using Ledger = PlayOutputFacade::OutputLedger;
     const auto recorded = stage.output.record(1, 1, {}, [&](auto&) {
-        stage.output.emitOutput(PlayOutputJournal::UnlockClassesCommand{8});
+        stage.output.emitOutput(PlayOutputFacade::UnlockClassesCommand{8});
     });
     REQUIRE(recorded.journal.events.size() == 1);
     const auto& event = recorded.journal.events[0];
@@ -36,14 +36,14 @@ TEST_CASE("Only a confirmed unlock command reaches the receiver", "[play-parts]"
 TEST_CASE("Recording counts repeated cues and releases its collector on an exception",
           "[play-parts]") {
     test::PlayFixture stage;
-    PlayOutputJournal subject{stage.audio,  stage.triggerCues, stage.session, stage.party,
-                              stage.combat, stage.travel,      stage.cameras};
+    PlayOutputFacade subject{stage.audio,  stage.triggerCues, stage.session, stage.party,
+                             stage.combat, stage.travel,      stage.cameras};
 
-    using Ledger = PlayOutputJournal::OutputLedger;
-    constexpr PlayOutputJournal::RumbleCommand kPulse{1, 5, ControlFeedback::Damage};
+    using Ledger = PlayOutputFacade::OutputLedger;
+    constexpr PlayOutputFacade::RumbleCommand kPulse{1, 5, ControlFeedback::Damage};
     const auto frame = subject.record(3, 42, {}, [&](auto&) {
         subject.emitOutput(kPulse);
-        subject.emitOutput(PlayOutputJournal::UnlockClassesCommand{2});
+        subject.emitOutput(PlayOutputFacade::UnlockClassesCommand{2});
         subject.emitOutput(kPulse);
     });
     REQUIRE(frame.journal.events.size() == 3);

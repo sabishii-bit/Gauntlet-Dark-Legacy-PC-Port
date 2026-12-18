@@ -31,6 +31,7 @@
 #include "game/rollback/RollbackInputs.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
 using namespace gdl;
@@ -217,7 +218,7 @@ Observation observe(NativeScene& source) {
                        {},
                        source.scene.viewCamera(),
                        source.scene.challenge().state(),
-                       source.scene.transition().phase()};
+                       source.scene.travel().transition().phase()};
     REQUIRE(result.native);
     for (const auto& player : source.scene.participants()) {
         result.players.push_back({player.actor.position(), player.actor.facing(), player.life,
@@ -431,8 +432,8 @@ void run(const Settings& settings) {
         REQUIRE(reference.unlocks.masks.empty());
         expected = observe(reference);
         if (!settings.secret) {
-            CAPTURE(reference.scene.scroll().active(), reference.scene.switchCutscene().active(),
-                    reference.scene.spawning());
+            CAPTURE(reference.scene.scroll().active(),
+                    reference.scene.travel().switchCutscene().active(), reference.scene.spawning());
             REQUIRE(std::ranges::any_of(reference.scene.participants(), [](const auto& player) {
                 return player.actor.save().progress().inventory.potions.size() < 5;
             }));

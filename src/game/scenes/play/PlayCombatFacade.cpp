@@ -15,7 +15,8 @@
 #include "game/party/PartyTeleport.h"
 #include "game/party/TargetAssist.h"
 #include "game/scenes/play/PlayEncounterMediator.h"
-#include "game/scenes/play/PlayOutputJournal.h"
+#include "game/scenes/play/PlayOutputFacade.h"
+#include "game/scenes/play/PlayPickupMediator.h"
 
 namespace gdl::game {
 void PlayCombatFacade::setPartyCountOverride(std::optional<s32> count) {
@@ -65,9 +66,9 @@ void PlayCombatFacade::prepareArena(RenderDevice& device, LevelWorld& world,
 }
 
 void PlayCombatFacade::bindAttacks(RenderDevice& device, LevelWorld& world,
-                                   const GameServices& services,
-                                   const std::array<TextureSet*, 5>& effectTextures,
-                                   TextureSet& textures, PlayOutputJournal& output) {
+                                   const GameServices& services, TextureSet& textures,
+                                   PlayOutputFacade& output) {
+    const auto effectTextures = textureLenders(world, textures);
     std::function<bool(s32, f32, u32, s32)> strikeMuzzleObject;
     if (auto* imported = world.imported()) {
         strikeMuzzleObject = [imported](s32 object, f32 power, u32 flags, s32 player) {
@@ -90,7 +91,7 @@ void PlayCombatFacade::bindAttacks(RenderDevice& device, LevelWorld& world,
                         ? TargetAssist::kEasyFacingDot
                         : TargetAssist::kFacingDot,
                     [&output](s32 player) {
-                        output.emitOutput(PlayOutputJournal::RumbleCommand{
+                        output.emitOutput(PlayOutputFacade::RumbleCommand{
                             player, 0, ControlFeedback::ThunderHammer});
                     }});
     m_bossSequence.bind({device, world, m_weapons, textures, m_effects, m_audio, services.levels});
@@ -229,6 +230,80 @@ void PlayCombatFacade::showLevelGain(usize i) {
             m_effects.moveTo(effect, m_party.member(i).actor.position());
         }
     }
+}
+
+PartyFigures::Scene PlayCombatFacade::figureScene(const PortalDeparture& departure,
+                                                  f32 frameBlend) {
+    return {.world = *m_level.world(),
+            .weapons = m_weapons,
+            .departure = departure,
+            .frameBlend = frameBlend,
+            .occupiedHand = m_bossSequence.occupiedHand()};
+}
+
+void PlayCombatFacade::drawFighters(const PartyFigures& figures, RenderDevice& device,
+                                    const Mat4& clip, const CameraFrame& effectCamera,
+                                    f32 opponentBlend, f32 effectBlend,
+                                    bool importedOpponentsReady) {
+    m_fixtures.draw(device, clip, m_level.world()->lighting(), &effectCamera, effectBlend);
+    m_opponents.statues().draw(device, clip, m_level.world()->lighting(), &effectCamera);
+
+    if (importedOpponentsReady) {
+        m_opponents.importedActors().draw(device, clip, m_level.world()->lighting(), &effectCamera,
+                                          TreeModel::Pass::DepthWriting, opponentBlend);
+    }
+    m_opponents.generators().draw(device, clip, m_level.world()->lighting(), opponentBlend,
+                                  TreeModel::Pass::Opaque);
+    m_opponents.enemies().draw(device, clip, m_level.world()->lighting(), figures.hitFlash(),
+                               &m_weapons, &effectCamera, opponentBlend,
+                               TreeModel::Pass::DepthWriting);
+    m_opponents.critters().draw(device, clip, m_level.world()->lighting(), nullptr, &effectCamera,
+                                opponentBlend, m_level.services().config->combat.enemyHealthBars);
+
+    m_opponents.bosses().draw(device, clip,
+                              m_opponents.bosses().legend().darkens()
+                                  ? m_level.world()->fullLighting()
+                                  : m_level.world()->lighting(),
+                              m_bossSequence.frozenTexture(), opponentBlend);
+
+    m_opponents.generators().draw(device, clip, m_level.world()->lighting(), opponentBlend,
+                                  TreeModel::Pass::Blended);
+}
+void PlayCombatFacade::drawFighterEffects(const PartyFigures& figures, RenderDevice& device,
+                                          const Mat4& clip, const CameraFrame& effectCamera,
+                                          f32 opponentBlend, bool importedOpponentsReady,
+                                          bool optionsOpen) {
+    if (importedOpponentsReady) {
+        m_opponents.importedActors().draw(device, clip, m_level.world()->lighting(), &effectCamera,
+                                          TreeModel::Pass::Effects, opponentBlend);
+    }
+
+    m_opponents.enemies().draw(device, clip, m_level.world()->lighting(), figures.hitFlash(),
+                               &m_weapons, &effectCamera, opponentBlend, TreeModel::Pass::Effects);
+    if (!m_mechanics.empty()) {
+        const std::vector<SwarmBodyView> swarm = m_opponents.swarmBodies();
+        m_mechanics.drawWorld({.device = device,
+                               .clip = clip,
+                               .camera = effectCamera,
+                               .paused = optionsOpen,
+                               .bodies = swarm,
+                               .weapons = &m_weapons});
+    }
+}
+PartyPickups::Services PlayCombatFacade::pickupServices(PlayPickupMediator& pickup,
+                                                        PickupPresentation& presentation) {
+    return {.world = *m_level.world(),
+            .fixtures = m_fixtures,
+            .presentation = presentation,
+            .audio = m_audio,
+            .classes = m_party.classes(),
+            .sounds = m_level.services().sounds,
+            .help = [&pickup](s32 id, usize index) { return pickup.postHelp(id, index); },
+            .openMessage = [&pickup](std::string_view name,
+                                     usize page) { return pickup.openMessage(name, page); },
+            .challengeCoin = [&pickup](usize item) { pickup.collectChallengeCoin(item); },
+            .autoActivateItems = m_level.services().config == nullptr ||
+                                 m_level.services().config->combat.autoActivateItems};
 }
 
 }

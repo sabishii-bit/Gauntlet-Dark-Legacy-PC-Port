@@ -22,7 +22,20 @@ bool PlayConsoleFacade::spawnObject(const LevelRef& level, std::string_view name
                            transform);
 }
 
-ItemArchive* PlayConsoleFacade::borrowItems(const LevelRef& level) {
+std::optional<s32> PlayConsoleFacade::spawnGenerator(s32 kind, s32 tier, const Vec3& position,
+                                                     f32 yaw, const LevelRef* source,
+                                                     const ItemInfo* record) {
+    if (!m_level.device()) {
+        return std::nullopt;
+    }
+    auto* items = source ? loadItems(*source) : nullptr;
+    if (source && !items) {
+        return std::nullopt;
+    }
+    return m_combat.directOpponents().spawnGenerator(*m_level.device(), kind, tier, position, yaw,
+                                                     items, record);
+}
+ItemArchive* PlayConsoleFacade::loadItems(const LevelRef& level) {
     for (auto& [name, archives] : m_borrowedItems) {
         if (name == level.name) {
             return &archives->primary();
@@ -40,7 +53,7 @@ bool PlayConsoleFacade::borrowOpponentSounds(const LevelInfo& source, const Leve
     if (m_level.world() == nullptr) {
         return false;
     }
-    m_combat.opponents().borrowRoster(source.enemies);
+    m_combat.borrowRoster(source);
     return audio != nullptr && !audio->bank.empty() &&
            m_audio.borrowBank(m_level.services().unpackedRoot / "audio" / audio->bank);
 }
@@ -73,20 +86,20 @@ void PlayConsoleFacade::advanceConsoleFlight(f64 deltaSeconds, const SessionInpu
     }
 }
 
-bool PlayConsoleFacade::pressSwitch(usize index) {
+bool PlayConsoleFacade::pressSwitch(usize index) const {
     return m_level.isOpen() && m_level.world() != nullptr && m_level.world()->pressTrigger(index);
 }
 
-bool PlayConsoleFacade::unlockGate(usize index) {
-    return m_level.isOpen() && m_combat.fixtures().unlockGate(index);
+bool PlayConsoleFacade::unlockGate(usize index) const {
+    return m_level.isOpen() && m_combat.unlockGate(index);
 }
 
-bool PlayConsoleFacade::lockGate(usize index) {
-    return m_level.isOpen() && m_combat.fixtures().lockGate(index);
+bool PlayConsoleFacade::lockGate(usize index) const {
+    return m_level.isOpen() && m_combat.lockGate(index);
 }
 
-bool PlayConsoleFacade::setChestLocked(usize index, bool locked) {
-    return m_level.isOpen() && m_combat.fixtures().setChestLocked(index, locked);
+bool PlayConsoleFacade::setChestLocked(usize index, bool locked) const {
+    return m_level.isOpen() && m_combat.setChestLocked(index, locked);
 }
 
 bool PlayConsoleFacade::noclipMove(s32 player, const Vec3& offset, std::optional<f32> yaw) {

@@ -1,4 +1,4 @@
-#include "game/scenes/play/PlayOutputJournal.h"
+#include "game/scenes/play/PlayOutputFacade.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -18,7 +18,7 @@ constexpr u32 kTradeCue = 1;
 constexpr u32 kLeaveCue = 2;
 }
 
-void PlayOutputJournal::pauseGameplaySounds() {
+void PlayOutputFacade::pauseGameplaySounds() {
     if (m_level.links().haptics != nullptr) {
         m_level.links().haptics->stopRumble();
     }
@@ -30,7 +30,7 @@ void PlayOutputJournal::pauseGameplaySounds() {
     }
 }
 
-bool PlayOutputJournal::beginRecordedAudio(u64 epoch) {
+bool PlayOutputFacade::beginRecordedAudio(u64 epoch) {
     if (!m_level.isOpen() || epoch == 0 || m_outputFrame != nullptr || m_audio.recordingSounds() ||
         !m_audio.canAttachRecorder() || m_combat.hasLegacyAudio() ||
         m_triggerCues.turningSound() != kNoSound ||
@@ -44,7 +44,7 @@ bool PlayOutputJournal::beginRecordedAudio(u64 epoch) {
     return true;
 }
 
-void PlayOutputJournal::endRecordedAudio() {
+void PlayOutputFacade::endRecordedAudio() {
     if (m_outputFrame != nullptr) {
         throw std::logic_error("Cannot detach scene audio during a native tick");
     }
@@ -52,31 +52,31 @@ void PlayOutputJournal::endRecordedAudio() {
     m_audio.recordTo(nullptr);
 }
 
-bool PlayOutputJournal::restartRecordedAudio(u64 epoch) {
+bool PlayOutputFacade::restartRecordedAudio(u64 epoch) {
     endRecordedAudio();
     m_recordedAudio.discard();
     return beginRecordedAudio(epoch);
 }
 
-SceneSoundEvents::Result PlayOutputJournal::reconcileRecordedAudio(
+SceneSoundEvents::Result PlayOutputFacade::reconcileRecordedAudio(
     u64 firstTick, std::span<const SceneSoundEvents::Frame> frames, std::optional<u64> newHead) {
     return m_recordedAudio.reconcileFrames(firstTick, frames, newHead);
 }
 
-SceneSoundEvents::Result PlayOutputJournal::confirmRecordedAudio(u64 allSeatsThrough) {
+SceneSoundEvents::Result PlayOutputFacade::confirmRecordedAudio(u64 allSeatsThrough) {
     return m_recordedAudio.confirm(allSeatsThrough);
 }
 
-void PlayOutputJournal::dispatchRecordedAudio(const SceneSoundEvents::Result& result) {
+void PlayOutputFacade::dispatchRecordedAudio(const SceneSoundEvents::Result& result) {
     m_recordedAudio.dispatch(result);
 }
 
-void PlayOutputJournal::serviceRecordedAudio(f32 seconds) {
+void PlayOutputFacade::serviceRecordedAudio(f32 seconds) {
     m_audio.servicePresentation(seconds);
 }
 
-void PlayOutputJournal::gatherRecordedAudio(const SessionInputs::Frame& inputs,
-                                            PlayOutcome outcome) {
+void PlayOutputFacade::gatherRecordedAudio(const SessionInputs::Frame& inputs,
+                                           PlayOutcome outcome) {
     if (!m_level.isOpen() || m_level.world() == nullptr || outcome != PlayOutcome::Running) {
         return;
     }
@@ -122,7 +122,7 @@ void play_records::UnlockClassesCommand::execute(const PlaySceneLinks& links) co
     }
 }
 
-void PlayOutputJournal::emitOutput(OutputPayload payload) {
+void PlayOutputFacade::emitOutput(OutputPayload payload) {
     if (m_outputFrame == nullptr) {
         if (const auto* rumble = std::get_if<RumbleCommand>(&payload)) {
             rumble->execute(m_level.links());
@@ -161,7 +161,7 @@ void PlayOutputJournal::emitOutput(OutputPayload payload) {
     m_outputFrame->journal->events.push_back(event);
 }
 
-bool PlayOutputJournal::dispatchOutput(const OutputLedger::Action& action) const {
+bool PlayOutputFacade::dispatchOutput(const OutputLedger::Action& action) const {
     if (!m_level.isOpen() || !action.event.id.valid() || action.event.loop) {
         return false;
     }
@@ -185,7 +185,7 @@ bool PlayOutputJournal::dispatchOutput(const OutputLedger::Action& action) const
     return true;
 }
 
-void PlayOutputJournal::updateAmbience() {
+void PlayOutputFacade::updateAmbience() {
     std::vector<Vec3> listeners;
     listeners.reserve(m_party.size());
     for (const PlayerRuntime& runtime : m_party.members()) {
@@ -213,7 +213,7 @@ void PlayOutputJournal::updateAmbience() {
     m_audio.updateMusicAreas(listeners, &m_level.world()->scene());
 }
 
-void PlayOutputJournal::offerSoundtracks() {
+void PlayOutputFacade::offerSoundtracks() {
     std::vector<LevelSoundscape::Soundtrack> tracks;
     LevelSoundtracks* offered = m_level.links().soundtracks;
 
@@ -232,7 +232,7 @@ void PlayOutputJournal::offerSoundtracks() {
     m_audio.offerSoundtracks(std::move(tracks));
 }
 
-void PlayOutputJournal::settleSoundtrack(bool force) {
+void PlayOutputFacade::settleSoundtrack(bool force) {
     const std::string_view asked =
         m_level.services().config != nullptr
             ? m_level.services().config->audio.soundtrackFor(kDarkLegacySoundtrack)
@@ -245,14 +245,14 @@ void PlayOutputJournal::settleSoundtrack(bool force) {
     m_audio.chooseSoundtrack(asked);
 }
 
-void PlayOutputJournal::suspendForImport() {
+void PlayOutputFacade::suspendForImport() {
     endRecordedAudio();
     pauseGameplaySounds();
     m_audio.suspend();
     m_audio.releaseSounds();
 }
 
-void PlayOutputJournal::resumeAfterImport() {
+void PlayOutputFacade::resumeAfterImport() {
     m_audio.startMusic(m_level.services().assets, m_level.world()->level() != nullptr
                                                       ? m_level.world()->level()->musicVolume
                                                       : 1.0f);

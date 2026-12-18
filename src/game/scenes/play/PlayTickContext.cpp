@@ -313,8 +313,7 @@ PlayOutcome PlayTickContext::PlayingStrategy::advance(PlayTickContext& context, 
     const bool departing = context.m_travel.advanceGatewayDeparture(ticks);
     const bool held = welcomeHeld || context.m_travel.importedOpening() || departing;
     if (!held && context.m_level.world()->isTower()) {
-        if (context.m_party.towerNoticeDue(seconds) &&
-            context.m_party.announceTowerUnlock(m_loot.pickupServices())) {
+        if (context.m_party.towerNoticeDue(seconds) && m_loot.announceTowerUnlock()) {
             context.m_party.restartTowerNotice();
             return PlayOutcome::Running;
         }
@@ -327,7 +326,7 @@ PlayOutcome PlayTickContext::PlayingStrategy::advance(PlayTickContext& context, 
     std::vector<CameraSubject> subjects = m_motion.advancePartyMotion(ticks, seconds, inputs, held);
     m_encounter.advanceCombat(ticks, seconds, held);
     if (context.m_level.device() != nullptr) {
-        context.m_party.collect(m_loot.pickupServices());
+        m_loot.collect();
     }
     if (!held) {
         m_imported.advanceImportedLevel(seconds, subjects, inputs);

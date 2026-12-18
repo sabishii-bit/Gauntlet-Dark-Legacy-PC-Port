@@ -14,7 +14,7 @@
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayLevelContext.h"
 #include "game/scenes/play/PlayMotionMediator.h"
-#include "game/scenes/play/PlayOutputJournal.h"
+#include "game/scenes/play/PlayOutputFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayPickupMediator.h"
 #include "game/scenes/play/PlayTravelFacade.h"
@@ -31,7 +31,7 @@ struct PlayFixture {
     game::PlayDialogueMediator dialogue{audio, session, party};
     game::PlayTravelFacade travel{audio, session, party, combat, dialogue};
     game::PlayCameraFacade cameras{session, party, combat, travel};
-    game::PlayOutputJournal output{audio, triggerCues, session, party, combat, travel, cameras};
+    game::PlayOutputFacade output{audio, triggerCues, session, party, combat, travel, cameras};
     game::PlayHudFacade hudLayer{audio, session, party, combat, dialogue, travel, cameras};
     game::PlayConsoleFacade console{audio, session, party, combat};
     game::PlayEncounterMediator encounter{audio,  session, party,  combat,
@@ -41,7 +41,7 @@ struct PlayFixture {
     game::PlayPickupMediator loot{audio,    session, party,    combat,
                                   dialogue, output,  hudLayer, travel};
 
-    PlayFixture() { session.bindWorld(world); }
+    PlayFixture() { session.connect(&world, nullptr); }
     void arrange(usize index, auto setup) {
         game::PlayPartyFacade::HistoryRecord saved;
         party.saveLocal(saved);

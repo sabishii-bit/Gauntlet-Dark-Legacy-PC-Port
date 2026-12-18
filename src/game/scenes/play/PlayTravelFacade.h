@@ -65,7 +65,7 @@ public:
         m_transition.release();
         m_departure.clear();
     }
-    void beginDeparture() { m_departure.begin(*m_level.device(), m_combat.weapons().textures); }
+    void beginDeparture() { m_combat.beginDeparture(m_departure); }
     void cover() { m_transition.comeUp(); }
     void uncover() { m_transition.clearAway(); }
     void advanceTransition(f32 seconds) {

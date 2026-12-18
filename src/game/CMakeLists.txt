@@ -559,6 +559,7 @@ add_library(game STATIC
     scenes/play/PlayPartyFacade.h
     scenes/play/PlayPartyFacade.cpp
     scenes/play/PlayAttackFacade.h
+    scenes/play/PlayOpponentFacade.h
     scenes/play/PlayCombatFacade.h
     scenes/play/PlayCombatFacade.cpp
     scenes/play/PlayDialogueMediator.h
@@ -567,8 +568,8 @@ add_library(game STATIC
     scenes/play/PlayTravelFacade.cpp
     scenes/play/PlayCameraFacade.h
     scenes/play/PlayCameraFacade.cpp
-    scenes/play/PlayOutputJournal.h
-    scenes/play/PlayOutputJournal.cpp
+    scenes/play/PlayOutputFacade.h
+    scenes/play/PlayOutputFacade.cpp
     scenes/play/PlayShopFacade.h
     scenes/play/PlayShopFacade.cpp
     scenes/play/PlayHudFacade.h
@@ -593,8 +594,6 @@ add_library(game STATIC
     scenes/play/PlayTickContext.cpp
     scenes/play/PlayRewindFacade.h
     scenes/play/PlayRewindFacade.cpp
-    scenes/play/PlayStageFacade.h
-    scenes/play/PlayStageFacade.cpp
     scenes/PlayScene.cpp
     scenes/SharedConsoleVerbs.h
     scenes/SharedConsoleVerbs.cpp

@@ -3,6 +3,7 @@
 #include "FakeHudStyles.h"
 #include "HudLookScene.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayPartyFacade.h"
 
 namespace {
 using namespace gdl;
@@ -20,7 +21,7 @@ TEST_CASE("Closing and reopening the same level releases old seats and rejects s
     REQUIRE(stage.scene.saveLocal(saved));
     stage.scene.close();
     CHECK_FALSE(stage.scene.isOpen());
-    CHECK(stage.scene.actorCount() == 0);
+    CHECK(stage.scene.roster().size() == 0);
     CHECK(stage.scene.world() == nullptr);
     CHECK_FALSE(stage.scene.cheats(1).god);
     stage.party.pop_back();
@@ -28,7 +29,7 @@ TEST_CASE("Closing and reopening the same level releases old seats and rejects s
     stage.open();
     CHECK(stage.scene.loadGeneration() > generation);
     CHECK_FALSE(stage.scene.restoreLocal(saved));
-    CHECK(stage.scene.actorCount() == 1);
+    CHECK(stage.scene.roster().size() == 1);
     CHECK(stage.scene.actor(1) == nullptr);
     CHECK(stage.scene.actor(0) != nullptr);
 

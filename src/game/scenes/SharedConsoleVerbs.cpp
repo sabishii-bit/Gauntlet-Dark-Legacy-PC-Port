@@ -303,13 +303,13 @@ public:
             const auto views = stage.opponentViews();
             s32 count = 0;
             for (s32 i = 0; i < spawn->count && stage.spawnRoom(); ++i) {
-                if (stage.enemies().loadKind(spawn->enemyKind) &&
-                    stage.enemies().spawn({.kind = spawn->enemyKind,
-                                           .tier = spawn->tier,
-                                           .position = spotAt(i),
-                                           .direction = -facing,
-                                           .placed = true},
-                                          views)) {
+                if (stage.directOpponents().loadKind(spawn->enemyKind) &&
+                    stage.directOpponents().spawnEnemy({.kind = spawn->enemyKind,
+                                                        .tier = spawn->tier,
+                                                        .position = spotAt(i),
+                                                        .direction = -facing,
+                                                        .placed = true},
+                                                       views)) {
                     ++count;
                     stage.countSpawn();
                 }
@@ -325,13 +325,13 @@ public:
             std::optional<s32> id;
             switch (spawn->critter) {
             case CombatantKind::Golem:
-                id = stage.critters().spawnGolem(spotAt(0), yaw, realm);
+                id = stage.directOpponents().spawnGolem(spotAt(0), yaw, realm);
                 break;
             case CombatantKind::General:
-                id = stage.critters().spawnGeneral(spotAt(0), yaw, 0, realm);
+                id = stage.directOpponents().spawnGeneral(spotAt(0), yaw, 0, realm);
                 break;
             case CombatantKind::Gargoyle:
-                id = stage.critters().spawnGargoyle(spotAt(0), yaw, spawn->form, realm);
+                id = stage.directOpponents().spawnGargoyle(spotAt(0), yaw, spawn->form, realm);
                 break;
             case CombatantKind::Unknown:
             case CombatantKind::Boss: break;
@@ -343,7 +343,7 @@ public:
         }
         case Kind::Generator: {
             s32 kind = spawn->enemyKind;
-            ItemArchive* items = nullptr;
+            const LevelRef* source = nullptr;
             WorldLayout layout;
             const ItemInfo* record = nullptr;
             std::optional<std::string> unpacked; ///< offline, that the map's layout is missing
@@ -355,8 +355,8 @@ public:
                 kind = realm == TowerAccess::kTempleWorld ? Generators::kTempleBrood
                                                           : Generators::kHellBrood;
                 if (from) {
-                    items = stage.borrowItems(*from);
-                    if (!items) {
+                    source = &*from;
+                    if (!stage.borrowItems(*source)) {
                         return std::format("{} lends no item archive", from->name);
                     }
                     if (stage.loadLayout(*from, layout)) {
@@ -366,8 +366,7 @@ public:
                     }
                 }
             }
-            const auto id = stage.generators().spawn(stage.device(), stage.enemies(), kind,
-                                                     spawn->tier, spotAt(0), yaw, items, record);
+            const auto id = stage.spawnGenerator(kind, spawn->tier, spotAt(0), yaw, source, record);
             if (id) {
                 stage.countSpawn();
                 borrowVoices();

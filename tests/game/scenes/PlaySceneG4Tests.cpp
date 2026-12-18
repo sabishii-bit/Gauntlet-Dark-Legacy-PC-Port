@@ -12,6 +12,8 @@
 #include "game/config/GameConfig.h"
 #include "game/enemies/Enemies.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
 
@@ -121,7 +123,7 @@ TEST_CASE("G4 exit scenario walks both prerequisite switches and climbs the fina
         }
         const Vec3 position = scene.actor(0)->position();
         CAPTURE(goal.x, goal.y, position.x, position.y, position.z, scene.runtime(0)->floor.object,
-                scene.scroll().active(), scene.switchCutscene().active(),
+                scene.scroll().active(), scene.travel().switchCutscene().active(),
                 world.triggers().opened(607), world.triggers().opened(608), scene.viewCamera().yaw,
                 scene.camera().yaw(), scene.actor(0)->yaw(),
                 static_cast<s32>(scene.animator(0)->action()));
@@ -132,14 +134,14 @@ TEST_CASE("G4 exit scenario walks both prerequisite switches and climbs the fina
         FAIL("G4 gameplay input did not reach its waypoint");
     };
     const auto waitForSwitch = [&](s32 target) {
-        for (s32 frame = 0; frame < 10 * hz &&
-                            (!world.triggers().opened(target) || scene.switchCutscene().active());
+        for (s32 frame = 0; frame < 10 * hz && (!world.triggers().opened(target) ||
+                                                scene.travel().switchCutscene().active());
              ++frame) {
             step({});
         }
         CAPTURE(target);
         REQUIRE(world.triggers().opened(target));
-        REQUIRE_FALSE(scene.switchCutscene().active());
+        REQUIRE_FALSE(scene.travel().switchCutscene().active());
     };
 
     // The scenario begins by the eastern switch. The western switch is still
@@ -157,7 +159,7 @@ TEST_CASE("G4 exit scenario walks both prerequisite switches and climbs the fina
     walk({17.25f, -104.875f});
     CHECK(acknowledgedScroll);
     CHECK(scene.runtime(0)->floor.object == 608);
-    CHECK_FALSE(scene.fallen(0));
+    CHECK_FALSE(scene.roster().fallen(0));
     CHECK_FALSE(scene.leaving());
 }
 

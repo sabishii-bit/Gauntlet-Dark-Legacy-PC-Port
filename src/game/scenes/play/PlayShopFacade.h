@@ -7,14 +7,14 @@
 #include "game/characters/ClassData.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/play/PlayLevelContext.h"
-#include "game/scenes/play/PlayOutputJournal.h"
+#include "game/scenes/play/PlayOutputFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 
 namespace gdl::game {
 class PlayShopFacade {
 public:
     PlayShopFacade(PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
-                   PlayOutputJournal& outputRef)
+                   PlayOutputFacade& outputRef)
         : m_level(levelRef), m_party(partyRef), m_output(outputRef) {}
 
     void setCatalog(ShopCatalog catalog);
@@ -37,7 +37,7 @@ private:
 
     PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
-    PlayOutputJournal& m_output;
+    PlayOutputFacade& m_output;
     std::optional<ShopCatalog> m_catalog;
 };
 }

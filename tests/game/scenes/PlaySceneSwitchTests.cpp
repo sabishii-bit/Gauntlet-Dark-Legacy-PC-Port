@@ -19,7 +19,9 @@
 #include "game/config/GameConfig.h"
 #include "game/enemies/Enemies.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
 using namespace gdl;
@@ -87,18 +89,18 @@ TEST_CASE("Stop Time holds native looping platforms through entry and switch cam
         const std::array visitors{TriggerVisitor{.position = bridge->spot}};
         world.updateTriggers(1.0f / 60, visitors);
         scene.update(1.0 / 60, {});
-        REQUIRE(scene.switchCutscene().active());
-        REQUIRE(scene.switchCutscene().target() == 836);
+        REQUIRE(scene.travel().switchCutscene().active());
+        REQUIRE(scene.travel().switchCutscene().target() == 836);
         const auto target = animator.trackOf(836);
         REQUIRE(target);
         const auto before = animator.frame(*target);
-        for (s32 frame = 0; frame < 600 && scene.switchCutscene().active(); ++frame) {
+        for (s32 frame = 0; frame < 600 && scene.travel().switchCutscene().active(); ++frame) {
             scene.update(1.0 / 60, {});
             for (usize i = 0; i < loops.size(); ++i) {
                 CHECK(animator.frame(loops[i]) == initial[i]);
             }
         }
-        CHECK_FALSE(scene.switchCutscene().active());
+        CHECK_FALSE(scene.travel().switchCutscene().active());
         CHECK(animator.frame(*target) > before); // one-shot bridge movement is exempt
     }
     // Unequipping resumes the same clocks; re-equipping holds them again.
@@ -152,13 +154,13 @@ TEST_CASE("walking onto Ice Camp's runestone switch raises its lift during the c
     const std::array party{PartyMember{0, CharacterSave{}}};
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, options));
-    scene.enemies().close();
-    scene.generators().clear();
+    scene.directOpponents().closeEnemies();
+    scene.directOpponents().clearGenerators();
     for (s32 frame = 0; frame < 600 && scene.spawning(); ++frame) {
         scene.update(1.0 / 60, {});
     }
     REQUIRE_FALSE(scene.spawning());
-    REQUIRE_FALSE(scene.switchCutscene().active());
+    REQUIRE_FALSE(scene.travel().switchCutscene().active());
     REQUIRE_FALSE(world.triggers().opened(248));
     const f32 initialHeight = world.scene().worldTransform(248)[3].y;
     bool sawShot = false;
@@ -171,11 +173,12 @@ TEST_CASE("walking onto Ice Camp's runestone switch raises its lift during the c
             inputs[0].move = MoveInput{Vec2{std::sin(heading), std::cos(heading)}, 1};
         }
         scene.update(1.0 / 60, inputs);
-        if (scene.switchCutscene().showing() && scene.switchCutscene().target() == 248) {
+        if (scene.travel().switchCutscene().showing() &&
+            scene.travel().switchCutscene().target() == 248) {
             sawShot = true;
             roseDuringShot |= world.scene().worldTransform(248)[3].y > initialHeight;
         }
-        if (sawShot && !scene.switchCutscene().active()) {
+        if (sawShot && !scene.travel().switchCutscene().active()) {
             break;
         }
     }
@@ -217,8 +220,8 @@ TEST_CASE("a player activates and crosses the first Underworld descending pillar
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, options));
     // Isolate terrain traversal from the nearby generators and crowd collision.
-    scene.enemies().close();
-    scene.generators().clear();
+    scene.directOpponents().closeEnemies();
+    scene.directOpponents().clearGenerators();
     constexpr s32 kPillar = 55;
     const Vec3 destination = world.layout().worldPosition(kPillar);
     for (s32 frame = 0; frame < 900; ++frame) {
@@ -318,17 +321,17 @@ TEST_CASE("Temple switch shots hold enemy AI and input while existing player act
         scene.update(1.0 / 30, {});
     }
     REQUIRE_FALSE(scene.spawning());
-    REQUIRE_FALSE(scene.switchCutscene().active());
+    REQUIRE_FALSE(scene.travel().switchCutscene().active());
     REQUIRE(scene.actor(0));
 
     // Activate E1's first pad through the same visitor path used by party movement.
     const std::array visitors{TriggerVisitor{.position = Vec3{65.25f, 0.125f, 6.75f}}};
     world.updateTriggers(1.0f / 30, visitors);
     scene.update(1.0 / 30, {});
-    REQUIRE(scene.switchCutscene().active());
+    REQUIRE(scene.travel().switchCutscene().active());
     CHECK_FALSE(scene.canPause(0));
-    CHECK_FALSE(scene.switchCutscene().showing());
-    CHECK(scene.switchCutscene().target() == 560);
+    CHECK_FALSE(scene.travel().switchCutscene().showing());
+    CHECK(scene.travel().switchCutscene().target() == 560);
     const Vec3 held = scene.actor(0)->position();
     const auto health = scene.actor(0)->save().health();
     // damage_player refuses hits during the trigger camera, even from effects
@@ -376,14 +379,14 @@ TEST_CASE("Temple switch shots hold enemy AI and input while existing player act
     std::vector<Mat4> previousPose(animator.pose().matrices().begin(),
                                    animator.pose().matrices().end());
     bool animatedPlayer = false;
-    REQUIRE(scene.effects().count() > 0);
-    const u32 effectId = scene.effects().effect(0).id;
-    const f32 effectAge = scene.effects().effect(0).lived;
+    REQUIRE(scene.combat().effects().count() > 0);
+    const u32 effectId = scene.combat().effects().effect(0).id;
+    const f32 effectAge = scene.combat().effects().effect(0).lived;
     bool advancedEffect = false;
     s32 throws = 0;
     const auto potions = scene.actor(0)->save().progress().inventory.potions.size();
     bool sawShot = false;
-    for (s32 frame = 0; frame < 240 && scene.switchCutscene().active(); ++frame) {
+    for (s32 frame = 0; frame < 240 && scene.travel().switchCutscene().active(); ++frame) {
         REQUIRE(scene.update(1.0 / 30, input) == PlayOutcome::Running);
         CHECK(scene.actor(0)->position() == held);
         CHECK(scene.actor(0)->save().health() == health);
@@ -394,10 +397,10 @@ TEST_CASE("Temple switch shots hold enemy AI and input while existing player act
         if (animator.strongReleased()) {
             // This close-range throw strikes an enemy in its first physics
             // update. A cutscene must not leave that weapon frozen in flight.
-            CHECK(scene.missiles().count() == 0);
+            CHECK(scene.combat().missiles().count() == 0);
         }
-        for (usize i = 0; i < scene.effects().count(); ++i) {
-            const auto& effect = scene.effects().effect(i);
+        for (usize i = 0; i < scene.combat().effects().count(); ++i) {
+            const auto& effect = scene.combat().effects().effect(i);
             advancedEffect |= effect.id == effectId && effect.lived > effectAge;
         }
         const std::vector<Mat4> pose(animator.pose().matrices().begin(),
@@ -419,7 +422,7 @@ TEST_CASE("Temple switch shots hold enemy AI and input while existing player act
             CHECK(scene.generators().countdownOf(id) == generatorClocks[i][0]);
             CHECK(scene.generators().bredOf(id) == generatorClocks[i][1]);
         }
-        if (scene.switchCutscene().showing() && !sawShot) {
+        if (scene.travel().switchCutscene().showing() && !sawShot) {
             sawShot = true;
             CHECK(scene.viewCamera().position == Vec3{-34.78125f, 19.2890625f, 0.09375f});
             CHECK(scene.viewCamera().yaw == Approx(-1.56240499f));
@@ -450,9 +453,9 @@ TEST_CASE("Temple switch shots hold enemy AI and input while existing player act
     CHECK(animatedPlayer);
     CHECK(throws == (finishingThrow ? 1 : 0));
     CHECK(advancedEffect);
-    CHECK(scene.missiles().count() == 0);
+    CHECK(scene.combat().missiles().count() == 0);
     CHECK(animator.action() == PlayerAnimator::Action::Ready);
-    CHECK_FALSE(scene.switchCutscene().active());
+    CHECK_FALSE(scene.travel().switchCutscene().active());
     CHECK(world.triggers().settled(560));
     CHECK(world.scene().worldTransform(560) != wallBefore);
     CHECK(scene.canPause(0));
@@ -464,11 +467,11 @@ TEST_CASE("Temple switch shots hold enemy AI and input while existing player act
         scene.update(1.0 / 30, input);
     }
     CHECK(scene.actor(0)->position() != held);
-    CHECK(scene.missiles().count() == 0);
+    CHECK(scene.combat().missiles().count() == 0);
     scene.hurtPlayer(0, 10, HurtKind::Blow);
     CHECK(scene.actor(0)->save().health() < health);
     scene.close();
-    CHECK_FALSE(scene.switchCutscene().active());
+    CHECK_FALSE(scene.travel().switchCutscene().active());
 }
 
 TEST_CASE("Fields bridge camera reveals its placed general without advancing combat",
@@ -501,7 +504,7 @@ TEST_CASE("Fields bridge camera reveals its placed general without advancing com
         scene.update(1.0 / 60, {});
     }
     REQUIRE_FALSE(scene.spawning());
-    REQUIRE_FALSE(scene.switchCutscene().active());
+    REQUIRE_FALSE(scene.travel().switchCutscene().active());
 
     constexpr usize kGeneralPlacement = 76;
     REQUIRE(world.layout().itemInstances().size() > kGeneralPlacement);
@@ -536,15 +539,15 @@ TEST_CASE("Fields bridge camera reveals its placed general without advancing com
     const std::array visitors{TriggerVisitor{.position = world.triggers().trigger(trigger).spot}};
     world.updateTriggers(1.0f / 60, visitors);
     scene.update(1.0 / 60, {});
-    REQUIRE(scene.switchCutscene().active());
-    REQUIRE(scene.switchCutscene().target() == 836);
-    for (s32 frame = 0; frame < 60 && !scene.switchCutscene().showing(); ++frame) {
+    REQUIRE(scene.travel().switchCutscene().active());
+    REQUIRE(scene.travel().switchCutscene().target() == 836);
+    for (s32 frame = 0; frame < 60 && !scene.travel().switchCutscene().showing(); ++frame) {
         scene.update(1.0 / 60, {});
-        if (!scene.switchCutscene().showing()) {
+        if (!scene.travel().switchCutscene().showing()) {
             CHECK_FALSE(general()); // a shot's lead-in still shows the follow camera
         }
     }
-    REQUIRE(scene.switchCutscene().showing());
+    REQUIRE(scene.travel().switchCutscene().showing());
     const WorldCamera shot = scene.viewCamera();
     REQUIRE(shot.position == Vec3{2.3828125f, 96.390625f, -402.234375f});
     const f32 aspect =
@@ -574,11 +577,11 @@ TEST_CASE("Fields bridge camera reveals its placed general without advancing com
     const Vec3 stood = scene.critters().positionOf(*id);
     const auto move = scene.critters().moveTypeOf(*id);
     const auto lookout = scene.critters().lookoutOf(*id);
-    scene.critters().freeze(*id, 1);
-    scene.critters().blind(*id, 1);
-    scene.critters().curb(*id, 1.0f / 600);
+    scene.directOpponents().freezeCritter(*id, 1);
+    scene.directOpponents().blindCritter(*id, 1);
+    scene.directOpponents().curbCritter(*id, 1.0f / 600);
     s32 heldFrames = 0;
-    while (scene.switchCutscene().active() && heldFrames < 600) {
+    while (scene.travel().switchCutscene().active() && heldFrames < 600) {
         scene.update(1.0 / 60, {});
         ++heldFrames;
         CHECK(scene.critters().positionOf(*id) == stood);
@@ -606,7 +609,7 @@ TEST_CASE("Fields bridge camera reveals its placed general without advancing com
         }
     }
     CHECK(heldFrames > 1);
-    CHECK_FALSE(scene.switchCutscene().active());
+    CHECK_FALSE(scene.travel().switchCutscene().active());
 }
 
 TEST_CASE("the developer console presses Ice Camp's runestone switch, camera shot and all",
@@ -628,8 +631,8 @@ TEST_CASE("the developer console presses Ice Camp's runestone switch, camera sho
     const std::array party{PartyMember{0, CharacterSave{}}};
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, options));
-    scene.enemies().close();
-    scene.generators().clear();
+    scene.directOpponents().closeEnemies();
+    scene.directOpponents().clearGenerators();
     for (s32 frame = 0; frame < 600 && scene.spawning(); ++frame) {
         scene.update(1.0 / 60, {});
     }
@@ -643,17 +646,18 @@ TEST_CASE("the developer console presses Ice Camp's runestone switch, camera sho
         }
     }
     REQUIRE(runestone < triggers.size());
-    REQUIRE_FALSE(scene.switchCutscene().active());
+    REQUIRE_FALSE(scene.travel().switchCutscene().active());
     REQUIRE_FALSE(triggers.opened(248));
     CHECK_FALSE(scene.console().pressSwitch(triggers.size()));
     REQUIRE(scene.console().pressSwitch(runestone));
     bool sawShot = false;
     for (s32 frame = 0; frame < 600; ++frame) {
         scene.update(1.0 / 60, {});
-        if (scene.switchCutscene().showing() && scene.switchCutscene().target() == 248) {
+        if (scene.travel().switchCutscene().showing() &&
+            scene.travel().switchCutscene().target() == 248) {
             sawShot = true;
         }
-        if (sawShot && !scene.switchCutscene().active()) {
+        if (sawShot && !scene.travel().switchCutscene().active()) {
             break;
         }
     }
@@ -687,37 +691,39 @@ TEST_CASE("the developer console opens a gate without a key and shuts it again",
     const std::array party{PartyMember{0, CharacterSave{}}};
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, options));
-    REQUIRE(scene.gates().size() >= 1);
-    usize shut = scene.gates().size();
-    for (usize i = 0; i < scene.gates().size(); ++i) {
-        if (scene.gates().gate(i).shown && scene.gates().gate(i).state == LockedGates::kShut) {
+    REQUIRE(scene.fixtures().gates().size() >= 1);
+    usize shut = scene.fixtures().gates().size();
+    for (usize i = 0; i < scene.fixtures().gates().size(); ++i) {
+        if (scene.fixtures().gates().gate(i).shown &&
+            scene.fixtures().gates().gate(i).state == LockedGates::kShut) {
             shut = i;
             break;
         }
     }
-    REQUIRE(shut < scene.gates().size());
+    REQUIRE(shut < scene.fixtures().gates().size());
     REQUIRE(scene.console().unlockGate(shut));
-    CHECK(scene.gates().gate(shut).state == LockedGates::kOpening);
-    CHECK_FALSE(scene.gates().gate(shut).box.solid);
+    CHECK(scene.fixtures().gates().gate(shut).state == LockedGates::kOpening);
+    CHECK_FALSE(scene.fixtures().gates().gate(shut).box.solid);
     CHECK_FALSE(scene.console().unlockGate(shut));
     REQUIRE(scene.console().lockGate(shut));
-    CHECK(scene.gates().gate(shut).state == LockedGates::kShut);
-    CHECK(scene.gates().gate(shut).box.solid == scene.gates().gate(shut).blocksPassage);
+    CHECK(scene.fixtures().gates().gate(shut).state == LockedGates::kShut);
+    CHECK(scene.fixtures().gates().gate(shut).box.solid ==
+          scene.fixtures().gates().gate(shut).blocksPassage);
     CHECK_FALSE(scene.console().lockGate(shut));
-    CHECK_FALSE(scene.console().unlockGate(scene.gates().size()));
-    REQUIRE(scene.chests().size() >= 1);
-    usize chest = scene.chests().size();
-    for (usize i = 0; i < scene.chests().size(); ++i) {
-        if (scene.chests().chest(i).shown && scene.chests().chest(i).locked) {
+    CHECK_FALSE(scene.console().unlockGate(scene.fixtures().gates().size()));
+    REQUIRE(scene.fixtures().chests().size() >= 1);
+    usize chest = scene.fixtures().chests().size();
+    for (usize i = 0; i < scene.fixtures().chests().size(); ++i) {
+        if (scene.fixtures().chests().chest(i).shown && scene.fixtures().chests().chest(i).locked) {
             chest = i;
             break;
         }
     }
-    REQUIRE(chest < scene.chests().size());
+    REQUIRE(chest < scene.fixtures().chests().size());
     REQUIRE(scene.console().setChestLocked(chest, false));
-    CHECK_FALSE(scene.chests().chest(chest).locked);
+    CHECK_FALSE(scene.fixtures().chests().chest(chest).locked);
     REQUIRE(scene.console().setChestLocked(chest, true));
-    CHECK(scene.chests().chest(chest).locked);
+    CHECK(scene.fixtures().chests().chest(chest).locked);
 }
 
 } // namespace

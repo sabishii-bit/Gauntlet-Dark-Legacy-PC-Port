@@ -8,7 +8,7 @@
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayEncounterMediator.h"
 #include "game/scenes/play/PlayLevelContext.h"
-#include "game/scenes/play/PlayOutputJournal.h"
+#include "game/scenes/play/PlayOutputFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayPickupMediator.h"
 #include "game/scenes/play/PlayTravelFacade.h"
@@ -18,7 +18,7 @@ class ImportedPlayMediator {
 public:
     ImportedPlayMediator(PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
                          PlayDialogueMediator& dialogueRef, PlayTravelFacade& travelRef,
-                         PlayOutputJournal& outputRef, PlayEncounterMediator& encounterRef,
+                         PlayOutputFacade& outputRef, PlayEncounterMediator& encounterRef,
                          PlayPickupMediator& lootRef)
         : m_level(levelRef), m_party(partyRef), m_dialogue(dialogueRef), m_travel(travelRef),
           m_output(outputRef), m_encounter(encounterRef), m_loot(lootRef) {}
@@ -35,7 +35,7 @@ private:
     PlayPartyFacade& m_party;
     PlayDialogueMediator& m_dialogue;
     PlayTravelFacade& m_travel;
-    PlayOutputJournal& m_output;
+    PlayOutputFacade& m_output;
     PlayEncounterMediator& m_encounter;
     PlayPickupMediator& m_loot;
 

@@ -14,7 +14,7 @@
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayLevelContext.h"
 #include "game/scenes/play/PlayMotionMediator.h"
-#include "game/scenes/play/PlayOutputJournal.h"
+#include "game/scenes/play/PlayOutputFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayPickupMediator.h"
 #include "game/scenes/play/PlayPortalMediator.h"
@@ -169,7 +169,7 @@ public:
     PlayTickContext(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
                     PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                     PlayDialogueMediator& dialogueRef, PlayTravelFacade& travelRef,
-                    PlayCameraFacade& camerasRef, PlayOutputJournal& outputRef,
+                    PlayCameraFacade& camerasRef, PlayOutputFacade& outputRef,
                     PlayHudFacade& hudLayerRef, StrategySelector strategies)
         : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_combat(combatRef),
           m_dialogue(dialogueRef), m_travel(travelRef), m_cameras(camerasRef), m_output(outputRef),
@@ -185,7 +185,7 @@ private:
     PlayDialogueMediator& m_dialogue;
     PlayTravelFacade& m_travel;
     PlayCameraFacade& m_cameras;
-    PlayOutputJournal& m_output;
+    PlayOutputFacade& m_output;
     PlayHudFacade& m_hudLayer;
     StrategySelector m_strategies;
     struct TickClock {

@@ -28,6 +28,8 @@
 #include "game/players/PlayerAnimator.h"
 #include "game/players/PowerupEffects.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
 using namespace gdl;
@@ -502,16 +504,16 @@ TEST_CASE("Pojo survives the figure replacement during a tower promotion",
     options.welcome = false;
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, options));
-    REQUIRE(scene.promotion().active());
-    for (s32 frame = 0; frame < 1000 && scene.promotion().active(); ++frame) {
+    REQUIRE(scene.travel().promotion().active());
+    for (s32 frame = 0; frame < 1000 && scene.travel().promotion().active(); ++frame) {
         scene.update(1.0 / 30, {});
         const auto& figure = scene.participants()[0].figure;
         REQUIRE(figure);
         REQUIRE(figure->pojoActive());
         REQUIRE(figure->companion().attachment(Mat4{1}, "POJOBODY1_HE#1"));
     }
-    REQUIRE_FALSE(scene.promotion().active());
-    CHECK(scene.familiarTier(0) == 1);
+    REQUIRE_FALSE(scene.travel().promotion().active());
+    CHECK(scene.roster().familiarTier(0) == 1);
     CHECK(scene.actor(0)->save().progress().promotedLevel == 30);
 }
 

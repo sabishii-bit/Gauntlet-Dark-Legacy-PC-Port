@@ -19,12 +19,12 @@
 #include "game/scenes/play/PlayTravelFacade.h"
 
 namespace gdl::game {
-class PlayOutputJournal {
+class PlayOutputFacade {
 public:
-    PlayOutputJournal(LevelSoundscape& audioRef, TriggerCues& triggerCuesRef,
-                      PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
-                      PlayCombatFacade& combatRef, PlayTravelFacade& travelRef,
-                      PlayCameraFacade& camerasRef)
+    PlayOutputFacade(LevelSoundscape& audioRef, TriggerCues& triggerCuesRef,
+                     PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
+                     PlayCombatFacade& combatRef, PlayTravelFacade& travelRef,
+                     PlayCameraFacade& camerasRef)
         : m_audio(audioRef), m_triggerCues(triggerCuesRef), m_level(levelRef), m_party(partyRef),
           m_combat(combatRef), m_travel(travelRef), m_cameras(camerasRef) {}
 
@@ -105,7 +105,7 @@ private:
     };
     class Recording {
     public:
-        Recording(PlayOutputJournal& owner, OutputFrame& frame) : m_owner(owner) {
+        Recording(PlayOutputFacade& owner, OutputFrame& frame) : m_owner(owner) {
             m_owner.m_outputFrame = &frame;
         }
         ~Recording() {
@@ -115,7 +115,7 @@ private:
         GDL_NON_COPYABLE_NON_MOVABLE(Recording);
 
     private:
-        PlayOutputJournal& m_owner;
+        PlayOutputFacade& m_owner;
     };
 
     OutputFrame* m_outputFrame = nullptr;

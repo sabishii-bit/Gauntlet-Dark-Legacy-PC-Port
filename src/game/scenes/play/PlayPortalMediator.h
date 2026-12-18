@@ -9,7 +9,7 @@
 #include "game/scenes/play/PlayEncounterMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayLevelContext.h"
-#include "game/scenes/play/PlayOutputJournal.h"
+#include "game/scenes/play/PlayOutputFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayTravelFacade.h"
 
@@ -18,7 +18,7 @@ class PlayPortalMediator {
 public:
     PlayPortalMediator(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
                        PlayPartyFacade& partyRef, PlayTravelFacade& travelRef,
-                       PlayCameraFacade& camerasRef, PlayOutputJournal& outputRef,
+                       PlayCameraFacade& camerasRef, PlayOutputFacade& outputRef,
                        PlayHudFacade& hudLayerRef, PlayEncounterMediator& encounterRef)
         : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_travel(travelRef),
           m_cameras(camerasRef), m_output(outputRef), m_hudLayer(hudLayerRef),
@@ -34,7 +34,7 @@ private:
     PlayPartyFacade& m_party;
     PlayTravelFacade& m_travel;
     PlayCameraFacade& m_cameras;
-    PlayOutputJournal& m_output;
+    PlayOutputFacade& m_output;
     PlayHudFacade& m_hudLayer;
     PlayEncounterMediator& m_encounter;
 

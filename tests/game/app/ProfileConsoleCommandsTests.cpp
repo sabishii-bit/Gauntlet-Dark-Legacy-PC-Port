@@ -82,7 +82,9 @@ TEST_CASE("the profile's words offer and hide characters by their codes", "[dev-
 TEST_CASE("hiding a character again takes it from the party in play", "[dev-console][assets]") {
     Profile fixture{std::make_unique<test::PlayedLevel>("G2")};
     const std::string code{classCode(kStartingClassCount)};
-    fixture.level->save(0).classUnlock = 1U;
+    auto save = fixture.level->save(0);
+    save.classUnlock = 1U;
+    REQUIRE(fixture.level->scene.replaceSave(0, save));
     CHECK(fixture.say("lock character " + code) == "MIN locked: the select screen hides it again");
     CHECK(fixture.level->save(0).classUnlock == 0);
 }

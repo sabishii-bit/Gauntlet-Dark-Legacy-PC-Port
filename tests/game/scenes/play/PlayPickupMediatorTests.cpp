@@ -25,18 +25,17 @@ TEST_CASE(
     REQUIRE(stage.travel.beginChallenge(0, 30, coins));
     const auto mask = stage.travel.challenge().rewardMask();
     REQUIRE(mask != 0);
-    auto services = subject.pickupServices();
     const auto frame = stage.output.record(1, 2, {}, [&](auto&) {
-        services.challengeCoin(5);
-        services.challengeCoin(5);
+        subject.collectChallengeCoin(5);
+        subject.collectChallengeCoin(5);
         CHECK_FALSE(stage.travel.challenge().won());
-        services.challengeCoin(1);
-        services.challengeCoin(1);
+        subject.collectChallengeCoin(1);
+        subject.collectChallengeCoin(1);
     });
     CHECK((stage.party.members()[0].actor.save().classUnlock & mask) == mask);
     CHECK((stage.party.members()[1].actor.save().classUnlock & mask) == 0);
     REQUIRE(frame.journal.events.size() == 1);
-    CHECK(std::get<PlayOutputJournal::UnlockClassesCommand>(frame.journal.events[0].payload).mask ==
+    CHECK(std::get<PlayOutputFacade::UnlockClassesCommand>(frame.journal.events[0].payload).mask ==
           mask);
 }
 }

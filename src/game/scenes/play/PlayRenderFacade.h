@@ -32,8 +32,8 @@ public:
     std::optional<SceneSelection> pick(Vec2 cursor);
     void markSelection(const SelectionHighlight* highlight);
 
-    void loadSkins(RenderDevice& device, ItemArchive& items, ItemArchive& weapons) {
-        m_figures.loadSkins(device, items, weapons);
+    void loadSkins(RenderDevice& device, ItemArchive& items) {
+        m_combat.loadSkins(m_figures, device, items);
     }
     void clearFigures() { m_figures.clear(); }
     void select(const std::optional<SceneSelection>& target) { m_picking.select(target); }
@@ -53,9 +53,7 @@ private:
     PlayHudFacade& m_hudLayer;
     PlayConsoleFacade& m_console;
 
-    PartyFigures::Scene figureScene(f32 frameBlend = 1.0f);
     void drawShadows(RenderDevice& device, const Mat4& clip, const Vec3& eye, f32 frameBlend,
                      f32 opponentBlend);
-    ScenePicking::Scene pickingScene();
 };
 }

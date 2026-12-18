@@ -26,6 +26,9 @@
 #include "expansions/shared/scenes/LegendsLevel.h"
 #include "expansions/shared/scenes/LegendsTraversal.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayCameraFacade.h"
+#include "game/scenes/play/PlayCombatFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
 using namespace gdl;
@@ -231,23 +234,23 @@ TEST_CASE("Native level camera advances during ordinary PlayScene materialisatio
     PlayScene scene;
     REQUIRE(scene.open(fixture.device, context, world, party, options));
     REQUIRE(scene.spawning());
-    CHECK_FALSE(scene.cinematicBars());
+    CHECK_FALSE(scene.travel().cinematicBars());
     CHECK(scene.hudVisible());
     REQUIRE(fixture.level->camera());
     const auto first = *fixture.level->camera();
-    CHECK(scene.simulationCamera() == first);
+    CHECK(scene.cameras().simulationCamera() == first);
     bool movingDuringSpawn = false;
     for (u32 tick = 0; tick < 12; ++tick) {
         REQUIRE(scene.spawning());
         REQUIRE(scene.update(1.0 / 60, {}) == PlayOutcome::Running);
-        CHECK(scene.simulationCamera() == *fixture.level->camera());
+        CHECK(scene.cameras().simulationCamera() == *fixture.level->camera());
         movingDuringSpawn |= fixture.level->camera()->position != first.position;
     }
     CHECK(movingDuringSpawn);
     SECTION("The normal camera and entrance clocks continue together") {
         for (u32 tick = 0; tick < 300; ++tick) {
             REQUIRE(scene.update(1.0 / 60, {}) == PlayOutcome::Running);
-            CHECK(scene.simulationCamera() == *fixture.level->camera());
+            CHECK(scene.cameras().simulationCamera() == *fixture.level->camera());
         }
         CHECK_FALSE(scene.spawning());
     }
@@ -265,7 +268,7 @@ TEST_CASE("Native level camera advances during ordinary PlayScene materialisatio
         REQUIRE(fixture.level->opponentsReady());
         REQUIRE(scene.animator(0));
         REQUIRE(scene.animator(0)->entering());
-        CHECK_FALSE(scene.cinematicBars());
+        CHECK_FALSE(scene.travel().cinematicBars());
         CHECK(scene.hudVisible());
         PlayScene::Inputs held;
         held[0].move = {{0, 1}, 1};
@@ -277,18 +280,18 @@ TEST_CASE("Native level camera advances during ordinary PlayScene materialisatio
              ++heldTicks) {
             REQUIRE(fixture.level->opponentsReady());
             heldAfterMaterialisation |= !scene.spawning() && scene.animator(0)->entering();
-            CHECK_FALSE(scene.cinematicBars());
+            CHECK_FALSE(scene.travel().cinematicBars());
             CHECK(scene.hudVisible());
             REQUIRE(scene.update(1.0 / 60, held) == PlayOutcome::Running);
             CHECK(glm::distance(scene.actor(0)->position(), position) < .0001f);
-            CHECK(scene.missiles().count() == 0);
+            CHECK(scene.combat().missiles().count() == 0);
             CHECK(scene.enemies().count() == 0);
         }
         CHECK(heldTicks > 0);
         CHECK(heldAfterMaterialisation);
         REQUIRE_FALSE(scene.spawning());
         REQUIRE_FALSE(scene.animator(0)->entering());
-        CHECK_FALSE(scene.cinematicBars());
+        CHECK_FALSE(scene.travel().cinematicBars());
         CHECK(scene.hudVisible());
     }
     scene.close();

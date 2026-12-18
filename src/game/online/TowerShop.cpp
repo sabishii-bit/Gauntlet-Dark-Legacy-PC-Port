@@ -11,6 +11,7 @@
 #include "game/level/LevelWorld.h"
 #include "game/netplay/OnlineParty.h"
 #include "game/players/PlayerActor.h"
+#include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/shop/ShopOrders.h"
 
 namespace gdl::game {
@@ -219,7 +220,8 @@ bool TowerShop::localHintReader(const PlayScene& scene) const {
 }
 
 bool TowerShop::departing(const PlayScene& scene, const NativeRollbackDriver& driver) {
-    return scene.gatewayRequest().has_value() || driver.tentativeTerminal().has_value();
+    return scene.dialogue().gateway().destination().has_value() ||
+           driver.tentativeTerminal().has_value();
 }
 
 CharacterSave TowerShop::shown(const PlayScene& scene, const NativeRollbackDriver& driver,

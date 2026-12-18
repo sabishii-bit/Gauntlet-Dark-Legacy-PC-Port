@@ -92,10 +92,6 @@ const WorldCollision& ConsoleStageFacade::collision() const {
     return m_level.world()->collision();
 }
 
-RenderDevice& ConsoleStageFacade::device() {
-    return *m_level.device();
-}
-
 bool ConsoleStageFacade::placeItem(std::string_view name, const Vec3& position) {
     return m_level.world()->placeItem(*m_level.device(), name, position);
 }
@@ -105,10 +101,14 @@ bool ConsoleStageFacade::spawnObject(const LevelRef& level, std::string_view nam
     return m_console.spawnObject(level, name, position, yaw);
 }
 
-ItemArchive* ConsoleStageFacade::borrowItems(const LevelRef& level) {
-    return m_console.borrowItems(level);
+bool ConsoleStageFacade::borrowItems(const LevelRef& level) {
+    return m_console.borrowItems(level) != nullptr;
 }
-
+std::optional<s32> ConsoleStageFacade::spawnGenerator(s32 kind, s32 tier, const Vec3& spot, f32 yaw,
+                                                      const LevelRef* source,
+                                                      const ItemInfo* record) {
+    return m_console.spawnGenerator(kind, tier, spot, yaw, source, record);
+}
 bool ConsoleStageFacade::borrowVoices(const LevelRef& from) {
     WorldData data;
     if (!data.load(m_level.services().unpackedRoot / from.worldDataFile())) {
@@ -124,7 +124,7 @@ bool ConsoleStageFacade::loadLayout(const LevelRef& from, WorldLayout& layout) c
 }
 
 bool ConsoleStageFacade::spawnRoom() const {
-    return m_play == PlayOutputJournal::ConsolePlay::Offline ||
+    return m_play == PlayOutputFacade::ConsolePlay::Offline ||
            m_console.consoleSpawns() < kMaximumConsoleSpawns;
 }
 
@@ -132,24 +132,12 @@ void ConsoleStageFacade::countSpawn() {
     m_console.countSpawn();
 }
 
-Enemies& ConsoleStageFacade::enemies() {
-    return m_combat.opponents().enemies();
-}
-
-Critters& ConsoleStageFacade::critters() {
-    return m_combat.opponents().critters();
-}
-
-Generators& ConsoleStageFacade::generators() {
-    return m_combat.opponents().generators();
-}
-
 std::vector<EnemyView> ConsoleStageFacade::opponentViews() const {
     return m_combat.opponents().views(m_party.members());
 }
 
 std::string ConsoleStageFacade::apply(const ConsoleAction& action) {
-    if (!(m_play == PlayOutputJournal::ConsolePlay::Shared ? action.valid() : action.admitted()) ||
+    if (!(m_play == PlayOutputFacade::ConsolePlay::Shared ? action.valid() : action.admitted()) ||
         !m_level.isOpen() || m_level.world() == nullptr || m_level.device() == nullptr) {
         return "No active scene for that console command.";
     }

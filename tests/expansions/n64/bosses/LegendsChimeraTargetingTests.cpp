@@ -17,6 +17,7 @@
 #include "game/level/ScriptedFixtures.h"
 #include "game/party/ScriptedAttacks.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayCombatFacade.h"
 
 namespace {
 using namespace gdl;
@@ -249,8 +250,8 @@ TEST_CASE("Native Chimera ranged acquisition does not dive at nearer breakable p
     bool upward = false;
     for (s32 tick = 0; tick < 600 && test.headHealth() == health; ++tick) {
         test.step(held);
-        for (usize i = 0; i < test.scene.missiles().count(); ++i) {
-            const auto& shot = test.scene.missiles().missile(i);
+        for (usize i = 0; i < test.scene.combat().missiles().count(); ++i) {
+            const auto& shot = test.scene.combat().missiles().missile(i);
             if (shot.owner == 0 && shot.age < .05f) {
                 fired = true;
                 upward |= shot.velocity.y > 0;
@@ -295,7 +296,7 @@ TEST_CASE("Native boss preference retains ordinary fallback and fixed cursor bea
         CHECK(glm::distance(*selected, original.ordinary) < .001f);
     }
     SECTION("absent boss falls back to physically targetable scenery") {
-        test.scene.bosses().close();
+        test.scene.directOpponents().closeBoss();
         REQUIRE_FALSE(test.scene.bosses().present());
         const auto selected = test.attacks.aim(actor, original.direction, test.targets());
         REQUIRE(selected);
@@ -415,7 +416,7 @@ TEST_CASE("Native Chimera pillars remain manually breakable by actual scene mele
     for (s32 tick = 0; tick < 600 && test.native->adapter().worldObjectVisible(2); ++tick) {
         test.step(attack);
         swung |= test.scene.animator(0)->meleeing();
-        fired |= test.scene.missiles().count() != 0;
+        fired |= test.scene.combat().missiles().count() != 0;
     }
     CHECK(swung);
     CHECK_FALSE(fired);

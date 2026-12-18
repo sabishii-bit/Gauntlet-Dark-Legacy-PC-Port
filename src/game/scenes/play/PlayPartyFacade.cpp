@@ -94,7 +94,18 @@ void PlayPartyFacade::awardExperience(s32 player, s32 amount, bool kill) {
     PartyRecords::award(m_players, player, amount, kill, m_level.world()->level());
 }
 
-CharacterSave* PlayPartyFacade::liveSave(s32 player) {
+const CharacterSave* PlayPartyFacade::liveSave(s32 player) const {
+    const auto* member = runtime(player);
+    return member ? &member->actor.save() : nullptr;
+}
+bool PlayPartyFacade::replaceSave(s32 player, CharacterSave save) {
+    if (auto* current = mutableSave(player)) {
+        *current = std::move(save);
+        return true;
+    }
+    return false;
+}
+CharacterSave* PlayPartyFacade::mutableSave(s32 player) {
     for (PlayerRuntime& runtime : m_players) {
         if (runtime.actor.player() == player) {
             return &runtime.actor.save();

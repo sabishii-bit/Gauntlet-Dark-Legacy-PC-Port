@@ -10,21 +10,6 @@
 #include "game/players/ItemPickup.h"
 
 namespace gdl::game {
-PartyPickups::Services PlayPickupMediator::pickupServices() {
-    return {.world = *m_level.world(),
-            .fixtures = m_combat.fixtures(),
-            .presentation = m_hudLayer,
-            .audio = m_audio,
-            .classes = m_party.classes(),
-            .sounds = m_level.services().sounds,
-            .help = [this](s32 id, usize index) { return m_hudLayer.postHelp(id, index); },
-            .openMessage = [this](std::string_view name,
-                                  usize page) { return m_dialogue.openMessage(name, page); },
-            .challengeCoin = [this](usize item) { collectChallengeCoin(item); },
-            .autoActivateItems = m_level.services().config == nullptr ||
-                                 m_level.services().config->combat.autoActivateItems};
-}
-
 void PlayPickupMediator::beginChallenge() {
     if (!m_level.world()->ref().isSecret()) {
         return;
@@ -84,7 +69,7 @@ void PlayPickupMediator::collectChallengeCoin(usize item) {
     if (!won) {
         return;
     }
-    m_output.emitOutput(PlayOutputJournal::UnlockClassesCommand{m_travel.challenge().rewardMask()});
+    m_output.emitOutput(PlayOutputFacade::UnlockClassesCommand{m_travel.challenge().rewardMask()});
     m_dialogue.openMessage("ALLCOINS", 0);
     m_audio.speakOverScroll("S_SECRETCHAR");
 }

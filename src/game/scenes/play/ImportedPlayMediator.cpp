@@ -99,9 +99,8 @@ void ImportedPlayMediator::presentImportedPickups(ImportedLevel& imported) {
                 }
             }
 
-            m_party.presentTaken(receipt.offer, receipt.taking, receipt.name,
-                                 static_cast<usize>(recipient - m_party.members().begin()),
-                                 m_loot.pickupServices());
+            m_loot.presentTaken(receipt.offer, receipt.taking, receipt.name,
+                                static_cast<usize>(recipient - m_party.members().begin()));
         }
     }
 }

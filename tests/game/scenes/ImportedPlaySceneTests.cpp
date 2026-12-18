@@ -22,6 +22,10 @@
 #include "game/config/GameConfig.h"
 #include "game/level/LevelWorld.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayCombatFacade.h"
+#include "game/scenes/play/PlayHudFacade.h"
+#include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
 using namespace gdl;
@@ -186,7 +190,7 @@ TEST_CASE("Imported maps retain ordinary gameplay while supplying native camera 
     REQUIRE(scene.actor(0));
     REQUIRE(scene.animator(0));
     CHECK(scene.animator(0)->bound());
-    CHECK(scene.weaponHeld(0));
+    CHECK(scene.roster().weaponHeld(0));
     for (s32 tick = 0; tick < 180; ++tick) {
         REQUIRE(scene.update(1.0 / 30, {}) == PlayOutcome::Running);
     }
@@ -201,8 +205,8 @@ TEST_CASE("Imported maps retain ordinary gameplay while supplying native camera 
     CHECK(scene.viewCamera().position == imported->native.position);
 
     SECTION("native pressure bridges receive retained ordinary enemy floor owners") {
-        REQUIRE(scene.enemies().loadKind(kGruntKind));
-        const auto enemy = scene.enemies().spawn(
+        REQUIRE(scene.directOpponents().loadKind(kGruntKind));
+        const auto enemy = scene.directOpponents().spawnEnemy(
             EnemySpawn{.kind = kGruntKind, .position = {10, 0, 10}, .placed = true, .asleep = true},
             {});
         REQUIRE(enemy);
@@ -211,7 +215,7 @@ TEST_CASE("Imported maps retain ordinary gameplay while supplying native camera 
         REQUIRE(scene.update(1.0 / 30, {}) == PlayOutcome::Running);
         CHECK(imported->supportUpdates > updates);
         REQUIRE(imported->supportingFloors == std::vector<s32>{0});
-        scene.enemies().close();
+        scene.directOpponents().closeEnemies();
         REQUIRE(scene.update(1.0 / 30, {}) == PlayOutcome::Running);
         CHECK(imported->supportingFloors.empty());
     }
@@ -274,7 +278,7 @@ TEST_CASE("Imported maps retain ordinary gameplay while supplying native camera 
         }
         REQUIRE(outcome == PlayOutcome::Travel);
         REQUIRE(scene.leaving());
-        REQUIRE(scene.transition().covering());
+        REQUIRE(scene.travel().transition().covering());
         REQUIRE(scene.recoverImportedDeparture());
         CHECK_FALSE(scene.leaving());
         CHECK_FALSE(imported->travel);
@@ -283,7 +287,7 @@ TEST_CASE("Imported maps retain ordinary gameplay while supplying native camera 
         for (s32 tick = 0; tick < 60; ++tick) {
             REQUIRE(scene.update(1.0 / 30, {}) == PlayOutcome::Running);
         }
-        CHECK_FALSE(scene.transition().showing());
+        CHECK_FALSE(scene.travel().transition().showing());
         CHECK(scene.canPause(0));
         const auto position = scene.actor(0)->position();
         PlayScene::Inputs move;
@@ -321,14 +325,14 @@ TEST_CASE("Imported maps retain ordinary gameplay while supplying native camera 
         CHECK(imported->resets == 2);
     }
     SECTION("ordinary weapon attacks and HUD render without a preview-only control path") {
-        for (s32 tick = 0; tick < 90 && scene.missiles().count() == 0; ++tick) {
+        for (s32 tick = 0; tick < 90 && scene.combat().missiles().count() == 0; ++tick) {
             PlayScene::Inputs inputs{};
             inputs[0].attack = true;
             inputs[0].attackPressed = tick == 0;
             REQUIRE(scene.update(1.0 / 30, inputs) == PlayOutcome::Running);
         }
-        REQUIRE(scene.missiles().count() > 0);
-        CHECK(scene.missiles().missile(0).damage > 0);
+        REQUIRE(scene.combat().missiles().count() > 0);
+        CHECK(scene.combat().missiles().missile(0).damage > 0);
         CHECK(scene.hudVisible());
         device.draws.clear();
         imported->drawnCameras.clear();
@@ -487,7 +491,7 @@ TEST_CASE("Imported maps retain ordinary gameplay while supplying native camera 
         CHECK(whiteCover()->a == 127);
         scene.setHudHidden(false);
         render();
-        CHECK_FALSE(scene.transition().showing());
+        CHECK_FALSE(scene.travel().transition().showing());
         const auto bodyVertices = [&] {
             usize count = 0;
             for (const auto& draw : device.draws) {
@@ -514,7 +518,7 @@ TEST_CASE("Imported maps retain ordinary gameplay while supplying native camera 
         CHECK(bodyVertices() < retained);
         imported->customDeparture->keepVisible = true;
         CHECK(scene.actor(0)->position() == feet);
-        CHECK_FALSE(scene.transition().showing());
+        CHECK_FALSE(scene.travel().transition().showing());
         REQUIRE(scene.recoverImportedDeparture());
         CHECK_FALSE(scene.leaving());
         CHECK_FALSE(imported->departure());
@@ -534,18 +538,20 @@ TEST_CASE("Imported maps retain ordinary gameplay while supplying native camera 
         auto* save = scene.liveSave(2);
         REQUIRE(save);
         const ItemOffer offer{.kind = static_cast<s32>(ItemKind::Gold), .amount = 23};
-        const auto taking = takeItem(*save, offer);
+        auto updated = *save;
+        const auto taking = takeItem(updated, offer);
+        REQUIRE(scene.replaceSave(2, updated));
         REQUIRE(taking.took());
         imported->pickups.push_back({2, offer, "Treasure", taking, {}});
         REQUIRE(scene.update(1.0 / 30, {}) == PlayOutcome::Running);
         CHECK(scene.actor(2)->save().gold == 23);
-        REQUIRE(scene.hud().pickups().cards().size() == 1);
-        CHECK(scene.hud().pickups().cards().front().player == 2);
-        CHECK(scene.hud().pickups().cards().front().texture == "GOLD");
+        REQUIRE(scene.overlay().hud().pickups().cards().size() == 1);
+        CHECK(scene.overlay().hud().pickups().cards().front().player == 2);
+        CHECK(scene.overlay().hud().pickups().cards().front().texture == "GOLD");
         CHECK(imported->pickups.empty());
         REQUIRE(scene.update(1.0 / 30, {}) == PlayOutcome::Running);
         CHECK(scene.actor(2)->save().gold == 23);
-        CHECK(scene.hud().pickups().cards().size() == 1);
+        CHECK(scene.overlay().hud().pickups().cards().size() == 1);
     }
     SECTION("imported scroll receipts explicitly distinguish localized keys from prose") {
         bool localized = false;
@@ -653,13 +659,13 @@ TEST_CASE("Imported maps retain ordinary gameplay while supplying native camera 
         // ordinary materialisation: STARTFX at each member's feet and S_ENTRANCE.
         CHECK(arrive() == 1);
         CHECK(imported->placedMembers == pair.size());
-        CHECK(scene.spawnEffectCount() == pair.size());
+        CHECK(scene.travel().arrival().effectCount() == pair.size());
         CHECK(scene.actor(0)->yaw() == 0);
         // A level that places them gets neither, and the facing it gives them stands.
         imported->placedYaw = 1.25f;
         CHECK(arrive() == 0);
         CHECK(imported->placedMembers == pair.size());
-        CHECK(scene.spawnEffectCount() == 0);
+        CHECK(scene.travel().arrival().effectCount() == 0);
         CHECK(scene.actor(0)->yaw() == 1.25f);
         CHECK(scene.actor(1)->yaw() == 1.25f);
         // The rest of the arrival is unchanged: the hold, under which the names, the entrance
