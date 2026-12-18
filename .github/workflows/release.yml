@@ -94,6 +94,9 @@ jobs:
         run: python scripts/release/release.py build
         env:
           CXX: g++-14
+      - name: Start the Linux launcher on SteamOS-like and bare systems
+        if: runner.os == 'Linux'
+        run: python scripts/release/release.py check-linux-hosts --release-folder out/releases
       - uses: actions/upload-artifact@v4
         with:
           name: launcher-${{ runner.os }}
