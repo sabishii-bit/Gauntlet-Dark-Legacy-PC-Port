@@ -312,6 +312,7 @@ if(GDL_ENABLE_NETPLAY)
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineSessionTests.cpp game/netplay/OnlineNativeBootstrapTests.cpp
         game/online/NativeOnlinePlayTests.cpp
+        game/online/NativeOnlinePlaySecretTests.cpp
         game/online/NativeOnlineInputTests.cpp
         game/online/NativeOnlineTravelTests.cpp game/online/TowerShopTests.cpp
         game/online/TowerShopSavePointTests.cpp
