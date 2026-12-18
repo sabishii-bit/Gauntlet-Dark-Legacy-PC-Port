@@ -92,6 +92,46 @@ def translation_units(filters: list[str]) -> list[pathlib.Path]:
 
 INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+)"', re.MULTILINE)
 SOURCE_SUFFIXES = (".cpp", ".cc", ".cxx", ".h", ".hpp", ".inl")
+SOURCE_LIMIT = 1000
+SIZE_BASELINE = pathlib.Path("scripts/checks/source_sizes.json")
+CHECKED_SUFFIXES = SOURCE_SUFFIXES + (
+    ".c", ".hh", ".hxx", ".ipp", ".ixx", ".cppm", ".inc", ".rs", ".py", ".js",
+    ".mjs", ".ts", ".css", ".html", ".vert", ".frag", ".comp", ".glsl", ".cmake",
+)
+
+
+def source_sizes(root: pathlib.Path) -> dict[str, int]:
+    sizes = {}
+    for tree in ("src", "tests"):
+        for path in (root / tree).rglob("*"):
+            if (path.suffix.lower() not in CHECKED_SUFFIXES and
+                    path.name != "CMakeLists.txt" and not path.name.endswith(".rc.in")):
+                continue
+            if not path.is_file():
+                continue
+            with path.open(encoding="utf-8") as source:
+                lines = sum(1 for _ in source)
+            if lines > SOURCE_LIMIT:
+                sizes[path.relative_to(root).as_posix()] = lines
+    return sizes
+
+
+def source_size_findings(root: pathlib.Path) -> list[str]:
+    path = root / SIZE_BASELINE
+    baseline = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    current = source_sizes(root)
+    findings = []
+    for name in sorted(current.keys() | baseline.keys()):
+        if name not in current:
+            findings.append(f"Remove {name} from {SIZE_BASELINE} (deleted or within limit)")
+            continue
+        lines = current[name]
+        limit = baseline.get(name, SOURCE_LIMIT)
+        if lines > limit:
+            findings.append(f"{name} has {lines} lines (limit {limit})")
+        elif lines < limit:
+            findings.append(f"Lower {name} in {SIZE_BASELINE} from {limit} to {lines}")
+    return findings
 
 
 def changed_files(revision: str, git: str = "git") -> list[pathlib.Path]:
@@ -348,6 +388,10 @@ def main(argv=None) -> int:
         select_shard([], args.shard_index, args.shard_count)
     except ValueError as error:
         parser.error(str(error))
+    oversized = source_size_findings(ROOT)
+    if oversized:
+        print("\n".join(oversized), file=sys.stderr)
+        return 1
     # Before any thread starts: on Linux the nice value is a thread's, and the threads
     # started later, and the workers they start, take it from this one.
     lowered = process_tree.lower_priority()

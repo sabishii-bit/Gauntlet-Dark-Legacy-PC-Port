@@ -56,7 +56,6 @@ add_library(game STATIC
     app/OnlineRun.cpp
     app/NativeOnlineIdentity.cpp
     app/NumericWitness.cpp
-    scenes/PlaySceneSimulation.cpp
     party/PlayerNativeState.cpp
     party/PlayInput.h
     party/PlayInput.cpp
@@ -71,7 +70,6 @@ add_library(game STATIC
     level/SecretChallenge.cpp
     hud/ChallengeHud.cpp
     hud/RuneMeter.cpp
-    scenes/PlaySceneChallenge.cpp
     level/DestructibleWalls.cpp
     combat/MissileTarget.h
     combat/MissileTarget.cpp
@@ -243,6 +241,8 @@ add_library(game STATIC
     players/CursorAim.cpp
     console/NoclipMotion.cpp
     players/PlayerActor.h
+    players/SceneryStep.cpp
+    players/SceneryStep.h
     players/PlayerActor.cpp
     players/PlayerCapture.h
     players/PlayerCapture.cpp
@@ -388,8 +388,6 @@ add_library(game STATIC
     tower/TowerRelics.cpp
     tower/TowerCompletion.cpp
     scenes/TowerCeremonies.cpp
-    scenes/PlaySceneCeremonies.cpp
-    scenes/PlaySceneRewind.cpp
     party/PlayerArsenal.cpp
     party/PotionEmission.cpp
     audio/LevelStreams.h
@@ -554,10 +552,49 @@ add_library(game STATIC
     party/PowerupCompanion.cpp
     effects/WeaponTrail.cpp
     party/PlayerHealth.cpp
+    scenes/play/PlayHistoryProxy.h
+    scenes/play/PlayRecords.h
+    scenes/play/PlaySessionContext.h
+    scenes/play/PlaySessionContext.cpp
+    scenes/play/PlayPartyFacade.h
+    scenes/play/PlayPartyFacade.cpp
+    scenes/play/PlayCombatFacade.h
+    scenes/play/PlayCombatFacade.cpp
+    scenes/play/PlayDialogueMediator.h
+    scenes/play/PlayDialogueMediator.cpp
+    scenes/play/PlayTravelFacade.h
+    scenes/play/PlayTravelFacade.cpp
+    scenes/play/PlayCameraChain.h
+    scenes/play/PlayCameraChain.cpp
+    scenes/play/PlayOutputJournal.h
+    scenes/play/PlayOutputJournal.cpp
+    scenes/play/PlayShopFacade.h
+    scenes/play/PlayShopFacade.cpp
+    scenes/play/PlayHudFacade.h
+    scenes/play/PlayHudFacade.cpp
+    scenes/play/PlayConsoleFacade.h
+    scenes/play/PlayConsoleFacade.cpp
+    scenes/play/PlayEncounterMediator.h
+    scenes/play/PlayEncounterMediator.cpp
+    scenes/play/PlayMotionMediator.h
+    scenes/play/PlayMotionMediator.cpp
+    scenes/play/PlayPickupMediator.h
+    scenes/play/PlayPickupMediator.cpp
+    scenes/play/ImportedPlayMediator.h
+    scenes/play/ImportedPlayMediator.cpp
+    scenes/play/PlayTriggerMediator.h
+    scenes/play/PlayTriggerMediator.cpp
+    scenes/play/PlayRenderFacade.h
+    scenes/play/PlayRenderFacade.cpp
+    scenes/play/PlayPortalMediator.h
+    scenes/play/PlayPortalMediator.cpp
+    scenes/play/PlayTickContext.h
+    scenes/play/PlayTickContext.cpp
+    scenes/play/PlayRewindFacade.h
+    scenes/play/PlayRewindFacade.cpp
+    scenes/play/PlayStageFacade.h
+    scenes/play/PlayStageFacade.cpp
     scenes/PlayScene.cpp
-    scenes/PlaySceneImported.cpp
-    scenes/PlaySceneGateways.cpp
-    scenes/PlaySceneConsole.cpp
     scenes/SharedConsoleVerbs.h
     scenes/SharedConsoleVerbs.cpp
     scenes/SharedConsoleCommand.h
@@ -574,17 +611,9 @@ add_library(game STATIC
     scenes/ConsoleTravel.cpp
     scenes/SceneDescription.h
     scenes/SceneDescription.cpp
-    scenes/PlaySceneTransport.cpp
-    scenes/PlaySceneMotion.cpp
-    scenes/PlaySceneHarm.cpp
-    scenes/PlaySceneOpponents.cpp
-    scenes/PlaySceneCamera.cpp
-    scenes/PlaySceneHud.cpp
     scenes/ScenePicking.cpp
     scenes/SeatCameras.cpp
     scenes/SceneSelection.cpp
-    scenes/PlaySceneSwitch.cpp
-    scenes/PlaySceneShop.cpp
     level/SwitchCutscene.cpp
     level/SwitchCutscene.h)
 

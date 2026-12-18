@@ -19,6 +19,7 @@
 #include "game/config/GameConfig.h"
 #include "game/enemies/Enemies.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayConsoleFacade.h"
 
 namespace {
 using namespace gdl;
@@ -644,8 +645,8 @@ TEST_CASE("the developer console presses Ice Camp's runestone switch, camera sho
     REQUIRE(runestone < triggers.size());
     REQUIRE_FALSE(scene.switchCutscene().active());
     REQUIRE_FALSE(triggers.opened(248));
-    CHECK_FALSE(scene.pressSwitch(triggers.size())); // no such switch
-    REQUIRE(scene.pressSwitch(runestone));
+    CHECK_FALSE(scene.console().pressSwitch(triggers.size()));
+    REQUIRE(scene.console().pressSwitch(runestone));
     bool sawShot = false;
     for (s32 frame = 0; frame < 600; ++frame) {
         scene.update(1.0 / 60, {});
@@ -659,7 +660,8 @@ TEST_CASE("the developer console presses Ice Camp's runestone switch, camera sho
     CHECK(sawShot);
     CHECK(triggers.opened(248));
     // The pad is a thing the console can name and select.
-    const auto token = SceneSelection{SceneSelection::Kind::Switch, static_cast<s32>(runestone)};
+    const auto token =
+        SceneSelection{SceneSelection::Kind::Switch, static_cast<s32>(runestone), {}};
     CHECK(token.token() == std::format("switch#{}", runestone));
     CHECK(SceneSelection::parse("SWITCH#2")->kind == SceneSelection::Kind::Switch);
     CHECK(SceneSelection::parse("gate#0")->kind == SceneSelection::Kind::Gate);
@@ -694,15 +696,15 @@ TEST_CASE("the developer console opens a gate without a key and shuts it again",
         }
     }
     REQUIRE(shut < scene.gates().size());
-    REQUIRE(scene.unlockGate(shut));
+    REQUIRE(scene.console().unlockGate(shut));
     CHECK(scene.gates().gate(shut).state == LockedGates::kOpening);
     CHECK_FALSE(scene.gates().gate(shut).box.solid);
-    CHECK_FALSE(scene.unlockGate(shut)); // open already
-    REQUIRE(scene.lockGate(shut));
+    CHECK_FALSE(scene.console().unlockGate(shut));
+    REQUIRE(scene.console().lockGate(shut));
     CHECK(scene.gates().gate(shut).state == LockedGates::kShut);
     CHECK(scene.gates().gate(shut).box.solid == scene.gates().gate(shut).blocksPassage);
-    CHECK_FALSE(scene.lockGate(shut)); // shut already
-    CHECK_FALSE(scene.unlockGate(scene.gates().size()));
+    CHECK_FALSE(scene.console().lockGate(shut));
+    CHECK_FALSE(scene.console().unlockGate(scene.gates().size()));
     REQUIRE(scene.chests().size() >= 1);
     usize chest = scene.chests().size();
     for (usize i = 0; i < scene.chests().size(); ++i) {
@@ -712,9 +714,9 @@ TEST_CASE("the developer console opens a gate without a key and shuts it again",
         }
     }
     REQUIRE(chest < scene.chests().size());
-    REQUIRE(scene.setChestLocked(chest, false));
+    REQUIRE(scene.console().setChestLocked(chest, false));
     CHECK_FALSE(scene.chests().chest(chest).locked);
-    REQUIRE(scene.setChestLocked(chest, true));
+    REQUIRE(scene.console().setChestLocked(chest, true));
     CHECK(scene.chests().chest(chest).locked);
 }
 
