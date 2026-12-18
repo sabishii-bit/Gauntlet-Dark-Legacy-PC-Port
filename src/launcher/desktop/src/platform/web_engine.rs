@@ -19,15 +19,27 @@ pub(crate) fn apply_web_engine_defaults(
 }
 
 fn set_web_engine_defaults(defaults: &[Assignment]) -> io::Result<()> {
+    set_when_alone(
+        defaults,
+        || threads(Path::new(OWN_THREADS)),
+        |name, value| unsafe { std::env::set_var(name, value) },
+    )
+}
+
+fn set_when_alone(
+    defaults: &[Assignment],
+    count_threads: impl FnOnce() -> io::Result<usize>,
+    mut set: impl FnMut(&'static str, &'static str),
+) -> io::Result<()> {
     if defaults.is_empty() {
         return Ok(());
     }
-    let threads = threads(Path::new(OWN_THREADS))?;
+    let threads = count_threads()?;
     if threads != 1 {
         return Err(io::Error::other(format!("{threads} threads run")));
     }
-    for (name, value) in defaults {
-        unsafe { std::env::set_var(name, value) };
+    for &(name, value) in defaults {
+        set(name, value);
     }
     Ok(())
 }
@@ -40,6 +52,8 @@ fn threads(tasks: &Path) -> io::Result<usize> {
 mod tests {
     use std::sync::mpsc;
     use std::thread;
+
+    use gdl_session::web_engine_env::{DMABUF_RENDERER_VARIABLE, EXPLICIT_SYNC_VARIABLE};
 
     use super::*;
 
@@ -71,6 +85,61 @@ mod tests {
     #[test]
     fn nothing_to_set_needs_no_thread_count() {
         assert!(set_web_engine_defaults(&[]).is_ok());
+        let unasked = set_when_alone(
+            &[],
+            || panic!("the threads were counted"),
+            |name, _| panic!("{name} was set"),
+        );
+        assert!(unasked.is_ok());
+    }
+
+    #[test]
+    fn a_lone_thread_sets_every_default_in_order() {
+        let wayland = [("WAYLAND_DISPLAY".into(), "wayland-0".into())];
+        let both = [
+            (EXPLICIT_SYNC_VARIABLE, "1"),
+            (DMABUF_RENDERER_VARIABLE, "1"),
+        ];
+        for (defaults, expected) in [
+            (
+                web_engine_env::defaults(&wayland, true),
+                vec![(EXPLICIT_SYNC_VARIABLE, "1")],
+            ),
+            (
+                web_engine_env::defaults(&[], true),
+                vec![(DMABUF_RENDERER_VARIABLE, "1")],
+            ),
+            (both.to_vec(), both.to_vec()),
+        ] {
+            let mut set = Vec::new();
+            set_when_alone(&defaults, || Ok(1), |name, value| set.push((name, value))).unwrap();
+            assert_eq!(set, expected);
+        }
+    }
+
+    #[test]
+    fn no_default_is_set_unless_exactly_one_thread_runs() {
+        for count in [0, 2, 3] {
+            let mut set = Vec::new();
+            let refused = set_when_alone(
+                &[(DMABUF_RENDERER_VARIABLE, "1")],
+                || Ok(count),
+                |name, value| set.push((name, value)),
+            );
+            assert_eq!(
+                refused.unwrap_err().to_string(),
+                format!("{count} threads run")
+            );
+            assert!(set.is_empty());
+        }
+        let mut set = Vec::new();
+        let uncounted = set_when_alone(
+            &[(DMABUF_RENDERER_VARIABLE, "1")],
+            || Err(io::Error::other("no task folder")),
+            |name, value| set.push((name, value)),
+        );
+        assert_eq!(uncounted.unwrap_err().to_string(), "no task folder");
+        assert!(set.is_empty());
     }
 
     #[test]
