@@ -30,30 +30,27 @@ PlayOutcome PlayTickContext::advanceNative(f64 deltaSeconds, const SessionInputs
     const auto [ticks, seconds] = beginTick(deltaSeconds);
 
     const Tick tick{ticks, seconds, inputs};
-    if (const auto* interrupt = m_modes.interruption(*this)) {
-        return enter(*interrupt, tick);
+    if (const auto* interrupt = m_strategies.interruption(*this)) {
+        return interrupt->advance(*this, tick);
     }
     m_travel.advanceTransition(seconds);
-    if (const auto* pause = m_modes.pause(*this)) {
-        return enter(*pause, tick);
+    if (const auto* pause = m_strategies.pause(*this)) {
+        return pause->advance(*this, tick);
     }
     return resume(tick);
 }
-const PlayTickContext::State* PlayTickContext::select(std::initializer_list<const State*> states,
-                                                      const PlayTickContext& context) {
-    for (const State* state : states) {
-        if (state->active(context)) {
-            return state;
+const PlayTickContext::Strategy*
+PlayTickContext::select(std::initializer_list<const Strategy*> strategies,
+                        const PlayTickContext& context) {
+    for (const Strategy* strategy : strategies) {
+        if (strategy->active(context)) {
+            return strategy;
         }
     }
     return nullptr;
 }
-PlayOutcome PlayTickContext::enter(const State& state, Tick tick) {
-    m_current = &state;
-    return m_current->advance(*this, tick);
-}
 PlayOutcome PlayTickContext::resume(Tick tick) {
-    return enter(m_modes.activity(*this), tick);
+    return m_strategies.activity(*this).advance(*this, tick);
 }
 PlayTickContext::TickClock PlayTickContext::beginTick(f64 deltaSeconds) {
     m_combat.syncMechanics();
@@ -92,7 +89,7 @@ PlayTickContext::TickClock PlayTickContext::beginTick(f64 deltaSeconds) {
     return {ticks, seconds};
 }
 
-PlayOutcome PlayTickContext::GameOverState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::GameOverStrategy::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     context.m_session.world()->update(seconds, context.m_party.timeStopped());
     context.m_travel.animatePortals(seconds);
@@ -103,8 +100,8 @@ PlayOutcome PlayTickContext::GameOverState::advance(PlayTickContext& context, Ti
     }
     return context.m_session.gameOver().finished() ? PlayOutcome::GameOver : PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::SwitchCutsceneState::advance(PlayTickContext& context,
-                                                          Tick tick) const {
+PlayOutcome PlayTickContext::SwitchCutsceneStrategy::advance(PlayTickContext& context,
+                                                             Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     context.m_session.world()->update(seconds, context.m_party.timeStopped());
     context.m_session.world()->updateTriggers(seconds, m_triggers.visitors(), true,
@@ -144,12 +141,12 @@ PlayOutcome PlayTickContext::SwitchCutsceneState::advance(PlayTickContext& conte
     context.m_output.updateAmbience();
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::MessagesState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::MessagesStrategy::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     context.m_dialogue.advanceScroll(ticks, inputs);
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::LeavingState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::LeavingStrategy::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     context.m_hudLayer.clearHelp();
     auto* imported = context.m_session.world()->imported();
@@ -201,7 +198,8 @@ PlayOutcome PlayTickContext::LeavingState::advance(PlayTickContext& context, Tic
                ? PlayOutcome::Travel
                : PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::HintScrollState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::HintScrollStrategy::advance(PlayTickContext& context,
+                                                         Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     const s32 reader = context.m_dialogue.liveHintReader();
     if (reader >= 0) {
@@ -218,7 +216,7 @@ PlayOutcome PlayTickContext::HintScrollState::advance(PlayTickContext& context, 
     }
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::SpawningState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::SpawningStrategy::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     const LevelInfo* entrance = context.m_session.world()->level();
     context.m_cameras.watchOpponents(entrance != nullptr && entrance->earlyEnemies);
@@ -275,7 +273,7 @@ PlayOutcome PlayTickContext::SpawningState::advance(PlayTickContext& context, Ti
     }
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::PromotionState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::PromotionStrategy::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     const bool entering = context.m_party.animateEntrance(ticks, seconds);
     context.m_travel.animatePromotion(seconds);
@@ -289,7 +287,7 @@ PlayOutcome PlayTickContext::PromotionState::advance(PlayTickContext& context, T
     context.m_travel.advancePromotion(ticks);
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::RelicsState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::RelicsStrategy::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     const bool entering = context.m_party.animateEntrance(ticks, seconds);
     context.m_session.world()->update(seconds, context.m_party.timeStopped());
@@ -311,7 +309,7 @@ PlayOutcome PlayTickContext::RelicsState::advance(PlayTickContext& context, Tick
     context.m_travel.advanceRelics(ticks, seconds);
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::PlayingState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::PlayingStrategy::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     const bool welcomeHeld = context.m_session.welcome().hold(ticks);
 
@@ -366,8 +364,8 @@ PlayOutcome PlayTickContext::PlayingState::advance(PlayTickContext& context, Tic
     context.m_output.updateAmbience();
     return PlayOutcome::Running;
 }
-void PlayTickContext::PlayingState::advancePowerupsAndWorld(PlayTickContext& context, s32 ticks,
-                                                            f32 seconds, bool held) const {
+void PlayTickContext::PlayingStrategy::advancePowerupsAndWorld(PlayTickContext& context, s32 ticks,
+                                                               f32 seconds, bool held) const {
     const auto clock = m_encounter.powerupClock(held);
     for (const PowerupEnding& ending :
          PlayerPowerups::wear(context.m_party.simulation(), seconds, clock)) {

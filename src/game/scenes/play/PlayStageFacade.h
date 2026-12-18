@@ -64,17 +64,17 @@ private:
                                    m_combat, m_dialogue,    m_travel,  m_hudLayer};
     PlayPortalMediator m_passage{m_audio,   m_session, m_party,    m_travel,
                                  m_cameras, m_output,  m_hudLayer, m_encounter};
-    PlayTickContext m_tick{
-        m_audio,
-        m_session,
-        m_party,
-        m_combat,
-        m_dialogue,
-        m_travel,
-        m_cameras,
-        m_output,
-        m_hudLayer,
-        PlayTickContext::Modes{m_motion, m_encounter, m_triggers, m_imported, m_loot, m_passage}};
+    PlayTickContext m_tick{m_audio,
+                           m_session,
+                           m_party,
+                           m_combat,
+                           m_dialogue,
+                           m_travel,
+                           m_cameras,
+                           m_output,
+                           m_hudLayer,
+                           PlayTickContext::StrategySelector{m_motion, m_encounter, m_triggers,
+                                                             m_imported, m_loot, m_passage}};
     PlayRewindFacade m_rewind{m_audio,    m_staticTextures, m_session, m_party,    m_combat,
                               m_dialogue, m_travel,         m_cameras, m_hudLayer, m_console};
 

@@ -29,23 +29,23 @@ public:
         f32 seconds;
         const SessionInputs::Frame& inputs;
     };
-    class State {
+    class Strategy {
     public:
-        virtual ~State() = default;
+        virtual ~Strategy() = default;
         virtual bool active(const PlayTickContext& context) const = 0;
         virtual PlayOutcome advance(PlayTickContext& context, Tick tick) const = 0;
     };
-    class GameOverState final : public State {
+    class GameOverStrategy final : public Strategy {
     public:
         bool active(const PlayTickContext& context) const override {
             return context.m_session.gameOver().active();
         }
         PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
     };
-    class SwitchCutsceneState final : public State {
+    class SwitchCutsceneStrategy final : public Strategy {
     public:
-        SwitchCutsceneState(PlayMotionMediator& motionRef, PlayEncounterMediator& encounterRef,
-                            PlayTriggerMediator& triggersRef)
+        SwitchCutsceneStrategy(PlayMotionMediator& motionRef, PlayEncounterMediator& encounterRef,
+                               PlayTriggerMediator& triggersRef)
             : m_motion(motionRef), m_encounter(encounterRef), m_triggers(triggersRef) {}
         bool active(const PlayTickContext& context) const override {
             return context.m_session.switchCutscene().active();
@@ -57,16 +57,16 @@ public:
         PlayEncounterMediator& m_encounter;
         PlayTriggerMediator& m_triggers;
     };
-    class MessagesState final : public State {
+    class MessagesStrategy final : public Strategy {
     public:
         bool active(const PlayTickContext& context) const override {
             return context.m_dialogue.messageActive();
         }
         PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
     };
-    class LeavingState final : public State {
+    class LeavingStrategy final : public Strategy {
     public:
-        LeavingState(PlayMotionMediator& motionRef, PlayEncounterMediator& encounterRef)
+        LeavingStrategy(PlayMotionMediator& motionRef, PlayEncounterMediator& encounterRef)
             : m_motion(motionRef), m_encounter(encounterRef) {}
         bool active(const PlayTickContext& context) const override {
             return context.m_session.leaving();
@@ -77,16 +77,16 @@ public:
         PlayMotionMediator& m_motion;
         PlayEncounterMediator& m_encounter;
     };
-    class HintScrollState final : public State {
+    class HintScrollStrategy final : public Strategy {
     public:
         bool active(const PlayTickContext& context) const override {
             return context.m_dialogue.visiting();
         }
         PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
     };
-    class SpawningState final : public State {
+    class SpawningStrategy final : public Strategy {
     public:
-        explicit SpawningState(ImportedPlayMediator& importedRef) : m_imported(importedRef) {}
+        explicit SpawningStrategy(ImportedPlayMediator& importedRef) : m_imported(importedRef) {}
         bool active(const PlayTickContext& context) const override {
             return context.m_travel.spawning();
         }
@@ -95,16 +95,16 @@ public:
     private:
         ImportedPlayMediator& m_imported;
     };
-    class PromotionState final : public State {
+    class PromotionStrategy final : public Strategy {
     public:
         bool active(const PlayTickContext& context) const override {
             return context.m_travel.promotionReady();
         }
         PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
     };
-    class RelicsState final : public State {
+    class RelicsStrategy final : public Strategy {
     public:
-        explicit RelicsState(PlayTriggerMediator& triggersRef) : m_triggers(triggersRef) {}
+        explicit RelicsStrategy(PlayTriggerMediator& triggersRef) : m_triggers(triggersRef) {}
         bool active(const PlayTickContext& context) const override {
             return context.m_travel.relicCeremonyOn();
         }
@@ -113,11 +113,11 @@ public:
     private:
         PlayTriggerMediator& m_triggers;
     };
-    class PlayingState final : public State {
+    class PlayingStrategy final : public Strategy {
     public:
-        PlayingState(PlayMotionMediator& motionRef, PlayEncounterMediator& encounterRef,
-                     PlayPickupMediator& lootRef, ImportedPlayMediator& importedRef,
-                     PlayTriggerMediator& triggersRef, PlayPortalMediator& passageRef)
+        PlayingStrategy(PlayMotionMediator& motionRef, PlayEncounterMediator& encounterRef,
+                        PlayPickupMediator& lootRef, ImportedPlayMediator& importedRef,
+                        PlayTriggerMediator& triggersRef, PlayPortalMediator& passageRef)
             : m_motion(motionRef), m_encounter(encounterRef), m_loot(lootRef),
               m_imported(importedRef), m_triggers(triggersRef), m_passage(passageRef) {}
         bool active([[maybe_unused]] const PlayTickContext& context) const override { return true; }
@@ -134,21 +134,21 @@ public:
                                      bool held) const;
     };
 
-    class Modes {
+    class StrategySelector {
     public:
-        Modes(PlayMotionMediator& motion, PlayEncounterMediator& encounter,
-              PlayTriggerMediator& triggers, ImportedPlayMediator& imported,
-              PlayPickupMediator& loot, PlayPortalMediator& passage)
+        StrategySelector(PlayMotionMediator& motion, PlayEncounterMediator& encounter,
+                         PlayTriggerMediator& triggers, ImportedPlayMediator& imported,
+                         PlayPickupMediator& loot, PlayPortalMediator& passage)
             : m_cutscene(motion, encounter, triggers), m_leaving(motion, encounter),
               m_spawning(imported), m_relics(triggers),
               m_playing(motion, encounter, loot, imported, triggers, passage) {}
-        const State* interruption(const PlayTickContext& context) const {
+        const Strategy* interruption(const PlayTickContext& context) const {
             return select({&m_gameOver, &m_cutscene, &m_messages}, context);
         }
-        const State* pause(const PlayTickContext& context) const {
+        const Strategy* pause(const PlayTickContext& context) const {
             return select({&m_leaving, &m_hints}, context);
         }
-        const State& activity(const PlayTickContext& context) const {
+        const Strategy& activity(const PlayTickContext& context) const {
             if (const auto* special = select({&m_spawning, &m_promotion, &m_relics}, context)) {
                 return *special;
             }
@@ -156,24 +156,24 @@ public:
         }
 
     private:
-        GameOverState m_gameOver;
-        SwitchCutsceneState m_cutscene;
-        MessagesState m_messages;
-        LeavingState m_leaving;
-        HintScrollState m_hints;
-        SpawningState m_spawning;
-        PromotionState m_promotion;
-        RelicsState m_relics;
-        PlayingState m_playing;
+        GameOverStrategy m_gameOver;
+        SwitchCutsceneStrategy m_cutscene;
+        MessagesStrategy m_messages;
+        LeavingStrategy m_leaving;
+        HintScrollStrategy m_hints;
+        SpawningStrategy m_spawning;
+        PromotionStrategy m_promotion;
+        RelicsStrategy m_relics;
+        PlayingStrategy m_playing;
     };
     PlayTickContext(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
                     PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
                     PlayDialogueMediator& dialogueRef, PlayTravelFacade& travelRef,
                     PlayCameraChain& camerasRef, PlayOutputJournal& outputRef,
-                    PlayHudFacade& hudLayerRef, Modes modesState)
+                    PlayHudFacade& hudLayerRef, StrategySelector strategies)
         : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
           m_dialogue(dialogueRef), m_travel(travelRef), m_cameras(camerasRef), m_output(outputRef),
-          m_hudLayer(hudLayerRef), m_modes(std::move(modesState)) {}
+          m_hudLayer(hudLayerRef), m_strategies(std::move(strategies)) {}
     void startGameOver();
     PlayOutcome advanceNative(f64 deltaSeconds, const SessionInputs::Frame& inputs);
 
@@ -187,17 +187,15 @@ private:
     PlayCameraChain& m_cameras;
     PlayOutputJournal& m_output;
     PlayHudFacade& m_hudLayer;
-    Modes m_modes;
+    StrategySelector m_strategies;
     struct TickClock {
         s32 ticks = 0;
         f32 seconds = 0.0f;
     };
     TickClock beginTick(f64 deltaSeconds);
 
-    const State* m_current = nullptr;
-    PlayOutcome enter(const State& state, Tick tick);
     PlayOutcome resume(Tick tick);
-    static const State* select(std::initializer_list<const State*> states,
-                               const PlayTickContext& context);
+    static const Strategy* select(std::initializer_list<const Strategy*> states,
+                                  const PlayTickContext& context);
 };
 }
