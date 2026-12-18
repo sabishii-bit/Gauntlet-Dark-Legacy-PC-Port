@@ -276,7 +276,8 @@ def check_program(program, version, platform):
         if stream.read(len(magic)) != magic:
             raise ValueError(f"{program.name} is not a {platform} program")
     try:
-        launcher_file.check_sections(program, version, platform)
+        launcher_file.check_sections(program, version, platform,
+                                     bundled=platform == payload.LINUX_PLATFORM)
     except payload.SectionsError:
         raise
     except ValueError as error:

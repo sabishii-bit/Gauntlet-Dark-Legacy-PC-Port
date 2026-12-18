@@ -144,7 +144,7 @@ class PublishReleaseTests(unittest.TestCase):
             source.write_bytes(PROGRAMS[platform] if program is None else program)
         staged = work / "launcher"
         launcher_file.assemble(platform, window, headless, self.runtime(platform, **runtime),
-                               staged)
+                               staged, bundled=platform == payload.LINUX_PLATFORM)
         return staged
 
     def ship(self, platform, staged):
@@ -756,20 +756,38 @@ class PublishReleaseTests(unittest.TestCase):
 
     def test_each_launcher_file_carries_the_sections_its_platforms_table_names(self):
         forms = {payload.WINDOWS_PLATFORM: [payload.RUNTIME_SECTION],
-                 payload.LINUX_PLATFORM: [payload.WINDOW_SECTION, payload.RUNTIME_SECTION]}
+                 payload.LINUX_PLATFORM: [payload.WINDOW_BUNDLE_SECTION, payload.RUNTIME_SECTION]}
         for platform, own in forms.items():
             with self.subTest(platform=platform):
                 staged = self.launcher(platform)
                 found = payload.read_sections(staged)
                 self.assertEqual([section.name for section in found.sections], own)
-                with mock.patch.dict(launcher_file.SECTIONS,
-                                     {platform: tuple(forms[OTHER_PLATFORM[platform]])}):
+                other_form = {payload.WINDOWS_PLATFORM: (payload.WINDOW_SECTION,
+                                                         payload.RUNTIME_SECTION),
+                              payload.LINUX_PLATFORM: forms[payload.WINDOWS_PLATFORM]}[platform]
+                with mock.patch.object(launcher_file, "sections_for",
+                                       return_value=tuple(other_form)):
                     other = self.launcher(platform)
                 self.ship(platform, other)
                 with self.refused(f"disagrees with the {platform} release: .*"
                                   + re.escape(f"not {own}")):
                     validated_assets(self.assets, self.tag)
                 self.ship(platform, staged)
+        self.assertEqual(len(validated_assets(self.assets, self.tag)),
+                         3 * len(payload.RELEASE_PLATFORMS))
+
+    def test_the_linux_window_that_needs_the_systems_webkit_no_longer_publishes(self):
+        work = Path(tempfile.mkdtemp(prefix="system form ", dir=self.root))
+        window, headless = work / "window", work / "headless"
+        for source in (window, headless):
+            source.write_bytes(PROGRAMS[payload.LINUX_PLATFORM])
+        system_form = work / "launcher"
+        launcher_file.assemble(payload.LINUX_PLATFORM, window, headless,
+                               self.runtime(payload.LINUX_PLATFORM), system_form)
+        self.ship(payload.LINUX_PLATFORM, system_form)
+        with self.refused(re.escape("['launcher', 'runtime.zip'], not ['window.zip', 'runtime.zip']")):
+            validated_assets(self.assets, self.tag)
+        self.ship(payload.LINUX_PLATFORM, self.launcher(payload.LINUX_PLATFORM))
         self.assertEqual(len(validated_assets(self.assets, self.tag)),
                          3 * len(payload.RELEASE_PLATFORMS))
 
@@ -782,7 +800,7 @@ class PublishReleaseTests(unittest.TestCase):
                                                    self.runtime(payload.LINUX_PLATFORM))])
         self.ship(payload.LINUX_PLATFORM, interim)
         with self.refused("disagrees with the linux-x64 release: .*"
-                          + re.escape("['runtime.zip'], not ['launcher', 'runtime.zip']")):
+                          + re.escape("['runtime.zip'], not ['window.zip', 'runtime.zip']")):
             validated_assets(self.assets, self.tag)
         self.ship(payload.LINUX_PLATFORM, self.launcher(payload.LINUX_PLATFORM))
         self.assertEqual(len(validated_assets(self.assets, self.tag)),
