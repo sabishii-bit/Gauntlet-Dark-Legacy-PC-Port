@@ -102,10 +102,10 @@ class ReaderTests(ImportsTestCase):
     def test_the_reader_finds_every_needed_library_in_order_and_the_highest_glibc(self):
         versions = [(LIBC, ["GLIBC_2.2.5", "GLIBC_2.34", "GLIBC_PRIVATE", "GLIBC_ABI_DT_RELR"]),
                     ("libstdc++.so.6", ["GLIBCXX_3.4.32", "CXXABI_1.3"]),
-                    ("libm.so.6", ["GLIBC_2.29"])]
+                    ("libm.so.6", ["GLIBC_2.29", "GLIBC_2.38"])]
         path = self.written("program", elf_image(["libm.so.6", LIBC, "libstdc++.so.6"], versions))
         self.assertEqual(elf_imports.read_imports(path),
-                         (("libm.so.6", LIBC, "libstdc++.so.6"), (2, 34)))
+                         (("libm.so.6", LIBC, "libstdc++.so.6"), (2, 38)))
 
     def test_versions_are_ordered_by_their_numbers(self):
         path = self.written("program", elf_image([LIBC], glibc("2.4", "2.39", "2.10")))
@@ -182,12 +182,13 @@ class AuditTests(ImportsTestCase):
                                  f"{audited[index]} needs GLIBC_2.40, above GLIBC_2.39")
 
     def test_every_refusal_is_reported_together(self):
-        entry, window = self.programs(entry=[LIBC, WEBKIT])
+        entry, window = self.programs(entry=[LIBC, WEBKIT], versions=glibc("2.2.5", "2.40"))
         window.write_bytes(elf_image([LIBC], glibc("2.34")))
         other = self.written("libgcc_s.so.1", elf_image([LIBC], glibc("2.41")))
         missing = ", ".join(sorted(elf_imports.WINDOW_NEEDED - {LIBC}))
         self.assertEqual(self.refused(entry, window, [other]).splitlines(), [
             f"{entry} needs {WEBKIT}, beyond its measured libraries",
+            f"{entry} needs GLIBC_2.40, above GLIBC_2.39",
             f"{window} no longer needs {missing}, of its measured libraries",
             f"{other} needs GLIBC_2.41, above GLIBC_2.39"])
 

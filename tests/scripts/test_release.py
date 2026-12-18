@@ -563,6 +563,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.notice = b"GNU GENERAL PUBLIC LICENSE\n"
         self.sections = "  [ 1] .text PROGBITS 0000000000001000 001000 000010 00 AX 0 0 16\n"
         self.libraries = []
+        self.game_libraries = []
         self.imports_refused = None
         self.member_report = None
 
@@ -642,7 +643,8 @@ class ReleaseBuildTests(unittest.TestCase):
                                   ("release.devenv.environment", {"PATH": ""}),
                                   ("release.build_launcher_programs", (window, headless)),
                                   ("release.public_game_files", [(self.game, self.game.name),
-                                                                 (config, "data/config.json")]),
+                                                                 (config, "data/config.json"),
+                                                                 *self.game_libraries]),
                                   ("release.licenses", [(notice, "licenses/project.txt")]),
                                   ("release.compiler_runtime_files", self.libraries)):
                 stack.enter_context(mock.patch(target, return_value=value))
@@ -729,6 +731,10 @@ class ReleaseBuildTests(unittest.TestCase):
             library.parent.mkdir(exist_ok=True)
             library.write_bytes(name.encode("ascii"))
             self.libraries.append((library, f"lib/{name}"))
+        extra = self.root / "build" / "libextra.so.1"
+        extra.parent.mkdir(exist_ok=True)
+        extra.write_bytes(b"a library the game build left beside it")
+        self.game_libraries.append((extra, extra.name))
         self.build(windows=False)
         launcher, _, listed = self.outputs(False)
         self.assertEqual(sorted(path.name for path in self.output.iterdir()),
@@ -771,7 +777,7 @@ class ReleaseBuildTests(unittest.TestCase):
         self.assertEqual(stripped.name, "gauntlet")
         window, headless = self.programs
         self.linux_imports.assert_called_once_with(
-            headless, window, [stripped, *(library for library, _ in self.libraries)])
+            headless, window, [stripped, extra, *(library for library, _ in self.libraries)])
         self.assertEqual(self.calls[objcopy][-2], str(self.game))
         staged_debug = Path(self.calls[objcopy][-1])
         self.assertEqual(staged_debug.name, debug.name)

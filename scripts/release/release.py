@@ -31,11 +31,10 @@ installations it made in place.
 """
 
 import argparse
-import fnmatch
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import platform
 import re
 import shutil
@@ -63,7 +62,6 @@ GENERATED_LAUNCHER_SOURCE = "!! src/launcher/desktop/gen/"
 REFUSED_LAUNCHER_IMPORT = re.compile(
     r"(?:(?:vcruntime|msvcp|msvcr|concrt|vccorlib)[^/\\]*|ucrtbased|webview2loader)\.dll",
     re.IGNORECASE)
-RUNTIME_LIBRARIES = "lib/*.so*"
 WINDOW_CHECK_TIMEOUT = 120
 WINDOW_CHECK_XDG = "xdg"
 XDG_FOLDERS = {"XDG_CACHE_HOME": "cache", "XDG_STATE_HOME": "state", "XDG_DATA_HOME": "data",
@@ -432,7 +430,7 @@ def require_launcher_imports(window):
 
 def linux_runtime_programs(files, executable_name):
     return [source for source, name in files
-            if name == executable_name or fnmatch.fnmatchcase(name, RUNTIME_LIBRARIES)]
+            if name == executable_name or package.runtime_library(PurePosixPath(name))]
 
 
 def check_member(member, release_version, system):
