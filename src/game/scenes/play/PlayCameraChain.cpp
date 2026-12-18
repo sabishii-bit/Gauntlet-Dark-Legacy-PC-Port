@@ -223,7 +223,7 @@ WorldCamera PlayCameraChain::simulationCamera() const {
 std::optional<WorldCamera> PlayCameraChain::switchView() const {
     if (const auto& camera = m_session.switchCutscene().camera();
         m_session.switchCutscene().showing() && camera.has_value()) {
-        return *camera;
+        return camera;
     }
     return std::nullopt;
 }
@@ -236,17 +236,14 @@ std::optional<WorldCamera> PlayCameraChain::arrivalView() const {
 }
 
 std::optional<WorldCamera> PlayCameraChain::welcomeView() const {
-    if (const auto cut = m_session.welcome().camera()) {
-        return *cut;
-    }
-    return std::nullopt;
+    return m_session.welcome().camera();
 }
 
 std::optional<WorldCamera> PlayCameraChain::promotionView() const {
     if (const auto& promotion = m_travel.promotion().camera();
         promotion.has_value() && !m_travel.ceremoniesWaiting() && m_travel.promotion().active() &&
         !m_travel.relicsLead() && !m_travel.importedScriptHolds()) {
-        return *promotion;
+        return promotion;
     }
     return std::nullopt;
 }
@@ -254,7 +251,7 @@ std::optional<WorldCamera> PlayCameraChain::promotionView() const {
 std::optional<WorldCamera> PlayCameraChain::ceremonyView() const {
     if (const auto& ceremony = m_travel.relics().camera();
         ceremony.has_value() && m_travel.relicCeremonyOn()) {
-        return *ceremony;
+        return ceremony;
     }
     return std::nullopt;
 }
