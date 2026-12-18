@@ -57,10 +57,6 @@ struct HandOffPlan {
     std::string_view reason;            ///< a technical word for the log
 };
 
-/** On Windows, a plain start not made by the launcher, whose settings turn `[updates]
- * automatic` on and name this platform's launcher as `[launcher] program`, hands off; anything
- * else plays here, and so does every start on Linux until its entry program takes the hand-off.
- * An `automatic` that is no boolean is read as off, with a warning. */
 HandOffPlan planHandOff(const HandOffStart& start);
 
 /** What the hand-off asks of the system; tests give their own. */

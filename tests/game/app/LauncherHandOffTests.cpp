@@ -287,24 +287,44 @@ TEST_CASE("a launcher reached through a link, or missing, is never started",
     CHECK(system.started.empty());
 }
 
-TEST_CASE("a start on Linux plays until its entry program takes the hand-off",
-          "[game][launcher-hand-off]") {
+TEST_CASE("a start on Linux hands off to its exactly named launcher", "[game][launcher-hand-off]") {
     const HandOffPlan onLinux = planFor(HandOffPlatform::Linux, settingsNaming(kLinuxLauncherName));
-    CHECK_FALSE(onLinux.program.has_value());
-    CHECK(onLinux.reason == "platform");
-    // Linux's launcher is named exactly; the Windows name is no launcher there.
-    CHECK(planFor(HandOffPlatform::Linux, settingsNaming("gauntletdarklegacy-launcher")).reason ==
-          "program");
-    CHECK(planFor(HandOffPlatform::Linux, settingsNaming(kWindowsLauncherName)).reason ==
-          "program");
+    CHECK(onLinux.program == std::optional<std::string>{"GauntletDarkLegacy-Launcher"});
+    CHECK(onLinux.reason == "automatic");
 
     FakeHandOffSystem system(installed("hand-off-linux", settingsNaming(kLinuxLauncherName)));
     system.hostPlatform = HandOffPlatform::Linux;
     system.plainFiles.insert(system.executableDirectory() / kLinuxLauncherName);
+    const auto folder = system.executableDirectory();
     const auto [exits, warnings] = handedOff(system);
-    CHECK_FALSE(exits);
+    CHECK(exits);
     CHECK(warnings.empty());
-    CHECK(system.started.empty());
+    REQUIRE(system.started.size() == 1);
+    const process::DetachedProgram& launcher = system.started.front();
+    CHECK(launcher.executable == folder / "GauntletDarkLegacy-Launcher");
+    CHECK(launcher.arguments == std::vector<std::string>{"--after-game", "4242"});
+    CHECK(launcher.workingDirectory == folder);
+    CHECK(system.waits == std::vector{kLauncherAcceptWait});
+    CHECK(system.foregroundAfterWaits == std::vector<usize>{1});
+
+    constexpr std::array<std::string_view, 2> kOthers{"gauntletdarklegacy-launcher",
+                                                      kWindowsLauncherName};
+    for (const std::string_view other : kOthers) {
+        INFO("program = " << other);
+        const std::string settings = settingsNaming(other);
+        const HandOffPlan plan = planFor(HandOffPlatform::Linux, settings);
+        CHECK_FALSE(plan.program.has_value());
+        CHECK(plan.reason == "program");
+
+        FakeHandOffSystem named(installed("hand-off-linux-other", settings));
+        named.hostPlatform = HandOffPlatform::Linux;
+        named.plainFiles.insert(named.executableDirectory() / paths::fromUtf8(other));
+        named.plainFiles.insert(named.executableDirectory() / kLinuxLauncherName);
+        const auto [otherExits, otherWarnings] = handedOff(named);
+        CHECK_FALSE(otherExits);
+        CHECK(otherWarnings.empty());
+        CHECK(named.started.empty());
+    }
 }
 
 TEST_CASE("a start the launcher made is never handed back", "[game][launcher-hand-off]") {
@@ -448,6 +468,7 @@ TEST_CASE("every shared reading case hands off exactly when it turns updates on 
           "[game][launcher-hand-off]") {
     const Json vectors = sharedVectors();
     const auto windowsLauncher = vectors.at("names").at("windowsLauncher").get<std::string>();
+    const auto linuxLauncher = vectors.at("names").at("linuxLauncher").get<std::string>();
     for (const auto& shared : vectors.at("cases")) {
         INFO(shared.at("name").get<std::string>());
         std::optional<std::string> program;
@@ -456,13 +477,13 @@ TEST_CASE("every shared reading case hands off exactly when it turns updates on 
                 program = item.value().get<std::string>();
             }
         }
-        const bool expected = shared.at("automatic").get<bool>() && program.has_value() &&
-                              toLowerAscii(*program) == toLowerAscii(windowsLauncher);
-        const HandOffPlan plan =
-            planFor(HandOffPlatform::Windows, shared.at("text").get<std::string>());
-        CHECK(plan.program.has_value() == expected);
-        CHECK(planFor(HandOffPlatform::Linux, shared.at("text").get<std::string>()).program ==
-              std::nullopt);
+        const bool automatic = shared.at("automatic").get<bool>();
+        const bool onWindows = automatic && program.has_value() &&
+                               toLowerAscii(*program) == toLowerAscii(windowsLauncher);
+        const bool onLinux = automatic && program == linuxLauncher;
+        const std::string text = shared.at("text").get<std::string>();
+        CHECK(planFor(HandOffPlatform::Windows, text).program.has_value() == onWindows);
+        CHECK(planFor(HandOffPlatform::Linux, text).program.has_value() == onLinux);
     }
 }
 

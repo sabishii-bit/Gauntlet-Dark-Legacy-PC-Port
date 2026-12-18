@@ -6585,19 +6585,6 @@ pub(crate) mod tests {
             gdl_install::installed_launcher_name(platform())
         }
 
-        /// Home's toggle for `view`, which an installation of this build's platform carries exactly
-        /// when its game hands its plain starts to the launcher.
-        #[track_caller]
-        fn toggle(view: &FolderView) -> Option<AutomaticUpdatesView> {
-            assert_eq!(
-                view.automatic_updates.is_some(),
-                gdl_install::hands_off(platform()),
-                "{:?}",
-                view.automatic_updates
-            );
-            view.automatic_updates
-        }
-
         /// A session given the installation at `root`, with its folder opened at no other path.
         fn given_session(dir: &Path, root: &Path) -> Session {
             let session = session(dir, root);
@@ -6613,15 +6600,13 @@ pub(crate) mod tests {
             assert!(!settings_path(&root).exists());
             let view = session.folder_open(&root, Purpose::Installation).unwrap();
             assert_eq!(view.mode, Mode::Launch);
-            if let Some(toggle) = toggle(&view) {
-                assert_eq!(
-                    toggle,
-                    AutomaticUpdatesView {
-                        on: false,
-                        can_change: true
-                    }
-                );
-            }
+            assert_eq!(
+                view.automatic_updates,
+                Some(AutomaticUpdatesView {
+                    on: false,
+                    can_change: true
+                })
+            );
             assert!(!settings_path(&root).exists());
         }
 
@@ -6673,21 +6658,32 @@ pub(crate) mod tests {
                 );
                 let view = session.folder_open(&root, Purpose::Installation).unwrap();
                 assert!(view.can_change);
-                if let Some(toggle) = toggle(&view) {
-                    assert_eq!(
-                        toggle,
-                        AutomaticUpdatesView {
-                            on: automatic_updates,
-                            can_change: writable
-                        }
-                    );
-                }
+                assert_eq!(
+                    view.automatic_updates,
+                    Some(AutomaticUpdatesView {
+                        on: automatic_updates,
+                        can_change: writable
+                    })
+                );
                 assert_eq!(fs::read_to_string(settings_path(&root)).unwrap(), text);
             }
         }
 
         #[test]
-        fn a_linux_installation_has_no_toggle() {
+        fn the_install_page_offers_the_toggle_on_every_platform() {
+            let dir = tempfile::tempdir().unwrap();
+            for platform in Platform::ALL {
+                let built = SessionEnv {
+                    platform: Some(platform),
+                    ..env(dir.path())
+                };
+                let session = Session::new(built, &WindowArgs::default(), StartHint::None);
+                assert!(session.launcher.automatic_updates, "{platform:?}");
+            }
+        }
+
+        #[test]
+        fn an_installation_of_either_platform_has_the_toggle() {
             let facts = FolderFacts {
                 game_present: true,
                 launcher_copy: true,
@@ -6708,22 +6704,23 @@ pub(crate) mod tests {
                 (Relation::Newer, Mode::Update),
                 (Relation::Older, Mode::OlderLauncher),
             ] {
-                for platform in [Platform::WindowsX64, Platform::LinuxX64] {
+                for platform in Platform::ALL {
                     let installation = inspection.installation.as_mut().unwrap();
                     installation.platform = platform;
                     installation.relation = relation;
                     installation.access = Access::Writable;
                     let view = mode::folder_view(&inspection, &facts, Purpose::Installation);
                     assert_eq!(view.mode, mode);
-                    let expected =
-                        (platform == Platform::WindowsX64).then_some(AutomaticUpdatesView {
+                    assert_eq!(
+                        view.automatic_updates,
+                        Some(AutomaticUpdatesView {
                             on: true,
                             can_change: mode != Mode::OlderLauncher,
-                        });
-                    assert_eq!(view.automatic_updates, expected, "{platform:?} {mode:?}");
+                        }),
+                        "{platform:?} {mode:?}"
+                    );
                 }
             }
-            // A folder Home does not open, or whose settings were not read, shows none either.
             let installation = inspection.installation.as_mut().unwrap();
             installation.platform = Platform::WindowsX64;
             installation.relation = Relation::Same;
@@ -6751,15 +6748,13 @@ pub(crate) mod tests {
                     LaunchSettings::fresh(program(), on)
                 );
                 assert_eq!(view.mode, Mode::Launch);
-                if let Some(toggle) = toggle(&view) {
-                    assert_eq!(
-                        toggle,
-                        AutomaticUpdatesView {
-                            on,
-                            can_change: true
-                        }
-                    );
-                }
+                assert_eq!(
+                    view.automatic_updates,
+                    Some(AutomaticUpdatesView {
+                        on,
+                        can_change: true
+                    })
+                );
                 assert_eq!(
                     view,
                     session.folder_open(&root, Purpose::Installation).unwrap()

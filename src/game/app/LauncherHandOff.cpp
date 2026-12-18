@@ -34,8 +34,6 @@ constexpr std::string_view kNoSettings = "settings";
 constexpr std::string_view kUpdatesOff = "off";
 /** The settings name no launcher of this platform. */
 constexpr std::string_view kOtherProgram = "program";
-/** This platform's installed launcher does not take the hand-off yet. */
-constexpr std::string_view kPlatform = "platform";
 
 /** The installed launcher's file name on `platform`. */
 std::string_view launcherNameOf(HandOffPlatform platform) {
@@ -134,10 +132,6 @@ HandOffPlan planHandOff(const HandOffStart& start) {
         start.settings->value(kLauncherSection, kProgramKey);
     if (!program.has_value() || !namesLauncher(start.platform, *program)) {
         return playing(kOtherProgram);
-    }
-    // Linux's installed launcher is its headless entry program, which refuses the option.
-    if (start.platform != HandOffPlatform::Windows) {
-        return playing(kPlatform);
     }
     return {.program = std::string(launcherNameOf(start.platform)), .reason = kHandsOff};
 }

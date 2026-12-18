@@ -480,10 +480,9 @@ pub fn set_automatic_updates(
     write_text_atomic(&path, &text, MAX_LAUNCH_SETTINGS_LEN).map_err(LaunchSettingsError::Files)
 }
 
-/// Whether the game of an installation for `platform` hands its plain starts to the launcher:
-/// Windows only, until the Linux entry program passes the hand-off through.
+/// Whether the game of an installation for `platform` hands its plain starts to the launcher.
 pub const fn hands_off(platform: Platform) -> bool {
-    matches!(platform, Platform::WindowsX64)
+    matches!(platform, Platform::WindowsX64 | Platform::LinuxX64)
 }
 
 /// The platform of the installation at `folder` when this launcher may change it.
@@ -1424,14 +1423,9 @@ mod tests {
     }
 
     #[test]
-    fn only_windows_hands_off_until_the_entry_program_passes_it_through() {
+    fn every_platform_hands_off() {
         for platform in Platform::ALL {
-            assert_eq!(
-                hands_off(platform),
-                platform == Platform::WindowsX64,
-                "{}",
-                platform.as_str()
-            );
+            assert!(hands_off(platform), "{}", platform.as_str());
         }
     }
 

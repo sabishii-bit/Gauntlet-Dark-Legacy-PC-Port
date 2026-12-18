@@ -2436,11 +2436,7 @@ mod tests {
             assert_eq!(view["mode"], "launch");
             assert_eq!(
                 view["automaticUpdates"],
-                if gdl_install::hands_off(Platform::of_this_build().unwrap()) {
-                    json!({"on": on, "canChange": true})
-                } else {
-                    Value::Null
-                }
+                json!({"on": on, "canChange": true})
             );
             assert_eq!(
                 fs::read_to_string(&settings).unwrap(),
