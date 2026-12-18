@@ -17,10 +17,10 @@ TEST_CASE("The movement adapter honours noclip and releases a departed seat from
     stage.combat.setCheats(3, {.noclip = true});
     const PartyMotion::Level& level = subject;
     CHECK(level.flying(0));
-    stage.party.simulation().front().towerPrompt = true;
+    stage.arrange(0, [](auto& player) { player.towerPrompt = true; });
     CHECK_FALSE(subject.waitInTower(1));
     CHECK(subject.waitInTower(3));
-    CHECK(stage.party.simulation().front().life == PlayerLife::InTower);
-    CHECK_FALSE(stage.party.simulation().front().towerPrompt);
+    CHECK(stage.party.members().front().life == PlayerLife::InTower);
+    CHECK_FALSE(stage.party.members().front().towerPrompt);
 }
 }

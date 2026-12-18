@@ -5,40 +5,50 @@
 #include "engine/core/Types.h"
 
 #include "game/audio/LevelSoundscape.h"
-#include "game/party/PartyPickups.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
-#include "game/scenes/play/PlayOutputJournal.h"
+#include "game/scenes/play/PlayLevelContext.h"
+#include "game/scenes/play/PlayOutputFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionContext.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace gdl::game {
 class PlayPickupMediator {
 public:
     ~PlayPickupMediator() = default;
     GDL_NON_COPYABLE_NON_MOVABLE(PlayPickupMediator);
-    PlayPickupMediator(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
+    PlayPickupMediator(LevelSoundscape& audioRef, const PlayLevelContext& levelRef,
                        PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
-                       PlayDialogueMediator& dialogueRef, PlayOutputJournal& outputRef,
-                       PlayHudFacade& hudLayerRef)
-        : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
-          m_dialogue(dialogueRef), m_output(outputRef), m_hudLayer(hudLayerRef) {}
+                       PlayDialogueMediator& dialogueRef, PlayOutputFacade& outputRef,
+                       PlayHudFacade& hudLayerRef, PlayTravelFacade& travel)
+        : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_combat(combatRef),
+          m_dialogue(dialogueRef), m_output(outputRef), m_hudLayer(hudLayerRef), m_travel(travel) {}
 
-    PartyPickups::Services pickupServices();
+    void collectChallengeCoin(usize item);
+    void collect() { m_combat.collectPickups(*this, m_hudLayer); }
+    bool announceTowerUnlock() { return m_combat.announceTowerUnlock(*this, m_hudLayer); }
+    void presentTaken(const ItemOffer& offer, const ItemTaking& taking, std::string_view name,
+                      usize index) {
+        m_combat.presentTaken(*this, m_hudLayer, offer, taking, name, index);
+    }
+    bool postHelp(s32 id, usize index) { return m_hudLayer.postHelp(id, index); }
+    bool openMessage(std::string_view name, usize page) {
+        return m_dialogue.openMessage(name, page);
+    }
+
     void beginChallenge();
     bool updateChallenge(f32 seconds);
     void resumeFromChallenge(std::span<const PartyMember> party);
 
 private:
     LevelSoundscape& m_audio;
-    PlaySessionContext& m_session;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayDialogueMediator& m_dialogue;
-    PlayOutputJournal& m_output;
+    PlayOutputFacade& m_output;
     PlayHudFacade& m_hudLayer;
-
-    void collectChallengeCoin(usize item);
+    PlayTravelFacade& m_travel;
 };
 }

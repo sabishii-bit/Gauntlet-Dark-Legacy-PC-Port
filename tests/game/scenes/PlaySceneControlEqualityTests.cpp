@@ -6,11 +6,15 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/core/Types.h"
+
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
 #include "game/characters/LevelWatch.h"
 #include "game/combat/ArmorFlags.h"
 #include "game/combat/PowerupFlags.h"
+#include "game/hud/RuneMeter.h"
+#include "game/level/SwitchCutscene.h"
 #include "game/party/PartyPickups.h"
 #include "game/players/PickupVoices.h"
 #include "game/scenes/PlayScene.h"

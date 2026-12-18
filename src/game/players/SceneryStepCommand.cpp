@@ -1,17 +1,16 @@
-#include "game/players/SceneryStep.h"
+#include "game/players/SceneryStepCommand.h"
 
 #include <cmath>
 #include <utility>
 
 #include "engine/core/Types.h"
 namespace gdl::game {
-bool scenery_step::validPosition(const Vec3& point) {
+bool SceneryStepCommand::validPosition(const Vec3& point) {
     return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z) &&
            glm::all(glm::lessThanEqual(glm::abs(point), Vec3{kPositionLimit}));
 }
-bool scenery_step::apply(PlayerActor& actor, const PlayerActor& before,
-                         const WorldCollision& collision, const Vec3& correctedPosition,
-                         f32 seconds) {
+bool SceneryStepCommand::execute(PlayerActor& actor, const PlayerActor& before,
+                                 const WorldCollision& collision) const {
     constexpr f32 kMargin = 0.001f;
     const f32 facing = actor.yaw();
     const auto refuse = [&] {
@@ -23,13 +22,12 @@ bool scenery_step::apply(PlayerActor& actor, const PlayerActor& before,
         }
         return false;
     };
-    if (!validPosition(correctedPosition) || !std::isfinite(seconds) || seconds <= 0 ||
-        seconds > 0.1f || !std::isfinite(facing) ||
-        std::abs(correctedPosition.y - actor.position().y) > kMargin) {
+    if (!validPosition(m_position) || !std::isfinite(m_seconds) || m_seconds <= 0 ||
+        m_seconds > 0.1f || !std::isfinite(facing) ||
+        std::abs(m_position.y - actor.position().y) > kMargin) {
         return refuse();
     }
-    const Vec2 offset{correctedPosition.x - before.position().x,
-                      correctedPosition.z - before.position().z};
+    const Vec2 offset{m_position.x - before.position().x, m_position.z - before.position().z};
     const Vec2 original{actor.position().x - before.position().x,
                         actor.position().z - before.position().z};
     const f32 distance = glm::length(offset);
@@ -52,19 +50,19 @@ bool scenery_step::apply(PlayerActor& actor, const PlayerActor& before,
         if (!std::isfinite(pace) || pace <= 0) {
             return refuse();
         }
-        const f32 scale = distance / (pace * seconds);
+        const f32 scale = distance / (pace * m_seconds);
         if (!std::isfinite(scale)) {
             return refuse();
         }
-        candidate.update({offset / distance, 1}, 0, seconds, &collision, scale, true);
+        candidate.update({offset / distance, 1}, 0, m_seconds, &collision, scale, true);
     } else {
-        candidate.update({}, 0, seconds, &collision, 1, true);
+        candidate.update({}, 0, m_seconds, &collision, 1, true);
     }
     const Vec2 reached{candidate.position().x, candidate.position().z};
-    if (glm::distance(reached, Vec2{correctedPosition.x, correctedPosition.z}) > kMargin) {
+    if (glm::distance(reached, Vec2{m_position.x, m_position.z}) > kMargin) {
         return refuse();
     }
-    candidate.fall(seconds, collision);
+    candidate.fall(m_seconds, collision);
     const Vec3 endCentre = candidate.followPoint() + Vec3{0, PlayerActor::kWallSphereLift, 0};
     if (!validPosition(candidate.position()) ||
         collision.sweepSphere(centre, endCentre, candidate.reach()) ||

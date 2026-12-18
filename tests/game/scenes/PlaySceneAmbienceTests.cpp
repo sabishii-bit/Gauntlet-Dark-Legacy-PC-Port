@@ -60,9 +60,9 @@ TEST_CASE("Castle Treasury coffin audio obeys the native party restriction and a
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, options));
     const AmbientEmitter* emitter = nullptr;
-    for (usize i = 0; i < scene.ambience().size(); ++i) {
-        if (scene.ambience().emitter(i).instance == static_cast<s32>(kCoffin)) {
-            emitter = &scene.ambience().emitter(i);
+    for (usize i = 0; i < scene.audio().ambience().size(); ++i) {
+        if (scene.audio().ambience().emitter(i).instance == static_cast<s32>(kCoffin)) {
+            emitter = &scene.audio().ambience().emitter(i);
         }
     }
     REQUIRE(emitter);
@@ -121,15 +121,15 @@ TEST_CASE("pausing a native moving crossing silences its loop until gameplay res
     const std::array visitors{TriggerVisitor{.position = crossing->spot}};
     world.updateTriggers(1.0f / 60, visitors);
     scene.update(1.0 / 60, {});
-    const auto first = scene.fieldSound();
+    const auto first = scene.audio().fieldSound();
     REQUIRE(sounds.isPlaying(first));
     scene.pauseGameplaySounds();
     CHECK_FALSE(sounds.isPlaying(first));
-    CHECK(scene.fieldSound() == kNoSound);
+    CHECK(scene.audio().fieldSound() == kNoSound);
     scene.pauseGameplaySounds();
-    CHECK(scene.fieldSound() == kNoSound);
+    CHECK(scene.audio().fieldSound() == kNoSound);
     scene.update(1.0 / 60, {});
-    const auto resumed = scene.fieldSound();
+    const auto resumed = scene.audio().fieldSound();
     REQUIRE(sounds.isPlaying(resumed));
     CHECK(resumed != first);
     for (s32 frame = 0; frame < 1200 && sounds.isPlaying(resumed); ++frame) {
@@ -138,9 +138,9 @@ TEST_CASE("pausing a native moving crossing silences its loop until gameplay res
     CHECK_FALSE(sounds.isPlaying(resumed));
     scene.pauseGameplaySounds();
     scene.close();
-    CHECK(scene.fieldSound() == kNoSound);
+    CHECK(scene.audio().fieldSound() == kNoSound);
     scene.update(1.0 / 60, {});
-    CHECK(scene.fieldSound() == kNoSound);
+    CHECK(scene.audio().fieldSound() == kNoSound);
 }
 
 } // namespace

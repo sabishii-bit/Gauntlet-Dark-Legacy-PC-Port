@@ -187,7 +187,7 @@ TEST_CASE("Ghost Town native gas transitions remain observable without replay ad
         }
         CAPTURE(tick);
         REQUIRE(fixture->scene.update(1.0 / 60, inputs) == PlayOutcome::Running);
-        const EnemyMissiles& missiles = fixture->scene.enemyMissiles();
+        const EnemyMissiles& missiles = fixture->scene.opponents().missiles();
         for (const auto& burst : missiles.bursts()) {
             if ((burst.blast.flags & EnemyBlast::kGas) != 0) {
                 gasSeen = true;

@@ -40,6 +40,18 @@ class SourceSizeTests(unittest.TestCase):
             self.root_with_baseline(directory, {})
             self.assertEqual(lint.source_size_findings(root), [])
 
+    def test_non_utf8_source_still_obeys_the_line_limit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = self.root_with_baseline(directory, {})
+            source = root / "src/Legacy.rc.in"
+            source.parent.mkdir()
+            source.write_bytes(b"\x96\r\n" * 1000)
+            self.assertEqual(lint.source_size_findings(root), [])
+            with source.open("ab") as stream:
+                stream.write(b"\x96")
+            self.assertEqual(lint.source_size_findings(root),
+                             ["src/Legacy.rc.in has 1001 lines (limit 1000)"])
+
     def test_repository_fits_baseline(self):
         self.assertEqual(lint.source_size_findings(lint.ROOT), [])
 
@@ -52,7 +64,7 @@ class SourceSizeTests(unittest.TestCase):
                 root / "src/game/scenes/ConsoleStage.cpp",
                 root / "src/game/scenes/play/phase/Arrival.cpp",
                 root / "tests/game/scenes/play/phase/ArrivalTests.cpp",
-                root / "src/game/players/SceneryStep.cpp",
+                root / "src/game/players/SceneryStepCommand.cpp",
                 root / "src/engine/net/iroh/src/lib.rs",
                 root / "src/launcher/ui/play.js",
                 root / "tests/scripts/test_world.py",

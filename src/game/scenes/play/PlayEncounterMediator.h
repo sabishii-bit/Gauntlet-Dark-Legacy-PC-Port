@@ -11,12 +11,12 @@
 #include "game/party/AttackHost.h"
 #include "game/party/PlayerPowerups.h"
 #include "game/rollback/SessionInputs.h"
-#include "game/scenes/play/PlayCameraChain.h"
+#include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayHudFacade.h"
-#include "game/scenes/play/PlayOutputJournal.h"
+#include "game/scenes/play/PlayLevelContext.h"
+#include "game/scenes/play/PlayOutputFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelFacade.h"
 
 namespace gdl::game {
@@ -25,19 +25,19 @@ class PlayEncounterMediator final : public FixtureHost,
                                     public OpponentHost,
                                     public BossEncounterHost {
 public:
+    void connectLevel(LevelWorld* world) { m_world = world; }
     ~PlayEncounterMediator() override = default;
     GDL_NON_COPYABLE_NON_MOVABLE(PlayEncounterMediator);
-    PlayEncounterMediator(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
+    PlayEncounterMediator(LevelSoundscape& audioRef, const PlayLevelContext& levelRef,
                           PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
-                          PlayTravelFacade& travelRef, PlayCameraChain& camerasRef,
-                          PlayOutputJournal& outputRef, PlayHudFacade& hudLayerRef)
-        : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_combat(combatRef),
+                          PlayTravelFacade& travelRef, PlayCameraFacade& camerasRef,
+                          PlayOutputFacade& outputRef, PlayHudFacade& hudLayerRef)
+        : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_combat(combatRef),
           m_travel(travelRef), m_cameras(camerasRef), m_output(outputRef), m_hudLayer(hudLayerRef) {
     }
 
     PlayerPowerups::Clock powerupClock(bool held) const;
     void praiseStreaks(f32 seconds);
-    PlayerAttacks::Targets attackTargets();
     void blast(const Vec3& position, f32 radius, f32 damage);
     void holdHealthToLimit();
     void advanceCombat(s32 ticks, f32 seconds, bool held);
@@ -56,23 +56,22 @@ public:
     void advanceProjectiles(f32 seconds);
 
 private:
+    LevelWorld* m_world = nullptr;
     LevelSoundscape& m_audio;
-    PlaySessionContext& m_session;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayTravelFacade& m_travel;
-    PlayCameraChain& m_cameras;
-    PlayOutputJournal& m_output;
+    PlayCameraFacade& m_cameras;
+    PlayOutputFacade& m_output;
     PlayHudFacade& m_hudLayer;
-    static constexpr s32 kLevelUpHealth = 100;
     void updateFixtures(s32 ticks, f32 seconds);
     void settleBlasts() override;
     void updateLevels() override;
     void updateVictory(s32 ticks, f32 seconds);
     void updateEnemies(s32 ticks, f32 seconds);
-    PlayerHealth::Events healthEvents(usize index, PlayerRuntime& runtime);
+    PlayerHealth::Events healthEvents(usize index, const PlayerRuntime& runtime);
     void updateHazardSurfaces(f32 seconds);
-    void advanceOpponents(s32 ticks, f32 seconds);
     void hurtMember(usize member, f32 damage, HurtKind kind, bool directed,
                     const PlayerImpact& impact) override;
     bool lesson(s32 id, usize member) override;

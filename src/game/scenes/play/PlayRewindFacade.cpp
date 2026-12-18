@@ -15,7 +15,7 @@ struct PlayMemento::Data {
     const LevelWorld* worldOwner = nullptr;
     u64 generation = 0;
     PlayControlState state;
-    PlayPartyFacade::Memento party;
+    PlayPartyFacade::HistoryRecord party;
     LevelWorld::LocalSnapshot world;
     LevelFixtures::LocalSnapshot fixtures;
     SpawnedObjects::LocalSnapshot spawned;
@@ -37,9 +37,9 @@ struct PlayMemento::Data {
     LevelSoundscape::LocalSnapshot audio;
     ChallengeHud::LocalSnapshot challengeHud;
     MechanicsFacade::LocalSnapshot mechanics;
-    PlayCameraChain::Memento camera;
-    PlayTravelFacade::Memento travel;
-    PlayHudFacade::Memento names;
+    PlayCameraFacade::HistoryRecord camera;
+    PlayTravelFacade::HistoryRecord travel;
+    PlayHudFacade::HistoryRecord names;
 };
 
 PlayMemento::PlayMemento() = default;
@@ -51,9 +51,8 @@ const auto& PlayRewindFacade::sceneOwners() {
     using Data = LocalSnapshot::Data;
 
     static constexpr auto kOwners = local::parts(
-        local::sample("world",
-                      local::child([](auto& scene) -> auto& { return *scene.m_session.world(); },
-                                   &Data::world)),
+        local::sample("world", local::child([](auto& scene) -> auto& { return *scene.m_world; },
+                                            &Data::world)),
         local::sample("fixtures",
                       local::child([](auto& scene) { return scene.m_combat.fixturesHistory(); },
                                    &Data::fixtures)),
@@ -157,9 +156,15 @@ bool PlayRewindFacade::appendSceneDigest(NativeStateDigest& digest, const LocalS
     }
     measured("control", [&] {
         digest.string("PlayScene.native.12");
-        digest.value(m_session.world()->ref());
-        digest.value(m_session.simulationTickRate());
-        m_session.appendDigest(digest, data ? &data->state : nullptr);
+        digest.value(m_world->ref());
+        digest.value(m_level.simulationTickRate());
+        if (data) {
+            digest.value(data->state);
+        } else {
+            PlayControlState state;
+            saveControl(state);
+            digest.value(state);
+        }
         return digest.good();
     });
     if (!measured("players",
@@ -180,16 +185,17 @@ bool PlayRewindFacade::appendSceneDigest(NativeStateDigest& digest, const LocalS
         const auto view = data ? data->camera : m_cameras.saveView();
         const auto travel = data ? data->travel : m_travel.saveTravel();
         const auto names = data ? data->names : m_hudLayer.saveNames();
-        digest.values(view.camera, travel.transition, travel.relicSpeech, travel.promotionSpeech,
-                      travel.relicCue, travel.promotionCue, view.previous, view.seats, view.boss,
-                      names.namesHeld);
+        view.appendFollow(digest);
+        travel.appendDigest(digest);
+        view.appendPresentation(digest);
+        names.appendDigest(digest);
         return digest.good();
     });
     return digest.good();
 }
 
 bool PlayRewindFacade::saveLocal(LocalSnapshot& saved) const {
-    if (!m_session.isOpen() || m_session.world() == nullptr) {
+    if (!m_level.isOpen() || m_world == nullptr) {
         saved.m_data.reset();
         return false;
     }
@@ -198,9 +204,9 @@ bool PlayRewindFacade::saveLocal(LocalSnapshot& saved) const {
     }
     auto& data = *saved.m_data;
     data.owner = nullptr;
-    data.worldOwner = m_session.world();
-    data.generation = m_session.generation();
-    m_session.saveControl(data.state);
+    data.worldOwner = m_world;
+    data.generation = m_level.generation();
+    saveControl(data.state);
     m_party.saveLocal(data.party);
     if (!local::save(*this, sceneOwners(), data, local::noValues())) {
         data.owner = nullptr;
@@ -214,9 +220,8 @@ bool PlayRewindFacade::saveLocal(LocalSnapshot& saved) const {
 }
 
 bool PlayRewindFacade::canRestoreLocal(const LocalSnapshot& saved) const {
-    if (!m_session.isOpen() || !saved.m_data || saved.m_data->owner != this ||
-        saved.m_data->worldOwner != m_session.world() ||
-        saved.m_data->generation != m_session.generation()) {
+    if (!m_level.isOpen() || !saved.m_data || saved.m_data->owner != this ||
+        saved.m_data->worldOwner != m_world || saved.m_data->generation != m_level.generation()) {
         return false;
     }
     const auto& data = *saved.m_data;
@@ -227,10 +232,13 @@ bool PlayRewindFacade::canRestoreLocal(const LocalSnapshot& saved) const {
 }
 
 bool PlayRewindFacade::matchesLocalControl(const LocalSnapshot& saved) const {
-    return m_session.isOpen() && m_session.world() != nullptr && saved.m_data &&
-           saved.m_data->owner == this && saved.m_data->worldOwner == m_session.world() &&
-           saved.m_data->generation == m_session.generation() &&
-           m_session.matches(saved.m_data->state);
+    if (!m_level.isOpen() || m_world == nullptr || !saved.m_data || saved.m_data->owner != this ||
+        saved.m_data->worldOwner != m_world || saved.m_data->generation != m_level.generation()) {
+        return false;
+    }
+    PlayControlState current;
+    saveControl(current);
+    return current == saved.m_data->state;
 }
 
 bool PlayRewindFacade::restoreLocal(const LocalSnapshot& saved) {
@@ -240,7 +248,7 @@ bool PlayRewindFacade::restoreLocal(const LocalSnapshot& saved) {
     const auto& data = *saved.m_data;
     local::restore(*this, sceneOwners(), data, local::noValues());
     m_travel.restoreSpeech(data.travel);
-    m_session.restoreControl(data.state);
+    restoreControl(data.state);
     m_travel.restoreParty(data.party);
     m_cameras.restoreView(data.camera);
     m_travel.restoreTransition(data.travel);
@@ -249,7 +257,7 @@ bool PlayRewindFacade::restoreLocal(const LocalSnapshot& saved) {
 }
 
 bool PlayRewindFacade::nativePresentationReady() const {
-    if (!m_session.isOpen() || m_session.world() == nullptr || !m_dialogue.nativeReady()) {
+    if (!m_level.isOpen() || m_world == nullptr || !m_dialogue.nativeReady()) {
         return false;
     }
 
@@ -258,31 +266,29 @@ bool PlayRewindFacade::nativePresentationReady() const {
 
 bool PlayRewindFacade::registerNativeDigestResources() {
     auto& resources = m_nativeDigestResources;
-    if (!resources.good() || m_session.world() == nullptr || m_session.device() == nullptr ||
-        !resources.registerBuiltinTexture(m_session.device()->whiteTexture(), "opaque-white")) {
+    if (!resources.good() || m_world == nullptr || m_device == nullptr ||
+        !resources.registerBuiltinTexture(m_device->whiteTexture(), "opaque-white")) {
         return false;
     }
     const auto archive = [&](const ItemArchive& source, std::string_view key) {
         return !source.loaded() || resources.registerArchive(source, key);
     };
-    const auto stage = std::format("stage/{}", m_session.world()->ref().name);
+    const auto stage = std::format("stage/{}", m_world->ref().name);
     usize slot = 0;
-    const AssetScope scope = m_session.world()->itemScope();
+    const AssetScope scope = m_world->itemScope();
     for (const auto* source : scope.archives()) {
         if (!archive(*source, std::format("{}/items/{}", stage, slot++))) {
             return false;
         }
     }
-    if (!archive(m_session.world()->powerups(), "powerups") ||
-        !archive(m_combat.weapons(), "weapons") ||
+    if (!archive(m_world->powerups(), "powerups") || !archive(m_combat.weapons(), "weapons") ||
         !resources.registerTextures(m_staticTextures, "static") ||
-        (!m_session.world()->realmItems().loaded() &&
-         !resources.registerTextures(m_session.world()->realmItems().textures,
-                                     stage + "/empty-realm")) ||
-        !resources.registerTextures(m_session.world()->textures(), stage + "/textures") ||
-        !resources.registerCollision(m_session.world()->collision(), stage) ||
-        !resources.registerLayout(m_session.world()->layout(), stage) ||
-        !resources.registerHazards(m_session.world()->hazards(), stage)) {
+        (!m_world->realmItems().loaded() &&
+         !resources.registerTextures(m_world->realmItems().textures, stage + "/empty-realm")) ||
+        !resources.registerTextures(m_world->textures(), stage + "/textures") ||
+        !resources.registerCollision(m_world->collision(), stage) ||
+        !resources.registerLayout(m_world->layout(), stage) ||
+        !resources.registerHazards(m_world->hazards(), stage)) {
         return false;
     }
     if (!m_combat.opponents().enemies().registerNativeResources(resources, stage + "/swarm")) {
@@ -298,10 +304,8 @@ bool PlayRewindFacade::registerNativeDigestResources() {
         return false;
     }
     return m_combat.registerOpponents(resources, stage) &&
-           m_session.world()->registerNativeResources(resources) &&
-           m_combat.registerArsenal(resources) &&
-           m_travel.portals().registerNativeResources(resources) &&
-           m_travel.relics().registerNativeResources(resources) &&
+           m_world->registerNativeResources(resources) && m_combat.registerArsenal(resources) &&
+           m_travel.registerRoutes(resources) &&
            m_combat.effects().registerNativeResources(resources) && resources.good();
 }
 
@@ -310,7 +314,7 @@ PlayRewindFacade::nativeAgreementDigest(NativeDigestProfile* profile) {
     if (profile) {
         profile->samples.clear();
     }
-    if (!m_session.isOpen() || m_session.world() == nullptr) {
+    if (!m_level.isOpen() || m_world == nullptr) {
         return std::nullopt;
     }
     bool registered = false;
@@ -336,5 +340,25 @@ PlayRewindFacade::nativeAgreementDigest(NativeDigestProfile* profile) {
         return std::nullopt;
     }
     return digest.checkedFinish();
+}
+void PlayRewindFacade::saveControl(PlayControlState& state) const {
+    m_party.saveControl(state);
+    m_combat.saveControl(state);
+    m_cameras.saveControl(state);
+    m_travel.saveControl(state);
+    m_hudLayer.saveControl(state);
+    m_dialogue.saveControl(state);
+    m_console.saveControl(state);
+    m_shop.saveControl(state);
+}
+void PlayRewindFacade::restoreControl(const PlayControlState& state) {
+    m_party.restoreControl(state);
+    m_combat.restoreControl(state);
+    m_cameras.restoreControl(state);
+    m_travel.restoreControl(state);
+    m_hudLayer.restoreControl(state);
+    m_dialogue.restoreControl(state);
+    m_console.restoreControl(state);
+    m_shop.restoreControl(state);
 }
 }

@@ -3,6 +3,7 @@
 #include "FakeHudStyles.h"
 #include "HudLookScene.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayCameraFacade.h"
 
 namespace {
 using namespace gdl;
@@ -28,8 +29,8 @@ TEST_CASE("A local checkpoint rewinds flight and shared cameras while keeping th
     CHECK(stage.digest(&saved) == before);
     REQUIRE(stage.scene.restoreLocal(saved));
     CHECK_FALSE(stage.scene.runtime(1)->ghost);
-    CHECK(stage.scene.soloCameras());
-    CHECK(stage.scene.viewSeat() == 1);
+    CHECK(stage.scene.cameras().soloCameras());
+    CHECK(stage.scene.cameras().viewSeat() == 1);
     CHECK(stage.digest() == before);
 
     stage.scene.close();

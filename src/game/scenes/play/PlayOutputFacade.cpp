@@ -1,4 +1,4 @@
-#include "game/scenes/play/PlayOutputJournal.h"
+#include "game/scenes/play/PlayOutputFacade.h"
 
 #include <algorithm>
 #include <stdexcept>
@@ -18,33 +18,51 @@ constexpr u32 kTradeCue = 1;
 constexpr u32 kLeaveCue = 2;
 }
 
-void PlayOutputJournal::pauseGameplaySounds() {
-    if (m_session.links().haptics != nullptr) {
-        m_session.links().haptics->stopRumble();
+void PlayOutputFacade::disconnect() {
+    if (m_haptics) {
+        m_haptics->stopRumble();
+    }
+    bindReceivers(nullptr, nullptr, nullptr);
+}
+
+void PlayOutputFacade::playImportedSounds() {
+    if (m_world && m_level.services().sounds && m_world->imported()) {
+        const Vec3 listener = m_party.empty() ? m_cameras.simulationCamera().position
+                                              : m_party.members().front().actor.position();
+        m_world->imported()->playSounds(*m_level.services().sounds, listener);
+        if (const auto duck = m_world->imported()->ambientMusicDuck()) {
+            m_audio.duckAmbientMusic(duck->seconds, duck->scale);
+        }
+    }
+}
+
+void PlayOutputFacade::pauseGameplaySounds() {
+    if (m_haptics != nullptr) {
+        m_haptics->stopRumble();
     }
     m_audio.pauseAmbience();
     m_triggerCues.pause(m_audio);
     m_combat.stopDeathSounds();
-    if (m_session.world() && m_session.world()->imported()) {
-        m_session.world()->imported()->pauseSounds();
+    if (m_world && m_world->imported()) {
+        m_world->imported()->pauseSounds();
     }
 }
 
-bool PlayOutputJournal::beginRecordedAudio(u64 epoch) {
-    if (!m_session.isOpen() || epoch == 0 || m_outputFrame != nullptr ||
-        m_audio.recordingSounds() || !m_audio.canAttachRecorder() || m_combat.hasLegacyAudio() ||
+bool PlayOutputFacade::beginRecordedAudio(u64 epoch) {
+    if (!m_level.isOpen() || epoch == 0 || m_outputFrame != nullptr || m_audio.recordingSounds() ||
+        !m_audio.canAttachRecorder() || m_combat.hasLegacyAudio() ||
         m_triggerCues.turningSound() != kNoSound ||
         std::ranges::any_of(m_party.members(), [](const PlayerRuntime& player) {
             return player.deathHeldCry != kNoSound || player.deathHeldSuck != kNoSound;
         })) {
         return false;
     }
-    m_recordedAudio.open(epoch, m_session.services().sounds);
+    m_recordedAudio.open(epoch, m_level.services().sounds);
     m_audio.recordTo(&m_recordedAudio);
     return true;
 }
 
-void PlayOutputJournal::endRecordedAudio() {
+void PlayOutputFacade::endRecordedAudio() {
     if (m_outputFrame != nullptr) {
         throw std::logic_error("Cannot detach scene audio during a native tick");
     }
@@ -52,32 +70,32 @@ void PlayOutputJournal::endRecordedAudio() {
     m_audio.recordTo(nullptr);
 }
 
-bool PlayOutputJournal::restartRecordedAudio(u64 epoch) {
+bool PlayOutputFacade::restartRecordedAudio(u64 epoch) {
     endRecordedAudio();
     m_recordedAudio.discard();
     return beginRecordedAudio(epoch);
 }
 
-SceneSoundEvents::Result PlayOutputJournal::reconcileRecordedAudio(
+SceneSoundEvents::Result PlayOutputFacade::reconcileRecordedAudio(
     u64 firstTick, std::span<const SceneSoundEvents::Frame> frames, std::optional<u64> newHead) {
     return m_recordedAudio.reconcileFrames(firstTick, frames, newHead);
 }
 
-SceneSoundEvents::Result PlayOutputJournal::confirmRecordedAudio(u64 allSeatsThrough) {
+SceneSoundEvents::Result PlayOutputFacade::confirmRecordedAudio(u64 allSeatsThrough) {
     return m_recordedAudio.confirm(allSeatsThrough);
 }
 
-void PlayOutputJournal::dispatchRecordedAudio(const SceneSoundEvents::Result& result) {
+void PlayOutputFacade::dispatchRecordedAudio(const SceneSoundEvents::Result& result) {
     m_recordedAudio.dispatch(result);
 }
 
-void PlayOutputJournal::serviceRecordedAudio(f32 seconds) {
+void PlayOutputFacade::serviceRecordedAudio(f32 seconds) {
     m_audio.servicePresentation(seconds);
 }
 
-void PlayOutputJournal::gatherRecordedAudio(const SessionInputs::Frame& inputs,
-                                            PlayOutcome outcome) {
-    if (!m_session.isOpen() || m_session.world() == nullptr || outcome != PlayOutcome::Running) {
+void PlayOutputFacade::gatherRecordedAudio(const SessionInputs::Frame& inputs,
+                                           PlayOutcome outcome) {
+    if (!m_level.isOpen() || m_world == nullptr || outcome != PlayOutcome::Running) {
         return;
     }
     std::vector<Vec3> listeners;
@@ -99,14 +117,14 @@ void PlayOutputJournal::gatherRecordedAudio(const SessionInputs::Frame& inputs,
         }
     }
     const auto frame = CameraFrame::of(m_cameras.presentedCamera());
-    const auto* level = m_session.world()->level();
+    const auto* level = m_world->level();
     m_audio.gatherLoops(
         listeners, {frame.position, frame.right}, level != nullptr ? level->soundVolume : 1.0f,
-        m_session.switchCutscene().active() || m_travel.promotion().active() ||
+        m_travel.switchCutscene().active() || m_travel.promotion().active() ||
             m_travel.relicCeremonyOn(),
-        &m_session.world()->scene(),
-        m_session.leaving() ? std::nullopt : m_travel.portals().flamePosition(visitors), hourglass);
-    TriggerCues::gatherAudio(*m_session.world(), m_audio);
+        &m_world->scene(),
+        m_travel.leaving() ? std::nullopt : m_travel.portals().flamePosition(visitors), hourglass);
+    TriggerCues::gatherAudio(*m_world, m_audio);
     m_combat.gatherAudio();
 }
 
@@ -122,12 +140,12 @@ void play_records::UnlockClassesCommand::execute(const PlaySceneLinks& links) co
     }
 }
 
-void PlayOutputJournal::emitOutput(OutputPayload payload) {
+void PlayOutputFacade::emitOutput(OutputPayload payload) {
     if (m_outputFrame == nullptr) {
         if (const auto* rumble = std::get_if<RumbleCommand>(&payload)) {
-            rumble->execute(m_session.links());
+            rumble->execute({.haptics = m_haptics});
         } else if (const auto* unlock = std::get_if<UnlockClassesCommand>(&payload)) {
-            unlock->execute(m_session.links());
+            unlock->execute({.unlocks = m_unlocks});
         }
         return;
     }
@@ -161,23 +179,23 @@ void PlayOutputJournal::emitOutput(OutputPayload payload) {
     m_outputFrame->journal->events.push_back(event);
 }
 
-bool PlayOutputJournal::dispatchOutput(const OutputLedger::Action& action) const {
-    if (!m_session.isOpen() || !action.event.id.valid() || action.event.loop) {
+bool PlayOutputFacade::dispatchOutput(const OutputLedger::Action& action) const {
+    if (!m_level.isOpen() || !action.event.id.valid() || action.event.loop) {
         return false;
     }
     if (const auto* rumble = std::get_if<RumbleCommand>(&action.event.payload)) {
         if (action.kind != OutputLedger::ActionKind::Present ||
             action.event.policy != OutputLedger::Policy::OneShot || rumble->player < 0 ||
-            rumble->player >= PlaySessionContext::kPlayerCount) {
+            rumble->player >= PlayLevelContext::kPlayerCount) {
             return false;
         }
-        rumble->execute(m_session.links());
+        rumble->execute({.haptics = m_haptics});
     } else if (const auto* unlock = std::get_if<UnlockClassesCommand>(&action.event.payload)) {
         if (action.kind != OutputLedger::ActionKind::Commit ||
             action.event.policy != OutputLedger::Policy::Confirmed) {
             return false;
         }
-        unlock->execute(m_session.links());
+        unlock->execute({.unlocks = m_unlocks});
     } else if (std::holds_alternative<ShopReceipt>(action.event.payload)) {
         return action.kind == OutputLedger::ActionKind::Commit &&
                action.event.policy == OutputLedger::Policy::Confirmed;
@@ -185,7 +203,7 @@ bool PlayOutputJournal::dispatchOutput(const OutputLedger::Action& action) const
     return true;
 }
 
-void PlayOutputJournal::updateAmbience() {
+void PlayOutputFacade::updateAmbience() {
     std::vector<Vec3> listeners;
     listeners.reserve(m_party.size());
     for (const PlayerRuntime& runtime : m_party.members()) {
@@ -194,12 +212,12 @@ void PlayOutputJournal::updateAmbience() {
         }
     }
     const CameraFrame frame = CameraFrame::of(m_cameras.presentedCamera());
-    const LevelInfo* level = m_session.world()->level();
+    const LevelInfo* level = m_world->level();
     m_audio.updateAmbience(listeners, AmbientEar{frame.position, frame.right},
                            level != nullptr ? level->soundVolume : 1.0f,
-                           m_session.switchCutscene().active() || m_travel.promotion().active() ||
+                           m_travel.switchCutscene().active() || m_travel.promotion().active() ||
                                m_travel.relicCeremonyOn(),
-                           &m_session.world()->scene());
+                           &m_world->scene());
     std::optional<Vec3> hourglass;
     for (const auto& runtime : m_party.members()) {
         if (!runtime.departed && runtime.life == PlayerLife::Standing &&
@@ -210,16 +228,16 @@ void PlayOutputJournal::updateAmbience() {
         }
     }
     m_audio.updateHourglass(hourglass, {frame.position, frame.right});
-    m_audio.updateMusicAreas(listeners, &m_session.world()->scene());
+    m_audio.updateMusicAreas(listeners, &m_world->scene());
 }
 
-void PlayOutputJournal::offerSoundtracks() {
+void PlayOutputFacade::offerSoundtracks() {
     std::vector<LevelSoundscape::Soundtrack> tracks;
-    LevelSoundtracks* offered = m_session.links().soundtracks;
+    LevelSoundtracks* offered = m_soundtracks;
 
-    if (offered != nullptr && m_session.world() != nullptr &&
-        m_session.world()->imported() == nullptr && !m_session.world()->ref().name.empty()) {
-        const std::string& level = m_session.world()->ref().name;
+    if (offered != nullptr && m_world != nullptr && m_world->imported() == nullptr &&
+        !m_world->ref().name.empty()) {
+        const std::string& level = m_world->ref().name;
         for (SoundtrackOffer& offer : offered->offers(level)) {
             if (!offer.usable()) {
                 continue;
@@ -232,10 +250,10 @@ void PlayOutputJournal::offerSoundtracks() {
     m_audio.offerSoundtracks(std::move(tracks));
 }
 
-void PlayOutputJournal::settleSoundtrack(bool force) {
+void PlayOutputFacade::settleSoundtrack(bool force) {
     const std::string_view asked =
-        m_session.services().config != nullptr
-            ? m_session.services().config->audio.soundtrackFor(kDarkLegacySoundtrack)
+        m_level.services().config != nullptr
+            ? m_level.services().config->audio.soundtrackFor(kDarkLegacySoundtrack)
             : kDarkLegacySoundtrack;
     if (!force && asked == m_soundtrack) {
         return;
@@ -245,17 +263,16 @@ void PlayOutputJournal::settleSoundtrack(bool force) {
     m_audio.chooseSoundtrack(asked);
 }
 
-void PlayOutputJournal::suspendForImport() {
+void PlayOutputFacade::suspendForImport() {
     endRecordedAudio();
     pauseGameplaySounds();
     m_audio.suspend();
     m_audio.releaseSounds();
 }
 
-void PlayOutputJournal::resumeAfterImport() {
-    m_audio.startMusic(m_session.services().assets, m_session.world()->level() != nullptr
-                                                        ? m_session.world()->level()->musicVolume
-                                                        : 1.0f);
+void PlayOutputFacade::resumeAfterImport() {
+    m_audio.startMusic(m_level.services().assets,
+                       m_world->level() != nullptr ? m_world->level()->musicVolume : 1.0f);
     m_audio.releaseSounds();
 }
 }

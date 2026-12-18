@@ -189,6 +189,8 @@ if(GDL_ENABLE_NETPLAY)
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineNativeBootstrapTests.cpp game/online/NativeOnlinePlayTests.cpp
         game/online/NativeOnlinePlaySecretTests.cpp
+        game/online/NativeOnlineInputTests.cpp
+        game/online/NativeOnlineTravelTests.cpp
         game/online/TowerShopTests.cpp game/online/TowerShopSavePointTests.cpp
         game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp
         game/rollback/SimulationObservationTests.cpp game/scenes/PlaySceneSimulationCameraTests.cpp
@@ -230,6 +232,7 @@ if(GDL_ENABLE_NETPLAY)
         engine/world/AnimationPlayerTests.cpp
         game/scenes/PlaySceneLocalRewindTests.cpp
         game/scenes/PlaySceneConsoleTests.cpp
+        game/scenes/PlaySceneCommandPlaybackTests.cpp
         game/scenes/ConsoleStageTests.cpp
         game/scenes/PlaySceneOutputTests.cpp
         game/rollback/SimulationObserverBossTests.cpp
@@ -308,7 +311,9 @@ if(GDL_ENABLE_NETPLAY)
         game/netplay/NativeAgreementSceneTests.cpp
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineSessionTests.cpp game/netplay/OnlineNativeBootstrapTests.cpp
-        game/online/NativeOnlinePlayTests.cpp game/online/TowerShopTests.cpp
+        game/online/NativeOnlinePlayTests.cpp
+        game/online/NativeOnlineInputTests.cpp
+        game/online/NativeOnlineTravelTests.cpp game/online/TowerShopTests.cpp
         game/online/TowerShopSavePointTests.cpp
         game/app/OnlineRunTests.cpp
         game/netplay/NativeCampaignTransportTests.cpp
@@ -342,6 +347,7 @@ target_sources(tests PRIVATE engine/io/Sha256Tests.cpp game/netplay/AssetDigestT
     game/netplay/NativeTreeCheckTests.cpp
     game/scenes/PlaySceneLocalRewindTests.cpp
     game/scenes/PlaySceneConsoleTests.cpp
+    game/scenes/PlaySceneCommandPlaybackTests.cpp
     game/scenes/ConsoleStageTests.cpp
     game/scenes/PlaySceneOutputTests.cpp
     game/rollback/SimulationObserverBossTests.cpp
@@ -360,6 +366,8 @@ target_sources(tests PRIVATE engine/io/Sha256Tests.cpp game/netplay/AssetDigestT
     game/rollback/MatchLockstepTests.cpp game/netplay/NativeAgreementTests.cpp
     game/netplay/OnlineNativeBootstrapTests.cpp game/online/NativeOnlinePlayTests.cpp
     game/online/NativeOnlinePlaySecretTests.cpp
+    game/online/NativeOnlineInputTests.cpp
+    game/online/NativeOnlineTravelTests.cpp
     game/online/TowerShopTests.cpp game/online/TowerShopSavePointTests.cpp
     game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp game/audio/SpeechTimingTests.cpp)
 target_link_libraries(tests PRIVATE Vulkan::Headers volk::volk GPUOpen::VulkanMemoryAllocator)

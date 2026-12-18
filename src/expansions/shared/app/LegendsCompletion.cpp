@@ -11,6 +11,7 @@
 #include "game/scenes/AfterLevelScene.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/PlayerSelectScene.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace gdl::game {
 std::optional<LegendsCompletedTravel> completedLegendsTravel(const PlayScene& scene) {
@@ -29,8 +30,9 @@ std::optional<LegendsCompletedTravel> completedLegendsTravel(const PlayScene& sc
         return std::nullopt;
     }
     const auto departure = level->departure();
-    if (departure ? !departure->covered(scene.transition().covering())
-                  : !scene.transition().covering() || !scene.departure().finished()) {
+    if (departure
+            ? !departure->covered(scene.travel().transition().covering())
+            : !scene.travel().transition().covering() || !scene.travel().departure().finished()) {
         return std::nullopt;
     }
     auto party = scene.party();

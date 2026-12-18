@@ -43,6 +43,7 @@ TEST_CASE(
     ImportedPlayMediator subject{stage.session, stage.party,     stage.dialogue, stage.travel,
                                  stage.output,  stage.encounter, stage.loot};
 
+    subject.connectLevel(&stage.world);
     const auto root = test::assetOrSkip("PDATA/WAR.WAD").parent_path().parent_path();
 
     auto imported = std::make_shared<RelocatingMap>();
@@ -58,7 +59,7 @@ TEST_CASE(
     REQUIRE(loaded);
     stage.add(1);
     stage.add(3);
-    stage.party.simulation()[0].ghost = true;
+    stage.party.setGhost(stage.party.member(0).actor.player(), true);
     SessionInputs::Frame frame{};
     frame[1].attackPressed = true;
     frame[3].menu.select = true;

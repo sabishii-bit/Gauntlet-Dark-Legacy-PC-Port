@@ -4,7 +4,7 @@
 
 #include "engine/core/Types.h"
 
-#include "game/players/SceneryStep.h"
+#include "game/players/SceneryStepCommand.h"
 
 namespace gdl::game {
 TEST_CASE("A refused scenery correction restores the body but keeps the new save and facing",
@@ -16,12 +16,14 @@ TEST_CASE("A refused scenery correction restores the body but keeps the new save
     actor.turnTo(1.0f);
     actor.save().progress().health = 177;
     const WorldCollision collision;
-    CHECK_FALSE(scenery_step::apply(actor, before, collision, Vec3{5, 0, 4}, 1.0f / 60));
+    const SceneryStepCommand correction({5, 0, 4}, 1.0f / 60);
+    CHECK_FALSE(correction.execute(actor, before, collision));
     CHECK(actor.position() == before.position());
     CHECK(actor.yaw() == 1.0f);
     CHECK(actor.save().progress().health == 177);
-    CHECK(scenery_step::validPosition(Vec3{100000, 0, 0}));
-    CHECK_FALSE(scenery_step::validPosition(Vec3{0, -100001, 0}));
-    CHECK_FALSE(scenery_step::validPosition(Vec3{0, 0, std::numeric_limits<f32>::quiet_NaN()}));
+    CHECK(SceneryStepCommand::validPosition(Vec3{100000, 0, 0}));
+    CHECK_FALSE(SceneryStepCommand::validPosition(Vec3{0, -100001, 0}));
+    CHECK_FALSE(
+        SceneryStepCommand::validPosition(Vec3{0, 0, std::numeric_limits<f32>::quiet_NaN()}));
 }
 }

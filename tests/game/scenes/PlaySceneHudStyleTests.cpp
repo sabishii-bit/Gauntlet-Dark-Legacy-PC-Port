@@ -45,6 +45,8 @@
 #include "game/players/TurboMeter.h"
 #include "game/rollback/ConsoleAction.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayDialogueMediator.h"
+#include "game/scenes/play/PlayHudFacade.h"
 
 namespace {
 using namespace gdl;
@@ -135,7 +137,7 @@ TEST_CASE("a HUD look's painter and its pages change no byte of the scene's dige
     CHECK(paged->device.texturesCreated == darkLegacy->device.texturesCreated + 1);
     CHECK(darkLegacy->digest() == paged->digest());
 
-    const PowerupSelector& first = paged->scene.selector(0);
+    const PowerupSelector& first = paged->scene.overlay().hud().selector(0);
     for (const u32 anchor : {HudPresses::kFirstAnchor, HudPresses::kLastTick}) {
         while (paged->tick < anchor) {
             const PlayScene::Inputs inputs = test::hudInputsAt(paged->tick + 1);
@@ -287,8 +289,8 @@ TEST_CASE("a closed selector's down, left and right reach the look's pages, an o
         from = record.calls.size();
         return seats;
     };
-    const PowerupSelector& first = paged->scene.selector(0);
-    const PowerupSelector& third = paged->scene.selector(2);
+    const PowerupSelector& first = paged->scene.overlay().hud().selector(0);
+    const PowerupSelector& third = paged->scene.overlay().hud().selector(2);
     const auto slide = [&](PowerupSelector::State until) {
         for (s32 tick = 0; tick < 2 * PowerupSelector::kSlide && first.state() != until; ++tick) {
             CHECK(press({}).empty());
@@ -364,20 +366,20 @@ TEST_CASE("the selector's presses reach no page while the scene holds them",
     // While Sumner's hint menu is up nothing is browsed, nor while it burns away; then the
     // presses are again.
     REQUIRE(scene.relocate(kSumnerSpot));
-    for (u32 guard = 0; guard < 600 && !scene.hints().active(); ++guard) {
+    for (u32 guard = 0; guard < 600 && !scene.dialogue().hintMenu().active(); ++guard) {
         fixture->step({});
     }
-    REQUIRE(scene.hints().active());
+    REQUIRE(scene.dialogue().hintMenu().active());
     usize before = browses();
     for (s32 tick = 0; tick < 30; ++tick) {
         press();
     }
     PlayScene::Inputs back{};
     back[0].menu.back = true;
-    for (u32 guard = 0; guard < 600 && scene.hints().active(); ++guard) {
+    for (u32 guard = 0; guard < 600 && scene.dialogue().hintMenu().active(); ++guard) {
         press(guard % 2 == 0 ? back : PlayScene::Inputs{});
     }
-    REQUIRE_FALSE(scene.hints().active());
+    REQUIRE_FALSE(scene.dialogue().hintMenu().active());
     CHECK(browses() == before);
     press();
     CHECK(browses() == before + 1);
@@ -392,19 +394,21 @@ TEST_CASE("the selector's presses reach no page while the scene holds them",
     PlayScene::Inputs accept{};
     accept[0].menu.select = true;
     u32 scrollHeld = 0;
-    for (u32 guard = 0; guard < 2000 && scene.intro() != PlayScene::Intro::Crystal; ++guard) {
+    for (u32 guard = 0;
+         guard < 2000 && scene.dialogue().welcome().intro() != PlayScene::Intro::Crystal; ++guard) {
         scrollHeld += scene.scroll().active() && !fixture->entering() ? 1 : 0;
         press(scene.scroll().active() && guard % 20 == 19 ? accept : PlayScene::Inputs{});
     }
-    REQUIRE(scene.intro() == PlayScene::Intro::Crystal);
+    REQUIRE(scene.dialogue().welcome().intro() == PlayScene::Intro::Crystal);
     CHECK(scrollHeld > 0);
     CHECK(browses() == before);
     u32 cutHeld = 0;
-    for (u32 guard = 0; guard < 600 && scene.intro() == PlayScene::Intro::Crystal; ++guard) {
+    for (u32 guard = 0;
+         guard < 600 && scene.dialogue().welcome().intro() == PlayScene::Intro::Crystal; ++guard) {
         cutHeld += !scene.scroll().active() && !fixture->entering() ? 1 : 0;
         press();
     }
-    REQUIRE(scene.intro() == PlayScene::Intro::Done);
+    REQUIRE(scene.dialogue().welcome().intro() == PlayScene::Intro::Done);
     CHECK(cutHeld > 0);
     CHECK(browses() == before);
     press();
@@ -478,17 +482,17 @@ TEST_CASE("under the live-hints rule Sumner's scroll keeps only its reader's pre
     scene.setLiveHints(true);
     fixture->settle();
     REQUIRE(scene.relocate(kSumnerSpot));
-    for (u32 guard = 0; guard < 600 && !scene.hints().active(); ++guard) {
+    for (u32 guard = 0; guard < 600 && !scene.dialogue().hintMenu().active(); ++guard) {
         fixture->step({});
     }
-    REQUIRE(scene.hints().active());
+    REQUIRE(scene.dialogue().hintMenu().active());
     const s32 reader = scene.hintScrollOwner();
     REQUIRE((reader == 0 || reader == 1));
     // Both seats turn a page down; only the one not reading is heeded.
     const usize from = record.calls.size();
     fixture->step(everyone(Press::Down));
     CHECK(browsedFrom(record, from) == std::vector{1 - reader});
-    CHECK(scene.hints().active());
+    CHECK(scene.dialogue().hintMenu().active());
 }
 
 TEST_CASE("a seat's presses reach no page while its member cannot act",
@@ -600,8 +604,9 @@ TEST_CASE("a look that throws in play leaves the scene drawing Dark Legacy's",
         view.players = scene.participants();
         view.pickups = &noPickups;
         for (usize seat = 0; seat < view.seats.size(); ++seat) {
-            view.seats.at(seat) = hudSeatOf(static_cast<s32>(seat), scene.participants(), closed,
-                                            classes, {.keysShown = scene.hud().relicsShown()});
+            view.seats.at(seat) =
+                hudSeatOf(static_cast<s32>(seat), scene.participants(), closed, classes,
+                          {.keysShown = scene.overlay().hud().relicsShown()});
         }
         expectedDevice.draws.clear();
         Canvas canvas;
@@ -712,7 +717,7 @@ TEST_CASE("a companion's arrow keeps above the panels of the look the HUD is dra
             1, eye.position - eye.forward() * kBehindEye - scene.actor(1)->position(),
             std::nullopt));
         fixture->render();
-        REQUIRE(scene.companionArrows().shown() == 1);
+        REQUIRE(scene.overlay().arrows().shown() == 1);
         std::optional<f32> bottom;
         for (const test::RecordedDraw& draw : fixture->device.draws) {
             // The arrow is a triangle in its character's colour; its dark rim is left out.

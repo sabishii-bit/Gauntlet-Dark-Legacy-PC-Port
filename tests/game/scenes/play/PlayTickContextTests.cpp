@@ -54,4 +54,12 @@ TEST_CASE("Game over preempts spawning and a restore switches the next tick back
     CHECK(stage.digest() == afterFirst);
     stage.scene.close();
 }
+
+TEST_CASE("A closed tick never runs a strategy or advances presentation", "[play-parts]") {
+    PlayScene scene;
+    const auto generation = scene.loadGeneration();
+    CHECK(scene.update(1.0, {}) == PlayOutcome::Running);
+    CHECK(scene.loadGeneration() == generation);
+    CHECK_FALSE(scene.isOpen());
+}
 }

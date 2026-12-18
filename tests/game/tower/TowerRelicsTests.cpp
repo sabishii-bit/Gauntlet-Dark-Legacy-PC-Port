@@ -19,6 +19,7 @@
 #include "game/level/LevelWorld.h"
 #include "game/level/NativeStateResources.h"
 #include "game/level/StageRegistry.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 #include "game/tower/TowerRelics.h"
 
 namespace {
@@ -298,12 +299,12 @@ TEST_CASE("tower return routes relic ceremonies before releasing player controls
     context.unpackedRoot = root;
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, scenario.partyMembers(), scenario.tower));
-    REQUIRE(scene.towerRelics().active());
+    REQUIRE(scene.travel().relics().active());
     const Vec3 position = scene.actor(0)->position();
     PlayScene::Inputs inputs{};
     inputs[0].move = MoveInput{Vec2{1, 0}, 1};
     s32 frames = 0;
-    while (scene.towerRelics().active() && frames++ < 1800) {
+    while (scene.travel().relics().active() && frames++ < 1800) {
         scene.update(1.0 / 30, inputs);
         REQUIRE(scene.actor(0)->position() == position);
     }
@@ -311,11 +312,11 @@ TEST_CASE("tower return routes relic ceremonies before releasing player controls
     const auto savedParty = scene.party();
     REQUIRE(savedParty[0].save.progress().relics.pendingRunes == 0);
     REQUIRE(savedParty[0].save.progress().relics.pendingShards == 0);
-    REQUIRE(scene.towerRelics().figures().count() == 2);
+    REQUIRE(scene.travel().relics().figures().count() == 2);
     scene.close();
     REQUIRE(scene.open(device, context, world, savedParty, scenario.tower));
-    REQUIRE_FALSE(scene.towerRelics().active());
-    REQUIRE(scene.towerRelics().figures().count() == 2);
+    REQUIRE_FALSE(scene.travel().relics().active());
+    REQUIRE(scene.travel().relics().figures().count() == 2);
     scene.close();
 }
 

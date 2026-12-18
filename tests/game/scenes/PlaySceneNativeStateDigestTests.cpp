@@ -17,6 +17,8 @@
 #include "game/enemies/Enemies.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
 using namespace gdl;
@@ -235,8 +237,8 @@ TEST_CASE("native scene saved hashes retain tower ceremony and costume replaceme
         save.progress().relics.addShard(8);
     }
     auto fixture = std::make_unique<Fixture>("L1", 2, save);
-    REQUIRE(fixture->scene.promotion().active() == promotion);
-    REQUIRE(fixture->scene.towerRelics().active() == !promotion);
+    REQUIRE(fixture->scene.travel().promotion().active() == promotion);
+    REQUIRE(fixture->scene.travel().relics().active() == !promotion);
     for (u32 guard = 0; guard < 500 && fixture->entering(); ++guard) {
         ++fixture->tick;
         REQUIRE(fixture->scene.update(kStep, {}) == PlayOutcome::Running);
@@ -247,14 +249,14 @@ TEST_CASE("native scene saved hashes retain tower ceremony and costume replaceme
             ++fixture->tick;
             REQUIRE(fixture->scene.update(kStep, {}) == PlayOutcome::Running);
         }
-        REQUIRE(fixture->scene.familiarTier(0) == 0);
+        REQUIRE(fixture->scene.roster().familiarTier(0) == 0);
     }
     const auto* initialFigure = fixture->scene.runtime(0)->figure.get();
     checkSuffixes(*fixture, true);
     CHECK(fixture->scene.runtime(0)->figure.get() == initialFigure);
     if (promotion) {
         REQUIRE(fixture->scene.update(kStep, {}) == PlayOutcome::Running);
-        CHECK(fixture->scene.familiarTier(0) == 1);
+        CHECK(fixture->scene.roster().familiarTier(0) == 1);
         CHECK(fixture->scene.runtime(0)->figure.get() != initialFigure);
         PlayScene::LocalSnapshot promoted;
         REQUIRE(fixture->scene.saveLocal(promoted));
@@ -283,13 +285,13 @@ TEST_CASE("native scene hash detects hidden player projectile world and fixture 
     changed();
     // The wait a player's shock or charge leaves on what it strikes, here on the swarm's first
     // slot (fxhittime[seat + 1]): nothing stands this early in G2, and no great one at all.
-    auto& swarm = fixture->scene.enemies();
+    const auto& swarm = fixture->scene.enemies();
     const auto owner = static_cast<usize>(player.actor.player()) + 1;
-    swarm.holdHits(0, owner, 0.125f);
+    fixture->scene.directOpponents().holdEnemyHits(0, owner, 0.125f);
     REQUIRE(swarm.hitWaiting(0, owner));
     changed();
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
-    auto& missiles = const_cast<EnemyMissiles&>(fixture->scene.enemyMissiles());
+    auto& missiles = const_cast<EnemyMissiles&>(fixture->scene.opponents().missiles());
     missiles.burst({0, 0, 0}, 5, 10, 0, 1, -1);
     changed();
     REQUIRE(fixture->world.triggers().size() > 0);
@@ -322,7 +324,7 @@ TEST_CASE("native scene saved hashes reject empty foreign stale and unknown reso
     // borrower must refuse a digest, not silently hash a partial scene.
     const TreeModel unknown;
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
-    auto& missiles = const_cast<EnemyMissiles&>(fixture->scene.enemyMissiles());
+    auto& missiles = const_cast<EnemyMissiles&>(fixture->scene.opponents().missiles());
     missiles.launch(EnemyMissileKind::arrow(), {0, 10, 0}, {0, 10, 30}, 1, &unknown, 0);
     PlayScene::LocalSnapshot unregistered;
     REQUIRE(fixture->scene.saveLocal(unregistered));

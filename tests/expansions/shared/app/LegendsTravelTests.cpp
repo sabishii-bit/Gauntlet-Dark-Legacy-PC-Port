@@ -12,6 +12,8 @@
 #include "game/characters/Party.h"
 #include "game/scenes/GatewayTower.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayDialogueMediator.h"
+#include "game/scenes/play/PlayPartyFacade.h"
 
 namespace {
 using namespace gdl;
@@ -65,13 +67,13 @@ TEST_CASE("Dark Legacy's Tower opens afresh for a party come home through Sumner
     for (const s32 player : {0, 1}) {
         CAPTURE(player);
         REQUIRE(tower.scene.actor(player) != nullptr);
-        CHECK_FALSE(tower.scene.fallen(player));
+        CHECK_FALSE(tower.scene.roster().fallen(player));
         const Vec3 offset = tower.scene.actor(player)->position() - entrance->position;
         CHECK(std::hypot(offset.x, offset.z) <= PlayScene::kSpawnSpacing);
     }
     // No welcome and no level beaten, but Sumner's word of his gateways for the one never told.
-    CHECK(tower.scene.intro() == PlayScene::Intro::None);
-    CHECK_FALSE(tower.scene.levelBeaten());
+    CHECK(tower.scene.dialogue().welcome().intro() == PlayScene::Intro::None);
+    CHECK_FALSE(tower.scene.dialogue().levelBeaten());
     CHECK(tower.tellingGateways());
     tower.scene.close();
 }

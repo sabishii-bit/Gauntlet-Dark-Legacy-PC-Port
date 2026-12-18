@@ -95,8 +95,8 @@ struct PlayedLevel {
         return actor != nullptr ? &actor->save() : nullptr;
     }
 
-    game::CharacterSave& save(s32 seat) {
-        game::CharacterSave* live = scene.liveSave(seat);
+    const game::CharacterSave& save(s32 seat) const {
+        const auto* live = scene.liveSave(seat);
         REQUIRE(live != nullptr);
         return *live;
     }

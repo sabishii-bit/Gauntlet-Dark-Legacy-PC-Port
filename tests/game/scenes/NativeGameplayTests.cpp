@@ -26,6 +26,8 @@
 #include "game/players/PlayerAnimator.h"
 #include "game/scenes/AfterLevelScene.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayCombatFacade.h"
+#include "game/scenes/play/PlayPartyFacade.h"
 
 namespace {
 using namespace gdl;
@@ -75,9 +77,9 @@ TEST_CASE("native tower gameplay loads player tuning and responds to movement an
     REQUIRE(scene.actor(0) != nullptr);
     REQUIRE(scene.animator(0) != nullptr);
     REQUIRE(scene.animator(0)->bound());
-    REQUIRE(scene.weaponHeld(0));
-    REQUIRE(scene.seatFigureDirectory(0));
-    CHECK(scene.seatFigureDirectory(0)->filename() == "YEL00");
+    REQUIRE(scene.roster().weaponHeld(0));
+    REQUIRE(scene.roster().seatFigureDirectory(0));
+    CHECK(scene.roster().seatFigureDirectory(0)->filename() == "YEL00");
     CHECK(scene.actor(0)->height() == stats->height);
     CHECK(scene.actor(0)->radius() == stats->width * 0.5f);
     const auto expectedStats = displayStats(*stats, 1, party.front().save.progress());
@@ -98,24 +100,24 @@ TEST_CASE("native tower gameplay loads player tuning and responds to movement an
     }
     CHECK(glm::distance(scene.actor(0)->position(), before) > 1.0f);
     CHECK(scene.actor(0)->moving());
-    for (s32 tick = 0; tick < 90 && scene.missiles().count() == 0; ++tick) {
+    for (s32 tick = 0; tick < 90 && scene.combat().missiles().count() == 0; ++tick) {
         PlayScene::Inputs attack{};
         attack[0].attack = true;
         attack[0].attackPressed = tick == 0;
         REQUIRE(scene.update(1.0 / 30, attack) == PlayOutcome::Running);
     }
-    REQUIRE(scene.missiles().count() > 0);
-    CHECK(scene.missiles().missile(0).owner == 0);
-    CHECK(scene.missiles().missile(0).damage > 0);
+    REQUIRE(scene.combat().missiles().count() > 0);
+    CHECK(scene.combat().missiles().missile(0).owner == 0);
+    CHECK(scene.combat().missiles().missile(0).damage > 0);
     device.draws.clear();
-    scene.missiles().draw(device, Mat4{1}, world.lighting());
+    scene.combat().missiles().draw(device, Mat4{1}, world.lighting());
     REQUIRE_FALSE(device.draws.empty());
     device.draws.clear();
     scene.render(device, makeScreenProjection(512, 384), 512, 384);
     REQUIRE_FALSE(device.draws.empty());
     scene.close(); // release figures/effect borrowers before world and device
-    CHECK(scene.missiles().count() == 0);
-    CHECK(scene.actorCount() == 0);
+    CHECK(scene.combat().missiles().count() == 0);
+    CHECK(scene.roster().empty());
 }
 
 TEST_CASE("native Courtyard tentacle knocks down the knight on the water-side sweep edge",
@@ -178,9 +180,9 @@ TEST_CASE("native Courtyard tentacle knocks down the knight on the water-side sw
     arrival.welcome = false;
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, arrival));
-    scene.enemies().close();
-    scene.generators().clear();
-    scene.critters().close();
+    scene.directOpponents().closeEnemies();
+    scene.directOpponents().clearGenerators();
+    scene.directOpponents().closeCritters();
     for (s32 frame = 0;
          frame < 1200 && !(crossing.fired && world.triggers().settled(crossing.target)); ++frame) {
         REQUIRE(scene.update(step, {}) == PlayOutcome::Running);
@@ -197,23 +199,23 @@ TEST_CASE("native Courtyard tentacle knocks down the knight on the water-side sw
     REQUIRE(scene.animator(0));
     // Only the tentacle can supply the hit; a nearby grunt must not make this
     // regression pass while the actual trap misses.
-    scene.enemies().close();
-    scene.generators().clear();
-    scene.critters().close();
+    scene.directOpponents().closeEnemies();
+    scene.directOpponents().clearGenerators();
+    scene.directOpponents().closeCritters();
     usize tentacle = 0;
-    while (tentacle < scene.traps().size() &&
-           (scene.traps().trap(tentacle).subtype != Traps::kBlades ||
-            !scene.traps().trap(tentacle).shown)) {
+    while (tentacle < scene.fixtures().traps().size() &&
+           (scene.fixtures().traps().trap(tentacle).subtype != Traps::kBlades ||
+            !scene.fixtures().traps().trap(tentacle).shown)) {
         ++tentacle;
     }
-    REQUIRE(tentacle < scene.traps().size());
+    REQUIRE(tentacle < scene.fixtures().traps().size());
     bool knockedDown = false;
     bool damagedByStrike = false;
     for (s32 frame = 0; frame < 1200 && !knockedDown; ++frame) {
         const auto before = scene.actor(0)->save().health();
         REQUIRE(scene.update(step, {}) == PlayOutcome::Running);
         if (scene.actor(0)->save().health() < before - 1) {
-            CHECK(scene.traps().trap(tentacle).action == 2);
+            CHECK(scene.fixtures().traps().trap(tentacle).action == 2);
             damagedByStrike = true;
         }
         const auto action = scene.animator(0)->action();

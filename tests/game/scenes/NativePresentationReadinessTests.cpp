@@ -18,6 +18,7 @@
 #include "TestSupport.h"
 #include "game/hud/LevelMessages.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/tower/SumnerVisit.h"
 
 namespace {
@@ -252,7 +253,7 @@ TEST_CASE("native scene readiness includes Sumner only for the tower and revokes
     // This fixture owns the menu; drop its borrowed art to model an optional
     // tower-load failure, without modifying message assets or gameplay state.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
-    const_cast<HintMenu&>(owners->scene.hints()).setArt({});
+    const_cast<HintMenu&>(owners->scene.dialogue().hintMenu()).setArt({});
     CHECK(owners->scene.nativePresentationReady() == (name != "L1"));
     owners->scene.close();
     CHECK_FALSE(owners->scene.nativePresentationReady());

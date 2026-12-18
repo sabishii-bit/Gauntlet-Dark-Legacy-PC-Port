@@ -13,6 +13,7 @@
 
 #include "game/characters/CharacterProfile.h"
 #include "game/rollback/LocalStateHistory.h"
+#include "game/scenes/play/PlayDialogueMediator.h"
 
 namespace gdl::game {
 
@@ -527,7 +528,8 @@ bool NativeRollbackDriver::sample(const SessionInputs::Frame& local,
             const auto& pending = data.pending[index];
             command.console = pending.console;
             command.pressedButtons |= pending.pressedButtons;
-            if (data.scene->hints().acceptsTopic(pending.hintTopic, pending.hintRevision)) {
+            if (data.scene->dialogue().hintMenu().acceptsTopic(pending.hintTopic,
+                                                               pending.hintRevision)) {
                 command.hintTopic = pending.hintTopic;
                 command.hintRevision = pending.hintRevision;
                 command.pressedButtons &= ~static_cast<u32>(CommandPress::MenuAny);

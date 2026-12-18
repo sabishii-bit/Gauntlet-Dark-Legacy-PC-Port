@@ -11,22 +11,23 @@
 #include "game/level/TriggerCues.h"
 #include "game/rollback/FrameEventLedger.h"
 #include "game/rollback/SessionInputs.h"
-#include "game/scenes/play/PlayCameraChain.h"
+#include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayCombatFacade.h"
+#include "game/scenes/play/PlayLevelContext.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayRecords.h"
-#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelFacade.h"
 
 namespace gdl::game {
-class PlayOutputJournal {
+class PlayOutputFacade {
 public:
-    PlayOutputJournal(LevelSoundscape& audioRef, TriggerCues& triggerCuesRef,
-                      PlaySessionContext& sessionRef, PlayPartyFacade& partyRef,
-                      PlayCombatFacade& combatRef, PlayTravelFacade& travelRef,
-                      PlayCameraChain& camerasRef)
-        : m_audio(audioRef), m_triggerCues(triggerCuesRef), m_session(sessionRef),
-          m_party(partyRef), m_combat(combatRef), m_travel(travelRef), m_cameras(camerasRef) {}
+    void connectLevel(LevelWorld* world) { m_world = world; }
+    PlayOutputFacade(LevelSoundscape& audioRef, TriggerCues& triggerCuesRef,
+                     const PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
+                     PlayCombatFacade& combatRef, PlayTravelFacade& travelRef,
+                     PlayCameraFacade& camerasRef)
+        : m_audio(audioRef), m_triggerCues(triggerCuesRef), m_level(levelRef), m_party(partyRef),
+          m_combat(combatRef), m_travel(travelRef), m_cameras(camerasRef) {}
 
     using RumbleCommand = play_records::RumbleCommand;
     using UnlockClassesCommand = play_records::UnlockClassesCommand;
@@ -71,6 +72,13 @@ public:
         return result;
     }
 
+    void bindReceivers(Haptics* haptics, ClassUnlocks* unlocks, LevelSoundtracks* soundtracks) {
+        m_haptics = haptics;
+        m_unlocks = unlocks;
+        m_soundtracks = soundtracks;
+    }
+    void disconnect();
+    void playImportedSounds();
     void pauseGameplaySounds();
     bool beginRecordedAudio(u64 epoch);
     void endRecordedAudio();
@@ -91,13 +99,17 @@ public:
     void resumeAfterImport();
 
 private:
+    LevelWorld* m_world = nullptr;
+    Haptics* m_haptics = nullptr;
+    ClassUnlocks* m_unlocks = nullptr;
+    LevelSoundtracks* m_soundtracks = nullptr;
     LevelSoundscape& m_audio;
     TriggerCues& m_triggerCues;
-    PlaySessionContext& m_session;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayCombatFacade& m_combat;
     PlayTravelFacade& m_travel;
-    PlayCameraChain& m_cameras;
+    PlayCameraFacade& m_cameras;
     struct OutputFrame {
         u64 epoch = 0;
         u64 tick = 0;
@@ -105,7 +117,7 @@ private:
     };
     class Recording {
     public:
-        Recording(PlayOutputJournal& owner, OutputFrame& frame) : m_owner(owner) {
+        Recording(PlayOutputFacade& owner, OutputFrame& frame) : m_owner(owner) {
             m_owner.m_outputFrame = &frame;
         }
         ~Recording() {
@@ -115,7 +127,7 @@ private:
         GDL_NON_COPYABLE_NON_MOVABLE(Recording);
 
     private:
-        PlayOutputJournal& m_owner;
+        PlayOutputFacade& m_owner;
     };
 
     OutputFrame* m_outputFrame = nullptr;

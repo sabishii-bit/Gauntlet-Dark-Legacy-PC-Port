@@ -36,6 +36,11 @@
 #include "expansions/shared/scenes/LegendsTraversal.h"
 #include "game/party/PartyTeleport.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayCameraFacade.h"
+#include "game/scenes/play/PlayCombatFacade.h"
+#include "game/scenes/play/PlayDialogueMediator.h"
+#include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 #include "game/tower/TowerGateways.h"
 
 namespace {
@@ -171,9 +176,9 @@ struct SumnerScene {
         REQUIRE_FALSE(scene.spawning());
         REQUIRE(level->opponentsReady());
         REQUIRE_FALSE(entering());
-        REQUIRE_FALSE(scene.hints().active());
+        REQUIRE_FALSE(scene.dialogue().hintMenu().active());
         REQUIRE_FALSE(scene.scroll().active());
-        REQUIRE(scene.actorCount() == 2);
+        REQUIRE(scene.roster().size() == 2);
     }
 
     GDL_NON_COPYABLE_NON_MOVABLE(SumnerScene);
@@ -184,10 +189,11 @@ struct SumnerScene {
     }
 
     void approach() {
-        REQUIRE_FALSE(scene.hints().active());
-        for (u32 tick = 0; tick < 600 && !scene.hints().active(); ++tick) {
+        REQUIRE_FALSE(scene.dialogue().hintMenu().active());
+        for (u32 tick = 0; tick < 600 && !scene.dialogue().hintMenu().active(); ++tick) {
             const Vec3 delta = tower.residentVolumes[1].centre - scene.actor(1)->position();
-            const f32 heading = std::atan2(delta.x, delta.z) - scene.simulationCamera().yaw;
+            const f32 heading =
+                std::atan2(delta.x, delta.z) - scene.cameras().simulationCamera().yaw;
             PlayScene::Inputs inputs{};
             inputs[1].move = {{std::sin(heading), std::cos(heading)}, .65f};
             step(inputs);
@@ -195,7 +201,7 @@ struct SumnerScene {
         INFO("Visitor position " << scene.actor(1)->position().x << ", "
                                  << scene.actor(1)->position().y << ", "
                                  << scene.actor(1)->position().z);
-        REQUIRE(scene.hints().active());
+        REQUIRE(scene.dialogue().hintMenu().active());
         CHECK_FALSE(scene.canPause(0));
         CHECK_FALSE(scene.canPause(1));
         for (u32 tick = 0; tick < 90; ++tick) {
@@ -204,7 +210,7 @@ struct SumnerScene {
     }
 
     void choose(usize row, s32 seat = 1) {
-        const auto area = scene.hints().topics().itemArea(row);
+        const auto area = scene.dialogue().hintMenu().topics().itemArea(row);
         PlayScene::Inputs input{};
         input[static_cast<usize>(seat)].menu.pointer =
             Vec2{area.x + area.width * .5f, area.y + area.height * .5f};
@@ -228,7 +234,7 @@ struct SumnerScene {
             step(input);
         }
         REQUIRE_FALSE(scene.scroll().active());
-        REQUIRE_FALSE(scene.hints().active());
+        REQUIRE_FALSE(scene.dialogue().hintMenu().active());
         return words(prose);
     }
 
@@ -271,7 +277,7 @@ struct SumnerScene {
         text.setFont(&heading.font, &sheet);
         Canvas canvas;
         canvas.begin(expected, Mat4{1});
-        const auto area = scene.hints().topics().backdropArea();
+        const auto area = scene.dialogue().hintMenu().topics().backdropArea();
         text.draw(
             canvas, -256, static_cast<s32>(area.y + 10 * LegendsN64Frame::kRow),
             strings.get(legendsN64SumnerTextKey(441)),
@@ -289,7 +295,7 @@ TEST_CASE("Native Tower podium contact routes the complete Sumner menu to its vi
     const Vec3 start = fixture.scene.actor(1)->position();
     fixture.approach();
     CHECK(glm::distance(start, fixture.scene.actor(1)->position()) > 1.0f);
-    const auto& menu = fixture.scene.hints().topics();
+    const auto& menu = fixture.scene.dialogue().hintMenu().topics();
     const std::array<s32, 6> actions{0x11, 0x15, 0x2e, 0xd, 0x2f, 2};
     const std::array<u32, 6> labels{426, 430, 442, 443, 444, 445};
     REQUIRE(menu.definition().items.size() == actions.size());
@@ -304,22 +310,22 @@ TEST_CASE("Native Tower podium contact routes the complete Sumner menu to its vi
     // The first local player cannot operate the second player's native menu.
     const auto selection = menu.selection();
     fixture.choose(2, 0);
-    REQUIRE(fixture.scene.hints().active());
+    REQUIRE(fixture.scene.dialogue().hintMenu().active());
     CHECK(menu.selection() == selection);
     PlayScene::Inputs wrong{};
     wrong[0].menu.escape = true;
     wrong[0].menu.down = true;
     wrong[0].menu.select = true;
     fixture.step(wrong);
-    REQUIRE(fixture.scene.hints().active());
+    REQUIRE(fixture.scene.dialogue().hintMenu().active());
     CHECK(menu.selection() == selection);
     fixture.choose(2);
-    CHECK_FALSE(fixture.scene.hints().active());
+    CHECK_FALSE(fixture.scene.dialogue().hintMenu().active());
     CHECK(fixture.readPages() == words(fixture.strings.get(legendsN64SumnerTextKey(500))));
 
     fixture.approach();
     fixture.choose(0); // Native Continue: return to gameplay, not the GDL hint-page menu.
-    CHECK_FALSE(fixture.scene.hints().active());
+    CHECK_FALSE(fixture.scene.dialogue().hintMenu().active());
     CHECK_FALSE(fixture.scene.scroll().active());
     CHECK(fixture.scene.canPause(1));
 
@@ -330,10 +336,10 @@ TEST_CASE("Native Tower podium contact routes the complete Sumner menu to its vi
     PlayScene::Inputs escape{};
     escape[1].menu.escape = true;
     fixture.step(escape);
-    for (u32 tick = 0; tick < 300 && fixture.scene.hints().active(); ++tick) {
+    for (u32 tick = 0; tick < 300 && fixture.scene.dialogue().hintMenu().active(); ++tick) {
         fixture.step();
     }
-    CHECK_FALSE(fixture.scene.hints().active());
+    CHECK_FALSE(fixture.scene.dialogue().hintMenu().active());
     CHECK(fixture.scene.canPause(1));
 }
 
@@ -341,7 +347,7 @@ TEST_CASE("The N64 Tower's Sumner ends his menu with the gateways, his own world
           "[legends][sumner-integration][gateways][assets]") {
     SumnerScene fixture{std::nullopt, false, true};
     fixture.approach();
-    const auto& menu = fixture.scene.hints().topics();
+    const auto& menu = fixture.scene.dialogue().hintMenu().topics();
     // His six native rows as they were, then Legacy of Legends; nothing looked for on disk yet.
     const std::array<s32, 6> actions{0x11, 0x15, 0x2e, 0xd, 0x2f, 2};
     REQUIRE(menu.definition().items.size() == actions.size() + 1);
@@ -363,8 +369,8 @@ TEST_CASE("The N64 Tower's Sumner ends his menu with the gateways, his own world
         fixture.gateways.offered = {{0, "legends.n64.gateway.label", n64},
                                     {1, "legends.dreamcast.gateway.label", dreamcast}};
         fixture.choose(6);
-        REQUIRE(fixture.scene.hints().reading());
-        const auto& list = fixture.scene.hints().page();
+        REQUIRE(fixture.scene.dialogue().hintMenu().reading());
+        const auto& list = fixture.scene.dialogue().hintMenu().page();
         CHECK(list.definition().backdrop == "TEXTSCROLL");
         REQUIRE(list.definition().items.size() == places.size());
         for (usize i = 0; i < places.size(); ++i) {
@@ -375,21 +381,21 @@ TEST_CASE("The N64 Tower's Sumner ends his menu with the gateways, his own world
         CHECK(list.definition().items[2].enabled == dreamcast);
         // Back goes to his own menu, in his own look.
         fixture.step(escape);
-        REQUIRE(fixture.scene.hints().active());
-        REQUIRE_FALSE(fixture.scene.hints().reading());
-        CHECK(fixture.scene.hints().topics().definition().backdrop == "TEXTSCROLL");
+        REQUIRE(fixture.scene.dialogue().hintMenu().active());
+        REQUIRE_FALSE(fixture.scene.dialogue().hintMenu().reading());
+        CHECK(fixture.scene.dialogue().hintMenu().topics().definition().backdrop == "TEXTSCROLL");
     }
     CHECK(fixture.gateways.asks == 4);
     // The party's own tower chosen: the menu goes, and the way home is the party's request.
     fixture.choose(6);
-    const auto home = fixture.scene.hints().page().itemArea(0);
+    const auto home = fixture.scene.dialogue().hintMenu().page().itemArea(0);
     PlayScene::Inputs click{};
     click[1].menu.pointer = Vec2{home.x + home.width * .5f, home.y + home.height * .5f};
     click[1].menu.pointerPressed = true;
     fixture.step(click);
-    REQUIRE(fixture.scene.gatewayRequest());
-    CHECK(*fixture.scene.gatewayRequest() == GatewayDestination{});
-    CHECK_FALSE(fixture.scene.hints().active());
+    REQUIRE(fixture.scene.dialogue().gateway().destination());
+    CHECK(*fixture.scene.dialogue().gateway().destination() == GatewayDestination{});
+    CHECK_FALSE(fixture.scene.dialogue().hintMenu().active());
     CHECK_FALSE(fixture.scene.canPause(1)); // held now until the party is taken
 }
 
@@ -404,22 +410,23 @@ TEST_CASE("Through the N64 Tower's gateways the party is teleported home or on t
                                 {1, "legends.dreamcast.gateway.label", true}};
     fixture.approach();
     fixture.choose(6);
-    REQUIRE(fixture.scene.hints().reading());
-    const auto place = fixture.scene.hints().page().itemArea(row);
+    REQUIRE(fixture.scene.dialogue().hintMenu().reading());
+    const auto place = fixture.scene.dialogue().hintMenu().page().itemArea(row);
     PlayScene::Inputs click{};
     click[1].menu.pointer = Vec2{place.x + place.width * .5f, place.y + place.height * .5f};
     click[1].menu.pointerPressed = true;
     fixture.step(click);
     const GatewayDestination chosen = row == 0 ? GatewayDestination{} : GatewayDestination{1};
-    REQUIRE(fixture.scene.gatewayRequest() == chosen);
-    CHECK_FALSE(fixture.scene.hints().active());
+    REQUIRE(fixture.scene.dialogue().gateway().destination() == chosen);
+    CHECK_FALSE(fixture.scene.dialogue().hintMenu().active());
     // Held where they chose, nobody pausing, both are teleported away as the good wizard takes
     // a party; the Tower's own way out through its portals never begins.
     const std::array stood{fixture.scene.actor(0)->position(), fixture.scene.actor(1)->position()};
     const auto teleports = [&] {
         usize count = 0;
-        for (usize i = 0; i < fixture.scene.effects().count(); ++i) {
-            count += fixture.scene.effects().effect(i).name == PartyTeleport::kEffect ? 1 : 0;
+        for (usize i = 0; i < fixture.scene.combat().effects().count(); ++i) {
+            count +=
+                fixture.scene.combat().effects().effect(i).name == PartyTeleport::kEffect ? 1 : 0;
         }
         return count;
     };
@@ -444,7 +451,7 @@ TEST_CASE("Through the N64 Tower's gateways the party is teleported home or on t
     REQUIRE(outcome == PlayOutcome::Travel);
     CHECK(sparkled == 2); // one at each member's feet
     CHECK(fixture.scene.gatewayDeparture() == chosen);
-    CHECK(fixture.scene.transition().covering());
+    CHECK(fixture.scene.travel().transition().covering());
     // A place that does not open leaves the party where it stood, free to pause and walk on.
     REQUIRE(fixture.scene.cancelGatewayDeparture());
     CHECK_FALSE(fixture.scene.leaving());
@@ -457,16 +464,17 @@ TEST_CASE("Native Tower return presents new milestones once and restores the mat
           "[legends][sumner-integration][native-progress-flow][assets]") {
     SumnerScene fixture;
     const auto before = fixture.scene.party();
-    auto* save = fixture.scene.liveSave(1);
+    const auto* save = fixture.scene.liveSave(1);
     REQUIRE(save);
-    auto& native = save->progress().legendsProgress(LegendsPlatform::N64);
+    auto updated = *save;
+    auto& native = updated.progress().legendsProgress(LegendsPlatform::N64);
     native.obelisks = 7;
     native.runestones = 1;
     native.shards = 1;
     REQUIRE(native.recordCompleted("mount6"));
     // Pass through the real save serialization boundary before the Tower sees
     // these pieces. Neither the GDL nor Dreamcast campaign authorizes this gate.
-    *save = CharacterSave::fromJson(save->toJson());
+    REQUIRE(fixture.scene.replaceSave(1, CharacterSave::fromJson(updated.toJson())));
     const auto returned = fixture.scene.party();
     fixture.level->announceProgress(before, returned);
     fixture.step();
@@ -631,7 +639,7 @@ TEST_CASE("A Tower return opens on its ceremony with the party standing, turned 
     // Setup e08694e4 opens the visit in state 0x12, whose arrival (game.bin e004b070) stands
     // the party without e004b098's entrance effect. The arrival hold itself still runs.
     CHECK(fixture.scene.spawning());
-    CHECK(fixture.scene.spawnEffectCount() == 0);
+    CHECK(fixture.scene.travel().arrival().effectCount() == 0);
     // e0860198 stands Sumner at e086a678; the cut (e0860620) turns each arrived player to
     // e0010e50's arc tangent of his x and z offsets, through e0048acc. Sumner keeps his yaw.
     const auto overlay = readFile(fixture.root / "_program/Tower.bin");

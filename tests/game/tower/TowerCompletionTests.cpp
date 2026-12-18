@@ -17,6 +17,7 @@
 #include "game/app/Scenario.h"
 #include "game/characters/CharacterSave.h"
 #include "game/level/TowerAccess.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 #include "game/tower/LevelBeaten.h"
 #include "game/tower/TowerCompletion.h"
 #include "game/tower/TowerRelics.h"
@@ -375,12 +376,12 @@ TEST_CASE("tower completion runs after arrival and promotions and releases contr
     std::vector<Kind> speeches;
     s32 frames = 0;
     bool promotionSeen = false;
-    while (scene.towerRelics().active() && frames++ < 5000) {
+    while (scene.travel().relics().active() && frames++ < 5000) {
         REQUIRE_FALSE(scene.canPause(0));
         REQUIRE_FALSE(scene.canJoin(1));
         scene.update(1.0 / 30, inputs);
         REQUIRE(scene.actor(0)->position() == position);
-        const auto& ceremony = scene.towerRelics();
+        const auto& ceremony = scene.travel().relics();
         const auto* entry = ceremony.current();
         if (scene.actor(0)->save().progress().promotedLevel == 20) {
             promotionSeen = true;
@@ -438,12 +439,12 @@ TEST_CASE("tower completion runs after arrival and promotions and releases contr
     REQUIRE(relics.pendingRunes == 0);
     REQUIRE(relics.pendingShards == 0);
     REQUIRE(relics.pendingCeremonies == 0);
-    REQUIRE(scene.towerRelics().figures().count() == 21);
+    REQUIRE(scene.travel().relics().figures().count() == 21);
     scene.close();
     REQUIRE(scene.open(device, context, world, saved, scenario.tower));
-    REQUIRE_FALSE(scene.towerRelics().active());
+    REQUIRE_FALSE(scene.travel().relics().active());
     REQUIRE(route("e1").alpha == 1);
-    REQUIRE(scene.towerRelics().figures().count() == 21);
+    REQUIRE(scene.travel().relics().figures().count() == 21);
     scene.close();
 }
 
@@ -463,7 +464,8 @@ TEST_CASE("saving between final shard placement and speech resumes only the foll
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, scenario.partyMembers(), scenario.tower));
     s32 frames = 0;
-    while (scene.towerRelics().current()->kind != TowerRelics::Kind::Followup && frames++ < 2000) {
+    while (scene.travel().relics().current()->kind != TowerRelics::Kind::Followup &&
+           frames++ < 2000) {
         scene.update(1.0 / 30, {});
     }
     REQUIRE(frames < 2000);
@@ -474,15 +476,15 @@ TEST_CASE("saving between final shard placement and speech resumes only the foll
             TowerCompletion::bit(Kind::Window));
     scene.close();
     REQUIRE(scene.open(device, context, world, saved, scenario.tower));
-    REQUIRE(scene.towerRelics().current()->kind == TowerRelics::Kind::Followup);
-    REQUIRE(scene.towerRelics().figures().count() == 8);
+    REQUIRE(scene.travel().relics().current()->kind == TowerRelics::Kind::Followup);
+    REQUIRE(scene.travel().relics().figures().count() == 8);
     frames = 0;
-    while (scene.towerRelics().active() && frames++ < 2000) {
+    while (scene.travel().relics().active() && frames++ < 2000) {
         scene.update(1.0 / 30, {});
     }
     REQUIRE(frames < 2000);
     REQUIRE(scene.party()[0].save.progress().relics.pendingCeremonies == 0);
-    REQUIRE(scene.towerRelics().figures().count() == 8);
+    REQUIRE(scene.travel().relics().figures().count() == 8);
     scene.close();
 }
 
@@ -516,10 +518,10 @@ TEST_CASE("back from the fortress without the thirteenth runestone Sumner says s
     options.beaten = kFortress;
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, options));
-    REQUIRE(scene.promotion().active());
-    REQUIRE(scene.towerRelics().active());
-    REQUIRE(scene.towerRelics().current()->kind == TowerRelics::Kind::Followup);
-    REQUIRE(scene.towerRelics().current()->followup() == Kind::ThirteenMissing);
+    REQUIRE(scene.travel().promotion().active());
+    REQUIRE(scene.travel().relics().active());
+    REQUIRE(scene.travel().relics().current()->kind == TowerRelics::Kind::Followup);
+    REQUIRE(scene.travel().relics().current()->followup() == Kind::ThirteenMissing);
     // The promotion opened Sumner's speaking and ended none of it, so he goes on to the
     // battlefield's wing from the promotion's camera (its event marker is 11), not the
     // runestone bank's 181, and at once, the promotion having spent the speech's lead.
@@ -532,22 +534,22 @@ TEST_CASE("back from the fortress without the thirteenth runestone Sumner says s
     s32 frames = 0;
     s32 promotionOver = -1;
     s32 firstWords = -1;
-    while (scene.towerRelics().active() && frames++ < 6000) {
+    while (scene.travel().relics().active() && frames++ < 6000) {
         REQUIRE_FALSE(scene.canPause(0));
         REQUIRE_FALSE(scene.canJoin(1));
         scene.update(step, inputs);
         REQUIRE(scene.actor(0)->position() == position);
-        if (promotionOver < 0 && !scene.promotion().active()) {
+        if (promotionOver < 0 && !scene.travel().promotion().active()) {
             promotionOver = frames;
         }
-        if (scene.showingRelicCeremony()) {
-            REQUIRE_FALSE(scene.promotion().active());
+        if (scene.travel().relicCeremonyOn()) {
+            REQUIRE_FALSE(scene.travel().promotion().active());
             CHECK(scene.viewCamera().position == camera->position);
-            if (firstWords < 0 && scene.towerRelics().captionLetters() > 0) {
+            if (firstWords < 0 && scene.travel().relics().captionLetters() > 0) {
                 firstWords = frames;
             }
-            spoken =
-                spoken || scene.towerRelics().caption() == "You did not find the 13th Runestone.";
+            spoken = spoken ||
+                     scene.travel().relics().caption() == "You did not find the 13th Runestone.";
         }
     }
     REQUIRE(frames < 6000);
@@ -564,7 +566,7 @@ TEST_CASE("back from the fortress without the thirteenth runestone Sumner says s
     // Nothing of it is kept: back another way, the party hears it no more.
     options.beaten.reset();
     REQUIRE(scene.open(device, context, world, saved, options));
-    CHECK_FALSE(scene.towerRelics().active());
+    CHECK_FALSE(scene.travel().relics().active());
     scene.close();
 }
 
@@ -593,45 +595,45 @@ TEST_CASE("back from the temple with a promotion due, the Underworld opens befor
     context.unpackedRoot = root;
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, scenario.tower));
-    REQUIRE(scene.promotion().active());
-    REQUIRE(scene.towerRelics().active());
-    REQUIRE(scene.towerRelics().current()->kind == TowerRelics::Kind::Followup);
-    REQUIRE(scene.towerRelics().current()->followup() == Kind::Underworld);
-    REQUIRE(scene.towerRelics().phase() == TowerRelics::Phase::Reveal);
+    REQUIRE(scene.travel().promotion().active());
+    REQUIRE(scene.travel().relics().active());
+    REQUIRE(scene.travel().relics().current()->kind == TowerRelics::Kind::Followup);
+    REQUIRE(scene.travel().relics().current()->followup() == Kind::Underworld);
+    REQUIRE(scene.travel().relics().phase() == TowerRelics::Phase::Reveal);
     const auto* reveal = world.layout().findLocator(LocatorKind::TriggerCamera,
                                                     TowerCompletion::camera(Kind::Underworld));
     REQUIRE(reveal != nullptr);
     // The temple's wing is event marker 9: the promotion speaks from camera 249.
     const auto* promotionCamera = world.layout().findLocator(LocatorKind::TriggerCamera, 249);
     REQUIRE(promotionCamera != nullptr);
-    REQUIRE(scene.promotion().camera().has_value());
-    REQUIRE(scene.promotion().camera()->position == promotionCamera->position);
+    REQUIRE(scene.travel().promotion().camera().has_value());
+    REQUIRE(scene.travel().promotion().camera()->position == promotionCamera->position);
     bool revealed = false;
     bool promoting = false;
     s32 frames = 0;
     s32 promotionOver = -1;
     s32 firstWords = -1;
-    while (scene.towerRelics().active() && frames++ < 6000) {
+    while (scene.travel().relics().active() && frames++ < 6000) {
         scene.update(step, {});
-        const auto& relics = scene.towerRelics();
+        const auto& relics = scene.travel().relics();
         const bool promoted = scene.actor(0)->save().progress().promotedLevel == 30;
         if (relics.phase() == TowerRelics::Phase::Reveal) {
             // The route opens first, once the party stands, the promotion waiting for it.
             REQUIRE_FALSE(promoted);
-            if (scene.showingRelicCeremony()) {
+            if (scene.travel().relicCeremonyOn()) {
                 CHECK(scene.viewCamera().position == reveal->position);
                 revealed = true;
             }
-        } else if (scene.promotion().active()) {
+        } else if (scene.travel().promotion().active()) {
             REQUIRE(revealed);
-            CHECK_FALSE(scene.showingRelicCeremony());
+            CHECK_FALSE(scene.travel().relicCeremonyOn());
             CHECK(scene.viewCamera().position == promotionCamera->position);
             promoting = true;
         } else {
             if (promotionOver < 0) {
                 promotionOver = frames;
             }
-            if (scene.showingRelicCeremony()) {
+            if (scene.travel().relicCeremonyOn()) {
                 CHECK(scene.viewCamera().position == promotionCamera->position);
                 if (firstWords < 0 && relics.captionLetters() > 0) {
                     firstWords = frames;

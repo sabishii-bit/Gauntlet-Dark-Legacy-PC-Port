@@ -14,17 +14,19 @@ using namespace gdl::game;
 TEST_CASE("The exit sees party indices while stillness and saves follow seat numbers",
           "[play-parts]") {
 
-    PlaySessionContext session;
+    const PlayLevelContext session;
     PlayPartyFacade party(session);
     for (const s32 seat : {3, 0, 2}) {
         {
             PlayerRuntime player;
             player.actor.spawn(seat, CharacterSave{}, nullptr, {0, 0, 0}, 0);
+            if (seat == 3) {
+                player.life = PlayerLife::Dying;
+            }
+            player.ghost = seat == 0;
             party.addMember(std::move(player));
         }
     }
-    party.simulation()[0].life = PlayerLife::Dying;
-    party.simulation()[1].ghost = true;
     SessionInputs::Frame input{};
     input[2].move.magnitude = 1;
     const auto moving = party.portalVisitors(&input);
@@ -36,22 +38,33 @@ TEST_CASE("The exit sees party indices while stillness and saves follow seat num
     REQUIRE(stopped.size() == 1);
     CHECK(stopped.front().still);
     party.setSaveSlot(0, 7);
-    CHECK(party.simulation()[1].slot == 7);
-    CHECK_FALSE(party.simulation()[0].slot);
+    CHECK(party.members()[1].slot == 7);
+    CHECK_FALSE(party.members()[0].slot);
     CHECK(party.fallen(3));
     CHECK_FALSE(party.fallen(2));
 }
 
 TEST_CASE("Party history rejects snapshots with an incompatible roster", "[play-parts]") {
-    PlaySessionContext session;
+    const PlayLevelContext session;
     PlayPartyFacade party(session);
     const TowerCeremonies ceremonies{};
-    PlayPartyFacade::Memento saved;
+    PlayPartyFacade::HistoryRecord saved;
     party.saveLocal(saved);
     REQUIRE(party.admits(saved, ceremonies));
     PlayerRuntime player;
     player.actor.spawn(1, CharacterSave{}, nullptr, {}, 0);
     party.addMember(std::move(player));
     CHECK_FALSE(party.admits(saved, ceremonies));
+}
+
+TEST_CASE("Unlocking the tower counts only the players who stayed", "[play-parts]") {
+    const PlayLevelContext level;
+    PlayPartyFacade party(level);
+    PlayerRuntime guest;
+    guest.departed = true;
+    party.addMember(std::move(guest));
+    CHECK(party.unlockTower() == 0);
+    party.addMember(PlayerRuntime{});
+    CHECK(party.unlockTower() == 1);
 }
 }

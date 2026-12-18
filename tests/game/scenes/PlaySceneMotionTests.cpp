@@ -91,30 +91,30 @@ struct FieldsFoe {
         }
         REQUIRE_FALSE(entering());
         start = actor().position();
-        auto& enemies = scene.enemies();
+        const auto& enemies = scene.enemies();
         REQUIRE(enemies.within(start, 12).empty());
         REQUIRE(scene.generators().within(start, 8).empty());
         // The level's own generators and swarm go, so that none of them comes to steer the hero.
         for (s32 id = 0; std::cmp_less(id, scene.generators().count()); ++id) {
             if (scene.generators().standing(id)) {
-                scene.generators().strike(id, 1.0e9f, -1);
+                scene.directOpponents().strikeGenerator(id, 1.0e9f, -1);
             }
         }
         for (s32 id = 0; id < Enemies::kMost; ++id) {
             if (enemies.alive(id)) {
                 EnemyHit hit;
                 hit.damage = 1.0e9f;
-                enemies.hurt(id, hit);
+                scene.directOpponents().hurtEnemy(id, hit);
             }
         }
-        REQUIRE(enemies.loadKind(kind));
+        REQUIRE(scene.directOpponents().loadKind(kind));
         EnemySpawn spawn;
         spawn.kind = kind;
         spawn.placed = true;
         spawn.asleep = kind != kDeathKind;
         spawn.position = start + foeDistance * toFoe();
         spawn.direction = foeFacing;
-        const auto id = enemies.spawn(spawn, {});
+        const auto id = scene.directOpponents().spawnEnemy(spawn, {});
         REQUIRE(id);
         foe = *id;
     }
@@ -180,9 +180,9 @@ TEST_CASE("a strafing hero is held where it runs into an enemy, by Auto Melee's 
     for (s32 along = 0; along <= 10; ++along) {
         const Vec3 point = start + static_cast<f32>(along) * way;
         REQUIRE(fields.world.collision().floorAt(point, 0.25f, 0.25f));
-        for (usize i = 0; i < fields.scene.barrels().size(); ++i) {
-            if (fields.scene.barrels().standing(i)) {
-                const auto& barrel = fields.scene.barrels().barrel(i);
+        for (usize i = 0; i < fields.scene.fixtures().barrels().size(); ++i) {
+            if (fields.scene.fixtures().barrels().standing(i)) {
+                const auto& barrel = fields.scene.fixtures().barrels().barrel(i);
                 REQUIRE(across(barrel.figure.position(), point) - barrel.radius >
                         actor.reach() + 2.0f);
             }

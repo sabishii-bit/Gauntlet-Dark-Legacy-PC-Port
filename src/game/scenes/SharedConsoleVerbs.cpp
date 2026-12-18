@@ -7,7 +7,6 @@
 #include <numbers>
 #include <optional>
 
-#include "engine/assets/ItemArchive.h"
 #include "engine/assets/WorldLayout.h"
 
 #include "game/characters/CharacterSave.h"
@@ -17,7 +16,6 @@
 #include "game/console/GotoRequest.h"
 #include "game/console/SpawnRequest.h"
 #include "game/critters/CombatantKind.h"
-#include "game/enemies/Enemies.h"
 #include "game/enemies/Generators.h"
 #include "game/level/TowerAccess.h"
 #include "game/players/ItemPickup.h"
@@ -128,7 +126,7 @@ public:
             !std::isfinite(gift->offer.strength) || gift->offer.strength > kMaximumGrant) {
             return "A console grant must be finite and no larger than 1000000.";
         }
-        CharacterSave& save = stage.save(seat);
+        const CharacterSave& save = stage.save(seat);
         switch (gift->kind) {
         case GiftRequest::Kind::Experience: {
             // PartyRecords applies native stage scaling and can share the award
@@ -149,8 +147,7 @@ public:
                                experienceLevel(save.experience()));
         }
         case GiftRequest::Kind::Level:
-            save.progress().experience = levelExperience(gift->amount);
-            stage.restat(seat);
+            stage.grantLevel(seat, gift->amount);
             return std::format("Level {}", gift->amount);
         case GiftRequest::Kind::Item: {
             const auto& offer = gift->offer;
@@ -173,7 +170,7 @@ public:
                     return "That item grant would exceed the powerup's counter.";
                 }
             }
-            return giftReport(*gift, takeItem(save, gift->offer, 1.0f, true));
+            return giftReport(*gift, stage.grantItem(seat, gift->offer));
         }
         case GiftRequest::Kind::Info: return "get info is a local inspection command.";
         }
@@ -304,13 +301,13 @@ public:
             const auto views = stage.opponentViews();
             s32 count = 0;
             for (s32 i = 0; i < spawn->count && stage.spawnRoom(); ++i) {
-                if (stage.enemies().loadKind(spawn->enemyKind) &&
-                    stage.enemies().spawn({.kind = spawn->enemyKind,
-                                           .tier = spawn->tier,
-                                           .position = spotAt(i),
-                                           .direction = -facing,
-                                           .placed = true},
-                                          views)) {
+                if (stage.directOpponents().loadKind(spawn->enemyKind) &&
+                    stage.directOpponents().spawnEnemy({.kind = spawn->enemyKind,
+                                                        .tier = spawn->tier,
+                                                        .position = spotAt(i),
+                                                        .direction = -facing,
+                                                        .placed = true},
+                                                       views)) {
                     ++count;
                     stage.countSpawn();
                 }
@@ -326,13 +323,13 @@ public:
             std::optional<s32> id;
             switch (spawn->critter) {
             case CombatantKind::Golem:
-                id = stage.critters().spawnGolem(spotAt(0), yaw, realm);
+                id = stage.directOpponents().spawnGolem(spotAt(0), yaw, realm);
                 break;
             case CombatantKind::General:
-                id = stage.critters().spawnGeneral(spotAt(0), yaw, 0, realm);
+                id = stage.directOpponents().spawnGeneral(spotAt(0), yaw, 0, realm);
                 break;
             case CombatantKind::Gargoyle:
-                id = stage.critters().spawnGargoyle(spotAt(0), yaw, spawn->form, realm);
+                id = stage.directOpponents().spawnGargoyle(spotAt(0), yaw, spawn->form, realm);
                 break;
             case CombatantKind::Unknown:
             case CombatantKind::Boss: break;
@@ -344,7 +341,7 @@ public:
         }
         case Kind::Generator: {
             s32 kind = spawn->enemyKind;
-            ItemArchive* items = nullptr;
+            const LevelRef* source = nullptr;
             WorldLayout layout;
             const ItemInfo* record = nullptr;
             std::optional<std::string> unpacked; ///< offline, that the map's layout is missing
@@ -356,8 +353,8 @@ public:
                 kind = realm == TowerAccess::kTempleWorld ? Generators::kTempleBrood
                                                           : Generators::kHellBrood;
                 if (from) {
-                    items = stage.borrowItems(*from);
-                    if (!items) {
+                    source = &*from;
+                    if (!stage.borrowItems(*source)) {
                         return std::format("{} lends no item archive", from->name);
                     }
                     if (stage.loadLayout(*from, layout)) {
@@ -367,8 +364,7 @@ public:
                     }
                 }
             }
-            const auto id = stage.generators().spawn(stage.device(), stage.enemies(), kind,
-                                                     spawn->tier, spotAt(0), yaw, items, record);
+            const auto id = stage.spawnGenerator(kind, spawn->tier, spotAt(0), yaw, source, record);
             if (id) {
                 stage.countSpawn();
                 borrowVoices();
@@ -440,12 +436,7 @@ public:
         if (!arguments.empty()) {
             return "unlock_tower takes no arguments.";
         }
-        const std::vector<CharacterSave*> saves = stage.presentSaves();
-        for (CharacterSave* save : saves) {
-            TowerAccess::openEverything(*save);
-        }
-        const auto opened = static_cast<s32>(saves.size());
-        // Offline, with nobody still in, there is nobody to open the tower again for.
+        const s32 opened = stage.unlockTower();
         if (opened == 0 && stage.play() == ConsolePlay::Offline) {
             return towerOpenedReply(stage.play(), opened);
         }

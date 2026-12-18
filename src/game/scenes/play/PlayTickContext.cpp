@@ -6,7 +6,6 @@
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
 
-#include "game/party/PartyFigures.h"
 #include "game/party/PlayerPowerups.h"
 
 namespace gdl::game {
@@ -16,66 +15,63 @@ constexpr s32 kMaxTicks = 4;
 }
 
 void PlayTickContext::startGameOver() {
-    m_session.gameOver().begin(
-        GameOver::captionFor(m_hudLayer.hud().strings(), m_session.services().strings));
+    m_party.startGameOver(
+        GameOver::captionFor(m_hudLayer.hud().strings(), m_level.services().strings));
     m_audio.stopCues();
     log::info("The game is being quit; game over");
 }
 
 PlayOutcome PlayTickContext::advanceNative(f64 deltaSeconds, const SessionInputs::Frame& inputs) {
-    m_session.recordMotion(false);
-    if (!m_session.isOpen()) {
+    m_combat.recordMotion(false);
+    if (!m_level.isOpen()) {
         return PlayOutcome::Running;
     }
     const auto [ticks, seconds] = beginTick(deltaSeconds);
 
     const Tick tick{ticks, seconds, inputs};
-    if (const auto* interrupt = m_modes.interruption(*this)) {
-        return enter(*interrupt, tick);
+    if (const auto* interrupt = m_strategies.interruption(*this)) {
+        return interrupt->advance(*this, tick);
     }
     m_travel.advanceTransition(seconds);
-    if (const auto* pause = m_modes.pause(*this)) {
-        return enter(*pause, tick);
+    if (const auto* pause = m_strategies.pause(*this)) {
+        return pause->advance(*this, tick);
     }
     return resume(tick);
 }
-const PlayTickContext::State* PlayTickContext::select(std::initializer_list<const State*> states,
-                                                      const PlayTickContext& context) {
-    for (const State* state : states) {
-        if (state->active(context)) {
-            return state;
+const PlayTickContext::Strategy*
+PlayTickContext::select(std::initializer_list<const Strategy*> strategies,
+                        const PlayTickContext& context) {
+    for (const Strategy* strategy : strategies) {
+        if (strategy->active(context)) {
+            return strategy;
         }
     }
     return nullptr;
 }
-PlayOutcome PlayTickContext::enter(const State& state, Tick tick) {
-    m_current = &state;
-    return m_current->advance(*this, tick);
-}
 PlayOutcome PlayTickContext::resume(Tick tick) {
-    return enter(m_modes.activity(*this), tick);
+    return m_strategies.activity(*this).advance(*this, tick);
 }
 PlayTickContext::TickClock PlayTickContext::beginTick(f64 deltaSeconds) {
     m_combat.syncMechanics();
-    PartyFigures::snapshot(m_party.simulation());
+    m_party.captureFigures();
     m_combat.captureEffects();
-    m_session.world()->capturePresentation();
+    m_world->capturePresentation();
     m_combat.captureFixtures();
     m_travel.captureTravel();
     m_dialogue.capture();
     m_travel.capturePromotion();
     m_combat.captureBoss();
-    m_session.beginFrame();
+    m_combat.beginFrame();
     m_cameras.capture();
-    const f32 tickRate = m_session.services().config != nullptr
-                             ? static_cast<f32>(m_session.services().config->timing.tickRate)
+    const f32 tickRate = m_level.services().config != nullptr
+                             ? static_cast<f32>(m_level.services().config->timing.tickRate)
                              : 60.0f;
     const auto ticks =
         std::clamp(static_cast<s32>(std::lround(deltaSeconds * tickRate)), kMinTicks, kMaxTicks);
     const f32 seconds = static_cast<f32>(ticks) / tickRate;
 
-    const s32 joinedPlayers = m_session.partyCount(static_cast<s32>(m_party.joinedCount()));
-    m_session.world()->setPlayerCount(joinedPlayers);
+    const s32 joinedPlayers = m_party.partyCount(static_cast<s32>(m_party.joinedCount()));
+    m_world->setPlayerCount(joinedPlayers);
     m_audio.setPlayerCount(joinedPlayers);
     m_audio.updateNarration(seconds);
     m_travel.advanceSpeech(seconds);
@@ -83,53 +79,50 @@ PlayTickContext::TickClock PlayTickContext::beginTick(f64 deltaSeconds) {
     m_hudLayer.stepClocks(ticks, seconds);
     const s32 reader = m_dialogue.liveHintReader();
     m_hudLayer.stepNames(ticks,
-                         m_travel.spawning() || m_session.gameOver().active() ||
-                             m_session.switchCutscene().active() || m_dialogue.messageActive() ||
-                             m_session.welcome().cutting() ||
+                         m_travel.spawning() || m_party.gameOver().active() ||
+                             m_travel.switchCutscene().active() || m_dialogue.messageActive() ||
+                             m_dialogue.welcome().cutting() ||
                              (m_dialogue.visiting() && reader < 0) ||
                              m_travel.promotion().active() || m_travel.relicCeremonyOn(),
                          reader);
     return {ticks, seconds};
 }
 
-PlayOutcome PlayTickContext::GameOverState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::GameOverStrategy::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
-    context.m_session.world()->update(seconds, context.m_party.timeStopped());
+    context.m_world->update(seconds, context.m_party.timeStopped());
     context.m_travel.animatePortals(seconds);
     context.m_combat.updateEffects(seconds);
     context.m_output.updateAmbience();
-    if (context.m_session.gameOver().step(ticks)) {
+    if (context.m_party.stepGameOver(ticks)) {
         context.m_audio.narrate(GameOver::kVoice, LevelSoundscape::Narrator::Primary);
     }
-    return context.m_session.gameOver().finished() ? PlayOutcome::GameOver : PlayOutcome::Running;
+    return context.m_party.gameOver().finished() ? PlayOutcome::GameOver : PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::SwitchCutsceneState::advance(PlayTickContext& context,
-                                                          Tick tick) const {
+PlayOutcome PlayTickContext::SwitchCutsceneStrategy::advance(PlayTickContext& context,
+                                                             Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
-    context.m_session.world()->update(seconds, context.m_party.timeStopped());
-    context.m_session.world()->updateTriggers(seconds, m_triggers.visitors(), true,
-                                              m_triggers.occupiedFloors());
+    context.m_world->update(seconds, context.m_party.timeStopped());
+    context.m_world->updateTriggers(seconds, m_triggers.visitors(), true,
+                                    m_triggers.occupiedFloors());
 
     context.m_cameras.watchOpponents();
     context.m_combat.syncFloors();
     const auto subjects = m_motion.stepParty(
         {}, true,
         context.m_cameras.movementYaws(context.m_cameras.bossCameraOn()
-                                           ? context.m_session.bossCamera().yaw()
+                                           ? context.m_cameras.bossCamera().yaw()
                                            : context.m_cameras.sharedCamera().yaw()),
         ticks, seconds);
-    context.m_session.shake().update(ticks);
+    context.m_combat.advanceShake(ticks);
     m_encounter.advanceProjectiles(seconds);
-    context.m_session.dimmer().update(seconds);
-    context.m_session.world()->setAmbientOffset(context.m_session.dimmer().offset());
+    context.m_combat.advanceLighting(seconds);
     context.m_combat.updateEffects(seconds);
     context.m_travel.animatePortals(seconds);
     context.m_travel.animateTransporters(seconds);
     m_triggers.handleTriggerEvents();
-    context.m_session.switchCutscene().update(
-        ticks,
-        context.m_session.world()->triggers().settled(context.m_session.switchCutscene().target()));
-    if (!context.m_session.switchCutscene().active()) {
+    context.m_travel.advanceCutscene(ticks);
+    if (!context.m_travel.switchCutscene().active()) {
         std::vector<CameraSubject> standing;
         for (usize i = 0; i < context.m_party.size(); ++i) {
             if (context.m_party.member(i).life == PlayerLife::Standing) {
@@ -137,22 +130,22 @@ PlayOutcome PlayTickContext::SwitchCutsceneState::advance(PlayTickContext& conte
             }
         }
         context.m_cameras.snapAttention(standing);
-        if (context.m_session.soloCameras()) {
+        if (context.m_cameras.soloCameras()) {
             context.m_cameras.snapSeatCameras(subjects);
         }
     }
     context.m_output.updateAmbience();
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::MessagesState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::MessagesStrategy::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     context.m_dialogue.advanceScroll(ticks, inputs);
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::LeavingState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::LeavingStrategy::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     context.m_hudLayer.clearHelp();
-    auto* imported = context.m_session.world()->imported();
+    auto* imported = context.m_world->imported();
     const bool nativeDeparture = imported != nullptr && imported->departure().has_value();
     const bool dying = context.m_party.animateDeparture(ticks, seconds, nativeDeparture, m_motion);
     m_encounter.answerTowerPrompts(inputs);
@@ -172,7 +165,7 @@ PlayOutcome PlayTickContext::LeavingState::advance(PlayTickContext& context, Tic
             }
         }
         context.m_cameras.followParty(subjects, seconds);
-        if (context.m_session.soloCameras()) {
+        if (context.m_cameras.soloCameras()) {
             context.m_cameras.followSeatCameras(
                 context.m_cameras.partySubjects(context.m_travel.departure().displacement()),
                 seconds);
@@ -185,7 +178,7 @@ PlayOutcome PlayTickContext::LeavingState::advance(PlayTickContext& context, Tic
     if (!nativeDeparture && context.m_travel.departure().started()) {
         context.m_travel.cover();
     }
-    context.m_session.world()->update(seconds, context.m_party.timeStopped());
+    context.m_world->update(seconds, context.m_party.timeStopped());
     bool nativeCovered = false;
     if (nativeDeparture) {
         if (const auto native = imported->departure(); native && native->finished) {
@@ -201,7 +194,8 @@ PlayOutcome PlayTickContext::LeavingState::advance(PlayTickContext& context, Tic
                ? PlayOutcome::Travel
                : PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::HintScrollState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::HintScrollStrategy::advance(PlayTickContext& context,
+                                                         Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     const s32 reader = context.m_dialogue.liveHintReader();
     if (reader >= 0) {
@@ -212,15 +206,15 @@ PlayOutcome PlayTickContext::HintScrollState::advance(PlayTickContext& context, 
     }
     context.m_dialogue.updateHints(inputs, ticks);
     context.m_dialogue.animate(seconds);
-    if (context.m_session.world()->imported()) {
-        context.m_session.world()->update(seconds, false);
+    if (context.m_world->imported()) {
+        context.m_world->update(seconds, false);
         context.m_output.updateAmbience();
     }
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::SpawningState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::SpawningStrategy::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
-    const LevelInfo* entrance = context.m_session.world()->level();
+    const LevelInfo* entrance = context.m_world->level();
     context.m_cameras.watchOpponents(entrance != nullptr && entrance->earlyEnemies);
     context.m_travel.animateArrival(seconds);
     for (const PlayerRuntime& runtime : context.m_party.members()) {
@@ -230,10 +224,10 @@ PlayOutcome PlayTickContext::SpawningState::advance(PlayTickContext& context, Ti
         }
     }
     context.m_combat.advanceLegend(0);
-    context.m_session.world()->update(seconds, context.m_party.timeStopped());
-    context.m_combat.opponents().armBoss(seconds);
+    context.m_world->update(seconds, context.m_party.timeStopped());
+    context.m_combat.armBoss(seconds);
 
-    if (auto* imported = context.m_session.world()->imported()) {
+    if (auto* imported = context.m_world->imported()) {
         const auto subjects = context.m_cameras.partySubjects(Vec3{0});
         imported->followCamera(subjects, seconds);
     }
@@ -243,13 +237,13 @@ PlayOutcome PlayTickContext::SpawningState::advance(PlayTickContext& context, Ti
 
     const bool bossView = context.m_cameras.bossCameraOn();
     context.m_travel.advanceArrival(ticks, context.m_party.anyButton(inputs),
-                                    bossView ? context.m_session.bossCamera().camera().position
+                                    bossView ? context.m_cameras.bossCamera().camera().position
                                              : context.m_cameras.sharedCamera().camera().position,
-                                    bossView ? context.m_session.bossCamera().attention()
+                                    bossView ? context.m_cameras.bossCamera().attention()
                                              : context.m_cameras.sharedCamera().attention());
     if (context.m_travel.takeTitleLanded()) {
-        if (const LevelInfo* level = context.m_session.world()->level();
-            level != nullptr && !context.m_session.world()->isTower()) {
+        if (const LevelInfo* level = context.m_world->level();
+            level != nullptr && !context.m_world->isTower()) {
             context.m_audio.announceTitle(level->flags);
         }
     }
@@ -266,7 +260,7 @@ PlayOutcome PlayTickContext::SpawningState::advance(PlayTickContext& context, Ti
             const auto everyone = context.m_cameras.partySubjects(Vec3{0.0f});
             for (s32 i = 0; i < StartCamera::kWarmSteps; ++i) {
                 context.m_cameras.followParty(subjects, 1.0f / TowerCamera::kStepRate);
-                if (context.m_session.soloCameras()) {
+                if (context.m_cameras.soloCameras()) {
                     context.m_cameras.followSeatCameras(everyone, 1.0f / TowerCamera::kStepRate);
                 }
             }
@@ -275,11 +269,11 @@ PlayOutcome PlayTickContext::SpawningState::advance(PlayTickContext& context, Ti
     }
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::PromotionState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::PromotionStrategy::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     const bool entering = context.m_party.animateEntrance(ticks, seconds);
     context.m_travel.animatePromotion(seconds);
-    context.m_session.world()->update(seconds, context.m_party.timeStopped());
+    context.m_world->update(seconds, context.m_party.timeStopped());
     context.m_dialogue.animate(seconds);
     context.m_combat.updateEffects(seconds);
     context.m_output.updateAmbience();
@@ -289,19 +283,19 @@ PlayOutcome PlayTickContext::PromotionState::advance(PlayTickContext& context, T
     context.m_travel.advancePromotion(ticks);
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::RelicsState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::RelicsStrategy::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     const bool entering = context.m_party.animateEntrance(ticks, seconds);
-    context.m_session.world()->update(seconds, context.m_party.timeStopped());
-    context.m_session.world()->updateTriggers(seconds, {}, false, m_triggers.occupiedFloors());
-    for (const auto& opening : context.m_session.world()->takeTriggerOpenings()) {
+    context.m_world->update(seconds, context.m_party.timeStopped());
+    context.m_world->updateTriggers(seconds, {}, false, m_triggers.occupiedFloors());
+    for (const auto& opening : context.m_world->takeTriggerOpenings()) {
         context.m_audio.opening(opening);
     }
-    for (const auto& settled : context.m_session.world()->takeTriggerSettled()) {
+    for (const auto& settled : context.m_world->takeTriggerSettled()) {
         context.m_audio.settled(settled);
     }
 
-    context.m_session.world()->takeTriggerCameraCues();
+    context.m_world->takeTriggerCameraCues();
     context.m_dialogue.animate(seconds);
     context.m_combat.updateEffects(seconds);
     context.m_output.updateAmbience();
@@ -311,30 +305,27 @@ PlayOutcome PlayTickContext::RelicsState::advance(PlayTickContext& context, Tick
     context.m_travel.advanceRelics(ticks, seconds);
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::PlayingState::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::PlayingStrategy::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
-    const bool welcomeHeld = context.m_session.welcome().hold(ticks);
+    const bool welcomeHeld = context.m_dialogue.holdWelcome(ticks);
 
     const bool departing = context.m_travel.advanceGatewayDeparture(ticks);
     const bool held = welcomeHeld || context.m_travel.importedOpening() || departing;
-    if (!held && context.m_session.world()->isTower()) {
-        if (context.m_session.towerNoticeDue(seconds) &&
-            PartyPickups::announceTowerUnlock(context.m_party.simulation(),
-                                              m_loot.pickupServices())) {
-            context.m_session.restartTowerNotice();
+    if (!held && context.m_world->isTower()) {
+        if (context.m_party.towerNoticeDue(seconds) && m_loot.announceTowerUnlock()) {
+            context.m_party.restartTowerNotice();
             return PlayOutcome::Running;
         }
     }
     if (!held && m_loot.updateChallenge(seconds)) {
-        context.m_session.finishChallenge();
+        context.m_travel.finishChallenge();
         return PlayOutcome::Travel;
     }
     advancePowerupsAndWorld(context, ticks, seconds, held);
     std::vector<CameraSubject> subjects = m_motion.advancePartyMotion(ticks, seconds, inputs, held);
     m_encounter.advanceCombat(ticks, seconds, held);
-    if (context.m_session.device() != nullptr) {
-        context.m_session.pickups().collect(*context.m_session.device(),
-                                            context.m_party.simulation(), m_loot.pickupServices());
+    if (context.m_level.hasDevice()) {
+        m_loot.collect();
     }
     if (!held) {
         m_imported.advanceImportedLevel(seconds, subjects, inputs);
@@ -342,12 +333,12 @@ PlayOutcome PlayTickContext::PlayingState::advance(PlayTickContext& context, Tic
         m_imported.holdImportedParty();
     }
     m_triggers.advanceTriggers(seconds);
-    if (context.m_session.switchCutscene().active()) {
+    if (context.m_travel.switchCutscene().active()) {
         context.m_output.updateAmbience();
         return PlayOutcome::Running;
     }
 
-    if (!held && !context.m_dialogue.messageActive() && context.m_session.world()->isTower() &&
+    if (!held && !context.m_dialogue.messageActive() && context.m_world->isTower() &&
         !context.m_dialogue.visiting()) {
         context.m_dialogue.updateSumnerVisit(seconds);
     }
@@ -356,7 +347,7 @@ PlayOutcome PlayTickContext::PlayingState::advance(PlayTickContext& context, Tic
         context.startGameOver();
         return PlayOutcome::Running;
     }
-    if (!held && !context.m_session.leaving()) {
+    if (!held && !context.m_travel.leaving()) {
         if (const auto outcome = m_passage.advancePortals(ticks, seconds, inputs)) {
             return *outcome;
         }
@@ -366,11 +357,10 @@ PlayOutcome PlayTickContext::PlayingState::advance(PlayTickContext& context, Tic
     context.m_output.updateAmbience();
     return PlayOutcome::Running;
 }
-void PlayTickContext::PlayingState::advancePowerupsAndWorld(PlayTickContext& context, s32 ticks,
-                                                            f32 seconds, bool held) const {
+void PlayTickContext::PlayingStrategy::advancePowerupsAndWorld(PlayTickContext& context, s32 ticks,
+                                                               f32 seconds, bool held) const {
     const auto clock = m_encounter.powerupClock(held);
-    for (const PowerupEnding& ending :
-         PlayerPowerups::wear(context.m_party.simulation(), seconds, clock)) {
+    for (const PowerupEnding& ending : context.m_party.wearPowerups(seconds, clock)) {
         const u32 cue = ending.sound == "S_UNPOJO"         ? 1
                         : ending.sound == "S_UNGROW"       ? 2
                         : ending.sound == "S_LEVITATEDOWN" ? 3
@@ -382,10 +372,10 @@ void PlayTickContext::PlayingState::advancePowerupsAndWorld(PlayTickContext& con
     }
     m_encounter.praiseStreaks(seconds);
     context.m_combat.updateFigures(seconds);
-    context.m_session.world()->update(seconds, context.m_party.timeStopped());
-    context.m_combat.opponents().syncFloors();
+    context.m_world->update(seconds, context.m_party.timeStopped());
+    context.m_combat.syncOpponentFloors();
     context.m_travel.syncFloors();
-    context.m_session.world()->revealCrystals(seconds);
+    context.m_world->revealCrystals(seconds);
     context.m_hudLayer.stepPickups(ticks, seconds);
     context.m_dialogue.animate(seconds);
     context.m_combat.equipFigures();

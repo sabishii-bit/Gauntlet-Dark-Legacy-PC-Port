@@ -82,7 +82,7 @@ Lines describeGate(const PlayScene& scene, const LevelWorld& world,
                    const SceneSelection& selection) {
     Lines lines;
     const s32 id = selection.id;
-    const LockedGates& gates = scene.gates();
+    const LockedGates& gates = scene.fixtures().gates();
     if (id < 0 || static_cast<usize>(id) >= gates.size()) {
         lines.push_back(std::format("{} names no door of {}", selection.token(), world.ref().name));
         return lines;
@@ -104,7 +104,7 @@ Lines describeChest(const PlayScene& scene, const LevelWorld& world,
                     const SceneSelection& selection) {
     Lines lines;
     const s32 id = selection.id;
-    const Chests& chests = scene.chests();
+    const Chests& chests = scene.fixtures().chests();
     if (id < 0 || static_cast<usize>(id) >= chests.size()) {
         lines.push_back(
             std::format("{} names no chest of {}", selection.token(), world.ref().name));
