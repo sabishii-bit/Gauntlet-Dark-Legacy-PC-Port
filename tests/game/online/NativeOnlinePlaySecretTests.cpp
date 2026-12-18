@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -9,7 +10,12 @@
 
 #include "engine/assets/WorldLayout.h"
 #include "engine/core/Types.h"
+#include "engine/math/Math.h"
 
+#include "game/enemies/Enemies.h"
+#include "game/enemies/EnemyAnimator.h"
+#include "game/enemies/EnemyMind.h"
+#include "game/enemies/Generators.h"
 #include "game/level/ExitPortals.h"
 #include "game/level/LevelCatalog.h"
 #include "game/level/SecretChallenge.h"
@@ -29,6 +35,9 @@ constexpr u32 kPlayOnFrames = 660;
 constexpr u32 kEntryFrames = 1800;
 constexpr u32 kScrollFrames = 1200;
 constexpr u32 kClockMarginFrames = 900;
+constexpr u32 kWakeFrames = 900;
+constexpr u32 kCryFrames = 6;
+constexpr f32 kBomberApproach = 0.5f;
 
 struct SecretExit {
     std::string parent;
@@ -183,6 +192,69 @@ void playSecretRoundTrip(NativeRoom& room, const SecretExit& exit, Finish finish
     playOn(room, exit);
 }
 
+Vec3 secretIcon(NativeRoom& room, const SecretExit& exit) {
+    const auto& portals = room.host().play.scene()->portals();
+    std::optional<Vec3> icon;
+    for (usize index = 0; index < portals.size() && !icon; ++index) {
+        const auto& portal = portals.portal(index);
+        if (portal.secret && portal.destination && portal.destination->name == exit.secret) {
+            icon = portal.position;
+        }
+    }
+    REQUIRE(icon);
+    return *icon;
+}
+
+Vec3 bomberBeside(NativeRoom& room, const Vec3& icon) {
+    const auto& layout = room.host().play.world()->layout();
+    std::optional<Vec3> nearest;
+    for (const auto& instance : layout.itemInstances()) {
+        const auto& info = layout.itemInfos()[static_cast<usize>(instance.info)];
+        if (info.type != ItemInfo::kPlacedEnemy ||
+            Generators::paramOf(instance, 0) != kSuicideStrength ||
+            static_cast<usize>(instance.minPlayers) > room.machines.size()) {
+            continue;
+        }
+        if (!nearest || glm::distance(instance.position, icon) < glm::distance(*nearest, icon)) {
+            nearest = instance.position;
+        }
+    }
+    REQUIRE(nearest);
+    return *nearest;
+}
+
+bool bomberRunning(const PlayScene& scene) {
+    const auto& enemies = scene.enemies();
+    for (s32 id = 0; id < Enemies::kMost; ++id) {
+        if (enemies.alive(id) && enemies.algorithmOf(id) == kSuicideWay &&
+            enemies.animatorOf(id) != nullptr &&
+            enemies.animatorOf(id)->action() == EnemyAction::Run) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void wakeBomberBeside(NativeRoom& room, const SecretExit& exit) {
+    const Vec3 icon = secretIcon(room, exit);
+    const Vec3 bomber = bomberBeside(room, icon);
+    room.synchronize();
+    room.placeEveryone(glm::mix(icon, bomber, kBomberApproach));
+    const auto running = [&room] {
+        return std::ranges::all_of(room.machines, [](const auto& machine) {
+            return bomberRunning(*machine->play.scene());
+        });
+    };
+    for (u32 frame = 0; frame < kWakeFrames && !running(); ++frame) {
+        room.step();
+    }
+    REQUIRE(running());
+    for (u32 frame = 0; frame < kCryFrames; ++frame) {
+        room.step();
+    }
+    room.synchronize();
+}
+
 }
 
 TEST_CASE("the sky dominion's secret level returns every online peer to its parent and plays on",
@@ -258,6 +330,17 @@ TEST_CASE("a parent left while a bomber's cry sounds plays on after its secret l
     CAPTURE(exit.parent, exit.secret, machines, static_cast<u32>(finish));
     NativeRoom room({.machines = machines, .initialLevel = exit.parent, .soloCamera = true});
     playSecretRoundTrip(room, exit, finish);
+}
+
+TEST_CASE("the sky dominion's spire plays on online after a bomber cried out as its secret "
+          "level was taken",
+          "[native-online-play][native-secret][secret-return][assets]") {
+    const auto exit = skyExit();
+    const auto machines = GENERATE(as<usize>{}, 2, 3);
+    CAPTURE(exit.parent, exit.secret, machines);
+    NativeRoom room({.machines = machines, .initialLevel = exit.parent, .soloCamera = true});
+    wakeBomberBeside(room, exit);
+    playSecretRoundTrip(room, exit, Finish::Coins);
 }
 
 TEST_CASE("every realm's secret level returns two online peers to its parent and plays on",

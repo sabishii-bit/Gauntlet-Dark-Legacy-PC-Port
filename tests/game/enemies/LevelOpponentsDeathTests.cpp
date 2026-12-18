@@ -15,8 +15,10 @@
 #include "fixtures/NativeSoundBank.h"
 #include "game/characters/Vitality.h"
 #include "game/combat/PowerupFlags.h"
+#include "game/enemies/BomberTestSupport.h"
 #include "game/enemies/DeathRules.h"
 #include "game/enemies/DeathTestSupport.h"
+#include "game/enemies/EnemyMind.h"
 #include "game/enemies/LevelOpponents.h"
 #include "game/enemies/ScriptedOpponents.h"
 #include "game/hud/HelpMessages.h"
@@ -830,5 +832,89 @@ TEST_CASE("the health a halo takes back from Death passes the level's most, the 
     }
     CHECK(progress.health == std::min(most - 1 + kBlows, kHealthLimit));
     opponents.close();
+}
+
+TEST_CASE("a stage resumed in another epoch never asks for a cry begun before it was left",
+          "[death][suicide][native-combat-audio][scene-sound-events][secret-return]") {
+    const bool draining = GENERATE(false, true);
+    const auto root = draining ? test::deathArchive() : test::bomberArchive();
+    const std::array<test::NativeSoundSample, 1> samples{{{24000, std::vector<s16>(24000, 4096)}}};
+    test::writeNativeSoundBank(root / "audio/COMMON", R"({"sounds":[
+        {"name":"S_SUICIDE_YELL","sequence":[{"sample":0}]},
+        {"name":"S_DEATHSUCK","sequence":[{"sample":0}]}
+    ]})",
+                               samples);
+    test::FakeRenderDevice device;
+    LevelWorld world;
+    ItemArchive weapons;
+    EffectTrees effects;
+    AudioMixer mixer{24000};
+    SoundPlayer output{mixer};
+    SceneSoundEvents left;
+    SceneSoundEvents resumed;
+    LevelSoundscape audio;
+    audio.open(root, &output, nullptr);
+    std::array<PlayerRuntime, 1> players;
+    players[0].actor.spawn(0, {}, nullptr, Vec3{0}, 0);
+    LevelOpponents opponents;
+    opponents.open({device, world, weapons, effects, audio, root, 1}, players);
+    auto& enemies = opponents.enemies();
+    enemies.open(device, root, nullptr, 1, {.health = 20}, 1);
+    const s32 kind = draining ? kDeathKind : kGruntKind;
+    REQUIRE(enemies.loadKind(kind));
+    REQUIRE(enemies.spawn({.kind = kind,
+                           .tier = 1,
+                           .algorithm = draining ? -1 : kSuicideWay,
+                           .position = {0, 0, draining ? 2.0f : 10.0f},
+                           .placed = true},
+                          {}));
+    test::OpponentScript callbacks;
+    test::ScriptedOpponents host{callbacks};
+    callbacks.hurt = [](usize, f32, HurtKind, bool, const PlayerImpact&) {};
+    callbacks.settleBlasts = [] {};
+    callbacks.advanceLegend = [](f32) {};
+    callbacks.advanceVictory = [](s32, f32) {};
+    callbacks.levels = [] {};
+    callbacks.award = [](s32, s32, bool) {};
+    callbacks.help = [](s32, usize) { return true; };
+    const auto hear = [&](SceneSoundEvents& sounds, u64 tick) {
+        sounds.beginTick(tick);
+        {
+            auto scope = audio.soundScope({91, 0, 1}, 1);
+            opponents.update(2, 1.0f / 30, players, {}, host, host, host);
+            opponents.gatherLoops();
+        }
+        return sounds.endFrame();
+    };
+    constexpr u64 kLeftEpoch = 1;
+    constexpr u64 kResumedEpoch = 3;
+    left.open(kLeftEpoch, &output);
+    audio.recordTo(&left);
+    u64 tick = 0;
+    SceneSoundEvents::Frame crying;
+    while (crying.loops.empty() && tick < 300) {
+        crying = hear(left, ++tick);
+    }
+    REQUIRE(crying.loops.size() == 1);
+    CHECK(crying.loops.front().payload.start.event.epoch == kLeftEpoch);
+    audio.recordTo(nullptr);
+    left.close();
+
+    resumed.open(kResumedEpoch, &output);
+    audio.recordTo(&resumed);
+    SceneSoundEvents::Frame first;
+    REQUIRE_NOTHROW(first = hear(resumed, 1));
+    CHECK(resumed.unsupportedCount() == 0);
+    if (draining) {
+        REQUIRE(first.loops.size() == 1);
+        CHECK(first.loops.front().payload.start.event.epoch == kResumedEpoch);
+        CHECK(first.loops.front().payload.start.event.tick == 1);
+    } else {
+        CHECK(first.loops.empty());
+    }
+    audio.recordTo(nullptr);
+    resumed.close();
+    opponents.close();
+    audio.close();
 }
 } // namespace
