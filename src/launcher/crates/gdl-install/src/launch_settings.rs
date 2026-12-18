@@ -203,8 +203,7 @@ impl LaunchSettings {
     /// Whether the game of an installation for `platform` hands its plain starts to the launcher
     /// by these settings, as the game reads them: automatic updates on, and `[launcher] program`
     /// naming the platform's installed launcher copy, ignoring ASCII case on Windows, whose file
-    /// names do, and exactly elsewhere. A platform [`hands_off`] does not name hands nothing off,
-    /// whatever its settings say.
+    /// names do, and exactly elsewhere.
     pub fn hands_off_to(&self, platform: Platform) -> bool {
         let launcher = installed_launcher_name(platform);
         self.automatic_updates()
@@ -480,7 +479,6 @@ pub fn set_automatic_updates(
     write_text_atomic(&path, &text, MAX_LAUNCH_SETTINGS_LEN).map_err(LaunchSettingsError::Files)
 }
 
-/// Whether the game of an installation for `platform` hands its plain starts to the launcher.
 pub const fn hands_off(platform: Platform) -> bool {
     matches!(platform, Platform::WindowsX64 | Platform::LinuxX64)
 }
@@ -997,6 +995,10 @@ mod tests {
         assert!(windows.ends_with('\n'));
         // It is the shared fresh case, and reads back as it was written.
         assert_eq!(shared_case("a fresh file").text, windows);
+        assert_eq!(
+            shared_case("a fresh Linux file").text,
+            LaunchSettings::fresh(installed_launcher_name(Platform::LinuxX64), true)
+        );
         let read = LaunchSettings::parse(&windows);
         assert!(read.automatic_updates());
         assert_eq!(read.access(&running()), Access::Writable);

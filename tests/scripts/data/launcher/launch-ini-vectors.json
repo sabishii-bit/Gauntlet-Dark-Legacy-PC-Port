@@ -17,6 +17,7 @@
   },
   "cases": [
     {"name": "a fresh file", "text": "[launcher]\nschema = 1\nminLauncher = 1.0.0-beta\nprogram = GauntletDarkLegacy-Launcher.exe\n\n[updates]\nautomatic = true\n", "values": {"launcher.schema": "1", "launcher.minLauncher": "1.0.0-beta", "launcher.program": "GauntletDarkLegacy-Launcher.exe", "updates.automatic": "true"}, "malformed": 0, "automatic": true},
+    {"name": "a fresh Linux file", "text": "[launcher]\nschema = 1\nminLauncher = 1.0.0-beta\nprogram = GauntletDarkLegacy-Launcher\n\n[updates]\nautomatic = true\n", "values": {"launcher.schema": "1", "launcher.minLauncher": "1.0.0-beta", "launcher.program": "GauntletDarkLegacy-Launcher", "updates.automatic": "true"}, "malformed": 0, "automatic": true},
     {"name": "a fresh Linux file with automatic updates off", "text": "[launcher]\nschema = 1\nminLauncher = 1.0.0-beta\nprogram = GauntletDarkLegacy-Launcher\n\n[updates]\nautomatic = false\n", "values": {"launcher.schema": "1", "launcher.minLauncher": "1.0.0-beta", "launcher.program": "GauntletDarkLegacy-Launcher", "updates.automatic": "false"}, "malformed": 0, "automatic": false},
     {"name": "an empty file", "text": "", "values": {}, "malformed": 0, "automatic": false},
     {"name": "a byte order mark at the start is skipped", "text": "\ufeff[updates]\nautomatic = true\n", "values": {"updates.automatic": "true"}, "malformed": 0, "automatic": true},
