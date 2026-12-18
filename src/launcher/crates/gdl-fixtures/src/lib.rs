@@ -5,6 +5,7 @@
 //! read them.
 #![deny(unsafe_code)]
 
+mod bundle;
 mod child;
 mod feed;
 mod folder;
@@ -25,6 +26,10 @@ mod stand_in_protocol;
 mod ustar;
 mod zip;
 
+pub use bundle::{
+    BUNDLE_LIBRARY_PATH, BUNDLE_MANIFEST_NAME, BUNDLE_PROGRAM_PATH, BUNDLE_SCHEMAS_PATH,
+    BundleEntry, WindowBundleBuilder,
+};
 pub use child::TestChild;
 pub use feed::{AssetRow, ReleaseRow, page};
 #[cfg(unix)]

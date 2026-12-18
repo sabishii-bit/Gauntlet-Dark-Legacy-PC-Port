@@ -5,8 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use super::{
-    COPIES_KEPT, COPY_FOLDER, CopyError, CopyEvent, CopyFailure, PRIVATE_MODE, Placement,
-    PrivateFolder, SkipReason, WindowSource, changed_after_writing, copy_window,
+    BUNDLE_FOLDER, COPIES_KEPT, COPY_FOLDER, CopyError, CopyEvent, CopyFailure, PRIVATE_MODE,
+    Placement, PrivateFolder, SkipReason, WindowSource, changed_after_writing, copy_window,
 };
 use crate::LAUNCHER_IDENTIFIER;
 use crate::folder::STATE_DIR;
@@ -81,6 +81,41 @@ pub fn copy_places(installation: Option<&Path>, env: &[(OsString, OsString)]) ->
             kind: PlaceKind::Runtime,
             base,
             owned: vec![OsString::from(LAUNCHER_IDENTIFIER)],
+            make_base: false,
+        });
+    }
+    places
+}
+
+pub fn bundle_places(installation: Option<&Path>, env: &[(OsString, OsString)]) -> Vec<CopyPlace> {
+    let mut places = Vec::new();
+    let cache = absolute(env, XDG_CACHE_HOME)
+        .or_else(|| absolute(env, HOME).map(|home| home.join(CACHE_FOLDER)));
+    if let Some(base) = cache {
+        places.push(CopyPlace {
+            kind: PlaceKind::Cache,
+            base,
+            owned: [LAUNCHER_IDENTIFIER, COPY_FOLDER, BUNDLE_FOLDER]
+                .map(OsString::from)
+                .to_vec(),
+            make_base: true,
+        });
+    }
+    if let Some(installation) = installation {
+        places.push(CopyPlace {
+            kind: PlaceKind::Installation,
+            base: installation.join(STATE_DIR),
+            owned: [COPY_FOLDER, BUNDLE_FOLDER].map(OsString::from).to_vec(),
+            make_base: false,
+        });
+    }
+    if let Some(base) = absolute(env, XDG_RUNTIME_DIR) {
+        places.push(CopyPlace {
+            kind: PlaceKind::Runtime,
+            base,
+            owned: [LAUNCHER_IDENTIFIER, BUNDLE_FOLDER]
+                .map(OsString::from)
+                .to_vec(),
             make_base: false,
         });
     }

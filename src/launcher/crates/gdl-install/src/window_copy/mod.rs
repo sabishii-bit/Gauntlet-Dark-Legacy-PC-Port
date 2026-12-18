@@ -1,5 +1,7 @@
+pub mod bundle;
 mod entry_log;
 mod folder;
+mod image;
 mod places;
 mod probe;
 #[cfg(test)]
@@ -10,7 +12,7 @@ use std::fs::{File, Metadata};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::MetadataExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -22,9 +24,11 @@ use crate::platform;
 use crate::probe::is_text_busy;
 use crate::sections::{Sections, WINDOW_SECTION};
 
+pub use bundle::{BUNDLE_FOLDER, BUNDLE_MANIFEST, BundleManifest, WINDOW_BUNDLE_SECTION};
 pub use entry_log::EntryLog;
 pub use folder::PrivateFolder;
-pub use places::{CopyPlace, PlaceKind, copy_places};
+pub(crate) use image::is_window_image;
+pub use places::{CopyPlace, PlaceKind, bundle_places, copy_places};
 pub use probe::{ProbeRun, ProbeStatus, probe_window};
 
 use places::CopyPlaceChain;
@@ -50,6 +54,7 @@ pub enum SkipReason {
     NotOwned,
     Writable,
     NoExec,
+    Busy,
     Io(io::Error),
 }
 
@@ -61,6 +66,7 @@ impl SkipReason {
             SkipReason::NotOwned => "notOwned",
             SkipReason::Writable => "writable",
             SkipReason::NoExec => "noexec",
+            SkipReason::Busy => "busy",
             SkipReason::Io(_) => "io",
         }
     }
@@ -93,6 +99,7 @@ pub struct PlacedWindow {
     pub placement: Placement,
     pub place: Option<usize>,
     pub elapsed: Duration,
+    pub hold: Option<File>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -108,6 +115,8 @@ pub enum CopyError {
     LauncherUnreadable(#[source] io::Error),
     #[error("no place may run the window program: {0}")]
     NoRunnablePlace(#[source] io::Error),
+    #[error("the window bundle is refused: {detail}")]
+    BundleRefused { detail: String },
 }
 
 impl CopyError {
@@ -117,6 +126,7 @@ impl CopyError {
             CopyError::WindowDamaged { .. } => "windowDamaged",
             CopyError::LauncherUnreadable(_) => "launcherUnreadable",
             CopyError::NoRunnablePlace(_) => "noRunnablePlace",
+            CopyError::BundleRefused { .. } => "windowDamaged",
         }
     }
 }
@@ -244,12 +254,50 @@ fn into_memfd(
     Ok((memfd, exec_flag_refused))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WindowPlacementStrategy {
+    ProgramPlacement,
+    BundlePlacement,
+}
+
+impl WindowPlacementStrategy {
+    pub fn of<R>(launcher: &Sections<R>) -> Option<WindowPlacementStrategy> {
+        let carries = |name: &str| {
+            launcher
+                .sections()
+                .iter()
+                .any(|section| section.name == name)
+        };
+        if carries(WINDOW_BUNDLE_SECTION) {
+            Some(WindowPlacementStrategy::BundlePlacement)
+        } else if carries(WINDOW_SECTION) {
+            Some(WindowPlacementStrategy::ProgramPlacement)
+        } else {
+            None
+        }
+    }
+}
+
+pub fn places_for(
+    strategy: WindowPlacementStrategy,
+    installation: Option<&Path>,
+    env: &[(OsString, OsString)],
+) -> Vec<CopyPlace> {
+    match strategy {
+        WindowPlacementStrategy::ProgramPlacement => copy_places(installation, env),
+        WindowPlacementStrategy::BundlePlacement => bundle_places(installation, env),
+    }
+}
+
 pub fn place_window(
     launcher: &mut Sections<File>,
     places: &[CopyPlace],
     euid: u32,
     events: &mut dyn FnMut(CopyEvent),
 ) -> Result<PlacedWindow, CopyError> {
+    if WindowPlacementStrategy::of(launcher) == Some(WindowPlacementStrategy::BundlePlacement) {
+        return bundle::place_bundle(launcher, places, euid, events);
+    }
     let begun = Instant::now();
     let window = WindowSource::of(launcher)?;
     if let Some((place, copy, placement)) =
@@ -260,6 +308,7 @@ pub fn place_window(
             placement,
             place: Some(place),
             elapsed: begun.elapsed(),
+            hold: None,
         });
     }
     let (copy, exec_flag_refused) = into_memfd(launcher, &window)?;
@@ -268,6 +317,7 @@ pub fn place_window(
         placement: Placement::Memfd { exec_flag_refused },
         place: None,
         elapsed: begun.elapsed(),
+        hold: None,
     })
 }
 

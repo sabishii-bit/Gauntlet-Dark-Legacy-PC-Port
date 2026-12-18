@@ -123,6 +123,7 @@ pub use utc::{is_utc_text, utc_text};
 pub use window_copy::inherited_launcher_file;
 
 pub const LAUNCHER_IDENTIFIER: &str = "io.github.sabishii-bit.gdl-launcher";
+pub const WINDOW_BUNDLE_SECTION: &str = "window.zip";
 
 /// The system's build number, such as 19045 for Windows 10 22H2, as the system itself gives it,
 /// whatever manifest the program carries: `None` off Windows, or when the system does not say.
