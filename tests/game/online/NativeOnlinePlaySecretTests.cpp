@@ -16,6 +16,7 @@
 #include "game/enemies/EnemyAnimator.h"
 #include "game/enemies/EnemyMind.h"
 #include "game/enemies/Generators.h"
+#include "game/enemies/LevelOpponents.h"
 #include "game/level/ExitPortals.h"
 #include "game/level/LevelCatalog.h"
 #include "game/level/SecretChallenge.h"
@@ -340,6 +341,8 @@ TEST_CASE("the sky dominion's spire plays on online after a bomber cried out as 
     CAPTURE(exit.parent, exit.secret, machines);
     NativeRoom room({.machines = machines, .initialLevel = exit.parent, .soloCamera = true});
     wakeBomberBeside(room, exit);
+    REQUIRE(room.placeOnPortal(exit.secret, true));
+    REQUIRE(room.host().play.scene()->opponents().recordedYells() > 0);
     playSecretRoundTrip(room, exit, Finish::Coins);
 }
 
