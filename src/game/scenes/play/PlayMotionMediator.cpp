@@ -1,6 +1,5 @@
 #include "game/scenes/play/PlayMotionMediator.h"
 
-#include <cmath>
 #include <string_view>
 
 #include "engine/core/Types.h"
@@ -8,7 +7,6 @@
 #include "game/bosses/BossTraits.h"
 #include "game/bosses/LegendItems.h"
 #include "game/players/PowerupEffects.h"
-#include "game/players/SceneryStep.h"
 
 namespace gdl::game {
 namespace {
@@ -20,9 +18,8 @@ constexpr f32 kTaggedVolume = 180.0f / 255.0f;
 
 void PlayMotionMediator::launchWeapon(usize index, const Vec3& direction, f32 scale, bool spreads) {
     if (index < m_party.size()) {
-        m_combat.arsenal().launchWeapon(m_party.actorAt(index), m_party.member(index).figure.get(),
-                                        direction, scale, spreads, assistedAim(index, direction),
-                                        std::nullopt, m_party.member(index).cursorAiming);
+        m_combat.attacksFor(m_encounter)
+            .launchWeapon(index, direction, scale, spreads, assistedAim(index, direction));
     }
 }
 
@@ -31,56 +28,19 @@ std::optional<Vec3> PlayMotionMediator::assistedAim(usize index, const Vec3& dir
         return std::nullopt;
     }
 
-    return m_combat.attacks().aim(m_party.actorAt(index), direction, m_encounter.attackTargets(),
-                                  m_party.member(index).cursorAiming);
+    return m_combat.attacksFor(m_encounter).aim(index, direction);
 }
 
 std::vector<CameraSubject>
 PlayMotionMediator::advancePartyMotion(s32 ticks, f32 seconds, const SessionInputs::Frame& inputs,
                                        bool held) {
     m_combat.recordMotion(!held);
-    std::vector<PlayerActor> importedBefore;
-    std::vector<bool> importedCaptured;
-    if (m_level.world()->imported()) {
-        importedBefore.reserve(m_party.size());
-        importedCaptured.reserve(m_party.size());
-        for (const auto& player : m_party.members()) {
-            importedBefore.push_back(player.actor);
-            importedCaptured.push_back(player.capture.active());
-        }
-    }
     const f32 sharedYaw = m_level.world()->imported() ? m_cameras.simulationCamera().yaw
                           : m_cameras.bossCameraOn()  ? m_cameras.bossCamera().yaw()
                                                       : m_cameras.sharedCamera().yaw();
     const std::vector<f32> yaws = m_cameras.movementYaws(sharedYaw);
-    std::vector<CameraSubject> subjects = stepParty(inputs, held, yaws, ticks, seconds);
-    if (auto* imported = m_level.world()->imported()) {
-        for (usize i = 0; i < m_party.size(); ++i) {
-            auto& player = m_party.simulation()[i];
-            if (player.departed || player.life != PlayerLife::Standing || player.ghost ||
-                player.combo.riding || importedCaptured[i] || player.capture.active() ||
-                player.transport.active()) {
-                continue;
-            }
-            auto& actor = player.actor;
-            if (!held) {
-                imported->touchScenery(actor.player(), importedBefore[i].position(),
-                                       actor.position(), actor.radius(), actor.height());
-            }
-            const Vec3 corrected = imported->resolveMovement(
-                importedBefore[i].position(), actor.position(), actor.radius(), actor.height());
-            if (glm::distance(corrected, actor.position()) > .00001f ||
-                !std::isfinite(corrected.x) || !std::isfinite(corrected.y) ||
-                !std::isfinite(corrected.z)) {
-                scenery_step::apply(actor, importedBefore[i], m_level.world()->collision(),
-                                    corrected, seconds);
-            }
-            subjects[i] = {actor.position(), actor.followPoint(), actor.height() * .5f};
-        }
-    }
-    return subjects;
+    return m_party.move(inputs, held, yaws, ticks, seconds, *this);
 }
-
 bool PlayMotionMediator::waitInTower(s32 player) {
     for (usize i = 0; i < m_party.size(); ++i) {
         const PlayerRuntime& runtime = m_party.member(i);
@@ -97,8 +57,7 @@ bool PlayMotionMediator::waitInTower(s32 player) {
 std::vector<CameraSubject> PlayMotionMediator::stepParty(std::span<const PlayInput> inputs,
                                                          bool held, std::span<const f32> yaws,
                                                          s32 ticks, f32 seconds) {
-    return PartyMotion::step(m_party.simulation(), inputs, held, yaws, ticks, seconds,
-                             m_level.world()->collision(), *this);
+    return m_party.step(inputs, held, yaws, ticks, seconds, *this);
 }
 
 void PlayMotionMediator::perform(usize i, PartyMotion::Action action) {
@@ -107,45 +66,27 @@ void PlayMotionMediator::perform(usize i, PartyMotion::Action action) {
                            static_cast<u32>(action) + 1);
     switch (action) {
     case PartyMotion::Action::NoPotion: m_hudLayer.postHelp(HelpMessages::kNoPotion, i); break;
-    case PartyMotion::Action::Ram:
-        m_combat.attacks().ramBarrels(i, m_party.simulation(), m_encounter.attackTargets());
-        break;
+    case PartyMotion::Action::Ram: m_combat.attacksFor(m_encounter).ramBarrels(i); break;
     case PartyMotion::Action::ThrowWeapon:
         launchWeapon(i, m_party.member(i).actor.facing(), 1.0f, true);
         break;
     case PartyMotion::Action::FamiliarShot:
-        m_combat.arsenal().launchFamiliar(m_party.actorAt(i), m_party.member(i).figure.get(),
-                                          assistedAim(i, m_party.member(i).actor.facing()),
-                                          m_party.member(i).cursorAiming);
+        m_combat.attacksFor(m_encounter)
+            .launchFamiliar(i, assistedAim(i, m_party.member(i).actor.facing()));
         break;
     case PartyMotion::Action::StrongThrow:
         launchWeapon(i, m_party.member(i).actor.facing(), kStrongThrowScale, true);
         break;
     case PartyMotion::Action::SuperShot:
-        m_combat.arsenal().launchSuperShot(m_party.actorAt(i), m_party.member(i).figure.get(),
-                                           m_party.member(i).cursorAiming
-                                               ? std::nullopt
-                                               : assistedAim(i, m_party.member(i).actor.facing()));
+        m_combat.attacksFor(m_encounter)
+            .launchSuperShot(i, m_party.member(i).cursorAiming
+                                    ? std::nullopt
+                                    : assistedAim(i, m_party.member(i).actor.facing()));
         break;
-    case PartyMotion::Action::ShieldPotion:
-        m_combat.attacks().shieldPotion(i, m_party.simulation());
-        break;
-    case PartyMotion::Action::ItemAttack:
-        m_combat.attacks().useItemAttack(i, m_party.simulation());
-        break;
-    case PartyMotion::Action::UsePotion:
-        m_combat.attacks().usePotion(i, m_party.simulation());
-        break;
-    case PartyMotion::Action::ThrowPotion:
-        m_combat.arsenal().throwPotion(
-            m_party.actorAt(i),
-            m_party.member(i).figure != nullptr
-                ? m_party.member(i).figure->animator().potionThrowTicks()
-                : 0,
-            m_party.member(i).figure != nullptr
-                ? m_party.member(i).figure->animator().player().generation()
-                : 0);
-        break;
+    case PartyMotion::Action::ShieldPotion: m_combat.attacksFor(m_encounter).shieldPotion(i); break;
+    case PartyMotion::Action::ItemAttack: m_combat.attacksFor(m_encounter).useItemAttack(i); break;
+    case PartyMotion::Action::UsePotion: m_combat.attacksFor(m_encounter).usePotion(i); break;
+    case PartyMotion::Action::ThrowPotion: m_combat.attacksFor(m_encounter).throwPotion(i); break;
     case PartyMotion::Action::FirstFoot:
     case PartyMotion::Action::SecondFoot: {
         const auto& actor = m_party.members()[i].actor;
@@ -158,16 +99,12 @@ void PlayMotionMediator::perform(usize i, PartyMotion::Action action) {
                                        water && water->y > actor.position().y));
         break;
     }
-    case PartyMotion::Action::Melee:
-        m_combat.attacks().melee(i, m_party.simulation(), m_encounter.attackTargets());
-        break;
+    case PartyMotion::Action::Melee: m_combat.attacksFor(m_encounter).melee(i); break;
     case PartyMotion::Action::Tagged:
         m_hudLayer.postHelp(HelpMessages::kNowIt, i);
         m_audio.playNamed(kTaggedSound, kTaggedVolume);
         break;
-    case PartyMotion::Action::ComboStart:
-        m_combat.attacks().comboStart(i, m_party.simulation());
-        break;
+    case PartyMotion::Action::ComboStart: m_combat.attacksFor(m_encounter).comboStart(i); break;
     case PartyMotion::Action::Fallen: m_party.onFallen(i); break;
     }
 }
@@ -181,8 +118,8 @@ void PlayMotionMediator::stepSelector(usize i, const SelectorInput& input, s32 e
 void PlayMotionMediator::advanceTurbo(usize i, s32 elapsed, f32 duration) {
     const auto audioScope =
         m_audio.soundScope({32, 0, 1, static_cast<u8>(m_party.member(i).actor.player())}, 2);
-    m_combat.attacks().updateTurbo(
-        i, elapsed, duration, m_party.simulation(), [this](s32 id, usize index) {
+    m_combat.attacksFor(m_encounter)
+        .advanceTurbo(i, elapsed, duration, [this](s32 id, usize index) {
             const bool crowd = m_combat.opponents().enemies().inView() >= kTurboCrowd;
             if (id == HelpMessages::kUseCombo) {
                 if (crowd && m_party.standingCount() > 1) {
@@ -210,32 +147,27 @@ PlayerDeed PlayMotionMediator::attackDeed(usize i, bool strong, bool moved,
                                           const Vec3& facing) const {
     const s32 chain =
         m_party.member(i).figure != nullptr ? m_party.member(i).figure->animator().meleeChain() : 0;
-    return m_combat.attacks().attackDeed(m_party.actorAt(i), strong, m_encounter.attackTargets(),
-                                         moved, chain, facing);
+    return m_combat.attacksFor(m_encounter).attackDeed(i, strong, moved, chain, facing);
 }
 
 PlayerDeed PlayMotionMediator::automaticMeleeDeed(usize i, const Vec3& facing) const {
     if (m_level.services().config == nullptr || !m_level.services().config->combat.autoMelee) {
         return PlayerDeed::None;
     }
-    return m_combat.attacks().automaticMeleeDeed(m_party.actorAt(i), m_encounter.attackTargets(),
-                                                 facing);
+    return m_combat.attacksFor(m_encounter).automaticMeleeDeed(i, facing);
 }
 
 std::optional<MeleeSense> PlayMotionMediator::meleeSense(usize i, bool held,
                                                          const Vec3& facing) const {
-    return m_combat.attacks().meleeSense(m_party.actorAt(i), held, m_encounter.attackTargets(),
-                                         facing);
+    return m_combat.attacksFor(m_encounter).meleeSense(i, held, facing);
 }
 
 std::optional<Vec3> PlayMotionMediator::deathContact(usize i, f32 startYaw) const {
-    return m_combat.attacks().deathContact(i, startYaw, m_party.simulation(),
-                                           m_encounter.attackTargets());
+    return m_combat.attacksFor(m_encounter).deathContact(i, startYaw);
 }
 
 std::optional<Vec3> PlayMotionMediator::grabDeath(usize i, s32 ticks, bool allowed, f32 startYaw) {
-    return m_combat.attacks().grabDeath(i, ticks, allowed, startYaw, m_party.simulation(),
-                                        m_encounter.attackTargets());
+    return m_combat.attacksFor(m_encounter).grabDeath(i, ticks, allowed, startYaw);
 }
 
 bool PlayMotionMediator::chainsHeldMelee() const {
@@ -243,7 +175,7 @@ bool PlayMotionMediator::chainsHeldMelee() const {
 }
 
 Vec3 PlayMotionMediator::itemStep(usize i, const Vec3& from, const Vec3& to) const {
-    const PlayerActor& actor = m_party.actorAt(i);
+    const PlayerActor& actor = m_party.member(i).actor;
     return m_combat.fixtures().pushOut(actor, m_combat.opponents().itemStep(actor, from, to));
 }
 
@@ -266,8 +198,8 @@ std::optional<Vec3> PlayMotionMediator::startPoint() const {
 
 ComboImpact PlayMotionMediator::comboImpact(usize flier, usize thrower, f32 blow, const Vec3& from,
                                             const Vec3& to) {
-    return m_combat.attacks().comboImpact(flier, thrower, blow, from, to, autoAttacks(flier),
-                                          m_party.simulation(), m_encounter.attackTargets());
+    return m_combat.attacksFor(m_encounter)
+        .comboImpact(flier, thrower, blow, from, to, autoAttacks(flier));
 }
 
 bool PlayMotionMediator::flying(usize i) const {
@@ -301,7 +233,7 @@ PartyMotion::Restraint PlayMotionMediator::restraint(usize i) const {
 
 bool PlayMotionMediator::autoAttacks(usize i) const {
     return m_level.services().config != nullptr && m_level.services().config->combat.autoMelee &&
-           m_party.actorAt(i).save().autoAttack;
+           m_party.member(i).actor.save().autoAttack;
 }
 
 bool PlayMotionMediator::riteRestrains() const {

@@ -42,6 +42,13 @@ struct PlayFixture {
                                   dialogue, output,  hudLayer, travel};
 
     PlayFixture() { session.bindWorld(world); }
+    void arrange(usize index, auto setup) {
+        game::PlayPartyFacade::HistoryRecord saved;
+        party.saveLocal(saved);
+        setup(saved.players.at(index).simulation);
+        game::TowerCeremonies ceremonies;
+        party.restoreLocal(saved, ceremonies);
+    }
     void add(s32 seat, Vec3 position = {0, 0, 0}) {
         {
             game::PlayerRuntime player;

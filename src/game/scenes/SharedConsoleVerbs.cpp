@@ -128,7 +128,7 @@ public:
             !std::isfinite(gift->offer.strength) || gift->offer.strength > kMaximumGrant) {
             return "A console grant must be finite and no larger than 1000000.";
         }
-        CharacterSave& save = stage.save(seat);
+        const CharacterSave& save = stage.save(seat);
         switch (gift->kind) {
         case GiftRequest::Kind::Experience: {
             // PartyRecords applies native stage scaling and can share the award
@@ -149,8 +149,7 @@ public:
                                experienceLevel(save.experience()));
         }
         case GiftRequest::Kind::Level:
-            save.progress().experience = levelExperience(gift->amount);
-            stage.restat(seat);
+            stage.grantLevel(seat, gift->amount);
             return std::format("Level {}", gift->amount);
         case GiftRequest::Kind::Item: {
             const auto& offer = gift->offer;
@@ -173,7 +172,7 @@ public:
                     return "That item grant would exceed the powerup's counter.";
                 }
             }
-            return giftReport(*gift, takeItem(save, gift->offer, 1.0f, true));
+            return giftReport(*gift, stage.grantItem(seat, gift->offer));
         }
         case GiftRequest::Kind::Info: return "get info is a local inspection command.";
         }
@@ -440,12 +439,7 @@ public:
         if (!arguments.empty()) {
             return "unlock_tower takes no arguments.";
         }
-        const std::vector<CharacterSave*> saves = stage.presentSaves();
-        for (CharacterSave* save : saves) {
-            TowerAccess::openEverything(*save);
-        }
-        const auto opened = static_cast<s32>(saves.size());
-        // Offline, with nobody still in, there is nobody to open the tower again for.
+        const s32 opened = stage.unlockTower();
         if (opened == 0 && stage.play() == ConsolePlay::Offline) {
             return towerOpenedReply(stage.play(), opened);
         }

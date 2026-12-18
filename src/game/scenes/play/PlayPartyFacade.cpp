@@ -1,6 +1,7 @@
 #include "game/scenes/play/PlayPartyFacade.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 #include "engine/core/Log.h"
@@ -8,12 +9,14 @@
 #include "engine/math/PortableMath.h"
 
 #include "game/characters/NameCheats.h"
-#include "game/characters/Progression.h"
 #include "game/characters/Vitality.h"
 #include "game/party/PartyMotion.h"
 #include "game/party/PartyPickups.h"
-#include "game/party/PartyRecords.h"
 #include "game/party/PlayerPowerups.h"
+#include "game/players/SceneryStep.h"
+#include "game/scenes/play/PlayCameraFacade.h"
+#include "game/shop/ShopOrders.h"
+#include "game/shop/ShopPurchase.h"
 
 namespace gdl::game {
 void PlayPartyFacade::spawnParty(std::span<const PartyMember> party, const PlayOptions& options) {
@@ -530,4 +533,212 @@ void PlayPartyFacade::restoreControl(const PlayControlState& in) {
     m_fixedRoster = in.fixedRoster;
     m_towerNoticeSeconds = in.towerNoticeSeconds;
 }
+
+bool PlayPartyFacade::trade(usize index, const ShopCatalog& catalog, const ShopOrder& order,
+                            u64 epoch, u64 tick) {
+    auto& member = m_players[index];
+    const s32 seat = member.actor.player();
+    CharacterSave& save = member.actor.save();
+    const ClassStats* stats = m_classes.stats(save.character);
+    if (stats == nullptr) {
+        return false;
+    }
+    const ShopResult result = applyShopOrder(save, *stats, catalog, order,
+                                             towerShopPotion(epoch, tick, static_cast<u8>(seat)));
+    if (result != ShopResult::Bought && result != ShopResult::Sold) {
+        return false;
+    }
+    restat(seat);
+    return true;
+}
+bool PlayPartyFacade::noclipMove(s32 player, const Vec3& offset, std::optional<f32> yaw) {
+    for (PlayerRuntime& runtime : m_players) {
+        if (runtime.actor.player() != player) {
+            continue;
+        }
+        if (runtime.departed || runtime.life != PlayerLife::Standing) {
+            return false;
+        }
+        runtime.actor.place(runtime.actor.position() + offset);
+        if (yaw.has_value()) {
+            runtime.actor.turnTo(*yaw);
+        }
+        runtime.fixtureSpot.reset();
+        return true;
+    }
+    return false;
+}
+void PlayPartyFacade::holdHealthToLimit() {
+    const ImportedLevel* imported = m_level.world()->imported();
+    for (PlayerRuntime& player : m_players) {
+        const s32 level = experienceLevel(player.actor.save().experience());
+        PlayerHealth::holdToLimit(std::span{&player, 1}, imported != nullptr
+                                                             ? imported->healthLimit(level)
+                                                             : kHealthLimit);
+    }
+}
+
+void PlayPartyFacade::praiseStreaks(f32 seconds, bool wizard, const MechanicsFacade& mechanics,
+                                    LevelSoundscape& audio) {
+    for (PlayerRuntime& runtime : m_players) {
+        s32& best = runtime.actor.save().progress().lifetime.bestStreak;
+        best = std::max(best, runtime.streak.count());
+        const f32 quiet =
+            mechanics.quietWindow(runtime.streak.count()).value_or(MeleeStreak::kOriginalQuiet);
+        const std::string_view praise = runtime.streak.step(seconds, quiet);
+        if (!praise.empty() && !wizard && audio.narrationRoom(MeleeStreak::kWait)) {
+            const auto audioScope =
+                audio.soundScope({34, 0, 1, static_cast<u8>(runtime.actor.player())}, 2);
+            audio.queueNarration(praise, LevelSoundscape::Narrator::Primary);
+        }
+    }
+}
+
+void PlayPartyFacade::raiseLegendGlow(s32 bearer) {
+    for (PlayerRuntime& runtime : m_players) {
+        runtime.glow.raise(runtime.actor.player() == bearer ? BodyGlow::kBearer
+                                                            : BodyGlow::kOthers);
+    }
+}
+std::vector<CameraSubject> PlayPartyFacade::move(std::span<const PlayInput> inputs, bool held,
+                                                 std::span<const f32> yaws, s32 ticks, f32 seconds,
+                                                 PartyMotion::Level& level) {
+    std::vector<PlayerActor> importedBefore;
+    std::vector<bool> importedCaptured;
+    if (m_level.world()->imported()) {
+        importedBefore.reserve(m_players.size());
+        importedCaptured.reserve(m_players.size());
+        for (const auto& player : m_players) {
+            importedBefore.push_back(player.actor);
+            importedCaptured.push_back(player.capture.active());
+        }
+    }
+    std::vector<CameraSubject> subjects = step(inputs, held, yaws, ticks, seconds, level);
+    if (auto* imported = m_level.world()->imported()) {
+        for (usize i = 0; i < m_players.size(); ++i) {
+            auto& player = m_players[i];
+            if (player.departed || player.life != PlayerLife::Standing || player.ghost ||
+                player.combo.riding || importedCaptured[i] || player.capture.active() ||
+                player.transport.active()) {
+                continue;
+            }
+            auto& actor = player.actor;
+            if (!held) {
+                imported->touchScenery(actor.player(), importedBefore[i].position(),
+                                       actor.position(), actor.radius(), actor.height());
+            }
+            const Vec3 corrected = imported->resolveMovement(
+                importedBefore[i].position(), actor.position(), actor.radius(), actor.height());
+            if (glm::distance(corrected, actor.position()) > .00001f ||
+                !std::isfinite(corrected.x) || !std::isfinite(corrected.y) ||
+                !std::isfinite(corrected.z)) {
+                scenery_step::apply(actor, importedBefore[i], m_level.world()->collision(),
+                                    corrected, seconds);
+            }
+            subjects[i] = {actor.position(), actor.followPoint(), actor.height() * .5f};
+        }
+    }
+    return subjects;
+}
+
+void PlayPartyFacade::updateImported(ImportedLevel& imported, f32 seconds,
+                                     const SessionInputs::Frame& inputs) {
+    std::vector<PlayerActor*> standing;
+    u32 interactionButtons = 0;
+    for (auto& player : m_players) {
+        if (!player.departed && player.life == PlayerLife::Standing && !player.ghost) {
+            standing.push_back(&player.actor);
+            const auto seat = player.actor.player();
+            if (seat >= 0 && static_cast<usize>(seat) < inputs.size()) {
+                const auto& input = inputs[static_cast<usize>(seat)];
+                if (input.menu.select || input.attackPressed) {
+                    interactionButtons |= 1U << seat;
+                }
+            }
+        }
+    }
+    imported.interactionButtons(interactionButtons);
+    imported.updateParty(standing, seconds,
+                         m_level.services().config == nullptr ||
+                             m_level.services().config->combat.autoActivateItems);
+}
+std::vector<PlayerActor*> PlayPartyFacade::standingActors(bool includeGhosts) {
+    std::vector<PlayerActor*> standing;
+    for (auto& player : m_players) {
+        if (!player.departed && player.life == PlayerLife::Standing &&
+            (includeGhosts || !player.ghost)) {
+            standing.push_back(&player.actor);
+        }
+    }
+    return standing;
+}
+void PlayPartyFacade::holdImportedParty(ImportedLevel& imported) {
+    auto standing = standingActors(false);
+    imported.holdParty(standing);
+}
+bool PlayPartyFacade::placeOpeningParty(ImportedLevel& imported) {
+    auto standing = standingActors(false);
+    return imported.placeOpeningParty(standing);
+}
+void PlayPartyFacade::defeatImportedBoss(ImportedLevel& imported, const Vec3& position) {
+    auto survivors = standingActors(true);
+    imported.bossDefeated(position, survivors);
+}
+PlayPartyFacade::Transfer PlayPartyFacade::transport(usize i, s32 ticks,
+                                                     const LevelTransporters& gates,
+                                                     const PlayCameraFacade& cameras) {
+    auto& runtime = m_players[i];
+    auto& actor = runtime.actor;
+    auto& transport = runtime.transport;
+    if (runtime.life != PlayerLife::Standing || runtime.capture.active() || runtime.ghost) {
+        transport.clear();
+        return Transfer::None;
+    }
+    if (transport.active()) {
+        if (auto destination = transport.update(ticks)) {
+            if (const auto floor =
+                    m_level.world()->collision().floorAt(*destination, 4.0f, 10.0f)) {
+                destination->y = floor->y + PlayerActor::kFootClearance;
+                actor.place(*destination);
+                return Transfer::Arrived;
+            } else {
+                transport.cancel();
+            }
+        }
+        return Transfer::None;
+    }
+    const auto source = gates.contact(actor.position(), actor.radius(), actor.height());
+    transport.observeContact(source.has_value());
+    if (!source || !transport.armed() ||
+        (runtime.figure != nullptr && runtime.figure->animator().entering())) {
+        return Transfer::None;
+    }
+    if (const auto destination =
+            gates.landing(*source, actor.radius(), m_level.world()->collision(),
+                          cameras.cameraFor(actor), PlayCameraFacade::cameraView());
+        destination && transport.begin(*destination)) {
+        return Transfer::Left;
+    }
+    return Transfer::None;
+}
+
+void PlayPartyFacade::updateFigures(f32 seconds, EffectTrees& effects) {
+    if (m_level.device() != nullptr) {
+        PartyFigures::greetGems(*m_level.device(), m_players, m_level.world()->powerups(), effects);
+        PartyFigures::updateDecoys(*m_level.device(), m_players, m_level.world()->powerups(),
+                                   seconds, effects);
+    }
+}
+
+TowerCeremonies::Scene PlayPartyFacade::ceremonyScene(LevelSoundscape& audio, EffectTrees& effects,
+                                                      ItemArchive& weapons) {
+    return {*m_level.device(),
+            *m_level.world(),
+            m_players,
+            audio,
+            effects,
+            weapons,
+            m_level.services().unpackedRoot};
+}
+
 }

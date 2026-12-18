@@ -558,6 +558,7 @@ add_library(game STATIC
     scenes/play/PlayLevelContext.cpp
     scenes/play/PlayPartyFacade.h
     scenes/play/PlayPartyFacade.cpp
+    scenes/play/PlayAttackFacade.h
     scenes/play/PlayCombatFacade.h
     scenes/play/PlayCombatFacade.cpp
     scenes/play/PlayDialogueMediator.h

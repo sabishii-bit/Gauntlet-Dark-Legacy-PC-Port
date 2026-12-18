@@ -86,14 +86,14 @@ public:
     void greetParty(bool secret);
     void stepClocks(s32 ticks, f32 seconds);
     void stepNames(s32 ticks, bool held, s32 reader) {
-        m_names.step(m_party.simulation(), ticks, held, reader);
+        m_party.stepNames(m_names, ticks, held, reader);
     }
     void stepPickups(s32 ticks, f32 seconds) { m_hud.pickups().step(ticks, seconds); }
     void stepSelector(usize index, const SelectorInput& input, s32 elapsed);
     void clearHelp() { m_hud.help().clear(); }
     void updateHelp(s32 ticks) { m_hud.help().update(ticks); }
     bool postAt(s32 id, const Vec3& position) {
-        return m_hud.postHelp(id, 0, m_party.simulation(), m_audio, -1, position);
+        return m_party.postHelp(m_hud, m_audio, id, 0, -1, position);
     }
     void drawCompass(RenderDevice& device, const Mat4& clip, const WorldCamera& camera,
                      f32 horizontalFov, f32 aspect);

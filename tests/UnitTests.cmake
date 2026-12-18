@@ -20,6 +20,7 @@ add_executable(tests
     game/scenes/play/PlayRecordsTests.cpp
     game/scenes/play/PlayLevelContextTests.cpp
     game/scenes/play/PlayPartyFacadeTests.cpp
+    game/scenes/play/PlayAttackFacadeTests.cpp
     game/scenes/play/PlayCombatFacadeTests.cpp
     game/players/SceneryStepTests.cpp
     expansions/n64/level/LegendsUnlocksTests.cpp

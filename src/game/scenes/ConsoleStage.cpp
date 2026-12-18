@@ -20,8 +20,8 @@ void ConsoleStageFacade::setCheats(s32 seat, const ConsoleCheats& cheats) {
     m_combat.setCheats(seat, cheats);
 }
 
-CharacterSave& ConsoleStageFacade::save(s32 seat) {
-    CharacterSave* live = m_party.liveSave(seat);
+const CharacterSave& ConsoleStageFacade::save(s32 seat) const {
+    const CharacterSave* live = m_party.liveSave(seat);
     GDL_VERIFY(live != nullptr, "A console action's seat is found in the party before it runs");
     return *live;
 }
@@ -42,7 +42,7 @@ std::vector<const CharacterSave*> ConsoleStageFacade::comboPartners(s32 seat) co
         }
         const s32 partner = runtime.combo.partner;
         if (partner >= 0 && static_cast<usize>(partner) < m_party.size()) {
-            partners.push_back(&m_party.actorAt(static_cast<usize>(partner)).save());
+            partners.push_back(&m_party.member(static_cast<usize>(partner)).actor.save());
         }
     }
     return partners;
@@ -54,16 +54,6 @@ void ConsoleStageFacade::awardExperience(s32 seat, s32 amount) {
 
 void ConsoleStageFacade::restat(s32 seat) {
     m_party.restat(seat);
-}
-
-std::vector<CharacterSave*> ConsoleStageFacade::presentSaves() {
-    std::vector<CharacterSave*> saves;
-    for (PlayerRuntime& runtime : m_party.simulation()) {
-        if (!runtime.departed) {
-            saves.push_back(&runtime.actor.save());
-        }
-    }
-    return saves;
 }
 
 s32 ConsoleStageFacade::killEveryone() {
@@ -155,7 +145,7 @@ Generators& ConsoleStageFacade::generators() {
 }
 
 std::vector<EnemyView> ConsoleStageFacade::opponentViews() const {
-    return m_combat.opponents().views(m_party.simulation());
+    return m_combat.opponents().views(m_party.members());
 }
 
 std::string ConsoleStageFacade::apply(const ConsoleAction& action) {

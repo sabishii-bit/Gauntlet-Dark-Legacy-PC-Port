@@ -63,19 +63,13 @@ bool PlayTravelFacade::relicsLead() const {
     return m_ceremonies.relics().phase() == TowerRelics::Phase::Reveal;
 }
 
-TowerCeremonies::Scene PlayTravelFacade::ceremonyScene() {
-    return {*m_level.device(),  *m_level.world(),   m_party.simulation(),           m_audio,
-            m_combat.effects(), m_combat.weapons(), m_level.services().unpackedRoot};
-}
-
 bool PlayTravelFacade::advanceGatewayDeparture(s32 ticks) {
     if (!m_dialogue.gateway().holding()) {
         return false;
     }
     const GatewayDeparture::Step step = m_dialogue.stepGateway(ticks);
     if (step.sparkle && m_level.device() != nullptr) {
-        PartyTeleport::sparkle(*m_level.device(), m_combat.effects(), m_combat.weapons(),
-                               m_party.simulation());
+        m_combat.sparkle();
     }
     if (step.leave) {
         planDestination({});
@@ -101,7 +95,7 @@ bool PlayTravelFacade::importedOpening() const {
     const auto* imported = m_level.world() ? m_level.world()->imported() : nullptr;
     return imported != nullptr &&
            (spawning() || !imported->opponentsReady() ||
-            std::ranges::any_of(m_party.simulation(), [](const PlayerRuntime& player) {
+            std::ranges::any_of(m_party.members(), [](const PlayerRuntime& player) {
                 return !player.departed && player.life == PlayerLife::Standing && player.figure &&
                        player.figure->animator().entering();
             }));
@@ -121,8 +115,8 @@ void PlayTravelFacade::restoreSpeech(const HistoryRecord& saved) {
 
 void PlayTravelFacade::openCeremonies(LevelWorld& world, const MessageTable& hudStrings) {
     if (world.isTower()) {
-        m_ceremonies.open(ceremonyScene(), hudStrings, m_dialogue.strings(), m_portals,
-                          m_dialogue.levelBeaten());
+        m_combat.openCeremonies(m_ceremonies, hudStrings, m_dialogue.strings(), m_portals,
+                                m_dialogue.levelBeaten());
     } else if (const auto* imported = world.imported(); imported != nullptr && !m_party.empty()) {
         Vec3 centre{0};
         for (const auto& runtime : m_party.members()) {
@@ -130,7 +124,7 @@ void PlayTravelFacade::openCeremonies(LevelWorld& world, const MessageTable& hud
         }
         centre /= static_cast<f32>(m_party.size());
         if (const auto stage = imported->promotionStage(centre, world.collision())) {
-            m_ceremonies.openImported(ceremonyScene(), hudStrings, *stage);
+            m_combat.openImportedCeremonies(m_ceremonies, hudStrings, *stage);
         }
     }
 }
@@ -142,20 +136,16 @@ void PlayTravelFacade::beginSpawn(RenderDevice& device, const std::optional<Worl
     }
     std::vector<Vec3> positions;
     positions.reserve(m_party.size());
-    std::vector<PlayerActor*> standing;
     std::optional<Vec3> low;
     Vec3 high{0};
-    for (PlayerRuntime& runtime : m_party.simulation()) {
+    for (const PlayerRuntime& runtime : m_party.members()) {
         positions.push_back(runtime.actor.position());
         const Vec3 follow = runtime.actor.followPoint();
         high = low ? glm::max(high, follow) : follow;
         low = low ? glm::min(*low, follow) : follow;
-        if (!runtime.departed && runtime.life == PlayerLife::Standing && !runtime.ghost) {
-            standing.push_back(&runtime.actor);
-        }
     }
     auto* imported = m_level.world()->imported();
-    const bool placed = imported != nullptr && imported->placeOpeningParty(standing);
+    const bool placed = imported != nullptr && m_party.placeOpeningParty(*imported);
     const std::span<const Vec3> materialising =
         placed ? std::span<const Vec3>{} : std::span<const Vec3>{positions};
     m_arrival.begin(device, m_combat.weapons(), materialising, marker,
@@ -188,37 +178,12 @@ void PlayTravelFacade::updateTransporters(s32 ticks, f32 seconds, bool held,
         return;
     }
     for (usize i = 0; i < m_party.size(); ++i) {
-        auto& runtime = m_party.simulation()[i];
-        auto& actor = runtime.actor;
-        auto& transport = runtime.transport;
-        if (runtime.life != PlayerLife::Standing || runtime.capture.active() || runtime.ghost) {
-            transport.clear();
-            continue;
+        const auto transfer = m_party.transport(i, ticks, m_transporters, cameras);
+        if (transfer == PlayPartyFacade::Transfer::Arrived) {
+            hud.postHelp(HelpMessages::kTransporter, i);
         }
-        if (transport.active()) {
-            if (auto destination = transport.update(ticks)) {
-                if (const auto floor =
-                        m_level.world()->collision().floorAt(*destination, 4.0f, 10.0f)) {
-                    destination->y = floor->y + PlayerActor::kFootClearance;
-                    actor.place(*destination);
-                    hud.postHelp(HelpMessages::kTransporter, i);
-                } else {
-                    transport.cancel();
-                }
-            }
-            continue;
-        }
-        const auto source =
-            m_transporters.contact(actor.position(), actor.radius(), actor.height());
-        transport.observeContact(source.has_value());
-        if (!source || !transport.armed() ||
-            (runtime.figure != nullptr && runtime.figure->animator().entering())) {
-            continue;
-        }
-        if (const auto destination =
-                m_transporters.landing(*source, actor.radius(), m_level.world()->collision(),
-                                       cameras.cameraFor(actor), PlayCameraFacade::cameraView());
-            destination && transport.begin(*destination)) {
+        if (transfer == PlayPartyFacade::Transfer::Left) {
+            const auto& actor = m_party.member(i).actor;
             const auto sound = LevelTransporters::soundForRealm(m_level.world()->ref().realmId);
             if (!sound.empty()) {
                 const auto audioScope =

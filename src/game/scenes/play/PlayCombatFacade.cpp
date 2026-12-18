@@ -2,13 +2,19 @@
 
 #include <algorithm>
 #include <array>
+#include <format>
 #include <functional>
 #include <utility>
 
 #include "engine/core/Types.h"
 
+#include "game/level/CombatCover.h"
+#include "game/level/ImportedCover.h"
+#include "game/level/SafeRockCover.h"
 #include "game/party/PartyFigures.h"
+#include "game/party/PartyTeleport.h"
 #include "game/party/TargetAssist.h"
+#include "game/scenes/play/PlayEncounterMediator.h"
 #include "game/scenes/play/PlayOutputJournal.h"
 
 namespace gdl::game {
@@ -43,7 +49,7 @@ void PlayCombatFacade::prepareArena(RenderDevice& device, LevelWorld& world,
     m_opponents.setPartyCount(m_party.partyCountOverride());
     m_opponents.open({device, world, m_weapons, m_effects, m_audio, services.unpackedRoot,
                       services.config != nullptr ? services.config->difficulty.gain() : 1.0f, true},
-                     m_party.simulation());
+                     m_party.members());
     m_opponents.setMechanics(&m_mechanics);
     if (auto* imported = world.imported()) {
         imported->updateGenerators(m_opponents.importedGeneratorStates());
@@ -88,7 +94,7 @@ void PlayCombatFacade::bindAttacks(RenderDevice& device, LevelWorld& world,
                             player, 0, ControlFeedback::ThunderHammer});
                     }});
     m_bossSequence.bind({device, world, m_weapons, textures, m_effects, m_audio, services.levels});
-    m_bossSequence.advanceLegend(0, m_opponents.bosses(), m_party.simulation());
+    advanceLegend(0);
 }
 
 void PlayCombatFacade::bindFixtures(RenderDevice& device, LevelWorld& world,
@@ -118,16 +124,10 @@ void PlayCombatFacade::advanceMusic(f32 seconds) {
 }
 
 void PlayCombatFacade::updateFigures(f32 seconds) {
-    if (m_level.device() != nullptr) {
-        PartyFigures::greetGems(*m_level.device(), m_party.simulation(),
-                                m_level.world()->powerups(), m_effects);
-        PartyFigures::updateDecoys(*m_level.device(), m_party.simulation(),
-                                   m_level.world()->powerups(), seconds, m_effects);
-    }
+    m_party.updateFigures(seconds, m_effects);
 }
-
 void PlayCombatFacade::equipFigures() {
-    for (auto& player : m_party.simulation()) {
+    for (const auto& player : m_party.members()) {
         if (player.figure != nullptr) {
             const auto* stats = m_party.classes().stats(player.actor.save().character);
             player.figure->setGuardArmor(
@@ -162,4 +162,73 @@ void PlayCombatFacade::restoreControl(const PlayControlState& in) {
     m_projectilesAdvanced = in.projectilesAdvanced;
     m_movementUpdated = in.movementUpdated;
 }
+PlayerAttacks::Targets PlayCombatFacade::attackTargets(PlayEncounterMediator& host) {
+    return {m_opponents,
+            m_fixtures,
+            host,
+            host,
+            m_level.services().config != nullptr ? m_level.services().config->multiplayer.mode
+                                                 : MultiplayerMode::Normal,
+            m_party.members(),
+            m_bossSequence.occupiedHand(),
+            &m_mechanics};
+}
+
+void PlayCombatFacade::advanceOpponents(s32 ticks, f32 seconds, PlayEncounterMediator& host) {
+    const auto advance = [&](const CombatCover& cover) {
+        m_party.advanceOpponents(m_opponents, m_fixtures, ticks, seconds, host, host, cover);
+    };
+    if (const auto* imported = m_level.world()->imported()) {
+        advance(ImportedCover{*imported});
+    } else {
+        advance(SafeRockCover{m_fixtures.safeRocks()});
+    }
+}
+void PlayCombatFacade::settleOpponentRewards(PlayEncounterMediator& host) {
+    m_opponents.settleRewards(m_party.members(), host, host);
+}
+void PlayCombatFacade::sparkle() {
+    PartyTeleport::sparkle(*m_level.device(), m_effects, m_weapons, m_party.members());
+}
+void PlayCombatFacade::resolveImpacts(FixtureHost& host) {
+    for (const Vec3& position : m_level.world()->takeWorldExplosions()) {
+        m_party.worldExplosion(m_fixtures, position, host);
+    }
+    for (const RockHit& hit : m_opponents.takeRockHits()) {
+        if (auto* imported = m_level.world()->imported();
+            imported && hit.rock >= kImportedArenaBase) {
+            imported->strike(static_cast<s32>(hit.rock), hit.damage, 0, -1);
+        } else {
+            m_fixtures.strikeSafeRock(hit.rock, hit.damage);
+        }
+    }
+    for (const PickupBlastReach& blast : m_opponents.takePickupBlasts()) {
+        m_fixtures.blastPickups(blast.position, blast.radius, blast.damage, blast.flags,
+                                m_party.members(), host);
+    }
+
+    const std::vector<CombatantRam> rams = m_opponents.takeBarrelRams();
+    for (const CombatantRam& ram : rams) {
+        m_party.ramBarrel(m_fixtures, ram, host);
+    }
+    if (!rams.empty()) {
+        settleBlasts(host);
+    }
+}
+
+void PlayCombatFacade::showLevelGain(usize i) {
+    constexpr f32 kLevelUpEffectSeconds = 3.0f;
+    const auto& save = m_party.member(i).actor.save();
+    if (m_level.device() != nullptr && m_weapons.loaded()) {
+        const std::string tree = std::format("LEVELUP_{}", colorCode(save.color));
+        if (m_weapons.trees.find(tree).has_value()) {
+            EffectTrees::Setting setting;
+            setting.seconds = kLevelUpEffectSeconds;
+            const u32 effect = m_effects.startSet(*m_level.device(), m_weapons, tree,
+                                                  m_party.member(i).actor.position(), setting);
+            m_effects.moveTo(effect, m_party.member(i).actor.position());
+        }
+    }
+}
+
 }

@@ -41,24 +41,7 @@ void ImportedPlayMediator::advanceImportedLevel(f32 seconds, std::vector<CameraS
     }
     const auto opponentFloors = m_encounter.opponentFloors();
     imported->supportOpponents(opponentFloors);
-    std::vector<PlayerActor*> standing;
-    u32 interactionButtons = 0;
-    for (auto& player : m_party.simulation()) {
-        if (!player.departed && player.life == PlayerLife::Standing && !player.ghost) {
-            standing.push_back(&player.actor);
-            const auto seat = player.actor.player();
-            if (seat >= 0 && static_cast<usize>(seat) < inputs.size()) {
-                const auto& input = inputs[static_cast<usize>(seat)];
-                if (input.menu.select || input.attackPressed) {
-                    interactionButtons |= 1U << seat;
-                }
-            }
-        }
-    }
-    imported->interactionButtons(interactionButtons);
-    imported->updateParty(standing, seconds,
-                          m_level.services().config == nullptr ||
-                              m_level.services().config->combat.autoActivateItems);
+    m_party.updateImported(*imported, seconds, inputs);
     m_dialogue.openImportedDialogue();
     imported->affectArea(
         [&](const Vec3& position, f32 radius, f32 damage, u32 flags, std::vector<s32>& opponents) {
@@ -79,22 +62,16 @@ void ImportedPlayMediator::holdImportedParty() {
     if (imported == nullptr) {
         return;
     }
-    std::vector<PlayerActor*> standing;
-    for (auto& player : m_party.simulation()) {
-        if (!player.departed && player.life == PlayerLife::Standing && !player.ghost) {
-            standing.push_back(&player.actor);
-        }
-    }
-    imported->holdParty(standing);
+    m_party.holdImportedParty(*imported);
 }
 
 void ImportedPlayMediator::applyImportedHazards(ImportedLevel& imported) {
     for (const auto& hit : imported.takeHazardHits()) {
-        const auto victim = std::ranges::find_if(m_party.simulation(), [&](const auto& runtime) {
+        const auto victim = std::ranges::find_if(m_party.members(), [&](const auto& runtime) {
             return runtime.actor.player() == hit.player;
         });
-        if (victim != m_party.simulation().end()) {
-            m_encounter.hurt(static_cast<usize>(victim - m_party.simulation().begin()), hit.damage,
+        if (victim != m_party.members().end()) {
+            m_encounter.hurt(static_cast<usize>(victim - m_party.members().begin()), hit.damage,
                              hit.poison    ? HurtKind::Gas
                              : hit.pierces ? HurtKind::Pierce
                                            : HurtKind::Blow,
@@ -105,10 +82,10 @@ void ImportedPlayMediator::applyImportedHazards(ImportedLevel& imported) {
 
 void ImportedPlayMediator::presentImportedPickups(ImportedLevel& imported) {
     for (const auto& receipt : imported.takePickups()) {
-        const auto recipient = std::ranges::find_if(m_party.simulation(), [&](const auto& player) {
+        const auto recipient = std::ranges::find_if(m_party.members(), [&](const auto& player) {
             return player.actor.player() == receipt.player;
         });
-        if (recipient != m_party.simulation().end()) {
+        if (recipient != m_party.members().end()) {
             if (!receipt.scrollPages.empty()) {
                 if (receipt.scrollKeys && m_level.services().strings) {
                     std::vector<std::string> pages;
@@ -123,7 +100,7 @@ void ImportedPlayMediator::presentImportedPickups(ImportedLevel& imported) {
             }
 
             m_party.presentTaken(receipt.offer, receipt.taking, receipt.name,
-                                 static_cast<usize>(recipient - m_party.simulation().begin()),
+                                 static_cast<usize>(recipient - m_party.members().begin()),
                                  m_loot.pickupServices());
         }
     }

@@ -20,7 +20,7 @@ TEST_CASE(
 
     stage.add(3);
     stage.add(0);
-    stage.party.simulation()[1].life = PlayerLife::InTower;
+    stage.arrange(1, [](auto& player) { player.life = PlayerLife::InTower; });
     const std::array<usize, 2> coins{1, 5};
     REQUIRE(stage.travel.beginChallenge(0, 30, coins));
     const auto mask = stage.travel.challenge().rewardMask();
@@ -33,8 +33,8 @@ TEST_CASE(
         services.challengeCoin(1);
         services.challengeCoin(1);
     });
-    CHECK((stage.party.simulation()[0].actor.save().classUnlock & mask) == mask);
-    CHECK((stage.party.simulation()[1].actor.save().classUnlock & mask) == 0);
+    CHECK((stage.party.members()[0].actor.save().classUnlock & mask) == mask);
+    CHECK((stage.party.members()[1].actor.save().classUnlock & mask) == 0);
     REQUIRE(frame.journal.events.size() == 1);
     CHECK(std::get<PlayOutputJournal::UnlockClassesCommand>(frame.journal.events[0].payload).mask ==
           mask);

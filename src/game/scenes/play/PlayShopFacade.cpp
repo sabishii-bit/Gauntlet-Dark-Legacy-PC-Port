@@ -5,8 +5,6 @@
 #include "engine/core/Types.h"
 
 #include "game/characters/CharacterProfile.h"
-#include "game/shop/ShopOrders.h"
-#include "game/shop/ShopPurchase.h"
 
 namespace gdl::game {
 void PlayShopFacade::setCatalog(ShopCatalog catalog) {
@@ -28,7 +26,8 @@ void PlayShopFacade::applyOrders(u64 epoch, u64 tick, const SessionInputs::Frame
     if (!m_level.isOpen()) {
         return;
     }
-    for (PlayerRuntime& member : m_party.simulation()) {
+    for (usize index = 0; index < m_party.size(); ++index) {
+        const auto& member = m_party.member(index);
         const s32 seat = member.actor.player();
         if (seat < 0 || seat >= PlayLevelContext::kPlayerCount) {
             continue;
@@ -42,18 +41,9 @@ void PlayShopFacade::applyOrders(u64 epoch, u64 tick, const SessionInputs::Frame
             if (m_party.gameOver().active() || member.life != PlayerLife::Standing) {
                 continue;
             }
-            CharacterSave& save = member.actor.save();
-            const ClassStats* stats = classStats(save.character);
-            if (stats == nullptr) {
+            if (!m_party.trade(index, *m_catalog, order, epoch, tick)) {
                 continue;
             }
-            const ShopResult result =
-                applyShopOrder(save, *stats, *m_catalog, order,
-                               towerShopPotion(epoch, tick, static_cast<u8>(seat)));
-            if (result != ShopResult::Bought && result != ShopResult::Sold) {
-                continue;
-            }
-            m_party.restat(seat);
         }
         if (auto profile = CharacterProfile::capture(member.actor.save())) {
             m_output.emitOutput(play_records::ShopReceipt{

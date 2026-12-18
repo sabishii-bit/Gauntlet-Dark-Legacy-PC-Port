@@ -16,7 +16,7 @@ std::vector<TriggerVisitor> PlayTriggerMediator::visitors() const {
         if (m_party.isDown(i) || m_party.member(i).ghost) {
             continue;
         }
-        const PlayerActor& actor = m_party.actorAt(i);
+        const PlayerActor& actor = m_party.member(i).actor;
         TriggerVisitor visitor;
 
         visitor.position = actor.stepAim();

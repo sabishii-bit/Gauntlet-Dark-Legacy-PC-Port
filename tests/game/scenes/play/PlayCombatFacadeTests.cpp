@@ -28,12 +28,12 @@ TEST_CASE("A seat changing its flight rules only affects its own body and party 
     }
     combat.setCheats(3, {.noTarget = true, .noclip = true});
     CHECK(party.cheats(3).noTarget);
-    CHECK(party.simulation()[0].ghost);
-    CHECK_FALSE(party.simulation()[1].ghost);
+    CHECK(party.members()[0].ghost);
+    CHECK_FALSE(party.members()[1].ghost);
     combat.setCheats(-1, {.god = true});
     CHECK_FALSE(party.cheats(3).god);
     combat.setCheats(3, {});
-    CHECK_FALSE(party.simulation()[0].ghost);
+    CHECK_FALSE(party.members()[0].ghost);
     combat.setPartyCountOverride(8);
     CHECK(party.partyCountOverride() == 4);
     combat.setPartyCountOverride(std::nullopt);

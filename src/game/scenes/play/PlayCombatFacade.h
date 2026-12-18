@@ -19,6 +19,7 @@
 
 namespace gdl::game {
 class PlayOutputJournal;
+class PlayEncounterMediator;
 class PlayCombatFacade {
 public:
     PlayCombatFacade(LevelSoundscape& audioRef, PlayLevelContext& levelRef,
@@ -48,7 +49,7 @@ public:
     }
     void bindFixtures(RenderDevice& device, LevelWorld& world, const GameServices& services);
     void stopDeathSounds() {
-        m_attacks.stopDeathSounds(m_party.simulation());
+        m_party.stopDeathSounds(m_attacks);
         m_opponents.stopDeathSound();
     }
     bool hasLegacyAudio() const {
@@ -61,7 +62,7 @@ public:
     }
     void advanceMusic(f32 seconds);
     void advanceLegend(f32 seconds) {
-        m_bossSequence.advanceLegend(seconds, m_opponents.bosses(), m_party.simulation());
+        m_party.advanceLegend(m_bossSequence, m_opponents.bosses(), seconds);
     }
     void syncFloors() {
         m_fixtures.syncFloors();
@@ -101,13 +102,13 @@ public:
                      PlayOutputJournal& output);
 
     void showLegend(const LegendEvent& event) {
-        m_bossSequence.showLegend(event, m_opponents.bosses(), m_party.simulation());
+        m_bossSequence.showLegend(event, m_opponents.bosses(), m_party.members());
     }
     void spewCoins(const CombatSpew& spew) {
-        m_bossSequence.spewCoins(spew, m_opponents, m_fixtures, m_party.simulation());
+        m_party.spewCoins(m_bossSequence, m_opponents, m_fixtures, spew);
     }
     void bossFallen(const Vec3& position) {
-        m_bossSequence.fallen(position, m_opponents.bosses(), m_party.simulation());
+        m_party.bossFallen(m_bossSequence, m_opponents.bosses(), position);
     }
     bool advanceVictory(s32 ticks, f32 seconds, const MessageTable& strings) {
         return m_bossSequence.advanceVictory(ticks, seconds, m_party.members(), strings);
@@ -157,7 +158,63 @@ public:
     void saveControl(PlayControlState& out) const;
     void restoreControl(const PlayControlState& in);
 
+    PlayAttackFacade attacksFor(PlayEncounterMediator& host) {
+        return m_party.attacksFor(m_attacks, m_arsenal, attackTargets(host));
+    }
+    void updateFixtures(s32 ticks, f32 seconds, FixtureHost& host) {
+        m_party.updateFixtures(m_fixtures, ticks, seconds, host);
+    }
+    void blast(const Vec3& position, f32 radius, f32 damage, FixtureHost& host) {
+        m_party.blast(m_fixtures, position, radius, damage, host);
+    }
+    void blastScenery(const PickupBlastReach& reach, FixtureHost& host, std::vector<s32>& reached) {
+        m_party.blastScenery(m_fixtures, reach, host, reached);
+    }
+    void settleBlasts(FixtureHost& host) { m_party.settleBlasts(m_fixtures, host); }
+    void advanceOpponents(s32 ticks, f32 seconds, PlayEncounterMediator& host);
+    void resolveImpacts(FixtureHost& host);
+    void settleOpponentRewards(PlayEncounterMediator& host);
+    void blastOpponents(const Vec3& position, f32 radius, f32 damage, std::vector<s32>& reached,
+                        u32 flags) {
+        m_opponents.blast(position, radius, damage, reached, m_party.members(), flags);
+    }
+    bool releaseDeath(s32 record, const Vec3& position, s32 count) {
+        return m_opponents.releaseDeath(record, position, count);
+    }
+    void shatterPotion(s32 kind, const Vec3& position) { m_attacks.shatterPotion(kind, position); }
+    void scheduleActivation(const CombatArenaActivation& activation) {
+        m_fixtures.safeRocks().scheduleActivation(activation.index, activation.delay);
+    }
+    void watch(const ViewVolume& view, const Vec3& attention, bool placed) {
+        m_opponents.watch(view, attention, placed);
+    }
+    void watch(const ViewSet& views, bool placed) { m_opponents.watch(views, placed); }
+    void armBoss(f32 seconds) { m_opponents.armBoss(seconds); }
+    void syncOpponentFloors() { m_opponents.syncFloors(); }
+    void showLevelGain(usize index);
+    void drawHud(const HudOverlayView& view) { m_mechanics.drawHud(view); }
+    void sparkle();
+    void openCeremonies(TowerCeremonies& ceremonies, const MessageTable& hudStrings,
+                        const MessageTable& strings, ExitPortals& portals,
+                        const std::optional<LevelBeaten>& beaten) {
+        m_party.openCeremonies(ceremonies, m_audio, m_effects, m_weapons, hudStrings, strings,
+                               portals, beaten);
+    }
+    void openImportedCeremonies(TowerCeremonies& ceremonies, const MessageTable& hudStrings,
+                                const ImportedPromotionStage& stage) {
+        m_party.openImportedCeremonies(ceremonies, m_audio, m_effects, m_weapons, hudStrings,
+                                       stage);
+    }
+    void advancePromotion(TowerCeremonies& ceremonies, s32 ticks) {
+        m_party.advancePromotion(ceremonies, m_audio, m_effects, m_weapons, ticks);
+    }
+    void advanceRelics(TowerCeremonies& ceremonies, ExitPortals& portals, s32 ticks, f32 seconds) {
+        m_party.advanceRelics(ceremonies, m_audio, m_effects, m_weapons, portals, ticks, seconds);
+    }
+
 private:
+    PlayerAttacks::Targets attackTargets(PlayEncounterMediator& host);
+
     AmbientDimmer m_dimmer;
     CameraShake m_shake;
     f32 m_playSeconds = 0.0f;

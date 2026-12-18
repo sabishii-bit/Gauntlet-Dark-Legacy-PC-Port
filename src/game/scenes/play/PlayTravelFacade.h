@@ -73,9 +73,9 @@ public:
         m_ceremonies.relics().animate(seconds);
     }
     void advanceSpeech(f32 seconds) { m_ceremonies.advanceSpeech(seconds); }
-    void advancePromotion(s32 ticks) { m_ceremonies.advancePromotion(ceremonyScene(), ticks); }
+    void advancePromotion(s32 ticks) { m_combat.advancePromotion(m_ceremonies, ticks); }
     void advanceRelics(s32 ticks, f32 seconds) {
-        m_ceremonies.advanceRelics(ceremonyScene(), m_portals, ticks, seconds);
+        m_combat.advanceRelics(m_ceremonies, m_portals, ticks, seconds);
     }
     void captureTravel() {
         m_ceremonies.relics().capturePresentation();
@@ -213,7 +213,6 @@ private:
     SecretChallenge m_challenge;
     SwitchCutscene m_switchCutscene;
 
-    TowerCeremonies::Scene ceremonyScene();
     LevelArrivalPresentation m_arrival;
     TowerCeremonies m_ceremonies;
     ExitPortals m_portals;

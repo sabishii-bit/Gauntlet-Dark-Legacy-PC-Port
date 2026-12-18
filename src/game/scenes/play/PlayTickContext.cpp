@@ -54,7 +54,7 @@ PlayOutcome PlayTickContext::resume(Tick tick) {
 }
 PlayTickContext::TickClock PlayTickContext::beginTick(f64 deltaSeconds) {
     m_combat.syncMechanics();
-    PartyFigures::snapshot(m_party.simulation());
+    m_party.captureFigures();
     m_combat.captureEffects();
     m_level.world()->capturePresentation();
     m_combat.captureFixtures();
@@ -226,7 +226,7 @@ PlayOutcome PlayTickContext::SpawningStrategy::advance(PlayTickContext& context,
     }
     context.m_combat.advanceLegend(0);
     context.m_level.world()->update(seconds, context.m_party.timeStopped());
-    context.m_combat.opponents().armBoss(seconds);
+    context.m_combat.armBoss(seconds);
 
     if (auto* imported = context.m_level.world()->imported()) {
         const auto subjects = context.m_cameras.partySubjects(Vec3{0});
@@ -362,8 +362,7 @@ PlayOutcome PlayTickContext::PlayingStrategy::advance(PlayTickContext& context, 
 void PlayTickContext::PlayingStrategy::advancePowerupsAndWorld(PlayTickContext& context, s32 ticks,
                                                                f32 seconds, bool held) const {
     const auto clock = m_encounter.powerupClock(held);
-    for (const PowerupEnding& ending :
-         PlayerPowerups::wear(context.m_party.simulation(), seconds, clock)) {
+    for (const PowerupEnding& ending : context.m_party.wearPowerups(seconds, clock)) {
         const u32 cue = ending.sound == "S_UNPOJO"         ? 1
                         : ending.sound == "S_UNGROW"       ? 2
                         : ending.sound == "S_LEVITATEDOWN" ? 3
@@ -376,7 +375,7 @@ void PlayTickContext::PlayingStrategy::advancePowerupsAndWorld(PlayTickContext& 
     m_encounter.praiseStreaks(seconds);
     context.m_combat.updateFigures(seconds);
     context.m_level.world()->update(seconds, context.m_party.timeStopped());
-    context.m_combat.opponents().syncFloors();
+    context.m_combat.syncOpponentFloors();
     context.m_travel.syncFloors();
     context.m_level.world()->revealCrystals(seconds);
     context.m_hudLayer.stepPickups(ticks, seconds);

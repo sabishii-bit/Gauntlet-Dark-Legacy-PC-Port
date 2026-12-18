@@ -21,7 +21,7 @@ constexpr std::string_view kScrollBurnSound = "S_OPTMENUSCROLL";
 
 void PlayDialogueMediator::updateSumnerVisit(f32 seconds) {
     const std::optional<s32> player =
-        TowerWelcome::visitorOf(m_level.world()->triggers(), m_party.simulation());
+        TowerWelcome::visitorOf(m_level.world()->triggers(), m_party.members());
     if (m_sumnerVisit.visit(seconds, player, m_sumner.loaded(), m_messages.text(),
                             m_level.services().config, m_level.services().strings,
                             offersGateways())) {
@@ -159,13 +159,13 @@ s32 PlayDialogueMediator::liveHintReader() const {
 
 void PlayDialogueMediator::arrivalScrollOpened(TowerWelcome::Due opened) {
     if (opened == TowerWelcome::Due::Gateways) {
-        TowerWelcome::tellGateways(m_party.simulation());
+        m_party.tellGateways();
     }
 }
 
 bool PlayDialogueMediator::offersGateways() const {
     return m_level.links().gateways != nullptr &&
-           std::ranges::any_of(m_party.simulation(), [](const PlayerRuntime& runtime) {
+           std::ranges::any_of(m_party.members(), [](const PlayerRuntime& runtime) {
                return !runtime.departed && beatenGarm(runtime.actor.save());
            });
 }

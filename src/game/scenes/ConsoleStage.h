@@ -36,7 +36,11 @@ public:
     ConsoleCheats cheats(s32 seat) const;
     void setCheats(s32 seat, const ConsoleCheats& cheats);
 
-    CharacterSave& save(s32 seat);
+    const CharacterSave& save(s32 seat) const;
+    void grantLevel(s32 seat, s32 level) { m_party.grantLevel(seat, level); }
+    ItemTaking grantItem(s32 seat, const ItemOffer& offer) {
+        return m_party.grantItem(seat, offer);
+    }
 
     const PlayerActor* actor(s32 seat) const;
 
@@ -47,7 +51,7 @@ public:
     void awardExperience(s32 seat, s32 amount);
     void restat(s32 seat);
 
-    std::vector<CharacterSave*> presentSaves();
+    s32 unlockTower() { return m_party.unlockTower(); }
 
     s32 killEveryone();
 

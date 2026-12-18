@@ -67,9 +67,9 @@ TEST_CASE("The tower shop takes a seat's orders only under its rule, from a seat
     CHECK(shop.towerShopRows() == 3);
     CHECK(shop.takesOrders(kSeat));
     CHECK_FALSE(shop.takesOrders(0));
-    stage.party.simulation()[0].departed = true;
+    stage.arrange(0, [](auto& player) { player.departed = true; });
     CHECK_FALSE(shop.takesOrders(kSeat));
-    stage.party.simulation()[0].departed = false;
+    stage.arrange(0, [](auto& player) { player.departed = false; });
     shop.disableOrders();
     CHECK(shop.towerShopRows() == 0);
     CHECK_FALSE(shop.takesOrders(kSeat));
@@ -103,7 +103,7 @@ TEST_CASE("A trade and a leaving each record a confirmed receipt of the seat's o
     CHECK(stage.output.dispatchOutput({Ledger::ActionKind::Commit, trade}));
 
     CHECK(runOrder(stage, shop, 4, {.kind = Kind::Buy, .row = 0}).events.empty());
-    stage.party.simulation()[0].life = PlayerLife::Dying;
+    stage.arrange(0, [](auto& player) { player.life = PlayerLife::Dying; });
     CHECK(runOrder(stage, shop, 5, {.kind = Kind::Buy, .row = kKeyRow}).events.empty());
     CHECK(stage.party.member(0).actor.save().gold == kGold - kKeyPrice);
 

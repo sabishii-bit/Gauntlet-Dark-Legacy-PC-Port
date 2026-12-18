@@ -28,18 +28,18 @@ void PlayHudFacade::drawMechanicsHud() {
                            .running = runtime.streak.running(),
                            .record = runtime.actor.save().progress().lifetime.bestStreak};
     }
-    m_combat.mechanics().drawHud({.canvas = m_canvas,
-                                  .text = m_dialogue.text(),
-                                  .glow = m_glowSheet,
-                                  .strings = m_level.services().strings,
-                                  .runs = std::span(runs).first(watched)});
+    m_combat.drawHud({.canvas = m_canvas,
+                      .text = m_dialogue.text(),
+                      .glow = m_glowSheet,
+                      .strings = m_level.services().strings,
+                      .runs = std::span(runs).first(watched)});
 }
 
 bool PlayHudFacade::postHelp(s32 id, usize index, s32 number) {
     if (m_level.world() != nullptr && m_level.world()->isTower() && HelpMessages::gameplayTip(id)) {
         return false;
     }
-    return m_hud.postHelp(id, index, m_party.simulation(), m_audio, number);
+    return m_party.postHelp(m_hud, m_audio, id, index, number);
 }
 
 void PlayHudFacade::advanceRuneMeter() {
@@ -57,7 +57,7 @@ void PlayHudFacade::advanceRuneMeter() {
 }
 
 std::optional<ChallengeHud::Look> PlayHudFacade::hourglassLook() const {
-    if (const auto stopTime = m_hud.hourglassLook(m_party.simulation())) {
+    if (const auto stopTime = m_hud.hourglassLook(m_party.members())) {
         return stopTime;
     }
     if (m_travel.challenge().state() == SecretChallenge::State::Inactive) {
@@ -70,7 +70,7 @@ std::optional<ChallengeHud::Look> PlayHudFacade::hourglassLook() const {
 HudView PlayHudFacade::hudView(const Mat4& clip, const Mat4& canvasProjection, f32 width,
                                f32 height, bool otherLook) const {
     HudView view;
-    view.players = m_party.simulation();
+    view.players = m_party.members();
     view.relicsShown = m_hud.relicsShown();
     view.quitOffered = !m_party.fixedRoster();
     view.seconds = m_combat.playSeconds();
@@ -81,15 +81,15 @@ HudView PlayHudFacade::hudView(const Mat4& clip, const Mat4& canvasProjection, f
                                  .quitOffered = view.quitOffered,
                                  .local = ((m_party.localSeats() >> seat) & 1U) != 0};
         view.seats[seat] =
-            hudSeatOf(index, m_party.simulation(), m_hud.selector(index), m_party.classes(), rules);
+            hudSeatOf(index, m_party.members(), m_hud.selector(index), m_party.classes(), rules);
         if (view.seats[seat].runtime != nullptr && !view.seats[seat].departed) {
             ++view.joined;
         }
     }
-    view.help = hudHelpOf(m_hud.help(), m_hud.helpAnchor(m_party.simulation()),
-                          m_party.simulation(), clip, canvasProjection, width, height);
+    view.help = hudHelpOf(m_hud.help(), m_hud.helpAnchor(m_party.members()), m_party.members(),
+                          clip, canvasProjection, width, height);
 
-    if (const auto stopTime = m_hud.hourglassLook(m_party.simulation())) {
+    if (const auto stopTime = m_hud.hourglassLook(m_party.members())) {
         view.hourglass = stopTime;
         view.hourglassArt = &m_hud.hourglass();
     } else if (m_travel.challenge().state() != SecretChallenge::State::Inactive) {
@@ -115,7 +115,7 @@ HudView PlayHudFacade::hudView(const Mat4& clip, const Mat4& canvasProjection, f
             view.levelHud = imported->hudStyleId();
         } else if (m_level.world() != nullptr) {
             const auto pads = darkLegacyPadsOf(m_travel.portals(), m_level.world()->ref(),
-                                               m_party.portalVisitors(), m_party.simulation());
+                                               m_party.portalVisitors(), m_party.members());
             for (usize seat = 0; seat < view.seats.size(); ++seat) {
                 view.seats[seat].pad = pads.at(seat);
             }
@@ -231,10 +231,10 @@ void PlayHudFacade::overlay(RenderDevice& device, const Mat4& frameProjection, f
                                 m_level.world()->imported()->cutscenePlaying());
 
     if (!m_travel.spawning() && (cut || !hudOff)) {
-        m_names.draw(m_canvas, m_party.simulation(), clip, canvasProjection, frameBlend);
+        m_names.draw(m_canvas, m_party.members(), clip, canvasProjection, frameBlend);
     }
     if (!hudOff && !optionsOpen && !m_menuOver && !m_cameras.overridden()) {
-        m_arrows.draw(m_canvas, m_party.simulation(), m_cameras.arrowOwnSeats(), camera, clip,
+        m_arrows.draw(m_canvas, m_party.members(), m_cameras.arrowOwnSeats(), camera, clip,
                       canvasProjection, width, height,
                       m_hudStyle.painter(m_darkLegacyHud).statusTop(), frameBlend);
     }
@@ -319,8 +319,8 @@ void PlayHudFacade::bindArt(RenderDevice& device, TextureSet& textures) {
 }
 
 void PlayHudFacade::greetParty(bool secret) {
-    m_hud.stepHourglass(0, m_party.simulation());
-    PartyNames::show(m_party.simulation());
+    m_hud.stepHourglass(0, m_party.members());
+    m_party.showNames();
 
     if (!secret) {
         m_hud.showRelics();
@@ -370,12 +370,11 @@ void PlayHudFacade::beginRunes(RenderDevice& device, LevelWorld& world, s32 part
 
 void PlayHudFacade::stepClocks(s32 ticks, f32 seconds) {
     m_hud.stepRelics(ticks);
-    m_hud.stepHourglass(seconds, m_party.simulation());
+    m_hud.stepHourglass(seconds, m_party.members());
 }
 
 void PlayHudFacade::stepSelector(usize i, const SelectorInput& input, s32 elapsed) {
-    m_hud.stepSelector(m_party.actorAt(i), input, elapsed, m_audio,
-                       m_level.world()->ref().isSecret());
+    m_party.stepSelector(m_hud, m_audio, i, input, elapsed);
 }
 
 void PlayHudFacade::drawCompass(RenderDevice& device, const Mat4& clip, const WorldCamera& camera,

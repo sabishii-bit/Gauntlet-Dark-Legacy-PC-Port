@@ -29,7 +29,7 @@ void PlayPickupMediator::beginChallenge() {
     if (!m_level.world()->ref().isSecret()) {
         return;
     }
-    PlayerPowerups::restrictToChallenge(m_party.simulation());
+    m_party.restrictToChallenge();
     if (m_level.services().levels == nullptr) {
         return;
     }
@@ -91,7 +91,7 @@ void PlayPickupMediator::collectChallengeCoin(usize item) {
 
 bool PlayPickupMediator::updateChallenge(f32 seconds) {
     if (m_level.world()->ref().isSecret()) {
-        PlayerPowerups::restrictToChallenge(m_party.simulation());
+        m_party.restrictToChallenge();
     }
     const auto countdown = m_travel.stepChallenge(seconds);
     for (const s32 second : countdown) {

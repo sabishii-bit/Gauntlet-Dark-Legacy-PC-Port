@@ -56,11 +56,11 @@ void PlayCameraFacade::watchOpponents(bool standPlaced) {
                       seatCamera(seat).attention());
         }
         if (views.count > 0) {
-            m_combat.opponents().watch(views, standPlaced);
+            m_combat.watch(views, standPlaced);
             return;
         }
     }
-    m_combat.opponents().watch(volume, attention, standPlaced);
+    m_combat.watch(volume, attention, standPlaced);
 }
 
 void PlayCameraFacade::advanceCameras(f32 seconds, const std::vector<CameraSubject>& subjects) {

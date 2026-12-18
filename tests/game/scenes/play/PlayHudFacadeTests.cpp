@@ -21,7 +21,7 @@ TEST_CASE("HUD seats reflect the local mask independently of the shared roster",
     CHECK(view.joined == 2);
     CHECK_FALSE(view.quitOffered);
     CHECK(view.seconds == 12.5f);
-    CHECK(view.seats[3].runtime == &stage.party.simulation().front());
+    CHECK(view.seats[3].runtime == &stage.party.members().front());
     CHECK_FALSE(view.seats[3].local);
     CHECK(view.seats[1].local);
     CHECK(view.seats[0].runtime == nullptr);

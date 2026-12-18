@@ -90,21 +90,7 @@ bool PlayConsoleFacade::setChestLocked(usize index, bool locked) {
 }
 
 bool PlayConsoleFacade::noclipMove(s32 player, const Vec3& offset, std::optional<f32> yaw) {
-    for (PlayerRuntime& runtime : m_party.simulation()) {
-        if (runtime.actor.player() != player) {
-            continue;
-        }
-        if (runtime.departed || runtime.life != PlayerLife::Standing) {
-            return false;
-        }
-        runtime.actor.place(runtime.actor.position() + offset);
-        if (yaw.has_value()) {
-            runtime.actor.turnTo(*yaw);
-        }
-        runtime.fixtureSpot.reset();
-        return true;
-    }
-    return false;
+    return m_party.noclipMove(player, offset, yaw);
 }
 void PlayConsoleFacade::saveControl(PlayControlState& out) const {
     out.consoleSpawns = m_consoleSpawns;
