@@ -34,17 +34,42 @@ impl Opening for RefusingOpening {
 /// Uses the native free functions without registering any page-accessible opener commands.
 pub(crate) struct SystemOpening;
 
+impl SystemOpening {
+    fn on_host(target: &std::ffi::OsStr) -> Option<io::Result<()>> {
+        #[cfg(target_os = "linux")]
+        if crate::host::bundled() {
+            return match crate::platform::open_on_host(
+                target,
+                &crate::host::environment(),
+                crate::host::working_folder().as_deref(),
+            ) {
+                Ok(true) => Some(Ok(())),
+                Ok(false) => None,
+                Err(error) => Some(Err(error)),
+            };
+        }
+        let _ = target;
+        None
+    }
+}
+
 impl Opening for SystemOpening {
     fn folder(&self, path: &Path) -> io::Result<()> {
-        tauri_plugin_opener::open_path(path, None::<&str>).map_err(io::Error::other)
+        SystemOpening::on_host(path.as_os_str()).unwrap_or_else(|| {
+            tauri_plugin_opener::open_path(path, None::<&str>).map_err(io::Error::other)
+        })
     }
 
     fn file(&self, path: &Path) -> io::Result<()> {
-        tauri_plugin_opener::open_path(path, None::<&str>).map_err(io::Error::other)
+        SystemOpening::on_host(path.as_os_str()).unwrap_or_else(|| {
+            tauri_plugin_opener::open_path(path, None::<&str>).map_err(io::Error::other)
+        })
     }
 
     fn link(&self, url: &str) -> io::Result<()> {
-        tauri_plugin_opener::open_url(url, None::<&str>).map_err(io::Error::other)
+        SystemOpening::on_host(std::ffi::OsStr::new(url)).unwrap_or_else(|| {
+            tauri_plugin_opener::open_url(url, None::<&str>).map_err(io::Error::other)
+        })
     }
 }
 
