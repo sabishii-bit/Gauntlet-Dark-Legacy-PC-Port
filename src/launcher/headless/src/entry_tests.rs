@@ -1,3 +1,4 @@
+mod bundle;
 mod recorded;
 
 use std::ffi::OsStr;
