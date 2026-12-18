@@ -15,15 +15,12 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "engine/assets/StringTable.h"
-#include "engine/audio/AudioMixer.h"
-#include "engine/audio/SoundPlayer.h"
 #include "engine/io/File.h"
 #include "engine/world/AnimationPlayer.h"
 #include "engine/world/TreePose.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
-#include "expansions/n64/audio/LegendsSoundTable.h"
 #include "expansions/n64/formats/LegendsN64Texture.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
 #include "expansions/shared/scenes/LegendsTraversal.h"
@@ -85,8 +82,11 @@ struct SkorneScene {
             }
         }
         for (auto& texture : formats::decodeLegendsN64Textures(objects)) {
-            map.textures.push_back({std::move(texture.image), texture.clampU, texture.clampV,
-                                    texture.hasTransparency});
+            map.textures.push_back({std::move(texture.image),
+                                    texture.clampU,
+                                    texture.clampV,
+                                    texture.hasTransparency,
+                                    {}});
         }
         auto adapter = LegendsSceneAdapter::load(device, LegendsPlatform::N64, directory, map);
         REQUIRE(adapter);
@@ -307,7 +307,7 @@ struct SkorneScene {
         auto& fighter = const_cast<Combatant&>(scene.bosses().fighter());
         const auto index = stock().data.moveNamed(name);
         REQUIRE(index);
-        REQUIRE(fighter.setMove(*index, {.frame = frame, .target = 0}));
+        REQUIRE(fighter.setMove(*index, {.frame = frame, .target = 0, .yaw = std::nullopt}));
     }
 };
 

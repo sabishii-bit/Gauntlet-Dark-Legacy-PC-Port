@@ -54,8 +54,11 @@ struct ChimeraTargetingScene {
         auto map = formats::LegendsMap::parseN64(readFile(directory / "worlds.wad"), objects,
                                                  readFile(directory / "ipr.rom"));
         for (auto& texture : formats::decodeLegendsN64Textures(objects)) {
-            map.textures.push_back({std::move(texture.image), texture.clampU, texture.clampV,
-                                    texture.hasTransparency});
+            map.textures.push_back({std::move(texture.image),
+                                    texture.clampU,
+                                    texture.clampV,
+                                    texture.hasTransparency,
+                                    {}});
         }
         REQUIRE(map.destructibles.size() == 3);
         REQUIRE(map.objects[map.destructibles[0].object].name == "SHOOTW_1");

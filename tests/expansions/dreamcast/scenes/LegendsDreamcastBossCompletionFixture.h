@@ -1,9 +1,6 @@
 #pragma once
-#include <algorithm>
 #include <array>
-#include <cmath>
 #include <filesystem>
-#include <limits>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -12,22 +9,12 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include "engine/audio/AudioMixer.h"
-#include "engine/io/AssetLocator.h"
 #include "engine/io/File.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
-#include "expansions/dreamcast/bosses/LegendsDreamcastBosses.h"
 #include "expansions/dreamcast/formats/LegendsDreamcastTexture.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
-#include "expansions/shared/scenes/LegendsTraversal.h"
-#include "game/config/GameConfig.h"
-#include "game/enemies/LevelOpponents.h"
-#include "game/enemies/ScriptedOpponents.h"
-#include "game/level/BossKinds.h"
-#include "game/scenes/PlayScene.h"
-#include "game/scenes/play/PlayCameraFacade.h"
 
 namespace {
 using namespace gdl;

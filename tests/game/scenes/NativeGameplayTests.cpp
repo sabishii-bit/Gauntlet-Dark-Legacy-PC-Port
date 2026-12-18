@@ -117,7 +117,7 @@ TEST_CASE("native tower gameplay loads player tuning and responds to movement an
     REQUIRE_FALSE(device.draws.empty());
     scene.close(); // release figures/effect borrowers before world and device
     CHECK(scene.combat().missiles().count() == 0);
-    CHECK(scene.roster().size() == 0);
+    CHECK(scene.roster().empty());
 }
 
 TEST_CASE("native Courtyard tentacle knocks down the knight on the water-side sweep edge",

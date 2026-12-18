@@ -4,7 +4,6 @@
 
 #include "engine/core/Types.h"
 
-#include "game/party/PartyTeleport.h"
 #include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayHudFacade.h"
 

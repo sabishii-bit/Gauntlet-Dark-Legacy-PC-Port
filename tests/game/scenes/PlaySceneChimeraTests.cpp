@@ -1,4 +1,27 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
+#include <span>
+
+#include "engine/assets/WorldData.h"
+#include "engine/math/Math.h"
+
+#include "FakeRenderDevice.h"
 #include "PlaySceneFixture.h"
+#include "game/app/Scenario.h"
+#include "game/characters/Party.h"
+#include "game/config/GameConfig.h"
+#include "game/context/GameServices.h"
+#include "game/enemies/Enemies.h"
+#include "game/enemies/Generators.h"
+#include "game/level/LevelTriggers.h"
+#include "game/players/ComboMove.h"
+#include "game/players/PlayerControls.h"
+#include "game/players/TurboMeter.h"
+#include "game/scenes/play/PlayCameraFacade.h"
+#include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 TEST_CASE("Chimera scenario walks up the stairs before lowering the occupied platform",
           "[game][screens][camera][chimera-approach][assets]") {

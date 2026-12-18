@@ -1,5 +1,14 @@
+#include <cmath>
+
 #include "LegendsGameplayFixture.h"
+#include "expansions/n64/critters/LegendsCritters.h"
+#include "expansions/shared/scenes/LegendsLevel.h"
+#include "expansions/shared/scenes/LegendsTraversal.h"
+#include "game/players/PlayerAnimator.h"
+#include "game/players/PowerupEffects.h"
+#include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayCombatFacade.h"
+#include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayTravelFacade.h"
 

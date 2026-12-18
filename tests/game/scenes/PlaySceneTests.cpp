@@ -1,7 +1,33 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
+#include <span>
+
+#include "engine/assets/StringTable.h"
+#include "engine/audio/AudioMixer.h"
+#include "engine/audio/SoundPlayer.h"
+#include "engine/math/Math.h"
+#include "engine/ui/Canvas.h"
+
+#include "FakeRenderDevice.h"
 #include "PlaySceneFixture.h"
+#include "game/app/Scenario.h"
+#include "game/characters/Party.h"
+#include "game/combat/DamageTypes.h"
+#include "game/config/GameConfig.h"
+#include "game/context/GameServices.h"
+#include "game/enemies/Enemies.h"
+#include "game/enemies/EnemyAnimator.h"
+#include "game/enemies/EnemyKinds.h"
+#include "game/hud/ChallengeHud.h"
+#include "game/level/ItemFigure.h"
+#include "game/level/LevelTriggers.h"
+#include "game/players/PlayerControls.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 TEST_CASE("a closed play scene has no per-player state", "[game][screens]") {
     PlayScene scene;
@@ -17,7 +43,7 @@ TEST_CASE("a closed play scene has no per-player state", "[game][screens]") {
     REQUIRE(scene.party().empty());
     scene.close();
     scene.close();
-    REQUIRE(scene.roster().size() == 0);
+    REQUIRE(scene.roster().empty());
 }
 
 TEST_CASE("D1 bridge occupancy follows living enemy support and replays its death release",
@@ -73,7 +99,7 @@ TEST_CASE("D1 bridge occupancy follows living enemy support and replays its deat
     }
     REQUIRE(support);
     CAPTURE(target, support->point.x, support->point.y, support->point.z);
-    auto& enemies = scene.enemies();
+    const auto& enemies = scene.enemies();
     REQUIRE(scene.directOpponents().loadKind(kGruntKind));
     EnemySpawn spawn;
     spawn.algorithm = kStandCastWay;
@@ -491,7 +517,7 @@ TEST_CASE("Temple switch cutscene carries its chest and enemy continuously",
     const auto& chest = scene.fixtures().chests().chest(index);
     REQUIRE(chest.floor);
     const Vec3 initial = chest.figure.position();
-    auto& enemies = scene.enemies();
+    const auto& enemies = scene.enemies();
     REQUIRE(scene.directOpponents().loadKind(kGruntKind));
     EnemySpawn spawn;
     spawn.placed = true;

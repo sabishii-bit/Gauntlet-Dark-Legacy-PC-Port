@@ -1,4 +1,21 @@
+#include <memory>
+#include <set>
+
+#include "engine/assets/ItemArchive.h"
+#include "engine/assets/WorldData.h"
+#include "engine/assets/WorldLayout.h"
+#include "engine/math/Math.h"
+
 #include "PlaySceneConsoleFixture.h"
+#include "game/characters/Relics.h"
+#include "game/combat/DamageTypes.h"
+#include "game/combat/PowerupFlags.h"
+#include "game/critters/CombatantKind.h"
+#include "game/critters/Critters.h"
+#include "game/enemies/Generators.h"
+#include "game/enemies/LevelOpponents.h"
+#include "game/level/SpawnedObjects.h"
+#include "game/players/PlayerActor.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 

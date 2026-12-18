@@ -1,4 +1,14 @@
+#include <cmath>
+#include <tuple>
+
 #include "LegendsGameplayFixture.h"
+#include "expansions/shared/scenes/LegendsLevel.h"
+#include "expansions/shared/scenes/LegendsTraversal.h"
+#include "game/combat/ArmorFlags.h"
+#include "game/combat/DamageTypes.h"
+#include "game/combat/PowerupFlags.h"
+#include "game/party/TargetAssist.h"
+#include "game/players/PlayerAnimator.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 
 class NativeFixtureLevel final : public ImportedLevel {

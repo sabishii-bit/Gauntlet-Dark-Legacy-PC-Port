@@ -76,7 +76,7 @@ TEST_CASE("native watchdog observes boss generators without a restore-domain cer
           "[native-agreement-scene][assets]") {
     auto fixture = std::make_unique<Fixture>();
     const auto before = fixture->digest();
-    auto& generators = fixture->scene.generators();
+    const auto& generators = fixture->scene.generators();
     const auto index = static_cast<s32>(generators.count());
     ItemArchive noArt;
     ItemInfo info;

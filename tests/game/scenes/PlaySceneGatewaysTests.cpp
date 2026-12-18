@@ -587,7 +587,7 @@ TEST_CASE("from a tower past the gateways the party is teleported home, or on to
     tower.choose(step, row);
     const GatewayDestination chosen = row == 0 ? GatewayDestination{} : GatewayDestination{0};
     REQUIRE(scene.dialogue().gateway().destination() == chosen);
-    CHECK_FALSE(scene.dialogue().hintMenu().active()); // a tower's own menu goes at once
+    CHECK_FALSE(scene.dialogue().hintMenu().active());
     // The resident holds the party still through the departure, playing it no more, and its
     // own way out never begins: the transition is the scene's.
     const s32 played = tower.resident->played;

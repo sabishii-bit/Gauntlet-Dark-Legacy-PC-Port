@@ -1,6 +1,29 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
+#include <span>
+
+#include "engine/assets/StringTable.h"
+#include "engine/assets/WorldData.h"
+#include "engine/audio/AudioMixer.h"
+#include "engine/audio/SoundPlayer.h"
+#include "engine/io/AssetLocator.h"
+#include "engine/math/Math.h"
+
+#include "FakeRenderDevice.h"
 #include "PlaySceneFixture.h"
+#include "game/characters/ClassData.h"
+#include "game/characters/Party.h"
+#include "game/config/GameConfig.h"
+#include "game/context/GameServices.h"
+#include "game/level/ItemFigure.h"
+#include "game/players/PlayerControls.h"
+#include "game/scenes/play/PlayDialogueMediator.h"
+#include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayTravelFacade.h"
+#include "game/widgets/ScrollBox.h"
 
 TEST_CASE("the tower tells a short party what a gate wants and congratulates a ready one",
           "[game][screens][assets]") {

@@ -1,12 +1,10 @@
 #pragma once
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <optional>
 #include <string>
-#include <tuple>
 #include <vector>
 
 #include <catch2/catch_approx.hpp>
@@ -18,27 +16,16 @@
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
-#include "expansions/n64/critters/LegendsCritters.h"
 #include "expansions/n64/formats/LegendsN64Texture.h"
-#include "expansions/shared/scenes/LegendsLevel.h"
-#include "expansions/shared/scenes/LegendsTraversal.h"
+#include "expansions/shared/formats/LegendsMap.h"
 #include "game/app/ImportedShop.h"
-#include "game/combat/ArmorFlags.h"
-#include "game/combat/DamageTypes.h"
-#include "game/combat/PowerupFlags.h"
 #include "game/hud/DarkLegacyHudPainter.h"
 #include "game/hud/HudPainter.h"
 #include "game/hud/HudView.h"
 #include "game/level/ImportedLevel.h"
-#include "game/party/TargetAssist.h"
-#include "game/players/PlayerAnimator.h"
-#include "game/players/PowerupEffects.h"
 #include "game/scenes/PlayScene.h"
-#include "game/scenes/play/PlayCameraFacade.h"
-#include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayTravelFacade.h"
-#include "game/shop/ShopPurchase.h"
 
 namespace {
 using namespace gdl;
@@ -59,25 +46,34 @@ public:
     mutable s32 highlighted = -1;
 
     void capturePresentation() override { ++captures; }
-    void update(f32, bool) override {}
-    void draw(RenderDevice&, const Mat4&, const WorldCamera& camera, TreeModel::Pass,
-              f32) const override {
+    void update([[maybe_unused]] f32 seconds, [[maybe_unused]] bool held) override {}
+    void draw([[maybe_unused]] RenderDevice& device, [[maybe_unused]] const Mat4& clip,
+              const WorldCamera& camera, [[maybe_unused]] TreeModel::Pass pass,
+              [[maybe_unused]] f32 blend) const override {
         drawnCameras.push_back(camera);
     }
-    void followCamera(std::span<const CameraSubject>, f32) override { ++follows; }
+    void followCamera([[maybe_unused]] std::span<const CameraSubject> subjects,
+                      [[maybe_unused]] f32 seconds) override {
+        ++follows;
+    }
     std::optional<WorldCamera> camera(f32 alpha = -1) const override {
         cameraSamples.push_back(alpha);
         return alpha >= 0 && sampledView ? *sampledView : view;
     }
-    std::optional<ImportedObjectHit> pickObject(const Vec3&, const Vec3&, const WorldCamera&,
-                                                f32) const override {
+    std::optional<ImportedObjectHit> pickObject([[maybe_unused]] const Vec3& origin,
+                                                [[maybe_unused]] const Vec3& direction,
+                                                [[maybe_unused]] const WorldCamera& camera,
+                                                [[maybe_unused]] f32 blend) const override {
         return picked;
     }
-    void highlightObject(RenderDevice&, const Mat4&, const WorldCamera&, f32, s32 id,
-                         const SelectionHighlight&) const override {
+    void highlightObject([[maybe_unused]] RenderDevice& device, [[maybe_unused]] const Mat4& clip,
+                         [[maybe_unused]] const WorldCamera& camera, [[maybe_unused]] f32 blend,
+                         s32 id,
+                         [[maybe_unused]] const SelectionHighlight& highlight) const override {
         highlighted = id;
     }
-    void updateParty(std::span<PlayerActor*> players, f32, bool) override {
+    void updateParty(std::span<PlayerActor*> players, [[maybe_unused]] f32 seconds,
+                     [[maybe_unused]] bool autoActivate) override {
         ++partyUpdates;
         partySize = players.size();
     }

@@ -1,6 +1,37 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <format>
+#include <memory>
+#include <optional>
+#include <set>
+#include <span>
+
+#include "engine/assets/AnimationSet.h"
+#include "engine/assets/ModelSet.h"
+#include "engine/assets/StringTable.h"
+#include "engine/audio/AudioMixer.h"
+#include "engine/audio/SoundPlayer.h"
+#include "engine/io/File.h"
+#include "engine/math/Math.h"
+
+#include "FakeRenderDevice.h"
 #include "PlaySceneFixture.h"
+#include "game/characters/Party.h"
+#include "game/combat/DamageTypes.h"
+#include "game/config/GameConfig.h"
+#include "game/context/GameServices.h"
+#include "game/enemies/Enemies.h"
+#include "game/enemies/EnemyAnimator.h"
+#include "game/enemies/EnemyKinds.h"
+#include "game/level/LevelTriggers.h"
+#include "game/players/PlayerControls.h"
+#include "game/players/PowerupEffects.h"
 #include "game/scenes/play/PlayCombatFacade.h"
+#include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
+#include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 TEST_CASE("potions burst about the character or where they land, and powerups show",
           "[game][screens][assets]") {
@@ -602,7 +633,7 @@ TEST_CASE("G4 ghosts stay on their own side of the trapped-chest fence",
     const std::vector<PartyMember> party{{0, CharacterSave{}}};
     REQUIRE(scene.open(device, context, world, party, options));
     constexpr s32 kGhostKind = 20;
-    auto& enemies = scene.enemies();
+    const auto& enemies = scene.enemies();
     REQUIRE(enemyKind(kGhostKind).name == std::string_view{"GHO"});
     REQUIRE(scene.directOpponents().loadKind(kGhostKind));
     EnemySpawn spawn;

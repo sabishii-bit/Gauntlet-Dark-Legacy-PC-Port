@@ -60,7 +60,7 @@ private:
     PlayHudFacade& m_hudLayer;
     PlayConsoleFacade& m_console;
     PlayShopFacade& m_shop;
-    PlayControlState control() const;
+    void saveControl(PlayControlState& state) const;
     void restoreControl(const PlayControlState& state);
     bool registerNativeDigestResources();
     bool appendSceneDigest(NativeStateDigest& digest, const LocalSnapshot* saved,

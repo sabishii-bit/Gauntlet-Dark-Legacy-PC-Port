@@ -233,7 +233,7 @@ TEST_CASE("Native Chimera backs away ten a second through its death throes",
 TEST_CASE("Native Chimera attacks a grounded distant player through actual PlayScene entry",
           "[legends][native-chimera][native-chimera-gameplay][assets]") {
     ChimeraScene test;
-    auto& bosses = test.scene.bosses();
+    const auto& bosses = test.scene.bosses();
     REQUIRE(bosses.present());
     REQUIRE(bosses.view().kind == 35);
     const auto* const position = bosses.position();
@@ -445,7 +445,7 @@ TEST_CASE("Native Chimera scene breath remains at the rendered mouth between sim
     REQUIRE_FALSE(test.scene.animator(0)->entering());
     test.scene.directOpponents().wakeBoss();
     REQUIRE(test.scene.bosses().resources().size() == 1);
-    auto& stock = *test.scene.bosses().resources().front();
+    const auto& stock = *test.scene.bosses().resources().front();
     struct Head {
         s32 id;
         const char* move;
@@ -647,7 +647,7 @@ TEST_CASE("Native Chimera's legend rite holds, slows and disarms nobody in its o
     constexpr u64 kAllLegends = 0x1f;
     ChimeraScene test{kAllLegends, 2};
     REQUIRE_FALSE(test.imported->legendRiteRestrainsParty());
-    auto& bosses = test.scene.bosses();
+    const auto& bosses = test.scene.bosses();
     const LegendRite& rite = bosses.legend();
     REQUIRE(rite.stage() == LegendRite::Stage::Carried);
     REQUIRE(rite.restrainsParty());

@@ -6,7 +6,6 @@
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
 
-#include "game/party/PartyFigures.h"
 #include "game/party/PlayerPowerups.h"
 
 namespace gdl::game {

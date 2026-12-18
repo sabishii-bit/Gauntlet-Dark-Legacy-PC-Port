@@ -5,7 +5,6 @@
 #include "engine/core/Types.h"
 
 #include "game/audio/LevelSoundscape.h"
-#include "game/party/PartyPickups.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"

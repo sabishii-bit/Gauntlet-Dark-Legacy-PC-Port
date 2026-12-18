@@ -1,6 +1,30 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <optional>
+#include <span>
+
+#include "engine/assets/StringTable.h"
+#include "engine/assets/WorldData.h"
+#include "engine/audio/AudioMixer.h"
+#include "engine/audio/SoundPlayer.h"
+#include "engine/io/AssetLocator.h"
+#include "engine/math/Math.h"
+
+#include "FakeRenderDevice.h"
 #include "PlaySceneFixture.h"
+#include "game/characters/ClassData.h"
+#include "game/characters/Party.h"
+#include "game/config/GameConfig.h"
+#include "game/context/GameServices.h"
+#include "game/level/TowerAccess.h"
+#include "game/players/PlayerControls.h"
+#include "game/players/TurboMeter.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
+#include "game/tower/LevelBeaten.h"
+#include "game/widgets/ScrollBox.h"
 
 TEST_CASE("sparse party ids keep their state together across harm and scene reopening",
           "[game][screens][game-over][scene-fixture-baseline][assets]") {
@@ -156,7 +180,7 @@ TEST_CASE("sparse party ids keep their state together across harm and scene reop
     REQUIRE_FALSE(scene.party()[0].slot.has_value());
     REQUIRE(scene.party()[0].helpHeard.empty());
     scene.close();
-    REQUIRE(scene.roster().size() == 0);
+    REQUIRE(scene.roster().empty());
     REQUIRE(scene.party().empty());
 }
 
@@ -338,7 +362,7 @@ TEST_CASE("the party enters the tower at its entrance and walks under control",
     const SoundHandle music = scene.music();
     scene.close();
     REQUIRE_FALSE(scene.isOpen());
-    REQUIRE(scene.roster().size() == 0);
+    REQUIRE(scene.roster().empty());
     REQUIRE(scene.music() == kNoSound);
     if (hasStream) {
         sounds.update();

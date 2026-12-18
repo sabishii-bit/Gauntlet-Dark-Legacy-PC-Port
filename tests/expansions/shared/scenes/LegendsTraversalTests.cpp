@@ -102,7 +102,8 @@ TEST_CASE("Legends scenery correction rechecks a door tangent against native wal
     traversal.actor().slide(requested - before.position(), &traversal.collision());
     REQUIRE(glm::distance(traversal.actor().position(), requested) < 0.001f);
     traversal.actor().turnTo(0.75f);
-    const formats::LegendsN64TowerDoor door{.triggerPosition = Vec3{0}, .triggerRadius = 9};
+    const formats::LegendsN64TowerDoor door{
+        .openingSequence = {}, .openSequence = {}, .triggerPosition = Vec3{0}, .triggerRadius = 9};
     const Vec3 corrected = resolveLegendsTowerDoor(
         door, before.position(), requested, traversal.actor().radius(), traversal.actor().height());
     REQUIRE(corrected.x == Approx(9.2696663f).margin(0.0001f));

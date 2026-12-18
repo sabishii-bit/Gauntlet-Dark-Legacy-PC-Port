@@ -1,5 +1,31 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <format>
+#include <memory>
+#include <optional>
+#include <span>
+
+#include "engine/assets/StringTable.h"
+#include "engine/assets/WorldData.h"
+#include "engine/math/Math.h"
+
+#include "FakeRenderDevice.h"
 #include "PlaySceneFixture.h"
+#include "game/characters/Party.h"
+#include "game/combat/DamageTypes.h"
+#include "game/config/GameConfig.h"
+#include "game/context/GameServices.h"
+#include "game/enemies/Enemies.h"
+#include "game/enemies/EnemyKinds.h"
+#include "game/enemies/Generators.h"
+#include "game/level/ItemFigure.h"
+#include "game/players/PlayerControls.h"
+#include "game/players/TurboMeter.h"
 #include "game/scenes/play/PlayCombatFacade.h"
+#include "game/scenes/play/PlayHudFacade.h"
+#include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 TEST_CASE("the archer's lesser turbo attack lets fly volleys of her own arrows",
           "[game][screens][assets]") {
@@ -105,7 +131,7 @@ TEST_CASE("walking into a grunt deals automatic melee damage without firing equi
             }
         }
     }
-    auto& enemies = scene.enemies();
+    const auto& enemies = scene.enemies();
     REQUIRE(enemies.within(start, 8).empty());
     REQUIRE(scene.generators().within(start, 8).empty());
     REQUIRE(scene.directOpponents().loadKind(kGruntKind));

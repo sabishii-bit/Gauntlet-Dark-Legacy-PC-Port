@@ -14,7 +14,7 @@ using namespace gdl::game;
 TEST_CASE("The exit sees party indices while stillness and saves follow seat numbers",
           "[play-parts]") {
 
-    PlayLevelContext session;
+    const PlayLevelContext session;
     PlayPartyFacade party(session);
     for (const s32 seat : {3, 0, 2}) {
         {
@@ -45,7 +45,7 @@ TEST_CASE("The exit sees party indices while stillness and saves follow seat num
 }
 
 TEST_CASE("Party history rejects snapshots with an incompatible roster", "[play-parts]") {
-    PlayLevelContext session;
+    const PlayLevelContext session;
     PlayPartyFacade party(session);
     const TowerCeremonies ceremonies{};
     PlayPartyFacade::HistoryRecord saved;
@@ -58,7 +58,7 @@ TEST_CASE("Party history rejects snapshots with an incompatible roster", "[play-
 }
 
 TEST_CASE("Unlocking the tower counts only the players who stayed", "[play-parts]") {
-    PlayLevelContext level;
+    const PlayLevelContext level;
     PlayPartyFacade party(level);
     PlayerRuntime guest;
     guest.departed = true;

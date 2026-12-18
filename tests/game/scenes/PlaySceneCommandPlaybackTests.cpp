@@ -1,4 +1,22 @@
+#include <functional>
+#include <memory>
+
+#include "engine/assets/WorldLayout.h"
+#include "engine/math/Math.h"
+#include "engine/math/PortableMath.h"
+
 #include "PlaySceneConsoleFixture.h"
+#include "game/combat/DamageTypes.h"
+#include "game/combat/PowerupFlags.h"
+#include "game/console/NoclipMotion.h"
+#include "game/critters/Critters.h"
+#include "game/enemies/LevelOpponents.h"
+#include "game/level/ExitPortals.h"
+#include "game/level/SpawnedObjects.h"
+#include "game/players/ItemPickup.h"
+#include "game/players/PlayerActor.h"
+#include "game/rollback/InputCommand.h"
+#include "game/scenes/ConsoleStage.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 
@@ -274,8 +292,11 @@ TEST_CASE("noclip flown through the scene moves by the eased velocity",
     for (s32 tick = 0; tick < kFlightTicks; ++tick) {
         const Vec3 start = scene.actor(1)->position();
         PlayScene::Inputs inputs;
-        inputs[1].consoleFlight =
-            InputCommand{.consoleFlight = flight.fly(aside, seconds)}.steadied().consoleFlight;
+        inputs[1].consoleFlight = InputCommand{.aimDirection = std::nullopt,
+                                               .console = std::nullopt,
+                                               .consoleFlight = flight.fly(aside, seconds)}
+                                      .steadied()
+                                      .consoleFlight;
         REQUIRE(fixture->sharedStep({}, inputs).outcome == PlayOutcome::Running);
         flies(start, inputs[1].consoleFlight);
         CHECK(glm::all(glm::lessThanEqual(

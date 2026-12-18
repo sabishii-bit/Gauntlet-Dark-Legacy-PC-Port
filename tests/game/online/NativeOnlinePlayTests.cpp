@@ -1,4 +1,21 @@
+#include <algorithm>
+#include <chrono>
+#include <memory>
+#include <string_view>
+
+#include "engine/platform/Input.h"
+
+#include "FakeHudStyles.h"
+#include "FakeRenderDevice.h"
 #include "NativeOnlinePlayFixture.h"
+#include "TestSupport.h"
+#include "game/level/LevelCatalog.h"
+#include "game/netplay/OnlinePair.h"
+#include "game/netplay/OnlineParty.h"
+#include "game/online/NativeOnlinePlay.h"
+#include "game/players/PlayerActor.h"
+#include "game/scenes/AfterLevelScene.h"
+#include "game/scenes/NativeDigestProfileSupport.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 
 namespace {

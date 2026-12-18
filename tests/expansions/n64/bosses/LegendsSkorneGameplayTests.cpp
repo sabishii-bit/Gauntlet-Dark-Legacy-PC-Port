@@ -1,3 +1,6 @@
+#include "engine/audio/AudioMixer.h"
+#include "engine/audio/SoundPlayer.h"
+
 #include "LegendsSkorneGameplayFixture.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 
@@ -5,7 +8,7 @@ TEST_CASE("Normal Skorne scene entry holds its cap then plays both entrance part
           "[legends][native-skorn-gameplay][native-skorn-entry][assets]") {
 
     SkorneScene test(1, false);
-    auto& bosses = test.scene.bosses();
+    const auto& bosses = test.scene.bosses();
     REQUIRE(bosses.present());
     REQUIRE_FALSE(bosses.view().awake);
     REQUIRE(bosses.moveName() == "INIT");
@@ -270,7 +273,7 @@ TEST_CASE("Skorne naturally selects a damaging ground punch after the complete e
           "[legends][native-skorn-gameplay][native-skorn-entry][assets]") {
     const std::string name = "POUNDR";
     SkorneScene test(1, false);
-    auto& bosses = test.scene.bosses();
+    const auto& bosses = test.scene.bosses();
     for (int tick = 0; tick < 1800 && bosses.fighter().moveType() != MoveDefinition::kReady;
          ++tick) {
         test.step();

@@ -4,17 +4,13 @@
 #include <string_view>
 #include <vector>
 
-#include "engine/assets/ItemArchive.h"
 #include "engine/assets/WorldLayout.h"
 #include "engine/core/Types.h"
 #include "engine/math/Math.h"
-#include "engine/render/RenderDevice.h"
 #include "engine/world/WorldCollision.h"
 
 #include "game/characters/CharacterSave.h"
-#include "game/critters/Critters.h"
 #include "game/enemies/Enemies.h"
-#include "game/enemies/Generators.h"
 #include "game/level/LevelCatalog.h"
 #include "game/players/PlayerActor.h"
 #include "game/rollback/ConsoleAction.h"

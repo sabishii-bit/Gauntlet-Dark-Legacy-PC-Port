@@ -21,7 +21,7 @@ TEST_CASE("Closing and reopening the same level releases old seats and rejects s
     REQUIRE(stage.scene.saveLocal(saved));
     stage.scene.close();
     CHECK_FALSE(stage.scene.isOpen());
-    CHECK(stage.scene.roster().size() == 0);
+    CHECK(stage.scene.roster().empty());
     CHECK(stage.scene.world() == nullptr);
     CHECK_FALSE(stage.scene.cheats(1).god);
     stage.party.pop_back();

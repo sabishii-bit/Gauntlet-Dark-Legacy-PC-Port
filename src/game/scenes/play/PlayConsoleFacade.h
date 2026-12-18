@@ -29,7 +29,8 @@ public:
         : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_combat(combatRef) {}
 
     bool placeItem(std::string_view name, const Vec3& position) {
-        return m_world && m_device && m_world->placeItem(*m_device, name, position);
+        return m_world != nullptr && m_device != nullptr &&
+               m_world->placeItem(*m_device, name, position);
     }
     bool spawnObject(const LevelRef& level, std::string_view name, const Vec3& position, f32 yaw);
     const ItemArchive* borrowItems(const LevelRef& level) { return loadItems(level); }

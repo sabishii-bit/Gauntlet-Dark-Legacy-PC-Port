@@ -12,7 +12,7 @@ using namespace gdl::game;
 TEST_CASE("A seat changing its flight rules only affects its own body and party override",
           "[play-parts]") {
 
-    PlayLevelContext session;
+    const PlayLevelContext session;
     PlayPartyFacade party(session);
     LevelSoundscape audio;
     PlayCombatFacade combat(audio, session, party);

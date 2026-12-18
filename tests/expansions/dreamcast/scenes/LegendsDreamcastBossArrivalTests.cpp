@@ -1,4 +1,14 @@
+#include <algorithm>
+#include <cmath>
+
+#include "engine/audio/AudioMixer.h"
+#include "engine/io/AssetLocator.h"
+
 #include "LegendsDreamcastBossCompletionFixture.h"
+#include "expansions/shared/scenes/LegendsTraversal.h"
+#include "game/config/GameConfig.h"
+#include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayCameraFacade.h"
 
 TEST_CASE("Absent Dreamcast speech and wizard resources cannot strand boss completion",
           "[legends][dreamcast-boss-completion][dreamcast-sounds]") {

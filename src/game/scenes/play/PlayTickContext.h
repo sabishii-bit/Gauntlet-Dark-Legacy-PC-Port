@@ -197,7 +197,7 @@ private:
     TickClock beginTick(f64 deltaSeconds);
 
     PlayOutcome resume(Tick tick);
-    static const Strategy* select(std::initializer_list<const Strategy*> states,
+    static const Strategy* select(std::initializer_list<const Strategy*> strategies,
                                   const PlayTickContext& context);
 };
 }

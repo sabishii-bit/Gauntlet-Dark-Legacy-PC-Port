@@ -535,7 +535,7 @@ TEST_CASE("Imported maps retain ordinary gameplay while supplying native camera 
         for (s32 tick = 0; tick < 180; ++tick) {
             REQUIRE(scene.update(1.0 / 30, {}) == PlayOutcome::Running);
         }
-        auto* save = scene.liveSave(2);
+        const auto* save = scene.liveSave(2);
         REQUIRE(save);
         const ItemOffer offer{.kind = static_cast<s32>(ItemKind::Gold), .amount = 23};
         auto updated = *save;

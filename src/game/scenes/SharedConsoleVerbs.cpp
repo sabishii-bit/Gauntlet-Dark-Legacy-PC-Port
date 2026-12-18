@@ -7,7 +7,6 @@
 #include <numbers>
 #include <optional>
 
-#include "engine/assets/ItemArchive.h"
 #include "engine/assets/WorldLayout.h"
 
 #include "game/characters/CharacterSave.h"
@@ -17,7 +16,6 @@
 #include "game/console/GotoRequest.h"
 #include "game/console/SpawnRequest.h"
 #include "game/critters/CombatantKind.h"
-#include "game/enemies/Enemies.h"
 #include "game/enemies/Generators.h"
 #include "game/level/TowerAccess.h"
 #include "game/players/ItemPickup.h"

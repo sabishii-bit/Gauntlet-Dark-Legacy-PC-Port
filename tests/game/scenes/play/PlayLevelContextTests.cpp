@@ -36,7 +36,7 @@ TEST_CASE("Play overrides are bounded without changing the natural party size or
           "seats cheats",
           "[play-parts]") {
 
-    PlayLevelContext session;
+    const PlayLevelContext session;
     PlayPartyFacade party{session};
     CHECK(party.partyCount(0) == 0);
     party.overridePartyCount(0);
@@ -63,23 +63,24 @@ TEST_CASE("Control history restores simulation flags without reconnecting a clos
     travel.depart();
     combat.advanceTime(3.5f);
     PlayControlState saved;
-    auto control = [&] {
-        PlayControlState state;
+    const auto capture = [&](PlayControlState& state) {
         party.saveControl(state);
         travel.saveControl(state);
         combat.saveControl(state);
-        return state;
     };
-    saved = control();
+    capture(saved);
     party.clearCheats();
     travel.cancelDeparture();
     combat.clearClocks();
     session.close();
-    CHECK_FALSE((control() == saved));
+    PlayControlState current;
+    capture(current);
+    CHECK_FALSE((current == saved));
     party.restoreControl(saved);
     travel.restoreControl(saved);
     combat.restoreControl(saved);
-    CHECK((control() == saved));
+    capture(current);
+    CHECK((current == saved));
     CHECK_FALSE(session.isOpen());
     CHECK(travel.leaving());
     CHECK(party.cheats(2).noclip);

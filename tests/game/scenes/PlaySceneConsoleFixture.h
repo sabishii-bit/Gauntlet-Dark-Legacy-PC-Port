@@ -1,11 +1,8 @@
 #pragma once
 #include <array>
 #include <format>
-#include <functional>
 #include <limits>
-#include <memory>
 #include <optional>
-#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -15,34 +12,15 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include "engine/assets/ItemArchive.h"
 #include "engine/assets/StringTable.h"
-#include "engine/assets/WorldData.h"
-#include "engine/assets/WorldLayout.h"
 #include "engine/core/Types.h"
-#include "engine/math/Math.h"
-#include "engine/math/PortableMath.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
 #include "game/characters/Inventory.h"
 #include "game/characters/Progression.h"
-#include "game/characters/Relics.h"
 #include "game/characters/Vitality.h"
-#include "game/combat/DamageTypes.h"
-#include "game/combat/PowerupFlags.h"
-#include "game/console/NoclipMotion.h"
-#include "game/critters/CombatantKind.h"
-#include "game/critters/Critters.h"
-#include "game/enemies/Generators.h"
-#include "game/enemies/LevelOpponents.h"
-#include "game/level/ExitPortals.h"
-#include "game/level/SpawnedObjects.h"
-#include "game/players/ItemPickup.h"
-#include "game/players/PlayerActor.h"
 #include "game/rollback/ConsoleAction.h"
-#include "game/rollback/InputCommand.h"
-#include "game/scenes/ConsoleStage.h"
 #include "game/scenes/PlayScene.h"
 
 namespace {

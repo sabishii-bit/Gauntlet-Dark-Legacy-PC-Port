@@ -1,5 +1,17 @@
+#include <algorithm>
+#include <memory>
+#include <string_view>
+
 #include "NativeOnlinePlayFixture.h"
+#include "TestSupport.h"
+#include "game/level/LevelCatalog.h"
+#include "game/netplay/OnlinePair.h"
+#include "game/netplay/OnlineParty.h"
+#include "game/online/NativeOnlinePlay.h"
+#include "game/players/PlayerActor.h"
+#include "game/scenes/AfterLevelScene.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
+#include "game/tower/LevelBeaten.h"
 
 namespace {
 TEST_CASE("native online travel drains the terminal tick and retains the native shop party",

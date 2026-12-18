@@ -1,7 +1,6 @@
 #pragma once
 #include <array>
 #include <optional>
-#include <span>
 
 #include "engine/core/Types.h"
 #include "engine/io/NativeStateDigest.h"
@@ -22,7 +21,6 @@
 #include "game/party/PlayerHealth.h"
 #include "game/scenes/play/PlayRecords.h"
 #include "game/tower/GameOver.h"
-#include "game/tower/LevelBeaten.h"
 #include "game/tower/TowerWelcome.h"
 
 namespace gdl::game {

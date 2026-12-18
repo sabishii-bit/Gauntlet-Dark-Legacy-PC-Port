@@ -1,39 +1,21 @@
 #pragma once
-#include <algorithm>
 #include <array>
-#include <chrono>
-#include <cmath>
 #include <format>
 #include <map>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
-#include <string_view>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include "engine/audio/AudioMixer.h"
 #include "engine/core/Types.h"
-#include "engine/platform/Input.h"
 
 #include "FakeGameServices.h"
-#include "FakeHudStyles.h"
-#include "FakeRenderDevice.h"
-#include "TestSupport.h"
 #include "game/config/ControlProfiles.h"
-#include "game/level/LevelCatalog.h"
-#include "game/netplay/OnlinePair.h"
-#include "game/netplay/OnlineParty.h"
-#include "game/online/NativeOnlinePlay.h"
 #include "game/online/NativePair.h"
-#include "game/players/PlayerActor.h"
-#include "game/scenes/AfterLevelScene.h"
-#include "game/scenes/NativeDigestProfileSupport.h"
 #include "game/scenes/PlayScene.h"
-#include "game/tower/LevelBeaten.h"
 
 namespace {
 using namespace gdl;

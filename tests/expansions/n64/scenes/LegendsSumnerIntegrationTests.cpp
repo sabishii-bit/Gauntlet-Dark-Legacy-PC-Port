@@ -464,7 +464,7 @@ TEST_CASE("Native Tower return presents new milestones once and restores the mat
           "[legends][sumner-integration][native-progress-flow][assets]") {
     SumnerScene fixture;
     const auto before = fixture.scene.party();
-    auto* save = fixture.scene.liveSave(1);
+    const auto* save = fixture.scene.liveSave(1);
     REQUIRE(save);
     auto updated = *save;
     auto& native = updated.progress().legendsProgress(LegendsPlatform::N64);

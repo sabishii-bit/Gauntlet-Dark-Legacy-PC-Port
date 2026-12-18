@@ -106,7 +106,7 @@ TEST_CASE("a real melee animation gives one hit pulse to its attacker's input sl
     REQUIRE_FALSE(entering());
     REQUIRE(haptics.pulses.empty());
     const auto& actor = *scene.actor(kPlayer);
-    auto& enemies = scene.enemies();
+    const auto& enemies = scene.enemies();
     REQUIRE(enemies.within(actor.position(), 8).empty());
     REQUIRE(scene.directOpponents().loadKind(kGruntKind));
     EnemySpawn spawn;

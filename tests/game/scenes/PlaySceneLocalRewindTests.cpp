@@ -160,7 +160,14 @@ Observation observe(Fixture& fixture) {
                        fixture.scene.leaving(),
                        fixture.scene.secretTravel(),
                        fixture.scene.travel().transition().phase(),
-                       fixture.stopTimeTotal};
+                       fixture.stopTimeTotal,
+                       {},
+                       nullptr,
+                       {},
+                       nullptr,
+                       {},
+                       nullptr,
+                       {}};
     REQUIRE(result.native);
     result.opponents = &fixture.scene.opponents();
     REQUIRE(result.opponents->saveLocal(result.nativeOpponents));

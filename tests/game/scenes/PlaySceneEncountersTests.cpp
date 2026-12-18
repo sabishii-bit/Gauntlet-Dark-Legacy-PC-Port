@@ -1,5 +1,27 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <format>
+#include <optional>
+#include <set>
+#include <span>
+
+#include "engine/assets/AnimationSet.h"
+#include "engine/math/Math.h"
+
+#include "FakeRenderDevice.h"
 #include "PlaySceneFixture.h"
+#include "game/app/Scenario.h"
+#include "game/characters/Party.h"
+#include "game/config/GameConfig.h"
+#include "game/context/GameServices.h"
+#include "game/enemies/Enemies.h"
+#include "game/enemies/EnemyAnimator.h"
+#include "game/enemies/EnemyKinds.h"
+#include "game/level/LevelTriggers.h"
+#include "game/players/PlayerControls.h"
 #include "game/scenes/play/PlayCombatFacade.h"
+#include "game/scenes/play/PlayDialogueMediator.h"
 
 TEST_CASE("fire shield flames composite after gates and deferred scenery",
           "[game][screens][fire-shield][assets]") {
@@ -410,7 +432,7 @@ TEST_CASE("auto aim off keeps a standing throw on the player's facing",
     const f32 aside = facing - 0.4f;
     const Vec3 goal = actor.position() + Vec3{10.0f * std::sin(aside), 0, 10.0f * std::cos(aside)};
     REQUIRE(world.collision().floorAt(goal, 0.5f, 0.5f));
-    auto& enemies = scene.enemies();
+    const auto& enemies = scene.enemies();
     REQUIRE(scene.directOpponents().loadKind(kGruntKind));
     EnemySpawn spawn;
     spawn.placed = true;

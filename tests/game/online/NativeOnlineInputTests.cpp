@@ -1,4 +1,17 @@
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <string_view>
+
+#include "engine/audio/AudioMixer.h"
+
+#include "FakeRenderDevice.h"
 #include "NativeOnlinePlayFixture.h"
+#include "game/level/LevelCatalog.h"
+#include "game/netplay/OnlinePair.h"
+#include "game/netplay/OnlineParty.h"
+#include "game/online/NativeOnlinePlay.h"
+#include "game/players/PlayerActor.h"
 
 namespace {
 TEST_CASE("native online local pause fences only the owned device while agreed ticks continue",

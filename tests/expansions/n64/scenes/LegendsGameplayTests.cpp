@@ -1,7 +1,14 @@
+#include <cmath>
+
 #include "LegendsGameplayFixture.h"
+#include "game/combat/DamageTypes.h"
+#include "game/combat/PowerupFlags.h"
+#include "game/players/PowerupEffects.h"
+#include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
+#include "game/shop/ShopPurchase.h"
 
 TEST_CASE("Imported shop transactions resume the same party camera and encounter",
           "[legends][gameplay][imported-shop][assets]") {

@@ -1,10 +1,14 @@
+#include "engine/audio/AudioMixer.h"
+#include "engine/audio/SoundPlayer.h"
+
 #include "LegendsSkorneGameplayFixture.h"
+#include "expansions/n64/audio/LegendsSoundTable.h"
 
 TEST_CASE("Hell2 enters through its native initial pose and completes START before turning",
           "[legends][native-hell2][native-skorn-gameplay][assets]") {
     SkorneScene test(1, false, "hell2");
     test.scene.setCheats(0, {.god = true});
-    auto& bosses = test.scene.bosses();
+    const auto& bosses = test.scene.bosses();
     REQUIRE(bosses.present());
     REQUIRE_FALSE(bosses.view().awake);
     REQUIRE(bosses.moveName() == "INIT");
@@ -92,7 +96,7 @@ TEST_CASE("Hell2 ranged chains leave claw and grab to their close-range admissio
           "[legends][native-hell2][native-skorn-gameplay][assets]") {
     SkorneScene test(1, false, "hell2");
     test.scene.setCheats(0, {.god = true});
-    auto& bosses = test.scene.bosses();
+    const auto& bosses = test.scene.bosses();
     for (s32 tick = 0; tick < 1200 && bosses.fighter().moveType() != MoveDefinition::kReady;
          ++tick) {
         test.step();

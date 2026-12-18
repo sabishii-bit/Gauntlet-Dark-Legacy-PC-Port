@@ -1,6 +1,26 @@
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <span>
+
+#include "engine/assets/ModelSet.h"
+#include "engine/assets/WorldData.h"
+#include "engine/math/Math.h"
+#include "engine/world/SelectionHighlight.h"
+
+#include "FakeRenderDevice.h"
 #include "PlaySceneFixture.h"
+#include "game/characters/Party.h"
+#include "game/config/GameConfig.h"
+#include "game/context/GameServices.h"
+#include "game/enemies/Enemies.h"
+#include "game/enemies/EnemyKinds.h"
+#include "game/enemies/Generators.h"
+#include "game/scenes/SceneSelection.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
+#include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 TEST_CASE("the console moves the party to a point, stands the camera over it and edits the record",
           "[game][screens][dev-console][assets]") {

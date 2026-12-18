@@ -91,7 +91,7 @@ struct FieldsFoe {
         }
         REQUIRE_FALSE(entering());
         start = actor().position();
-        auto& enemies = scene.enemies();
+        const auto& enemies = scene.enemies();
         REQUIRE(enemies.within(start, 12).empty());
         REQUIRE(scene.generators().within(start, 8).empty());
         // The level's own generators and swarm go, so that none of them comes to steer the hero.

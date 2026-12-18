@@ -1,5 +1,32 @@
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <memory>
+#include <optional>
+#include <set>
+#include <span>
+
+#include "engine/assets/AnimationSet.h"
+#include "engine/assets/ModelSet.h"
+#include "engine/assets/WorldData.h"
+#include "engine/audio/AudioMixer.h"
+#include "engine/audio/SoundPlayer.h"
+#include "engine/math/Math.h"
+
+#include "FakeRenderDevice.h"
 #include "PlaySceneFixture.h"
+#include "game/app/Scenario.h"
+#include "game/bosses/BossSequence.h"
+#include "game/characters/Party.h"
+#include "game/config/GameConfig.h"
+#include "game/context/GameServices.h"
+#include "game/enemies/Enemies.h"
+#include "game/players/PlayerControls.h"
+#include "game/players/PowerupEffects.h"
+#include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayCombatFacade.h"
+#include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 TEST_CASE("in the town's crypt the lich rises for the party, its meter over the screen, and "
           "the book of protection brought to it is thrown and takes its quarter",

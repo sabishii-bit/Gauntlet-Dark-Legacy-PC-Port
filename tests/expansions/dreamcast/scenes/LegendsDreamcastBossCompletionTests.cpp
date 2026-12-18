@@ -1,4 +1,18 @@
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+#include "engine/audio/AudioMixer.h"
+#include "engine/io/AssetLocator.h"
+
 #include "LegendsDreamcastBossCompletionFixture.h"
+#include "expansions/dreamcast/bosses/LegendsDreamcastBosses.h"
+#include "expansions/shared/scenes/LegendsTraversal.h"
+#include "game/config/GameConfig.h"
+#include "game/enemies/LevelOpponents.h"
+#include "game/enemies/ScriptedOpponents.h"
+#include "game/level/BossKinds.h"
+#include "game/scenes/PlayScene.h"
 
 TEST_CASE("Every shipped Dreamcast boss arena binds its own native boss placement",
           "[legends][dreamcast-boss-completion][dreamcast-bosses][assets]") {
@@ -393,7 +407,7 @@ TEST_CASE("Dreamcast boss keys rise at the key spot through the scene's own oppo
     }
     REQUIRE_FALSE(play.spawning());
     play.setCheats(0, {.god = true});
-    auto& bosses = play.bosses();
+    const auto& bosses = play.bosses();
     play.directOpponents().wakeBoss();
     EnemyHit lethal;
     lethal.player = 0;

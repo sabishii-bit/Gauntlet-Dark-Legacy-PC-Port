@@ -623,7 +623,7 @@ bool Gauntlet::commitLegendsProgress() {
             const auto after = std::ranges::find_if(visiting, [&](const PartyMember& member) {
                 return member.player == before.player;
             });
-            auto* live = m_legendsOrigin->scene.liveSave(before.player);
+            const auto* live = m_legendsOrigin->scene.liveSave(before.player);
             if (!live) {
                 m_console.print("The native visit could not be returned to its original party.");
                 return false;

@@ -161,7 +161,9 @@ bool PlayRewindFacade::appendSceneDigest(NativeStateDigest& digest, const LocalS
         if (data) {
             digest.value(data->state);
         } else {
-            digest.value(control());
+            PlayControlState state;
+            saveControl(state);
+            digest.value(state);
         }
         return digest.good();
     });
@@ -204,7 +206,7 @@ bool PlayRewindFacade::saveLocal(LocalSnapshot& saved) const {
     data.owner = nullptr;
     data.worldOwner = m_world;
     data.generation = m_level.generation();
-    data.state = control();
+    saveControl(data.state);
     m_party.saveLocal(data.party);
     if (!local::save(*this, sceneOwners(), data, local::noValues())) {
         data.owner = nullptr;
@@ -230,9 +232,13 @@ bool PlayRewindFacade::canRestoreLocal(const LocalSnapshot& saved) const {
 }
 
 bool PlayRewindFacade::matchesLocalControl(const LocalSnapshot& saved) const {
-    return m_level.isOpen() && m_world != nullptr && saved.m_data && saved.m_data->owner == this &&
-           saved.m_data->worldOwner == m_world &&
-           saved.m_data->generation == m_level.generation() && control() == saved.m_data->state;
+    if (!m_level.isOpen() || m_world == nullptr || !saved.m_data || saved.m_data->owner != this ||
+        saved.m_data->worldOwner != m_world || saved.m_data->generation != m_level.generation()) {
+        return false;
+    }
+    PlayControlState current;
+    saveControl(current);
+    return current == saved.m_data->state;
 }
 
 bool PlayRewindFacade::restoreLocal(const LocalSnapshot& saved) {
@@ -335,8 +341,7 @@ PlayRewindFacade::nativeAgreementDigest(NativeDigestProfile* profile) {
     }
     return digest.checkedFinish();
 }
-PlayControlState PlayRewindFacade::control() const {
-    PlayControlState state;
+void PlayRewindFacade::saveControl(PlayControlState& state) const {
     m_party.saveControl(state);
     m_combat.saveControl(state);
     m_cameras.saveControl(state);
@@ -345,7 +350,6 @@ PlayControlState PlayRewindFacade::control() const {
     m_dialogue.saveControl(state);
     m_console.saveControl(state);
     m_shop.saveControl(state);
-    return state;
 }
 void PlayRewindFacade::restoreControl(const PlayControlState& state) {
     m_party.restoreControl(state);

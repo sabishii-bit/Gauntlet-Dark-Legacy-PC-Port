@@ -711,9 +711,8 @@ PlayPartyFacade::Transfer PlayPartyFacade::transport(usize i, s32 ticks,
                 destination->y = floor->y + PlayerActor::kFootClearance;
                 actor.place(*destination);
                 return Transfer::Arrived;
-            } else {
-                transport.cancel();
             }
+            transport.cancel();
         }
         return Transfer::None;
     }
