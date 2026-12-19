@@ -597,6 +597,12 @@ def main():
                                      "systems in containers")
     hosts.add_argument("--release-folder", type=Path, default=ROOT / "out/releases")
     hosts.add_argument("--work", type=Path, default=ROOT / "out/linux-hosts")
+    sources = commands.add_parser("gather-window-sources",
+                                  help="download from Launchpad the Ubuntu source packages of "
+                                       "the libraries a Linux release's window bundle carries")
+    sources.add_argument("--licences", type=Path, required=True,
+                         help="the Linux release's licences zip")
+    sources.add_argument("--output", type=Path, required=True, help="a new folder")
     args = parser.parse_args()
     if args.command == "check-tag":
         print(validate_tag(args.tag))
@@ -609,6 +615,11 @@ def main():
     elif args.command == "check-linux-hosts":
         import linux_hosts
         linux_hosts.check_linux_hosts(args.release_folder.resolve(), version(), args.work.resolve())
+    elif args.command == "gather-window-sources":
+        import window_sources
+        gathered = window_sources.gather_sources(window_sources.licences_table(args.licences),
+                                                 args.output)
+        print(f"Gathered {len(gathered)} source packages into {args.output}")
     else:
         build_release(args)
 
