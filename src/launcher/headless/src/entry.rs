@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use gdl_install::window_copy::{
     CopyError, CopyEvent, CopyPlace, PlacedWindow, Placement, ProbeRun, ProbeStatus, SkipReason,
-    WindowPlacementStrategy, places_for,
+    WindowForm, places_for,
 };
 use gdl_install::{Previous, Sections, WINDOW_BUNDLE_SECTION, WINDOW_SECTION};
 use gdl_native::{
@@ -341,11 +341,10 @@ impl<S: EntrySystem> EntryFacade<S> {
         if !attempt.display {
             return Refusal::of(EntryReason::NoDisplay);
         }
-        let strategy = WindowPlacementStrategy::of(sections)
-            .unwrap_or(WindowPlacementStrategy::ProgramPlacement);
-        let bundled = strategy == WindowPlacementStrategy::BundlePlacement;
+        let form = WindowForm::of(sections).unwrap_or(WindowForm::Program);
+        let bundled = form == WindowForm::Bundle;
         let window_env = window_environment(&attempt.env, bundled);
-        let placed = match self.placed_window(sections, &path, attempt, &window_env, strategy) {
+        let placed = match self.placed_window(sections, &path, attempt, &window_env, form) {
             Ok(placed) => placed,
             Err(refusal) => return refusal,
         };
@@ -376,11 +375,11 @@ impl<S: EntrySystem> EntryFacade<S> {
         launcher: &Path,
         attempt: &Attempt,
         window_env: &[(OsString, OsString)],
-        strategy: WindowPlacementStrategy,
+        form: WindowForm,
     ) -> Result<PlacedWindow, Refusal> {
         let installation = self.system.installation_of(sections.file(), launcher);
-        let places = places_for(strategy, installation.as_deref(), &attempt.env);
-        let bundled = strategy == WindowPlacementStrategy::BundlePlacement;
+        let places = places_for(form, installation.as_deref(), &attempt.env);
+        let bundled = form == WindowForm::Bundle;
         let mut repaired = false;
         let mut from = 0;
         loop {

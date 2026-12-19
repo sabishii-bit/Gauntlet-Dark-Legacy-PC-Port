@@ -265,13 +265,13 @@ fn into_memfd(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowPlacementStrategy {
-    ProgramPlacement,
-    BundlePlacement,
+pub enum WindowForm {
+    Program,
+    Bundle,
 }
 
-impl WindowPlacementStrategy {
-    pub fn of<R>(launcher: &Sections<R>) -> Option<WindowPlacementStrategy> {
+impl WindowForm {
+    pub fn of<R>(launcher: &Sections<R>) -> Option<WindowForm> {
         let carries = |name: &str| {
             launcher
                 .sections()
@@ -279,9 +279,9 @@ impl WindowPlacementStrategy {
                 .any(|section| section.name == name)
         };
         if carries(WINDOW_BUNDLE_SECTION) {
-            Some(WindowPlacementStrategy::BundlePlacement)
+            Some(WindowForm::Bundle)
         } else if carries(WINDOW_SECTION) {
-            Some(WindowPlacementStrategy::ProgramPlacement)
+            Some(WindowForm::Program)
         } else {
             None
         }
@@ -289,13 +289,13 @@ impl WindowPlacementStrategy {
 }
 
 pub fn places_for(
-    strategy: WindowPlacementStrategy,
+    form: WindowForm,
     installation: Option<&Path>,
     env: &[(OsString, OsString)],
 ) -> Vec<CopyPlace> {
-    match strategy {
-        WindowPlacementStrategy::ProgramPlacement => copy_places(installation, env),
-        WindowPlacementStrategy::BundlePlacement => bundle_places(installation, env),
+    match form {
+        WindowForm::Program => copy_places(installation, env),
+        WindowForm::Bundle => bundle_places(installation, env),
     }
 }
 
@@ -305,7 +305,7 @@ pub fn place_window(
     euid: u32,
     events: &mut dyn FnMut(CopyEvent),
 ) -> Result<PlacedWindow, CopyError> {
-    if WindowPlacementStrategy::of(launcher) == Some(WindowPlacementStrategy::BundlePlacement) {
+    if WindowForm::of(launcher) == Some(WindowForm::Bundle) {
         return bundle::place_bundle(launcher, places, euid, events);
     }
     let begun = Instant::now();

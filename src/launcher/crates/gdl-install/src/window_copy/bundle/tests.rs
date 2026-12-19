@@ -13,7 +13,7 @@ use gdl_fixtures::{
 
 use super::super::{
     CopyError, CopyEvent, CopyPlace, PROBE_LIMIT, PlaceKind, PlacedWindow, Placement, ProbeStatus,
-    SkipReason, WindowPlacementStrategy, bundle_places, place_window, places_for, probe_window,
+    SkipReason, WindowForm, bundle_places, place_window, places_for, probe_window,
 };
 use super::{
     BUNDLE_FOLDER, BUNDLE_MANIFEST, WINDOW_BUNDLE_SECTION, bundle_damaged, discard_bundle,
@@ -204,11 +204,11 @@ fn the_placed_program_answers_its_probe() {
 }
 
 #[test]
-fn the_strategy_follows_the_section_the_file_carries() {
+fn the_form_follows_the_section_the_file_carries() {
     let bundled = Launcher::new();
     assert_eq!(
-        WindowPlacementStrategy::of(&bundled.sections()),
-        Some(WindowPlacementStrategy::BundlePlacement)
+        WindowForm::of(&bundled.sections()),
+        Some(WindowForm::Bundle)
     );
     let dir = tempfile::tempdir().unwrap();
     for (sections, expected) in [
@@ -217,7 +217,7 @@ fn the_strategy_follows_the_section_the_file_carries() {
                 (WINDOW_SECTION, stand_in_bytes()),
                 (RUNTIME_SECTION, RUNTIME_BYTES),
             ],
-            Some(WindowPlacementStrategy::ProgramPlacement),
+            Some(WindowForm::Program),
         ),
         (vec![(RUNTIME_SECTION, RUNTIME_BYTES)], None),
     ] {
@@ -226,7 +226,7 @@ fn the_strategy_follows_the_section_the_file_carries() {
         let path = dir.path().join("launcher");
         fs::write(&path, &bytes).unwrap();
         let read = Sections::of_path(&path).unwrap().unwrap();
-        assert_eq!(WindowPlacementStrategy::of(&read), expected);
+        assert_eq!(WindowForm::of(&read), expected);
     }
 }
 
@@ -255,19 +255,11 @@ fn bundles_go_to_the_cache_then_the_installation_then_the_runtime_folder() {
         ]
     );
     assert_eq!(
-        places_for(
-            WindowPlacementStrategy::BundlePlacement,
-            Some(installation),
-            &env
-        ),
+        places_for(WindowForm::Bundle, Some(installation), &env),
         places
     );
     assert_ne!(
-        places_for(
-            WindowPlacementStrategy::ProgramPlacement,
-            Some(installation),
-            &env
-        ),
+        places_for(WindowForm::Program, Some(installation), &env),
         places
     );
 }
