@@ -23,7 +23,8 @@ If you experience any other issues, please come to the Discord and someone may b
   `.v64` or `.n64`.
 - For the Dreamcast expansion: the USA *Gauntlet Legends* GD-ROM dump, as
   `.gdi` or `.cue` with its track files. CDI and CHD images are not accepted.
-- Windows 10 or 11, or Linux (Ubuntu 24.04 or newer), on x86-64.
+- Windows 10 or 11, or Linux with glibc 2.39 or newer (such as Ubuntu 24.04 or newer,
+  or SteamOS 3.7 or newer on the Steam Deck), on x86-64.
 - A graphics driver with Vulkan 1.3, or OpenGL 3.3 as a fallback.
 
 ## Install and Play
