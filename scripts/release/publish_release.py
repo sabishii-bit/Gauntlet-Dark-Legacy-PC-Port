@@ -16,8 +16,11 @@ import subprocess
 import tarfile
 import tempfile
 import time
+from urllib.parse import quote
 
 from release import ROOT, digest, validate_tag
+from feed_proxy import FeedProxy, repository
+from keyring_proxy import KEYRING_SOURCE, KeyringProxy, SignatureRefused, compiled_keys, key_id, release_keys
 import launcher_file
 import payload
 from payload import SEMVER, is_prerelease, version_order
@@ -40,6 +43,9 @@ PROGRAM_MAGIC = {payload.WINDOWS_PLATFORM: payload.IMAGE_DOS_SIGNATURE,
 GAME_EXECUTABLES = {payload.WINDOWS_PLATFORM: "gauntlet.exe", payload.LINUX_PLATFORM: "gauntlet"}
 CI_LAUNCHER_JOBS = ("Launcher (windows-latest)", "Launcher (ubuntu-24.04)")
 STAGING_PREFIX = "gdl-publish-"
+RELEASE_ROWS = ".[] | tojson"
+RAW_CONTENT = "Accept: application/vnd.github.raw+json"
+ATTEMPTED_OUTPUT = "attempted=true\n"
 
 
 def is_alpha(tag):
@@ -165,14 +171,50 @@ def check_publication():
         raise ValueError("Publication requires the matching version tag, not a branch")
     changelog(tag)
     publication_is_prerelease(tag)
+    keys = compiled_keys(ROOT)
+    feed = FeedProxy(repository(ROOT))
     # --paginate includes old versions and drafts. Authentication/network failures abort,
     # rather than being mistaken for proof that the version has not been published.
     existing = subprocess.check_output(
         ["gh", "api", "--paginate", "repos/{owner}/{repo}/releases", "--jq", ".[].tag_name"],
         cwd=ROOT, text=True).splitlines()
     require_new_version(tag, existing)
+    rows = release_rows()
+    for platform in payload.RELEASE_PLATFORMS:
+        feed.releases(rows, platform)
+    require_ci_key_trusted(keys.ci, installed_keyrings(rows))
     require_green_ci(os.environ["GITHUB_SHA"])
     return tag
+
+
+def release_rows():
+    listed = subprocess.check_output(
+        ["gh", "api", "--paginate", "repos/{owner}/{repo}/releases", "--jq", RELEASE_ROWS],
+        cwd=ROOT, encoding="utf-8")
+    return [json.loads(line) for line in listed.splitlines() if line.strip()]
+
+
+def installed_keyrings(rows):
+    keyrings = []
+    for row in rows:
+        published = FeedProxy.published(row)
+        if published is None or is_alpha(published[0]):
+            continue
+        tag = published[0]
+        source = subprocess.check_output(
+            ["gh", "api", "-H", RAW_CONTENT,
+             f"repos/{{owner}}/{{repo}}/contents/{KEYRING_SOURCE.as_posix()}?ref={quote(tag, safe='')}"],
+            cwd=ROOT, encoding="utf-8")
+        keyrings.append((tag, release_keys(source, f"{tag}'s {KEYRING_SOURCE.name}")))
+    return keyrings
+
+
+def require_ci_key_trusted(ci_line, keyrings):
+    (ci_id, ci_key), = KeyringProxy.of([ci_line]).keys
+    for tag, lines in keyrings:
+        if KeyringProxy.of(lines).chosen_key(ci_id) != ci_key:
+            raise ValueError(f"Launchers of {tag} would refuse what CI signs: their keyring lacks the CI key "
+                             f"{key_id(ci_line)}")
 
 
 def publication_is_prerelease(tag):
@@ -220,7 +262,7 @@ def refuse_alpha_runtime(names):
 
 def platform_assets(version, platform):
     return (payload.launcher_asset(version, platform), payload.licences_asset(version, platform),
-            payload.checksums_asset(version, platform))
+            payload.checksums_asset(version, platform), payload.signature_asset(version, platform))
 
 
 def require_regular_asset(path):
@@ -296,9 +338,19 @@ def check_launcher(path, version, platform):
         check_program(linux_program(path, version, staging), version, platform)
 
 
+def require_signed(keyring, checksums, signature, version):
+    with open(signature, "rb") as stream:
+        signed = stream.read(MAX_LIST_LEN + 1)
+    try:
+        keyring.verify_list(checksums.read_bytes(), checksums.name, version, signed)
+    except SignatureRefused as refusal:
+        raise ValueError(f"Invalid release signature {signature.name}: {refusal}") from None
+
+
 def validated_assets(folder, tag):
     """Require both platform packages and their exact checksum inventories before publishing."""
     version = tag[1:]
+    keyring = KeyringProxy.of([compiled_keys(ROOT).ci])
     present = sorted(path.name for path in folder.iterdir())
     refuse_alpha_runtime(present)
     expected = {name for platform in payload.RELEASE_PLATFORMS
@@ -311,8 +363,8 @@ def validated_assets(folder, tag):
         raise ValueError(f"Missing release assets: {', '.join(missing)}")
     assets = []
     for platform in payload.RELEASE_PLATFORMS:
-        launcher, licences, checksums = (folder / name for name in platform_assets(version, platform))
-        for path in (launcher, licences, checksums):
+        launcher, licences, checksums, signature = (folder / name for name in platform_assets(version, platform))
+        for path in (launcher, licences, checksums, signature):
             require_regular_asset(path)
         listed = checksum_list(checksums)
         refuse_alpha_runtime(listed)
@@ -324,9 +376,17 @@ def validated_assets(folder, tag):
         for name, sha in listed.items():
             if digest(folder / name) != sha:
                 raise ValueError(f"Invalid release checksum: {name}")
+        require_signed(keyring, checksums, signature, version)
         check_launcher(launcher, version, platform)
-        assets.extend((launcher, licences, checksums))
+        assets.extend((launcher, licences, checksums, signature))
     return assets
+
+
+def record_attempt():
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with open(output, "a", encoding="utf-8") as stream:
+            stream.write(ATTEMPTED_OUTPUT)
 
 
 def main(argv=None):
@@ -343,6 +403,7 @@ def main(argv=None):
     with tempfile.TemporaryDirectory(prefix="gdl-release-notes-") as temporary:
         path = Path(temporary) / "notes.txt"
         path.write_text(notes, encoding="utf-8")
+        record_attempt()
         subprocess.run(["gh", "release", "create", tag, "--verify-tag", *(["--prerelease"] if prerelease else ["--latest"]),
                         "--title", f"Gauntlet Dark Legacy {tag}", "--notes-file", str(path),
                         *map(str, assets)], cwd=ROOT, check=True)
