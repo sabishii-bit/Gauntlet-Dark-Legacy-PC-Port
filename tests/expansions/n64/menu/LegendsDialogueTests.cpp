@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_approx.hpp>
@@ -25,6 +26,7 @@
 #include "expansions/n64/formats/LegendsN64Texture.h"
 #include "expansions/n64/hud/LegendsN64Frame.h"
 #include "expansions/n64/level/LegendsSumner.h"
+#include "expansions/n64/menu/LegendsCaptionBlockBuilder.h"
 #include "expansions/n64/menu/LegendsDialogue.h"
 #include "expansions/n64/scenes/LegendsSumnerText.h"
 #include "game/hud/LevelMessages.h"
@@ -159,7 +161,7 @@ TEST_CASE("N64 modal fonts decode packed glyphs and coverage without GC font ass
     }
 }
 
-TEST_CASE("N64 Tower ceremony captions draw the text they are given and fade",
+TEST_CASE("N64 Tower ceremony captions draw the text they are given outlined and fade",
           "[legends][dialogue][tower-ceremony]") {
     test::FakeRenderDevice device;
     LegendsDialogue style;
@@ -170,25 +172,31 @@ TEST_CASE("N64 Tower ceremony captions draw the text they are given and fade",
     canvas.end();
     REQUIRE(device.draws.size() == 1);
     const auto caption = device.draws.front();
-    REQUIRE_FALSE(caption.vertices.empty());
-    CHECK(caption.vertices.front().color == Color::white());
+    CHECK(caption.transform == LegendsN64Frame::transform());
+    REQUIRE(caption.vertices.size() == 24);
+    CHECK(caption.vertices.front().color == Color::black());
+    CHECK(caption.vertices[12].color == Color::white());
     device.draws.clear();
-    // Tower e0860620's font5 at scale one and y30 of the N64's frame, centred on its x208.
+    const s32 left = 208 - style.text().measure("AA", 1) / 2;
+    REQUIRE(left > 0);
     canvas.begin(device, Mat4{1});
     {
         const CanvasFrame frame{canvas, LegendsN64Frame::transform()};
-        style.text().draw(canvas, -208, 30, "AA", {.scale = 1, .color = Color::white()});
+        style.text().draw(canvas, left, 30, "AA",
+                          {.scale = 1, .color = Color::black(), .expand = 1});
+        style.text().draw(canvas, left, 30, "AA", {.scale = 1, .color = Color::white()});
     }
     canvas.end();
     REQUIRE(device.draws.size() == 1);
     CHECK(device.draws.front().vertices == caption.vertices);
-    CHECK(caption.transform == LegendsN64Frame::transform());
     device.draws.clear();
     canvas.begin(device, Mat4{1});
     style.drawCeremonyCaption(canvas, "AA", .5f);
     canvas.end();
     REQUIRE(device.draws.size() == 1);
-    CHECK(device.draws.front().vertices.front().color.a == 127);
+    for (const auto& vertex : device.draws.front().vertices) {
+        CHECK(vertex.color.a == 127);
+    }
     device.draws.clear();
     canvas.begin(device, Mat4{1});
     style.drawCeremonyCaption(canvas, "AA", 0);
@@ -197,46 +205,43 @@ TEST_CASE("N64 Tower ceremony captions draw the text they are given and fade",
     CHECK(device.draws.empty());
 }
 
-TEST_CASE("N64 ending captions take their words to lines within a container",
+TEST_CASE("N64 Tower captions draw each line of their block outlined from its left edge",
           "[legends][dialogue][tower-ceremony][ending]") {
     test::FakeRenderDevice device;
     LegendsDialogue style;
     REQUIRE(style.load(device, syntheticRoot("n64-ending-captions", true)));
     const TextPainter& text = style.text();
     constexpr f32 kScale = 0.65f;
-    const auto word = static_cast<f32>(text.measure("AA", kScale));
+    constexpr std::string_view kCaption = "  AA AA AA\n AA";
     const auto pair = static_cast<f32>(text.measure("AA AA", kScale));
-    REQUIRE(pair > word);
-    // The caption as its bank writes it: broken lines, padded with spaces to centre them.
-    constexpr std::string_view kCaption = "  AA AA AA\n AA   AA";
-    const auto lines = LegendsDialogue::wrapCaption(text, kCaption, pair, kScale);
-    CHECK(lines == std::vector<std::string>{"AA AA", "AA AA", "AA"});
-    for (const auto& line : lines) {
-        CHECK(static_cast<f32>(text.measure(line, kScale)) <= pair);
-    }
-    // A word wider than the container has a line to itself; blank text has none.
-    CHECK(LegendsDialogue::wrapCaption(text, "AA AA", word / 2, kScale) ==
-          std::vector<std::string>{"AA", "AA"});
-    CHECK(LegendsDialogue::wrapCaption(text, " \n ", pair, kScale).empty());
-
-    // Drawn, the lines stand centred one under another from the caption's top.
     Canvas canvas;
     canvas.begin(device, Mat4{1});
     style.drawCeremonyCaption(canvas, kCaption, 1, 15, kScale, pair);
     canvas.end();
-    decltype(test::RecordedDraw::vertices) wrapped;
+    decltype(test::RecordedDraw::vertices) drawn;
     for (const auto& draw : device.draws) {
         CHECK(draw.transform == LegendsN64Frame::transform());
-        wrapped.insert(wrapped.end(), draw.vertices.begin(), draw.vertices.end());
+        drawn.insert(drawn.end(), draw.vertices.begin(), draw.vertices.end());
     }
+    const auto block = LegendsCaptionBlockBuilder{text}
+                           .text(kCaption)
+                           .top(15)
+                           .scale(kScale)
+                           .container(pair)
+                           .build();
+    REQUIRE(block.lines.size() == 3);
+    CHECK(block.lines[0].text == "AA AA");
+    CHECK(block.lines[1].text == "AA");
+    CHECK(block.lines[2].text == " AA");
     device.draws.clear();
     canvas.begin(device, Mat4{1});
     {
         const CanvasFrame frame{canvas, LegendsN64Frame::transform()};
-        s32 y = 15;
-        for (const auto& line : lines) {
-            text.draw(canvas, -208, y, line, {.scale = kScale, .color = Color::white()});
-            y += text.lineHeight(kScale);
+        for (const auto& line : block.lines) {
+            text.draw(canvas, block.left, line.top, line.text,
+                      {.scale = kScale, .color = Color::black(), .expand = 1});
+            text.draw(canvas, block.left, line.top, line.text,
+                      {.scale = kScale, .color = Color::white()});
         }
     }
     canvas.end();
@@ -245,16 +250,10 @@ TEST_CASE("N64 ending captions take their words to lines within a container",
         expected.insert(expected.end(), draw.vertices.begin(), draw.vertices.end());
     }
     REQUIRE_FALSE(expected.empty());
-    CHECK(wrapped == expected);
-    // Without a container the caption is the one line it always was.
-    device.draws.clear();
-    canvas.begin(device, Mat4{1});
-    style.drawCeremonyCaption(canvas, "AA", 1, 30, 1, 0);
-    canvas.end();
-    CHECK(device.draws.size() == 1);
+    CHECK(drawn == expected);
 }
 
-TEST_CASE("N64 Tower ceremony captions draw the string table's line as the native bank's",
+TEST_CASE("N64 Tower ceremony captions draw the native bank's lines from e086098c's left edge",
           "[legends][assets][native-dialogue][tower-ceremony]") {
     const auto root = test::dataDirectory().parent_path() / "assets/n64/extracted";
     if (!std::filesystem::is_regular_file(root / "Font/glfm3.fnt") ||
@@ -266,36 +265,74 @@ TEST_CASE("N64 Tower ceremony captions draw the string table's line as the nativ
     REQUIRE(style.load(device, root));
     StringTable strings;
     REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
-    const auto key = legendsN64CeremonyCaptionKey(541);
-    REQUIRE(strings.has(key));
+    const auto draw = [&](u32 id) {
+        const auto key = legendsN64CeremonyCaptionKey(id);
+        REQUIRE(strings.has(key));
+        device.draws.clear();
+        Canvas canvas;
+        canvas.begin(device, Mat4{1});
+        style.drawCeremonyCaption(canvas, strings.get(key), 1);
+        canvas.end();
+        REQUIRE(device.draws.size() == 1);
+        return device.draws.front();
+    };
+    const auto caption = draw(541);
+    CHECK(caption.texture->width() == 128);
+    CHECK(caption.texture->height() == 64);
+    CHECK(caption.transform == LegendsN64Frame::transform());
+
     const auto reference = formats::legendsN64StringReference(readFile(root / "strlib.wad"), 541);
     REQUIRE(reference);
     const auto bank =
         formats::decodeLegendsN64Text(readFile(root / "english" / (reference->bank + ".wad")));
     REQUIRE(reference->index < bank.size());
-    Canvas canvas;
-    canvas.begin(device, Mat4{1});
-    style.drawCeremonyCaption(canvas, strings.get(key), 1);
-    canvas.end();
-    REQUIRE(device.draws.size() == 1);
-    const auto caption = device.draws.front();
-    CHECK(caption.texture->width() == 128);
-    CHECK(caption.texture->height() == 64);
-    REQUIRE_FALSE(caption.vertices.empty());
-    CHECK(caption.vertices.front().color == Color::white());
+    const std::string_view disc = bank[reference->index];
+    const usize feed = disc.find('\n');
+    REQUIRE(feed != std::string_view::npos);
     device.draws.clear();
-    // The disc's own line, drawn as e086098c draws it in the N64's frame, is what the table's
-    // must match.
+    Canvas canvas;
     canvas.begin(device, Mat4{1});
     {
         const CanvasFrame frame{canvas, LegendsN64Frame::transform()};
-        style.text().draw(canvas, -208, 30, bank[reference->index],
-                          {.scale = 1, .color = Color::white()});
+        for (const auto& [line, top] :
+             {std::pair{disc.substr(0, feed), 30}, std::pair{disc.substr(feed + 1), 41}}) {
+            style.text().draw(canvas, 42, top, line,
+                              {.scale = 1, .color = Color::black(), .expand = 1});
+            style.text().draw(canvas, 42, top, line, {.scale = 1, .color = Color::white()});
+        }
     }
     canvas.end();
     REQUIRE(device.draws.size() == 1);
     CHECK(device.draws.front().vertices == caption.vertices);
-    CHECK(device.draws.front().transform == caption.transform);
+
+    struct Columns {
+        u32 id;
+        std::array<f32, 2> left;
+    };
+    constexpr std::array<Columns, 4> kColumns{
+        {{541, {43, 67}}, {530, {20, 44}}, {535, {81, 33}}, {527, {124, 76}}}};
+    constexpr usize kQuad = 6;
+    for (const auto& [id, left] : kColumns) {
+        CAPTURE(id);
+        const auto drawn = draw(id);
+        for (usize line = 0; line < left.size(); ++line) {
+            CAPTURE(line);
+            const auto top = static_cast<f32>(30 + 11 * line);
+            f32 white = LegendsN64Frame::kWidth;
+            f32 black = LegendsN64Frame::kWidth;
+            for (usize at = 0; at + kQuad <= drawn.vertices.size(); at += kQuad) {
+                const auto& corner = drawn.vertices[at];
+                if (corner.color == Color::white() && corner.position.y == top + .5f) {
+                    white = std::min(white, corner.position.x);
+                }
+                if (corner.color == Color::black() && corner.position.y == top - .5f) {
+                    black = std::min(black, corner.position.x);
+                }
+            }
+            CHECK(white == left[line] + .5f);
+            CHECK(black == left[line] - .5f);
+        }
+    }
 }
 
 TEST_CASE("N64 popups keep their font and scroll without a usable topic title font",
