@@ -437,10 +437,10 @@ class PublishReleaseTests(ReleaseFolderFixture, unittest.TestCase):
         self.assertIn("tags: ['v*']", triggers)
         self.assertNotIn("branches:", triggers)
         self.assertIn("group: release\n  cancel-in-progress: false", workflow)
-        self.assertIn("needs: preflight", workflow)
+        self.assertIn("needs: [preflight, signing]", workflow)
         publication = workflow.split("  publish:", 1)[1]
         self.assertIn("if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')", publication)
-        self.assertIn("needs: launchers", publication)
+        self.assertIn("needs: sign\n", publication)
 
     def test_manual_rebuild_can_select_source_without_bypassing_publication_guard(self):
         workflow = (ROOT / ".github/workflows/release.yml").read_text()

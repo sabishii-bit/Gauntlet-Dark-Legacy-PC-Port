@@ -41,9 +41,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
 
+  signing:
+    name: Check the release signing key
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-24.04
+    environment: release-signing
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Sign scratch checksum lists with the CI key
+        run: python scripts/release/minisign_adapter.py self-test
+        env:
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RELEASE_SIGNING_PASSWORD: ${{ secrets.RELEASE_SIGNING_PASSWORD }}
+
   launchers:
     name: Launcher (${{ matrix.os }})
-    needs: preflight
+    needs: [preflight, signing]
+    if: ${{ !cancelled() && needs.preflight.result == 'success' && (needs.signing.result == 'success' || needs.signing.result == 'skipped') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 180
     strategy:
@@ -127,13 +144,45 @@ jobs:
           if-no-files-found: error
           retention-days: 90
 
-  publish:
-    name: Publish versioned release
+  sign:
+    name: Sign the checksum lists
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
     needs: launchers
     runs-on: ubuntu-24.04
+    environment: release-signing
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: launcher-*
+          path: release-assets
+          merge-multiple: true
+      - name: Sign both checksum lists with the CI key
+        run: python scripts/release/minisign_adapter.py sign --release-folder release-assets
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RELEASE_SIGNING_PASSWORD: ${{ secrets.RELEASE_SIGNING_PASSWORD }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: release-signatures
+          path: release-assets/*.sig
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    name: Publish versioned release
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    needs: sign
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
     permissions:
       contents: write
+    outputs:
+      attempted: ${{ steps.publish.outputs.attempted }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -141,9 +190,37 @@ jobs:
           pattern: launcher-*
           path: release-assets
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-signatures
+          path: release-assets
       # Refuse to mutate an existing release; both platform jobs must succeed first.
       - name: Publish the verified launchers (no game assets)
+        id: publish
         run: python scripts/release/publish_release.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+
+  live-check:
+    name: Read the published release as a launcher does
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.outputs.attempted == 'true' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: launcher-*
+          path: release-assets
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-signatures
+          path: release-assets
+      - name: Check the feed with the published Linux launcher
+        run: python scripts/release/publish_release.py --check-live
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
