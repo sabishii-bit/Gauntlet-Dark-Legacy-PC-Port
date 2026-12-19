@@ -36,6 +36,7 @@ UBUNTU_HOST_PACKAGES = (
 WEBKIT_PACKAGE = "libwebkit2gtk-4.1-0"
 IMAGE_PREFIX = "gdl-linux-host"
 USER = "1000:1000"
+OUT_MODE = 0o777
 CPUS = "4"
 CHECK_TIMEOUT = 1800
 BUILD_TIMEOUT = 3600
@@ -76,6 +77,8 @@ fi
 cp -r /tmp/ld /out/ld
 cp -r "$XDG_STATE_HOME" /out/state 2>/dev/null
 find /home/player/.cache /tmp/run -maxdepth 6 -type d > /out/logs/folders.txt 2>/dev/null
+chmod -R a+rwX /out/* 2>/dev/null
+exit 0
 """
 
 
@@ -287,6 +290,7 @@ def image_findings(image: HostImage, out: Path, version: str) -> List[str]:
 def check_image(image: HostImage, member: Path, runtime: Path, out: Path,
                 version: str) -> List[str]:
     out.mkdir(parents=True)
+    out.chmod(OUT_MODE)
     arguments = ["run", "--rm", "--network", "none", "--cpus", CPUS, "--user", USER,
                  "--tmpfs", "/tmp/nx:noexec,mode=0700,uid=1000,gid=1000",
                  "--tmpfs", "/home/player:exec,mode=0700,uid=1000,gid=1000",

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
+import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
@@ -24,6 +27,10 @@ def trace(pid: int, program: str, objects, failure: str = "") -> str:
     lines.append(f"      {pid}:\ttransferring control: {program}")
     lines.append(f"      {pid}:\tcalling fini: {program} [0]")
     return "\n".join(lines) + "\n"
+
+
+class Started(Exception):
+    pass
 
 
 class LinuxHostsTests(unittest.TestCase):
@@ -111,6 +118,24 @@ class LinuxHostsTests(unittest.TestCase):
         self.assertIn("\\$repo", script)
         self.assertIn("libwebkit2gtk-4.1-0", linux_hosts.ubuntu_dockerfile(True))
         self.assertIn("! dpkg -s libwebkit2gtk-4.1-0", linux_hosts.ubuntu_dockerfile(False))
+
+    def test_the_containers_user_writes_the_output_and_the_runner_reads_it_back(self):
+        target = self.out.parent / "check"
+        started = []
+
+        def docker(*arguments, **_):
+            started.append(arguments)
+            if os.name != "nt":
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), linux_hosts.OUT_MODE)
+            raise Started
+
+        with mock.patch.object(linux_hosts, "docker", docker), self.assertRaises(Started):
+            linux_hosts.check_image(IMAGE, self.out / "member", self.out, target, VERSION)
+        arguments = started[0]
+        self.assertEqual(arguments[arguments.index("--user") + 1], linux_hosts.USER)
+        self.assertIn(f"{target.resolve()}:/out", arguments)
+        lines = linux_hosts.CHECKS_SCRIPT.strip().splitlines()
+        self.assertEqual(lines[-2:], ["chmod -R a+rwX /out/* 2>/dev/null", "exit 0"])
 
 
 if __name__ == "__main__":
