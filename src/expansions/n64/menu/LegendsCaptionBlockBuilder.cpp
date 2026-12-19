@@ -50,7 +50,11 @@ std::vector<std::string> LegendsCaptionBlockBuilder::fitted(const std::string& l
         }
         const usize end = std::min(source.find_first_of(kWordGaps, start), source.size());
         const std::string word{source.substr(start, end - start)};
-        std::string joined = current.empty() ? word : current + ' ' + word;
+        std::string joined = current;
+        if (!joined.empty()) {
+            joined += ' ';
+        }
+        joined += word;
         if (!current.empty() &&
             static_cast<f32>(m_painter.measure(joined, m_scale)) > m_container) {
             result.push_back(std::move(current));

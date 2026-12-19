@@ -37,6 +37,7 @@ BitmapFont syntheticFont() {
 
 std::vector<std::string> texts(const LegendsCaptionBlock& block) {
     std::vector<std::string> result;
+    result.reserve(block.lines.size());
     for (const auto& line : block.lines) {
         result.push_back(line.text);
     }
