@@ -117,14 +117,13 @@ struct CeremonyScene {
         std::array party{PartyMember{0, save}};
         party[0].save.progress().legendsProgress(LegendsPlatform::N64) = after;
         level->initializeParty(party);
+        level->announceProgress(seen, party, ending);
         if (section) {
             REQUIRE(*section < sections.size());
             arrival = sections[*section].entrance;
         } else {
-            arrival = level->adapter().towerArrival(
-                map.starts, left, after, level->towerCeremonyPending(seen, party, ending));
+            arrival = level->towerArrival(map.starts, left, party);
         }
-        level->announceProgress(seen, party, ending);
         LegendsTraversal traversal;
         traversal.open(map, 0, party[0].save, classes.stats(save.character), arrival);
         auto layout = WorldLayout::fromDecoded(

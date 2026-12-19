@@ -422,7 +422,9 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
                                                    : m_legendsTowerParty.empty()
                                                        ? m_legendsEntryParty
                                                        : m_legendsTowerParty;
-            const bool announcing = n64 && tower && (visiting || ending);
+            if (n64 && tower && (visiting || ending)) {
+                native->announceProgress(seen, party, ending);
+            }
             std::optional<formats::LegendsMapStart> arrival;
             if (tower) {
                 const std::optional<std::string> left =
@@ -431,19 +433,7 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
                         ? std::optional{paths::utf8(departed->directory().filename())}
                         : std::nullopt;
                 if (left) {
-                    LegendsProgress held;
-                    for (const PartyMember& member : party) {
-                        if (member.fallen) {
-                            continue;
-                        }
-                        const LegendsProgress& own =
-                            member.save.progress().legendsProgress(opening.platform);
-                        held.obelisks |= own.obelisks;
-                        held.shards |= own.shards;
-                    }
-                    arrival = native->adapter().towerArrival(
-                        map.starts, *left, held,
-                        announcing && native->towerCeremonyPending(seen, party, ending));
+                    arrival = native->towerArrival(map.starts, *left, party);
                 }
             }
             LegendsTraversal entrance;
@@ -461,9 +451,6 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
             start.kind = LocatorKind::Start;
             start.position = entrance.start();
             start.rotation.y = entrance.actor().yaw() - kPi;
-            if (announcing) {
-                native->announceProgress(seen, party, ending);
-            }
             auto next = std::make_unique<PlaySession>();
             LevelRef ref;
             ref.realmId = -1; // native realm IDs must never index the GDL campaign

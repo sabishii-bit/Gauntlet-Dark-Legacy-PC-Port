@@ -166,7 +166,8 @@ TEST_CASE("the Dreamcast Tower stands a returning party in its wing and awards p
     const auto arrival = adapter->towerArrival(map.starts, "levelb1", held, false);
     REQUIRE(arrival);
     CHECK(arrival->position == sections[1].entrance.position);
-    CHECK_FALSE(adapter->towerCeremonyPending(LegendsProgress{}, held, true));
+    adapter->queueTowerCeremonies(LegendsProgress{}, held, true);
+    CHECK(adapter->towerCeremony() == nullptr);
 
     checkSections(map, sections);
 }
@@ -334,7 +335,7 @@ TEST_CASE("the N64 Tower stands a party come back to a ceremony at its entrance,
     CHECK_FALSE(adapter->towerArrival(map.starts, "castle1", LegendsProgress{}, false));
 }
 
-TEST_CASE("the N64 Tower's pending ceremony is the one its return goes on to queue",
+TEST_CASE("the N64 Tower queues a ceremony for a new runestone, door, shard or its ending only",
           "[legends][tower-return][tower-ceremony][assets]") {
     const auto directory =
         test::dataDirectory().parent_path() / "assets/n64/extracted/levels/tower2";
@@ -343,9 +344,9 @@ TEST_CASE("the N64 Tower's pending ceremony is the one its return goes on to que
     }
     auto map = n64Tower(directory);
     test::FakeRenderDevice device;
-    const auto probe = LegendsSceneAdapter::load(device, LegendsPlatform::N64, directory, map);
     const auto queued = LegendsSceneAdapter::load(device, LegendsPlatform::N64, directory, map);
-    REQUIRE(probe->towerCeremony());
+    REQUIRE(queued->towerCeremony());
+    CHECK_FALSE(queued->towerCeremony()->pending());
     const auto pieces = [](u64 runestones, u64 shards, u64 obelisks) {
         LegendsProgress result;
         result.runestones = runestones;
@@ -376,14 +377,12 @@ TEST_CASE("the N64 Tower's pending ceremony is the one its return goes on to que
     for (usize i = 0; i < returns.size(); ++i) {
         CAPTURE(i);
         const auto& [before, after, ending, pending] = returns[i];
-        CHECK(probe->towerCeremonyPending(before, after, ending) == pending);
         queued->queueTowerCeremonies(before, after, ending);
         CHECK(queued->towerCeremony()->pending() == pending);
     }
-    CHECK_FALSE(probe->towerCeremony()->pending());
 }
 
-TEST_CASE("an N64 Tower return stands at the entrance exactly when it opens on a ceremony",
+TEST_CASE("an N64 Tower return stands at the entrance exactly when it has queued a ceremony",
           "[legends][tower-return][tower-ceremony][assets]") {
     const auto directory =
         test::dataDirectory().parent_path() / "assets/n64/extracted/levels/tower2";
@@ -396,9 +395,12 @@ TEST_CASE("an N64 Tower return stands at the entrance exactly when it opens on a
     const auto level = std::make_shared<LegendsLevel>(
         device, map, LegendsSceneAdapter::load(device, LegendsPlatform::N64, directory, map, 1),
         directory, characters);
+    const auto castle = level->adapter().towerSections(map.starts).at(1).entrance.position;
     const auto member = [](u64 runestones, bool fallen) {
         PartyMember result{0, CharacterSave{}};
-        result.save.progress().legendsProgress(LegendsPlatform::N64).runestones = runestones;
+        auto& progress = result.save.progress().legendsProgress(LegendsPlatform::N64);
+        progress.runestones = runestones;
+        progress.obelisks = 0xff;
         result.fallen = fallen;
         return result;
     };
@@ -421,11 +423,16 @@ TEST_CASE("an N64 Tower return stands at the entrance exactly when it opens on a
         const std::array seen{before};
         const std::array party{after};
         level->initializeParty(party);
-        const bool predicted = level->towerCeremonyPending(seen, party, ending);
-        CHECK(predicted == pending);
         level->announceProgress(seen, party, ending);
         REQUIRE(level->adapter().towerCeremony());
-        CHECK(level->adapter().towerCeremony()->pending() == predicted);
+        CHECK(level->adapter().towerCeremony()->pending() == pending);
+        const auto arrival = level->towerArrival(map.starts, "castle1", party);
+        if (pending || after.fallen) {
+            CHECK_FALSE(arrival);
+        } else {
+            REQUIRE(arrival);
+            CHECK(arrival->position == castle);
+        }
     }
 }
 

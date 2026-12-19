@@ -114,8 +114,6 @@ public:
     std::optional<formats::LegendsMapStart>
     towerArrival(std::span<const formats::LegendsMapStart> starts, std::string_view left,
                  const LegendsProgress& held, bool ceremonyPending) const;
-    bool towerCeremonyPending(const LegendsProgress& before, const LegendsProgress& after,
-                              bool ending) const;
     const LegendsTowerCeremony* towerCeremony() const {
         return m_towerCeremony ? &*m_towerCeremony : nullptr;
     }

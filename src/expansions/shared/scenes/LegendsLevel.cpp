@@ -3,7 +3,10 @@
 #include <algorithm>
 #include <bit>
 #include <cmath>
+#include <optional>
+#include <span>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 #include "engine/assets/StringTable.h"
@@ -571,6 +574,21 @@ void LegendsLevel::initializeParty(std::span<const PartyMember> party) {
     }
     m_world.adapter()->synchronizeProgress(saves);
     updateExitReminder(saves);
+}
+
+std::optional<formats::LegendsMapStart>
+LegendsLevel::towerArrival(std::span<const formats::LegendsMapStart> starts, std::string_view left,
+                           std::span<const PartyMember> party) const {
+    LegendsProgress held;
+    for (const auto& member : party) {
+        if (!member.fallen) {
+            const LegendsProgress& own = member.save.progress().legendsProgress(platform());
+            held.obelisks |= own.obelisks;
+            held.shards |= own.shards;
+        }
+    }
+    const auto* const ceremony = adapter().towerCeremony();
+    return adapter().towerArrival(starts, left, held, ceremony != nullptr && ceremony->pending());
 }
 
 void LegendsLevel::completeTravel(std::span<PartyMember> party) const {

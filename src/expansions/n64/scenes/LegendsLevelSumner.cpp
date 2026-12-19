@@ -139,12 +139,6 @@ void LegendsLevel::announceProgress(std::span<const PartyMember> before,
     m_historyMilestone = m_sumner->milestone(standingProgress(after));
 }
 
-bool LegendsLevel::towerCeremonyPending(std::span<const PartyMember> before,
-                                        std::span<const PartyMember> after, bool ending) const {
-    return m_sumner &&
-           adapter().towerCeremonyPending(towerPieces(before), towerPieces(after), ending);
-}
-
 bool LegendsLevel::updateN64Sumner(std::span<PlayerActor*> players, f32 seconds, bool blocked) {
     if (!m_sumner) {
         return false;
