@@ -949,3 +949,33 @@ fn as_root_the_entry_log_refuses_folders_of_another_user() {
     assert!(EntryLog::open(&theirs, euid()).is_err());
     assert!(names(&theirs).is_empty());
 }
+
+#[test]
+fn only_a_full_disk_or_quota_is_a_lack_of_space() {
+    for (why, short) in [
+        (
+            SkipReason::Io(io::Error::from_raw_os_error(libc::ENOSPC)),
+            true,
+        ),
+        (
+            SkipReason::Io(io::Error::from_raw_os_error(libc::EDQUOT)),
+            true,
+        ),
+        (
+            SkipReason::Io(io::Error::from_raw_os_error(libc::EACCES)),
+            false,
+        ),
+        (
+            SkipReason::Io(io::Error::other("changed after writing")),
+            false,
+        ),
+        (SkipReason::NoExec, false),
+        (SkipReason::Busy, false),
+    ] {
+        assert_eq!(why.is_space_shortage(), short, "{why:?}");
+    }
+    assert_eq!(
+        CopyError::NoSpace(io::Error::from_raw_os_error(libc::ENOSPC)).rule(),
+        "noSpace"
+    );
+}

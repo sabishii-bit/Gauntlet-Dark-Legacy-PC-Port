@@ -297,6 +297,7 @@ fn each_copy_error_is_its_refusal() {
             CopyError::NoRunnablePlace(os_error(libc::ENOSPC)),
             "noRunnablePlace",
         ),
+        (CopyError::NoSpace(os_error(libc::ENOSPC)), "noSpace"),
         (damaged, "windowDamaged"),
         (
             CopyError::LauncherUnreadable(os_error(libc::EIO)),

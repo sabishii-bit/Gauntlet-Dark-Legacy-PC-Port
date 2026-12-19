@@ -151,6 +151,7 @@ impl<'a> BundlePlaceChain<'a> {
         source: &BundleSource,
         events: &mut dyn FnMut(CopyEvent),
     ) -> Result<PlacedBundle, CopyError> {
+        let mut short_of_space = !self.places.is_empty();
         for (index, place) in self.places.iter().enumerate() {
             let folder = match PrivateFolder::open(
                 &place.base,
@@ -161,6 +162,7 @@ impl<'a> BundlePlaceChain<'a> {
             ) {
                 Ok(folder) => folder,
                 Err(why) => {
+                    short_of_space &= why.is_space_shortage();
                     events(CopyEvent::Skipped {
                         folder: place.folder(),
                         why,
@@ -179,11 +181,19 @@ impl<'a> BundlePlaceChain<'a> {
                     });
                 }
                 Err(PlaceFailure::Stop(error)) => return Err(error),
-                Err(PlaceFailure::Skip(why)) => events(CopyEvent::Skipped {
-                    folder: folder.path().to_path_buf(),
-                    why,
-                }),
+                Err(PlaceFailure::Skip(why)) => {
+                    short_of_space &= why.is_space_shortage();
+                    events(CopyEvent::Skipped {
+                        folder: folder.path().to_path_buf(),
+                        why,
+                    });
+                }
             }
+        }
+        if short_of_space {
+            return Err(CopyError::NoSpace(io::Error::from_raw_os_error(
+                libc::ENOSPC,
+            )));
         }
         Err(CopyError::NoRunnablePlace(io::Error::other(
             "no place may hold the window bundle",

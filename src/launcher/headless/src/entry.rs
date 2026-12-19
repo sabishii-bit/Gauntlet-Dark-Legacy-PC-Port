@@ -393,7 +393,7 @@ impl<S: EntrySystem> EntryFacade<S> {
             for event in events {
                 self.note_copy_event(event);
             }
-            let placed = placed.map_err(copy_refusal)?;
+            let placed = placed.map_err(|error| copy_refusal(error, from == 0))?;
             self.note_placement(&placed);
             let run = self.system.probe(&placed.copy, window_env, false);
             self.note_probe(&run);
@@ -751,9 +751,12 @@ fn reason_values(reason: &EntryReason) -> Vec<(&'static str, String)> {
     }
 }
 
-fn copy_refusal(error: CopyError) -> Refusal {
+fn copy_refusal(error: CopyError, every_place_tried: bool) -> Refusal {
     let rule = match &error {
-        CopyError::NoRunnablePlace(_) => {
+        CopyError::NoSpace(_) if every_place_tried => {
+            return Refusal::of(EntryReason::NoSpace).with("error", error.to_string());
+        }
+        CopyError::NoRunnablePlace(_) | CopyError::NoSpace(_) => {
             return Refusal::of(EntryReason::NoRunnablePlace).with("error", error.to_string());
         }
         CopyError::WindowDamaged { .. } | CopyError::BundleRefused { .. } => WINDOW_DAMAGED,

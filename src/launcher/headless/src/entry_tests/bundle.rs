@@ -157,6 +157,25 @@ fn a_full_place_is_logged_and_no_place_left_refuses() {
 }
 
 #[test]
+fn places_all_short_of_space_refuse_as_a_full_disk_unless_one_could_not_run() {
+    let full = || Placed::Failed(CopyError::NoSpace(os_error(libc::ENOSPC)));
+    let (_, system) = run(Recorded::new().placing(full()), bundled(), &[]);
+    assert_eq!(refused_rule(&system).as_deref(), Some("noSpace"));
+    assert!(system.execs.is_empty());
+    let system = Recorded::new()
+        .placing(Placed::Window {
+            placement: Placement::Written(bundle_folder()),
+            place: Some(0),
+            events: Vec::new(),
+        })
+        .probing(ProbeStatus::NotStarted(os_error(libc::EACCES)), "")
+        .placing(full());
+    let (_, system) = run(system, bundled(), &[]);
+    assert_eq!(system.places.len(), 2);
+    assert_eq!(refused_rule(&system).as_deref(), Some("noRunnablePlace"));
+}
+
+#[test]
 fn a_bundles_loader_failure_names_the_library_not_a_package() {
     let system = Recorded::new()
         .probing(ProbeStatus::Exited(127), WEBKIT_LINE)

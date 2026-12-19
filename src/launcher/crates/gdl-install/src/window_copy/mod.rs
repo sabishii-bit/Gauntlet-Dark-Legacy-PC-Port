@@ -71,6 +71,13 @@ impl SkipReason {
         }
     }
 
+    pub fn is_space_shortage(&self) -> bool {
+        matches!(self, SkipReason::Io(error) if matches!(
+            error.kind(),
+            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+        ))
+    }
+
     fn into_io(self) -> io::Error {
         match self {
             SkipReason::Io(error) => error,
@@ -115,6 +122,8 @@ pub enum CopyError {
     LauncherUnreadable(#[source] io::Error),
     #[error("no place may run the window program: {0}")]
     NoRunnablePlace(#[source] io::Error),
+    #[error("no place has room for the window bundle: {0}")]
+    NoSpace(#[source] io::Error),
     #[error("the window bundle is refused: {detail}")]
     BundleRefused { detail: String },
 }
@@ -126,6 +135,7 @@ impl CopyError {
             CopyError::WindowDamaged { .. } => "windowDamaged",
             CopyError::LauncherUnreadable(_) => "launcherUnreadable",
             CopyError::NoRunnablePlace(_) => "noRunnablePlace",
+            CopyError::NoSpace(_) => "noSpace",
             CopyError::BundleRefused { .. } => "windowDamaged",
         }
     }
