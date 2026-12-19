@@ -69,8 +69,7 @@ constexpr f32 kWindowShotYaw = kPi;
 /// shard's.
 constexpr f32 kFocusLift = 5;
 constexpr f32 kWindowFocusDrop = 2;
-/// e0865c98 turns a door row's degrees to radians as degrees * pi * (1 / 180).
-constexpr auto kRadiansPerDegree = std::bit_cast<f32>(0x3bb60b61U);
+constexpr auto kHalfTurnsPerDegree = std::bit_cast<f32>(0x3bb60b61U);
 // Camera times (e007cfd0): e08694e4 sets the shots', case 0x28 the return's.
 constexpr LegendsCameraChannel::Times kShotTimes{.acceleration = .7f, .cruise = 1, .braking = .3f};
 constexpr LegendsCameraChannel::Times kReturnTimes{
@@ -95,13 +94,11 @@ constexpr std::array<EndingCaption, 4> kEndingCaptions{{{556, 10}, {557, 8}, {55
 /// quarters of the 416-wide frame, which keeps the lines clear of the scene below them.
 constexpr LegendsTowerCeremony::CaptionLayout kEndingCaptionLayout{
     .top = 15, .scale = .65f, .width = 312};
-/// Its first shot turns about the party and Sumner from behind to before them; its second
-/// looks down on the circle.
 constexpr f32 kEndingOrbitDistance = 20;
-constexpr f32 kEndingOrbitPitch = 10 * kRadiansPerDegree;
-constexpr f32 kEndingOrbitFrom = 200 * kRadiansPerDegree;
-constexpr f32 kEndingOrbitTo = 80 * kRadiansPerDegree;
-constexpr f32 kEndingCirclePitch = 25 * kRadiansPerDegree;
+constexpr auto kEndingOrbitPitch = std::bit_cast<f32>(0x3e32b8c3U);
+constexpr auto kEndingOrbitFrom = std::bit_cast<f32>(0x405f66f4U);
+constexpr auto kEndingOrbitTo = std::bit_cast<f32>(0x3fb2b8c3U);
+constexpr auto kEndingCirclePitch = std::bit_cast<f32>(0x3edf66f3U);
 constexpr LegendsCameraChannel::Times kEndingOrbitTimes{
     .acceleration = 2, .cruise = 6, .braking = 2};
 constexpr LegendsCameraChannel::Times kEndingCircleTimes{
@@ -219,7 +216,7 @@ LegendsTowerCeremony LegendsTowerCeremony::decode(std::span<const u8> overlay) {
         result.m_doorPoints[i] = vector(0x9634 + kDoorRows[i] * 12);
         const auto degrees =
             std::bit_cast<f32>(readU32BE(overlay, kDoorDegrees + 4 * kDoorRows[i]));
-        result.m_doorYaws[i] = degrees * kPi * kRadiansPerDegree;
+        result.m_doorYaws[i] = degrees * kPi * kHalfTurnsPerDegree;
         for (usize line = 0; line < 2; ++line) {
             result.m_shardCaptions[i][line] = readU16BE(overlay, 0x96ec + 4 * i + 2 * line);
             result.m_doorCaptions[i][line] =

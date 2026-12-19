@@ -32,6 +32,9 @@ using namespace gdl::game;
 constexpr u64 kEveryObelisk = 0xff;
 constexpr std::string_view kCastleWing = "castle1";
 constexpr usize kCastleSection = 1;
+constexpr Vec3 kEntranceCentre{.75f, 0, -11.75f};
+constexpr Vec3 kCircleEye{.75f, 12.6785479f, -38.9392319f};
+constexpr f32 kEndingOrbitDistance = 20;
 
 Vec3 closestOnTriangle(const Vec3& point, const std::array<Vec3, 3>& triangle) {
     const auto& [a, b, c] = triangle;
@@ -165,6 +168,7 @@ struct CeremonyScene {
         usize held = 0;
         usize blocked = 0;
         usize crowded = 0;
+        std::vector<WorldCamera> rests;
         std::optional<WorldCamera> settled;
     };
 
@@ -199,6 +203,9 @@ struct CeremonyScene {
                 continue;
             }
             ++result.held;
+            if (result.rests.empty() || !(result.rests.back() == view)) {
+                result.rests.push_back(view);
+            }
             if (world.collision().pickSurface(view.position, ceremony->attention())) {
                 ++result.blocked;
             }
@@ -223,6 +230,19 @@ void checkClear(const CeremonyScene::Watch& watched) {
     CHECK(watched.blocked == 0);
     CHECK(watched.crowded == 0);
 }
+
+bool restsAt(const CeremonyScene::Watch& watched, const Vec3& eye) {
+    return std::ranges::any_of(watched.rests, [&](const WorldCamera& rest) {
+        return glm::distance(rest.position, eye) < .05f;
+    });
+}
+
+Vec3 orbitEye(f32 distance, f32 pitch, f32 yaw) {
+    WorldCamera orbit;
+    orbit.pitch = pitch;
+    orbit.yaw = yaw;
+    return kEntranceCentre - orbit.forward() * distance;
+}
 } // namespace
 
 TEST_CASE("an N64 Tower return with a runestone holds every stone's shots in clear sight",
@@ -238,13 +258,12 @@ TEST_CASE("an N64 Tower return with a runestone holds every stone's shots in cle
         const auto watched = fixture.watch();
         checkClear(watched);
         REQUIRE(watched.settled);
-        CHECK(glm::distance(watched.settled->position, Vec3{.75f, 12.6785479f, -38.9392319f}) <
-              .05f);
+        CHECK(glm::distance(watched.settled->position, kCircleEye) < .05f);
     }
 }
 
-TEST_CASE("an N64 Tower return with a door, shard, window or ending holds its shots in clear sight",
-          "[legends][tower-ceremony][tower-return][ending][assets]") {
+TEST_CASE("an N64 Tower return with a door, shard or window holds its shots in clear sight",
+          "[legends][tower-ceremony][tower-return][assets]") {
     for (usize door = 0; door < LegendsTowerProgress::kDoorObelisks.size(); ++door) {
         CAPTURE(door);
         CeremonyScene fixture{
@@ -269,11 +288,18 @@ TEST_CASE("an N64 Tower return with a door, shard, window or ending holds its sh
         REQUIRE(fixture.arrival == std::nullopt);
         checkClear(fixture.watch());
     }
-    {
-        CeremonyScene fixture{obelisks(kEveryObelisk), obelisks(kEveryObelisk), true, "hell1"};
-        REQUIRE(fixture.arrival == std::nullopt);
-        checkClear(fixture.watch());
-    }
+}
+
+TEST_CASE("the N64 ending turns about the party and Sumner at 10 degrees from 200 to 80, then "
+          "looks down on the circle at 25",
+          "[legends][tower-ceremony][tower-return][ending][assets]") {
+    CeremonyScene fixture{obelisks(kEveryObelisk), obelisks(kEveryObelisk), true, "hell1"};
+    REQUIRE(fixture.arrival == std::nullopt);
+    const auto watched = fixture.watch();
+    checkClear(watched);
+    CHECK(
+        restsAt(watched, orbitEye(kEndingOrbitDistance, glm::radians(10.0f), glm::radians(80.0f))));
+    CHECK(restsAt(watched, kCircleEye));
 }
 
 TEST_CASE("an N64 Tower ceremony held from a wing looks through the Tower's walls",
