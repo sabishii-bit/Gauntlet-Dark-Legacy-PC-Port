@@ -29,6 +29,11 @@ REQUIRED_HELPERS = ("WebKitWebProcess", "WebKitNetworkProcess", INJECTED_BUNDLE)
 HELPER_PROGRAMS = ("WebKitWebProcess", "WebKitNetworkProcess", "WebKitGPUProcess")
 LEFT_OUT_HELPERS = frozenset({"MiniBrowser"})
 PIXBUF_CACHE = "usr/lib/gdk-pixbuf-2.0/2.10.0/loaders.cache"
+PIXBUF_LOADERS = frozenset({"libpixbufloader-svg.so"})
+IM_MODULES = frozenset({
+    "im-am-et.so", "im-broadway.so", "im-cedilla.so", "im-cyrillic-translit.so",
+    "im-inuktitut.so", "im-ipa.so", "im-multipress.so", "im-thai.so", "im-ti-er.so",
+    "im-ti-et.so", "im-viqr.so", "im-wayland.so", "im-xim.so"})
 IM_CACHE = "usr/lib/gtk-3.0/3.0.0/immodules.cache"
 SCHEMA_FOLDER = "usr/share/glib-2.0/schemas"
 COMPILED_SCHEMAS = f"{SCHEMA_FOLDER}/gschemas.compiled"
@@ -271,6 +276,10 @@ class UbuntuPackages:
         return ",".join(sorted(filter(None, origins))) or LOCAL_ORIGIN
 
 
+def allowed_modules(folder: Path, names: frozenset) -> List[Path]:
+    return sorted(path for path in folder.glob("*.so") if path.name in names)
+
+
 def alias(name: str) -> Optional[str]:
     if name.startswith("/usr/lib/"):
         return name[len("/usr"):]
@@ -331,9 +340,10 @@ class WindowBundleBuilder:
     def add_gtk_modules(self) -> WindowBundleBuilder:
         loaders = Path(self.run(["pkg-config", "--variable=gdk_pixbuf_moduledir",
                                  "gdk-pixbuf-2.0"]).strip())
-        self.module_cache(sorted(loaders.glob("*.so")), self.layout.pixbuf_query, PIXBUF_CACHE)
-        self.module_cache(sorted(self.layout.im_modules.glob("*.so")), self.layout.im_query,
-                          IM_CACHE)
+        self.module_cache(allowed_modules(loaders, PIXBUF_LOADERS), self.layout.pixbuf_query,
+                          PIXBUF_CACHE)
+        self.module_cache(allowed_modules(self.layout.im_modules, IM_MODULES),
+                          self.layout.im_query, IM_CACHE)
         self.add_schemas()
         return self
 

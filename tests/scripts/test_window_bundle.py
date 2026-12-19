@@ -70,7 +70,9 @@ class FakeSystem:
                      "MiniBrowser", "injected-bundle/libwebkit2gtkinjectedbundle.so"):
             self.write(self.helpers / name, elf_image([WEBKIT, LIBC]))
         self.write(self.loaders / "libpixbufloader-svg.so", elf_image(["libgtk-3.so.0"]))
+        self.write(self.loaders / "libpixbufloader-tiff.so", elf_image(["libtiff.so.6"]))
         self.write(self.modules / "im-xim.so", elf_image(["libgtk-3.so.0"]))
+        self.write(self.modules / "im-ibus.so", elf_image(["libibus-1.0.so.5"]))
         self.write(self.schemas / "org.gtk.Settings.FileChooser.gschema.xml",
                    b"<schema id='org.gtk.Settings.FileChooser'/>")
         self.program = root / "build" / "gdl-launcher"
