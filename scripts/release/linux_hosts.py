@@ -28,7 +28,7 @@ STEAMOS_PACKAGES = (
     "libxcb libxkbcommon wayland fontconfig freetype2 harfbuzz xorg-server-xvfb xorg-xauth "
     "xdg-utils adwaita-icon-theme adwaita-cursors cantarell-fonts ttf-dejavu noto-fonts")
 UBUNTU_HOST_PACKAGES = (
-    "xvfb xauth libgl1-mesa-dri libegl1 libgl1 libgbm1 libx11-6 libx11-xcb1 libxcomposite1 "
+    "xvfb xauth libgl1-mesa-dri libegl1 libgl1 libgles2 libgbm1 libx11-6 libx11-xcb1 libxcomposite1 "
     "libxcursor1 libxdamage1 libxext6 libxfixes3 libxi6 libxinerama1 libxrandr2 libxrender1 "
     "libxcb1 libxcb-render0 libxcb-shm0 libxkbcommon0 libwayland-client0 libwayland-cursor0 "
     "libwayland-egl1 libwayland-server0 libfontconfig1 libfreetype6 libharfbuzz0b libfribidi0 "
