@@ -2,13 +2,19 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import re
 import sys
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Set, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import window_bundle
 
 DOC_ROOT = Path("/usr/share/doc")
+COMMON_LICENSES = Path("/usr/share/common-licenses")
+COMMON_LICENSE_FOLDER = "licenses/common-licenses"
+COMMON_LICENSE_REFERENCE = re.compile(
+    r"/usr/share/common-licenses/(\{[^}\s]*\}|[A-Za-z0-9][A-Za-z0-9.+_-]*)")
+NOTICE_PREFIX = "licenses/"
 COPYRIGHT = "copyright"
 NOTICE_FOLDER = "licenses/launcher/linux"
 PACKAGE_TABLE = "packages.txt"
@@ -75,3 +81,27 @@ def bundle_notices(sources: Dict[str, Path], staging: Path,
     table = folder / PACKAGE_TABLE
     table.write_text("".join(rows), encoding="utf-8")
     return [(table, f"{NOTICE_FOLDER}/{PACKAGE_TABLE}"), *files]
+
+
+def named_common_licences(text: str) -> Set[str]:
+    names = set()
+    for found in COMMON_LICENSE_REFERENCE.findall(text):
+        for name in found.strip("{}").split(","):
+            name = name.strip().rstrip(".")
+            if name:
+                names.add(name)
+    return names
+
+
+def common_licence_texts(notices: Sequence[Tuple[Path, str]],
+                         root: Path = COMMON_LICENSES) -> List[Tuple[Path, str]]:
+    names: Set[str] = set()
+    for source, name in notices:
+        if name.startswith(NOTICE_PREFIX):
+            names |= named_common_licences(source.read_text(encoding="utf-8", errors="replace"))
+    missing = sorted(name for name in names if not (root / name).is_file())
+    if missing:
+        raise NoticesError(f"The notices name licence texts that {root.as_posix()} lacks: "
+                           + ", ".join(missing))
+    return [(Path(os.path.realpath(root / name)), f"{COMMON_LICENSE_FOLDER}/{name}.txt")
+            for name in sorted(names)]

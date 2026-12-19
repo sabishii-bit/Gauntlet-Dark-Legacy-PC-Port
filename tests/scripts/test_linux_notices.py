@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -82,6 +83,35 @@ class LinuxNoticesTests(unittest.TestCase):
         self.assertEqual([name for _, name in files][1:],
                          ["licenses/launcher/linux/zlib1g.1.txt",
                           "licenses/launcher/linux/zlib1g.2.txt"])
+
+    def test_every_licence_text_a_notice_names_is_carried_and_one_it_lacks_is_refused(self):
+        common = self.root / "common-licenses"
+        common.mkdir()
+        for name in ("GPL-2", "GPL-3", "LGPL-2.1", "MPL-1.1", "Apache-2.0"):
+            (common / name).write_text(f"{name} text\n", encoding="utf-8")
+        if os.name == "nt":
+            (common / "GPL").write_text("GPL-3 text\n", encoding="utf-8")
+        else:
+            (common / "GPL").symlink_to("GPL-3")
+        gtk = self.docs / "libgtk-3-0t64" / linux_notices.COPYRIGHT
+        gtk.write_text("found in /usr/share/common-licenses/LGPL-2.1.\n"
+                       "see `/usr/share/common-licenses/GPL-2\u2019 and\n"
+                       " `/usr/share/common-licenses/{MPL-1.1,GPL-2,LGPL-2.1}'.\n"
+                       "and /usr/share/common-licenses/GPL\n", encoding="utf-8")
+        apache = self.root / "gcc-14-base.txt"
+        apache.write_text("/usr/share/common-licenses/Apache-2.0\n", encoding="utf-8")
+        files = self.notices({"usr/lib/libgtk-3.so.0": Path("/lib/x86_64-linux-gnu/libgtk-3.so.0")})
+        files.append((apache, "licenses/gcc/gcc-14-base.txt"))
+        files.append((self.root / "unlisted.bin", "lib/libz.so.1"))
+        carried = linux_notices.common_licence_texts(files, common)
+        self.assertEqual([name for _, name in carried],
+                         [f"licenses/common-licenses/{name}.txt"
+                          for name in ("Apache-2.0", "GPL", "GPL-2", "LGPL-2.1", "MPL-1.1")])
+        self.assertEqual(carried[1][0].read_text(encoding="utf-8"), "GPL-3 text\n")
+        gtk.write_text("in /usr/share/common-licenses/LGPL-3.\n", encoding="utf-8")
+        files = self.notices({"usr/lib/libgtk-3.so.0": Path("/lib/x86_64-linux-gnu/libgtk-3.so.0")})
+        with self.assertRaisesRegex(linux_notices.NoticesError, "lacks: LGPL-3$"):
+            linux_notices.common_licence_texts(files, common)
 
 
 if __name__ == "__main__":

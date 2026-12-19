@@ -78,8 +78,10 @@ THIRD_PARTY = (
     "which it does not include. On Linux it carries WebKitGTK, GTK and the other libraries its "
     "window needs, Ubuntu 24.04's builds with their library search path set to the launcher's own "
     "folder and WebKitGTK's library folder name made relative; licenses/launcher/linux names each "
-    "package and version and holds its notices. Each library is loaded dynamically, and a "
-    "modified build of one can be used by naming it in LD_PRELOAD. Ubuntu publishes the source "
+    "package and version and holds its notices, and licenses/common-licenses holds the licence "
+    "texts those and the GCC notices name under /usr/share/common-licenses. Each library is "
+    "loaded dynamically, and a modified build of one can be used by naming it in LD_PRELOAD. "
+    "Ubuntu publishes the source "
     "of each at https://launchpad.net/ubuntu/+source/<source package>/<source version>, as "
     "licenses/launcher/linux/packages.txt names them.\n"
     "Game dependencies: see licenses/vcpkg and licenses/rust.txt. Windows release games link the "
@@ -528,6 +530,8 @@ def build_release(args):
             bundle_audit.require_window_bundle(bundle)
             files.extend(linux_notices.bundle_notices(sources, staging))
         files.extend(compiler_runtime_files())
+        if not devenv.WINDOWS:
+            files.extend(linux_notices.common_licence_texts(files))
         files.extend(release_markers(staging))
         require_readable_notices(files)
         runtime = staging / payload.RUNTIME_SECTION
