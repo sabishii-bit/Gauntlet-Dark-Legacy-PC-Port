@@ -119,13 +119,17 @@ def launcher_notices(binary: Path, staging: Path) -> list:
     return files
 
 
-def make_runtime(binary: Path, executable: Path, staging: Path, version: str, system: str) -> Path:
+def make_runtime(binary: Path, executable: Path, staging: Path, version: str, system: str,
+                 notices: tuple = ()) -> Path:
     """Writes into `staging` the runtime zip of the game built in `binary`, as a release makes it
     but with the launcher's notices, and gives its path."""
     root = release.ROOT
     files = release.public_game_files(binary, executable, staging, tracked_data(root))
     files.extend(launcher_notices(binary, staging))
+    files.extend(notices)
     files.extend(release.compiler_runtime_files())
+    if notices:
+        files.extend(release.linux_notices.common_licence_texts(files))
     files.extend(release.release_markers(staging))
     runtime = staging / payload.RUNTIME_SECTION
     release.make_payload(runtime, files, version, source_commit(root), system, executable.name)
@@ -234,12 +238,14 @@ def make_launcher_file(binary: Path, executable: Path, program: Path, headless: 
                        output: Path, version: str, system: str, bundled: bool = False) -> str:
     output.parent.mkdir(parents=True, exist_ok=True)
     with payload.temporary_directory(output.parent, STAGING_PREFIX) as staging:
-        runtime = make_runtime(binary, executable, staging, version, system)
-        staged = staging / output.name
+        notices: tuple = ()
         if bundled:
-            import window_bundle
-            window_bundle.require_build_system()
-            program, _ = window_bundle.build_window_bundle(program, staging)
+            release.window_bundle.require_build_system()
+            program, sources = release.window_bundle.build_window_bundle(program, staging)
+            release.bundle_audit.require_window_bundle(program)
+            notices = tuple(release.linux_notices.bundle_notices(sources, staging))
+        runtime = make_runtime(binary, executable, staging, version, system, notices)
+        staged = staging / output.name
         assemble(system, program, headless, runtime, staged, bundled=bundled)
         check_sections(staged, version, system, bundled=bundled)
         verified = check_twin(headless, runtime, staging, f"Verified {version} ({system})")
