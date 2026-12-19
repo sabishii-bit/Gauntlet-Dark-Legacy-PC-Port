@@ -7,6 +7,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -491,8 +492,6 @@ TEST_CASE("Native Tower return presents new milestones once and restores the mat
             captions.push_back(*text);
         }
         if (!captionDrawn && ceremony->caption() == 541U && ceremony->captionOpacity() >= 1) {
-            // The level draws the scene's string table line, not the disc's bank, at
-            // e086098c's x208 and y30 of the N64's frame.
             captionDrawn = true;
             const auto* style = fixture.level->messagePresentation();
             REQUIRE(style);
@@ -507,9 +506,18 @@ TEST_CASE("Native Tower return presents new milestones once and restores the mat
             canvas.begin(fixture.device, Mat4{1});
             {
                 const CanvasFrame frame{canvas, LegendsN64Frame::transform()};
-                style->text().draw(canvas, -208, 30,
-                                   fixture.strings.get(legendsN64CeremonyCaptionKey(541)),
-                                   {.scale = style->scale(), .color = Color::white()});
+                const std::string_view line =
+                    fixture.strings.get(legendsN64CeremonyCaptionKey(541));
+                const usize feed = line.find('\n');
+                REQUIRE(feed != std::string_view::npos);
+                for (const auto& [part, top] :
+                     {std::pair{line.substr(0, feed), 30}, std::pair{line.substr(feed + 1), 41}}) {
+                    style->text().draw(
+                        canvas, 42, top, part,
+                        {.scale = style->scale(), .color = Color::black(), .expand = 1});
+                    style->text().draw(canvas, 42, top, part,
+                                       {.scale = style->scale(), .color = Color::white()});
+                }
             }
             canvas.end();
             REQUIRE(fixture.device.draws.size() == 1);
