@@ -1,7 +1,7 @@
 //! The window's startup options, read without opening files or consulting the process's state.
 
 use std::ffi::{OsStr, OsString};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::privilege::ALLOW_ROOT;
 
@@ -168,6 +168,43 @@ pub fn parse_window_args(
     Ok(parsed)
 }
 
+pub fn with_absolute_paths(args: &[OsString], base: &Path, debug_build: bool) -> Vec<OsString> {
+    if parse_window_args(args, debug_build).is_err() {
+        return args.to_vec();
+    }
+    let absolute = |value: &OsString| -> OsString {
+        let path = Path::new(value);
+        if path.is_absolute() {
+            value.clone()
+        } else {
+            base.join(path).into_os_string()
+        }
+    };
+    let mut rewritten = Vec::with_capacity(args.len());
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        if !is_option(arg) {
+            rewritten.push(absolute(arg));
+            continue;
+        }
+        rewritten.push(arg.clone());
+        let path_value = [DIRECTORY_OPTION, DIAGNOSTIC_LOG_OPTION, USER_FOLDERS_OPTION]
+            .iter()
+            .any(|name| arg == name);
+        let plain_value = [PREVIEW_OPTION, MEASURE_OPTION]
+            .iter()
+            .any(|name| arg == name);
+        if let Some(value) = (path_value || plain_value).then(|| rest.next()).flatten() {
+            rewritten.push(if path_value {
+                absolute(value)
+            } else {
+                value.clone()
+            });
+        }
+    }
+    rewritten
+}
+
 fn is_option(arg: &OsStr) -> bool {
     arg.as_encoded_bytes().starts_with(OPTION_PREFIX.as_bytes())
 }
@@ -219,6 +256,74 @@ mod tests {
             &args.iter().map(OsString::from).collect::<Vec<_>>(),
             debug_build,
         )
+    }
+
+    fn strings(args: &[&str]) -> Vec<OsString> {
+        args.iter().map(OsString::from).collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn relative_paths_become_absolute_in_their_places() {
+        let base = Path::new("/home/deck/Downloads");
+        let args = strings(&[
+            "--directory",
+            "Games/Gauntlet",
+            "--diagnostic-log",
+            "/tmp/report.log",
+            "--user-folders",
+            "scratch",
+            "disc.iso",
+            "--show-expansions",
+            "/media/n64.z64",
+        ]);
+        assert_eq!(
+            with_absolute_paths(&args, base, true),
+            strings(&[
+                "--directory",
+                "/home/deck/Downloads/Games/Gauntlet",
+                "--diagnostic-log",
+                "/tmp/report.log",
+                "--user-folders",
+                "/home/deck/Downloads/scratch",
+                "/home/deck/Downloads/disc.iso",
+                "--show-expansions",
+                "/media/n64.z64",
+            ])
+        );
+        let preview = strings(&[
+            "--preview",
+            "w1",
+            "--measure",
+            "20",
+            "--diagnostic-log",
+            "r",
+        ]);
+        assert_eq!(
+            with_absolute_paths(&preview, base, true),
+            strings(&[
+                "--preview",
+                "w1",
+                "--measure",
+                "20",
+                "--diagnostic-log",
+                "/home/deck/Downloads/r",
+            ])
+        );
+    }
+
+    #[test]
+    fn refused_arguments_pass_unchanged() {
+        let base = Path::new("base");
+        for args in [
+            strings(&["--after-update", "4242"]),
+            strings(&["--after-game", "7"]),
+            strings(&["--preview", "w1"]),
+            strings(&["--directory"]),
+            strings(&["--bogus", "relative"]),
+        ] {
+            assert_eq!(with_absolute_paths(&args, base, false), args);
+        }
     }
 
     fn assert_refused_together(first: &[&str], second: &[&str]) {

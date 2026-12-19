@@ -10,10 +10,10 @@ mod windows;
 
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{
-    EntryStat, OpenedPid, add_seals, adopt_descriptor, exec_directly, exec_directly_with_env,
-    exec_named_with_env, fexecve, fstatvfs_noexec, inheritable_duplicate, memfd_create, mkdir_at,
-    open_dir_at, open_file_at, pidfd_kill, pidfd_open, pidfd_wait, rename_at, stat_at_no_follow,
-    unlink_at,
+    EntryStat, OpenedPid, add_seals, adopt_descriptor, available_bytes, exec_directly,
+    exec_directly_with_env, exec_named_with_env, fexecve, fstatvfs_noexec, inheritable_duplicate,
+    memfd_create, mkdir_at, open_dir_at, open_file_at, pidfd_kill, pidfd_open, pidfd_wait,
+    remove_folder_at, rename_at, stat_at_no_follow, unlink_at,
 };
 #[cfg(all(target_os = "linux", test))]
 pub(crate) use linux::{

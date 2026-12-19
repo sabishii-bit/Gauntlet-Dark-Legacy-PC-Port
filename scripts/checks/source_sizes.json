@@ -49,7 +49,7 @@
   "src/launcher/crates/gdl-install/src/expansions/status.rs": 1718,
   "src/launcher/crates/gdl-install/src/expansions/toggle.rs": 1171,
   "src/launcher/crates/gdl-install/src/folder.rs": 1583,
-  "src/launcher/crates/gdl-install/src/handover.rs": 3478,
+  "src/launcher/crates/gdl-install/src/handover.rs": 3451,
   "src/launcher/crates/gdl-install/src/icon.rs": 1189,
   "src/launcher/crates/gdl-install/src/inspect.rs": 2466,
   "src/launcher/crates/gdl-install/src/install/fingerprints.rs": 1054,

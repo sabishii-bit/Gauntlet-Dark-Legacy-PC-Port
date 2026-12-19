@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import payload
 
 ENTRY_SECTIONS = (payload.WINDOW_SECTION, payload.RUNTIME_SECTION)
+BUNDLED_SECTIONS = (payload.WINDOW_BUNDLE_SECTION, payload.RUNTIME_SECTION)
 ENTRY_SYSTEM = "linux-x64"
 PROGRAM_MODE = 0o755
 ENTRY_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
@@ -41,20 +42,23 @@ def carries_trailer(path: Path) -> bool:
         return stream.read() == payload.MAGIC
 
 
-def assemble_entry_file(headless: Path, window: Path, runtime: Path, output: Path) -> None:
+def assemble_entry_file(headless: Path, window: Path, runtime: Path, output: Path,
+                        section: str = payload.WINDOW_SECTION) -> None:
     if carries_trailer(window):
         raise payload.SectionsError("carriesSections",
                                     f"the window program {window} already carries sections")
-    payload.append_sections(headless, output, [(payload.WINDOW_SECTION, window),
+    payload.append_sections(headless, output, [(section, window),
                                                (payload.RUNTIME_SECTION, runtime)])
     os.chmod(output, PROGRAM_MODE)
 
 
-def check_entry_sections(path: Path, version: str, window: Path, runtime: Path) -> None:
+def check_entry_sections(path: Path, version: str, window: Path, runtime: Path,
+                         section: str = payload.WINDOW_SECTION) -> None:
     found = payload.read_sections(path, verify=True)
     names = [section.name for section in found.sections]
-    if names != list(ENTRY_SECTIONS):
-        raise ValueError(f"{path} carries the sections {names}, not {list(ENTRY_SECTIONS)}")
+    expected = [section, payload.RUNTIME_SECTION]
+    if names != expected:
+        raise ValueError(f"{path} carries the sections {names}, not {expected}")
     for section, source in zip(found.sections, (window, runtime)):
         if section.sha256 != file_digest(source):
             raise ValueError(f"{path}'s section {section.name} does not hold {source}")

@@ -5,8 +5,16 @@ use std::io;
 use std::path::Path;
 
 #[cfg(target_os = "linux")]
+mod bundled_libraries;
+#[cfg(target_os = "linux")]
+mod host_opening;
+#[cfg(target_os = "linux")]
 mod web_engine;
 
+#[cfg(target_os = "linux")]
+pub(crate) use bundled_libraries::apply_bundled_libraries;
+#[cfg(target_os = "linux")]
+pub(crate) use host_opening::open_on_host;
 #[cfg(target_os = "linux")]
 pub(crate) use web_engine::apply_web_engine_defaults;
 
@@ -516,6 +524,13 @@ mod windows {
             unsafe { CloseHandle(handle) };
         }
     }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn apply_bundled_libraries(
+    _: &[(std::ffi::OsString, std::ffi::OsString)],
+) -> io::Result<Option<crate::host::AppliedBundle>> {
+    Ok(None)
 }
 
 #[cfg(not(target_os = "linux"))]

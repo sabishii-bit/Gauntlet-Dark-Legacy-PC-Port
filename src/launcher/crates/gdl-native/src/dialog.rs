@@ -169,6 +169,21 @@ pub fn show(message: &NativeMessage, presentation: Presentation, display: bool) 
     show_with(message, presentation, display, &mut platform_chain())
 }
 
+pub fn show_in(
+    message: &NativeMessage,
+    presentation: Presentation,
+    display: bool,
+    environment: &[(std::ffi::OsString, std::ffi::OsString)],
+    folder: Option<&std::path::Path>,
+) -> Shown {
+    show_with(
+        message,
+        presentation,
+        display,
+        &mut platform_chain_in(environment, folder),
+    )
+}
+
 pub fn show_with(
     message: &NativeMessage,
     presentation: Presentation,
@@ -233,6 +248,26 @@ fn platform_chain() -> DialogChain {
 #[cfg(windows)]
 fn platform_chain() -> DialogChain {
     crate::windows_dialogs::chain()
+}
+
+#[cfg(unix)]
+fn platform_chain_in(
+    environment: &[(std::ffi::OsString, std::ffi::OsString)],
+    folder: Option<&std::path::Path>,
+) -> DialogChain {
+    crate::linux_dialogs::chain_in(
+        environment,
+        Some(environment.to_vec()),
+        folder.map(std::path::Path::to_path_buf),
+    )
+}
+
+#[cfg(windows)]
+fn platform_chain_in(
+    _: &[(std::ffi::OsString, std::ffi::OsString)],
+    _: Option<&std::path::Path>,
+) -> DialogChain {
+    platform_chain()
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 
-use gdl_install::{Sections, SectionsError, WINDOW_SECTION};
+use gdl_install::{Sections, SectionsError, WINDOW_BUNDLE_SECTION, WINDOW_SECTION};
 
 use crate::handing_over::{
     after_game_args, after_launcher_args, after_update_args, play_after_update_args,
@@ -122,10 +122,9 @@ impl WindowSection {
     pub fn of<R>(own: &Result<Option<Sections<R>>, SectionsError>) -> WindowSection {
         match own {
             Ok(Some(sections))
-                if sections
-                    .sections()
-                    .iter()
-                    .any(|section| section.name == WINDOW_SECTION) =>
+                if sections.sections().iter().any(|section| {
+                    [WINDOW_SECTION, WINDOW_BUNDLE_SECTION].contains(&section.name.as_str())
+                }) =>
             {
                 WindowSection::Carried
             }
@@ -600,6 +599,10 @@ mod tests {
         );
         assert_eq!(
             WindowSection::of(&sectioned(&[RUNTIME_SECTION, WINDOW_SECTION])),
+            WindowSection::Carried
+        );
+        assert_eq!(
+            WindowSection::of(&sectioned(&[WINDOW_BUNDLE_SECTION, RUNTIME_SECTION])),
             WindowSection::Carried
         );
         assert_eq!(

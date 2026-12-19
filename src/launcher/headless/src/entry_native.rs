@@ -8,6 +8,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Instant, SystemTime};
 
+use gdl_install::window_copy::bundle::{bundle_damaged, discard_bundle};
 use gdl_install::window_copy::{
     CopyError, CopyEvent, CopyPlace, EntryLog, PROBE_LIMIT, PlacedWindow, ProbeRun, exec_window,
     place_window, probe_window,
@@ -210,6 +211,17 @@ impl EntrySystem for Native {
         env: &[(OsString, OsString)],
     ) -> io::Error {
         exec_window(copy, own, argv, env)
+    }
+
+    fn working_directory(&mut self) -> Option<PathBuf> {
+        std::env::current_dir().ok()
+    }
+
+    fn discard_damaged(&mut self, bundle: &Path) -> io::Result<bool> {
+        if !bundle_damaged(bundle)? {
+            return Ok(false);
+        }
+        discard_bundle(bundle)
     }
 
     fn headless(&mut self, args: &[OsString], own: &mut OwnFile) -> u8 {

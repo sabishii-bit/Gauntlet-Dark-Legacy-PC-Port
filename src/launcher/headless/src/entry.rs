@@ -6,12 +6,13 @@ use std::path::{Path, PathBuf};
 
 use gdl_install::window_copy::{
     CopyError, CopyEvent, CopyPlace, PlacedWindow, Placement, ProbeRun, ProbeStatus, SkipReason,
-    copy_places,
+    WindowForm, places_for,
 };
-use gdl_install::{Previous, Sections, WINDOW_SECTION};
+use gdl_install::{Previous, Sections, WINDOW_BUNDLE_SECTION, WINDOW_SECTION};
 use gdl_native::{
     EntryReason, MessageBuilder, NativeAnswer, NativeMessage, Presentation, Shown, Words,
 };
+use gdl_session::bundle_environment::stash_library_path;
 use gdl_session::diagnostics::sanitized;
 use gdl_session::distribution::webkit_package;
 use gdl_session::entry_log::{render, state_base};
@@ -21,6 +22,7 @@ use gdl_session::entry_route::{
 };
 use gdl_session::headless::{EXIT_OK, EXIT_REFUSED, EXIT_USAGE, OwnFile};
 use gdl_session::loader_verdict::{LoaderVerdict, classify};
+use gdl_session::window_args::with_absolute_paths;
 
 pub(crate) type Environment = Vec<(OsString, OsString)>;
 
@@ -39,6 +41,8 @@ const PROBE_TIMED_OUT: &str = "probeTimedOut";
 const EXEC_FAILED: &str = "execFailed";
 const UNKNOWN_LOADER: &str = "unknownLoader";
 const LIST_SEPARATOR: &str = ",";
+const DAMAGED: &str = "damaged";
+const BUNDLED_WEBKIT: &str = "libwebkit2gtk-4.1.so.0";
 const NOT_RUNNABLE_ERRORS: [i32; 3] = [libc::EACCES, libc::EPERM, libc::ENOEXEC];
 const ERRNO_NAMES: [(i32, &str); 24] = [
     (libc::EPERM, "EPERM"),
@@ -124,6 +128,8 @@ pub(crate) trait EntrySystem {
         argv: &dyn Fn(i32) -> Vec<OsString>,
         env: &[(OsString, OsString)],
     ) -> io::Error;
+    fn working_directory(&mut self) -> Option<PathBuf>;
+    fn discard_damaged(&mut self, bundle: &Path) -> io::Result<bool>;
     fn headless(&mut self, args: &[OsString], own: &mut OwnFile) -> u8;
     fn usage(&mut self) -> u8;
     fn output(&mut self, line: &str);
@@ -131,6 +137,7 @@ pub(crate) trait EntrySystem {
 
 struct WindowStart {
     args: Vec<OsString>,
+    handed: bool,
     automatic: Option<Automatic>,
     root_exempt: bool,
     allow_root: bool,
@@ -239,6 +246,7 @@ impl<S: EntrySystem> EntryFacade<S> {
             EntryRoute::Headless(args) => return self.system.headless(&args, &mut own),
             EntryRoute::Window(window) => WindowStart {
                 presentation: presentation(window.quiet || window.automatic.is_some()),
+                handed: window.predecessor,
                 args: window.args,
                 automatic: window.automatic,
                 root_exempt: window.root_exempt,
@@ -246,6 +254,7 @@ impl<S: EntrySystem> EntryFacade<S> {
             },
             EntryRoute::Unreadable { automatic, quiet } => WindowStart {
                 presentation: presentation(quiet || automatic.is_some()),
+                handed: false,
                 args: Vec::new(),
                 automatic,
                 root_exempt: false,
@@ -332,10 +341,18 @@ impl<S: EntrySystem> EntryFacade<S> {
         if !attempt.display {
             return Refusal::of(EntryReason::NoDisplay);
         }
-        let window_env = window_environment(&attempt.env);
-        let placed = match self.placed_window(sections, &path, attempt, &window_env) {
+        let form = WindowForm::of(sections).unwrap_or(WindowForm::Program);
+        let bundled = form == WindowForm::Bundle;
+        let window_env = window_environment(&attempt.env, bundled);
+        let placed = match self.placed_window(sections, &path, attempt, &window_env, form) {
             Ok(placed) => placed,
             Err(refusal) => return refusal,
+        };
+        let args = match self.system.working_directory() {
+            Some(base) if bundled && !start.handed => {
+                with_absolute_paths(&start.args, &base, self.debug_build)
+            }
+            _ => start.args.clone(),
         };
         let copy = match &placed.placement {
             Placement::Written(path) | Placement::Reused(path) | Placement::Replaced(path) => {
@@ -344,7 +361,7 @@ impl<S: EntrySystem> EntryFacade<S> {
             Placement::Memfd { .. } => MEMFD.to_owned(),
         };
         self.note(EXEC, &[("copy", copy)]);
-        let argv = |fd: i32| window_argv(&path, fd, &start.args);
+        let argv = |fd: i32| window_argv(&path, fd, &args);
         let error = self
             .system
             .exec(&placed.copy, sections.file(), &argv, &window_env);
@@ -358,9 +375,12 @@ impl<S: EntrySystem> EntryFacade<S> {
         launcher: &Path,
         attempt: &Attempt,
         window_env: &[(OsString, OsString)],
+        form: WindowForm,
     ) -> Result<PlacedWindow, Refusal> {
         let installation = self.system.installation_of(sections.file(), launcher);
-        let places = copy_places(installation.as_deref(), &attempt.env);
+        let places = places_for(form, installation.as_deref(), &attempt.env);
+        let bundled = form == WindowForm::Bundle;
+        let mut repaired = false;
         let mut from = 0;
         loop {
             let mut events = Vec::new();
@@ -372,7 +392,7 @@ impl<S: EntrySystem> EntryFacade<S> {
             for event in events {
                 self.note_copy_event(event);
             }
-            let placed = placed.map_err(copy_refusal)?;
+            let placed = placed.map_err(|error| copy_refusal(error, from == 0))?;
             self.note_placement(&placed);
             let run = self.system.probe(&placed.copy, window_env, false);
             self.note_probe(&run);
@@ -396,7 +416,28 @@ impl<S: EntrySystem> EntryFacade<S> {
                     );
                 }
                 (ProbeStatus::TimedOut, _) => return Err(Refusal::failed(PROBE_TIMED_OUT)),
-                _ => return Err(self.loader_refusal(&placed, window_env, &run)),
+                _ => {
+                    let refusal = self.loader_refusal(&placed, window_env, &run, bundled);
+                    let Placement::Reused(bundle) = &placed.placement else {
+                        return Err(refusal);
+                    };
+                    if !bundled || repaired {
+                        return Err(refusal);
+                    }
+                    let bundle = bundle.clone();
+                    drop(placed);
+                    if !matches!(self.system.discard_damaged(&bundle), Ok(true)) {
+                        return Err(refusal);
+                    }
+                    self.note(
+                        PRUNED,
+                        &[
+                            ("path", bundle.to_string_lossy().into_owned()),
+                            ("why", DAMAGED.into()),
+                        ],
+                    );
+                    repaired = true;
+                }
             }
         }
     }
@@ -406,6 +447,7 @@ impl<S: EntrySystem> EntryFacade<S> {
         placed: &PlacedWindow,
         window_env: &[(OsString, OsString)],
         run: &ProbeRun,
+        bundled: bool,
     ) -> Refusal {
         let trace = self.system.probe(&placed.copy, window_env, true);
         let verdict = classify(&run.stderr, &trace.stdout);
@@ -416,12 +458,23 @@ impl<S: EntrySystem> EntryFacade<S> {
         };
         self.note(TRACE, &[("missing", missing.clone())]);
         let package = match verdict {
-            LoaderVerdict::WebkitMissing { .. } | LoaderVerdict::WebkitTooOld { .. } => {
+            LoaderVerdict::WebkitMissing { .. } | LoaderVerdict::WebkitTooOld { .. }
+                if !bundled =>
+            {
                 webkit_package(&self.system.os_release()).map(str::to_owned)
             }
             _ => None,
         };
         let reason = match verdict {
+            LoaderVerdict::WebkitMissing { missing } if bundled => EntryReason::LibraryMissing {
+                library: missing
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| BUNDLED_WEBKIT.to_owned()),
+            },
+            LoaderVerdict::WebkitTooOld { .. } if bundled => EntryReason::LibraryTooOld {
+                library: BUNDLED_WEBKIT.to_owned(),
+            },
             LoaderVerdict::WebkitMissing { .. } => EntryReason::WebkitMissing { package },
             LoaderVerdict::WebkitTooOld { .. } => EntryReason::WebkitTooOld { package },
             LoaderVerdict::LibraryMissing { library, .. } => {
@@ -570,11 +623,9 @@ impl<S: EntrySystem> EntryFacade<S> {
         match own {
             Ok(Some(sections)) => {
                 let mut fields = vec![("path", path), ("size", sections.file_len().to_string())];
-                if let Some(window) = sections
-                    .sections()
-                    .iter()
-                    .find(|section| section.name == WINDOW_SECTION)
-                {
+                if let Some(window) = sections.sections().iter().find(|section| {
+                    [WINDOW_SECTION, WINDOW_BUNDLE_SECTION].contains(&section.name.as_str())
+                }) {
                     fields.push(("window", format!("{}@{}", window.size, window.offset)));
                     fields.push(("sha256", window.sha256.hex()));
                 }
@@ -699,22 +750,27 @@ fn reason_values(reason: &EntryReason) -> Vec<(&'static str, String)> {
     }
 }
 
-fn copy_refusal(error: CopyError) -> Refusal {
+fn copy_refusal(error: CopyError, every_place_tried: bool) -> Refusal {
     let rule = match &error {
-        CopyError::NoRunnablePlace(_) => {
+        CopyError::NoSpace(_) if every_place_tried => {
+            return Refusal::of(EntryReason::NoSpace).with("error", error.to_string());
+        }
+        CopyError::NoRunnablePlace(_) | CopyError::NoSpace(_) => {
             return Refusal::of(EntryReason::NoRunnablePlace).with("error", error.to_string());
         }
-        CopyError::WindowDamaged { .. } => WINDOW_DAMAGED,
+        CopyError::WindowDamaged { .. } | CopyError::BundleRefused { .. } => WINDOW_DAMAGED,
         CopyError::LauncherUnreadable(_) | CopyError::NoWindowSection => LAUNCHER_UNREADABLE,
     };
     Refusal::failed(rule).with("error", error.to_string())
 }
 
-fn window_environment(env: &[(OsString, OsString)]) -> Environment {
-    env.iter()
+pub(crate) fn window_environment(env: &[(OsString, OsString)], bundled: bool) -> Environment {
+    let visible: Environment = env
+        .iter()
         .filter(|(name, _)| !HIDDEN_VARIABLES.iter().any(|hidden| name == hidden))
         .cloned()
-        .collect()
+        .collect();
+    stash_library_path(&visible, bundled)
 }
 
 pub(crate) fn window_argv(launcher: &Path, fd: i32, args: &[OsString]) -> Vec<OsString> {

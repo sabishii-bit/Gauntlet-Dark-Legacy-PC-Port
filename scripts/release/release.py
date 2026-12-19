@@ -24,7 +24,7 @@ SemVer prerelease suffixes mark GitHub prereleases by default. An optional
 docs/changelog/<channel>/<VERSION>.release.json with matching "version" and boolean
 "prerelease" fields can override GitHub status without changing the build version.
 No disc image, native assets, extracted media, saves or personal settings are shipped.
-Linux targets x86-64 Ubuntu 24.04+ desktops; Vulkan 1.3 drivers remain prerequisites.
+Linux targets x86-64 systems with glibc 2.39 or newer; Vulkan 1.3 drivers remain prerequisites.
 Windows targets x64 Windows 10/11.
 The launcher file installs the game from the player's own disc image and updates the
 installations it made in place.
@@ -48,6 +48,9 @@ import elf_imports
 import package
 import payload
 from payload import SEMVER, temporary_directory
+import bundle_audit
+import linux_notices
+import window_bundle
 
 ROOT = devenv.ROOT
 NINJA_BUILD_FILE = "build.ninja"  # the build file the release presets' Ninja generator writes
@@ -72,8 +75,15 @@ THIRD_PARTY = (
     "crates' notices are in licenses/launcher/rust.txt and its fonts' in licenses/launcher/fonts. "
     "On Windows it links the Microsoft C runtime and Microsoft's WebView2 loader statically "
     "(licenses/launcher/webview2.txt) and uses the WebView2 Runtime installed on the system, "
-    "which it does not include. On Linux it uses the system's WebKitGTK and GTK libraries, which "
-    "it does not include.\n"
+    "which it does not include. On Linux it carries WebKitGTK, GTK and the other libraries its "
+    "window needs, Ubuntu 24.04's builds with their library search path set to the launcher's own "
+    "folder and WebKitGTK's library folder name made relative; licenses/launcher/linux names each "
+    "package and version and holds its notices, and licenses/common-licenses holds the licence "
+    "texts those and the GCC notices name under /usr/share/common-licenses. Each library is "
+    "loaded dynamically, and a modified build of one can be used by naming it in LD_PRELOAD. "
+    "Ubuntu publishes the source "
+    "of each at https://launchpad.net/ubuntu/+source/<source package>/<source version>, as "
+    "licenses/launcher/linux/packages.txt names them.\n"
     "Game dependencies: see licenses/vcpkg and licenses/rust.txt. Windows release games link the "
     "Microsoft Visual C++ runtime statically. No Microsoft development tools or harvested system "
     "DLLs are included.\n"
@@ -473,6 +483,8 @@ def check_release_window(program, staging):
 def build_release(args):
     import launcher_file
     system = system_name()
+    if not devenv.WINDOWS:
+        window_bundle.require_build_system()
     release_version = version()
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     dirty = subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip()
@@ -512,7 +524,14 @@ def build_release(args):
             stripped, staged_debug = stripped_game(executable, staging, debug.name, release_version)
             files = [(stripped if name == executable.name else source, name) for source, name in files]
         files.extend(licenses(binary, staging))
+        bundle = None
+        if not devenv.WINDOWS:
+            bundle, sources = window_bundle.build_window_bundle(window, staging)
+            bundle_audit.require_window_bundle(bundle)
+            files.extend(linux_notices.bundle_notices(sources, staging))
         files.extend(compiler_runtime_files())
+        if not devenv.WINDOWS:
+            files.extend(linux_notices.common_licence_texts(files))
         files.extend(release_markers(staging))
         require_readable_notices(files)
         runtime = staging / payload.RUNTIME_SECTION
@@ -520,14 +539,17 @@ def build_release(args):
         launcher_file.check_twin(headless, runtime, staging, f"Verified {release_version} ({system})")
         staged = staging / (launcher_output.name if devenv.WINDOWS
                             else payload.linux_member(release_version))
-        launcher_file.assemble(system, window, headless, runtime, staged)
-        launcher_file.check_sections(staged, release_version, system)
+        bundled = bundle is not None
+        launcher_file.assemble(system, bundle or window, headless, runtime, staged, bundled)
+        launcher_file.check_sections(staged, release_version, system, bundled)
         carried = {section.name: section.sha256
                    for section in payload.read_sections(staged, verify=False).sections}
         if carried.get(payload.RUNTIME_SECTION) != digest(runtime):
             raise ValueError("The launcher file carries another runtime than the one checked")
         if payload.WINDOW_SECTION in carried and carried[payload.WINDOW_SECTION] != digest(window):
             raise ValueError("The launcher file carries another window program than the one built")
+        if bundled and carried.get(payload.WINDOW_BUNDLE_SECTION) != digest(bundle):
+            raise ValueError("The launcher file carries another window bundle than the one built")
         if devenv.WINDOWS:
             require_launcher_imports(staged)
         else:
@@ -535,7 +557,7 @@ def build_release(args):
                                               linux_runtime_programs(files, executable.name))
         if os.name != "nt":
             os.chmod(staged, payload.LAUNCHER_MODE)
-        if payload.WINDOW_SECTION in carried:
+        if payload.WINDOW_SECTION in carried or payload.WINDOW_BUNDLE_SECTION in carried:
             check_member(staged, release_version, system)
         check_release_window(staged, staging)
         if devenv.WINDOWS:
@@ -570,6 +592,17 @@ def main():
     build.add_argument("--output", type=Path, default=ROOT / "out/releases")
     build.add_argument("--debug-output", type=Path, default=ROOT / "out/debug",
                        help="where a Linux build puts the game's debug information")
+    hosts = commands.add_parser("check-linux-hosts",
+                                help="start the built Linux launcher on SteamOS-like and bare "
+                                     "systems in containers")
+    hosts.add_argument("--release-folder", type=Path, default=ROOT / "out/releases")
+    hosts.add_argument("--work", type=Path, default=ROOT / "out/linux-hosts")
+    sources = commands.add_parser("gather-window-sources",
+                                  help="download from Launchpad the Ubuntu source packages of "
+                                       "the libraries a Linux release's window bundle carries")
+    sources.add_argument("--licences", type=Path, required=True,
+                         help="the Linux release's licences zip")
+    sources.add_argument("--output", type=Path, required=True, help="a new folder")
     args = parser.parse_args()
     if args.command == "check-tag":
         print(validate_tag(args.tag))
@@ -579,6 +612,14 @@ def main():
             notices = networking_notices(staging) + launcher_program_notices(staging)
             require_readable_notices(notices)
             print(f"Verified {len(notices)} launcher dependency notices")
+    elif args.command == "check-linux-hosts":
+        import linux_hosts
+        linux_hosts.check_linux_hosts(args.release_folder.resolve(), version(), args.work.resolve())
+    elif args.command == "gather-window-sources":
+        import window_sources
+        gathered = window_sources.gather_sources(window_sources.licences_table(args.licences),
+                                                 args.output)
+        print(f"Gathered {len(gathered)} source packages into {args.output}")
     else:
         build_release(args)
 

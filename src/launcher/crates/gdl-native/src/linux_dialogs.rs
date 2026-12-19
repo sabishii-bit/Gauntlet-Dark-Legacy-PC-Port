@@ -34,31 +34,61 @@ struct ToolInvocation {
     input: Option<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ToolProcess {
+    pub search: Option<OsString>,
+    pub environment: Option<Vec<(OsString, OsString)>>,
+    pub folder: Option<PathBuf>,
+}
+
 pub fn chain(env: &[(OsString, OsString)]) -> DialogChain {
-    let search = variable(env, SEARCH_VARIABLE).map(OsStr::to_os_string);
+    chain_in(env, None, None)
+}
+
+pub fn chain_in(
+    env: &[(OsString, OsString)],
+    environment: Option<Vec<(OsString, OsString)>>,
+    folder: Option<PathBuf>,
+) -> DialogChain {
+    let process = ToolProcess {
+        search: variable(env, SEARCH_VARIABLE).map(OsStr::to_os_string),
+        environment,
+        folder,
+    };
     let kde = variable(env, DESKTOP_VARIABLE).is_some_and(|desktop| {
         desktop
             .to_string_lossy()
             .to_ascii_lowercase()
             .contains(KDE_DESKTOP)
     });
-    let kdialog: Box<dyn DialogStrategy> = Box::new(KdialogStrategy::new(search.clone()));
-    let zenity: Box<dyn DialogStrategy> = Box::new(ZenityStrategy::new(search.clone()));
+    let kdialog: Box<dyn DialogStrategy> = Box::new(KdialogStrategy::in_process(process.clone()));
+    let zenity: Box<dyn DialogStrategy> = Box::new(ZenityStrategy::in_process(process.clone()));
     let (first, second) = if kde {
         (kdialog, zenity)
     } else {
         (zenity, kdialog)
     };
-    DialogChain::new(vec![first, second, Box::new(XmessageStrategy::new(search))])
+    DialogChain::new(vec![
+        first,
+        second,
+        Box::new(XmessageStrategy::in_process(process)),
+    ])
 }
 
 pub struct ZenityStrategy {
-    search: Option<OsString>,
+    process: ToolProcess,
 }
 
 impl ZenityStrategy {
     pub fn new(search: Option<OsString>) -> ZenityStrategy {
-        ZenityStrategy { search }
+        ZenityStrategy::in_process(ToolProcess {
+            search,
+            ..ToolProcess::default()
+        })
+    }
+
+    pub fn in_process(process: ToolProcess) -> ZenityStrategy {
+        ZenityStrategy { process }
     }
 
     fn invocation(&self, message: &NativeMessage) -> ToolInvocation {
@@ -80,18 +110,25 @@ impl DialogStrategy for ZenityStrategy {
     }
 
     fn show(&mut self, message: &NativeMessage) -> Result<NativeAnswer, ToolFailure> {
-        let exit = run(&self.invocation(message), self.search.as_deref())?;
+        let exit = run(&self.invocation(message), &self.process)?;
         self.answer(exit, message.play)
     }
 }
 
 pub struct KdialogStrategy {
-    search: Option<OsString>,
+    process: ToolProcess,
 }
 
 impl KdialogStrategy {
     pub fn new(search: Option<OsString>) -> KdialogStrategy {
-        KdialogStrategy { search }
+        KdialogStrategy::in_process(ToolProcess {
+            search,
+            ..ToolProcess::default()
+        })
+    }
+
+    pub fn in_process(process: ToolProcess) -> KdialogStrategy {
+        KdialogStrategy { process }
     }
 
     fn invocation(&self, message: &NativeMessage) -> ToolInvocation {
@@ -113,18 +150,25 @@ impl DialogStrategy for KdialogStrategy {
     }
 
     fn show(&mut self, message: &NativeMessage) -> Result<NativeAnswer, ToolFailure> {
-        let exit = run(&self.invocation(message), self.search.as_deref())?;
+        let exit = run(&self.invocation(message), &self.process)?;
         self.answer(exit, message.play)
     }
 }
 
 pub struct XmessageStrategy {
-    search: Option<OsString>,
+    process: ToolProcess,
 }
 
 impl XmessageStrategy {
     pub fn new(search: Option<OsString>) -> XmessageStrategy {
-        XmessageStrategy { search }
+        XmessageStrategy::in_process(ToolProcess {
+            search,
+            ..ToolProcess::default()
+        })
+    }
+
+    pub fn in_process(process: ToolProcess) -> XmessageStrategy {
+        XmessageStrategy { process }
     }
 
     fn invocation(&self, message: &NativeMessage) -> ToolInvocation {
@@ -146,7 +190,7 @@ impl DialogStrategy for XmessageStrategy {
     }
 
     fn show(&mut self, message: &NativeMessage) -> Result<NativeAnswer, ToolFailure> {
-        let exit = run(&self.invocation(message), self.search.as_deref())?;
+        let exit = run(&self.invocation(message), &self.process)?;
         self.answer(exit, message.play)
     }
 }
@@ -288,9 +332,19 @@ fn find_tool(name: &str, search: Option<&OsStr>) -> Option<PathBuf> {
     candidates(name, search).find(|candidate| runnable(candidate))
 }
 
-fn run(invocation: &ToolInvocation, search: Option<&OsStr>) -> Result<ToolExit, ToolFailure> {
-    let program = find_tool(invocation.tool, search).ok_or(ToolFailure::Missing)?;
-    let mut child = Command::new(program)
+fn run(invocation: &ToolInvocation, process: &ToolProcess) -> Result<ToolExit, ToolFailure> {
+    let program =
+        find_tool(invocation.tool, process.search.as_deref()).ok_or(ToolFailure::Missing)?;
+    let mut command = Command::new(program);
+    if let Some(environment) = &process.environment {
+        command
+            .env_clear()
+            .envs(environment.iter().map(|(name, value)| (name, value)));
+    }
+    if let Some(folder) = &process.folder {
+        command.current_dir(folder);
+    }
+    let mut child = command
         .args(&invocation.argv)
         .stdin(if invocation.input.is_some() {
             Stdio::piped()
@@ -373,6 +427,55 @@ mod tests {
             .iter()
             .map(|(name, value)| (OsString::from(name), OsString::from(value)))
             .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_tool_runs_in_exactly_the_given_environment_and_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        const BUSY_RETRIES: usize = 50;
+        let tools = tempfile::tempdir().unwrap();
+        let out = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let script = tools.path().join(ZENITY);
+        std::fs::write(
+            &script,
+            format!(
+                "#!/bin/sh\npwd -P > '{0}/pwd'\nenv > '{0}/env'\n",
+                out.path().display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mut zenity = ZenityStrategy::in_process(ToolProcess {
+            search: Some(tools.path().as_os_str().to_owned()),
+            environment: Some(env(&[("GDL_ONLY_VARIABLE", "kept")])),
+            folder: Some(folder.path().to_path_buf()),
+        });
+        let mut shown = zenity.show(&message(false, None));
+        for _ in 0..BUSY_RETRIES {
+            match &shown {
+                Err(ToolFailure::Io(error)) if error.raw_os_error() == Some(libc::ETXTBSY) => {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    shown = zenity.show(&message(false, None));
+                }
+                _ => break,
+            }
+        }
+        shown.unwrap();
+        let ran_in = std::fs::read_to_string(out.path().join("pwd")).unwrap();
+        assert_eq!(
+            Path::new(ran_in.trim()),
+            folder.path().canonicalize().unwrap()
+        );
+        let given = std::fs::read_to_string(out.path().join("env")).unwrap();
+        let names: Vec<&str> = given
+            .lines()
+            .filter_map(|line| line.split_once('='))
+            .map(|(name, _)| name)
+            .filter(|name| !["PWD", "OLDPWD", "SHLVL", "_"].contains(name))
+            .collect();
+        assert_eq!(names, ["GDL_ONLY_VARIABLE"]);
     }
 
     #[test]

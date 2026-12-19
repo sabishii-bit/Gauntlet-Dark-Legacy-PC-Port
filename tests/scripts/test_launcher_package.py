@@ -310,7 +310,8 @@ class LauncherFileTests(unittest.TestCase):
              system: str = SYSTEM):
         """Makes the launcher file of a small runtime that names `commit`, the headless program's
         check answered by `check`."""
-        def runtime(_binary, _executable, staging, runtime_version, system):
+        def runtime(_binary, _executable, staging, runtime_version, system, notices=()):
+            self.runtime_notices = notices
             return fake_runtime(staging, commit, runtime_version, system)
         with mock.patch.object(launcher_file, "make_runtime", side_effect=runtime), \
                 mock.patch.object(launcher_file.subprocess, "run", side_effect=check):
@@ -466,6 +467,38 @@ class LauncherFileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "not of"):
             launcher_file.check_sections(packed, VERSION, LINUX)
 
+    def test_a_bundled_linux_package_audits_its_bundle_and_carries_the_bundles_notices(self):
+        self.headless.write_bytes(TINY_ELF)
+        self.output = self.folder / "package" / launcher_file.output_name(VERSION, LINUX)
+        bundle = self.folder / "window.zip"
+        bundle.write_bytes(b"bundle")
+        notice = self.folder / "zlib1g.txt"
+        notice.write_text("zlib notice\n", encoding="utf-8")
+        sources = {"usr/lib/libz.so.1": pathlib.Path("/usr/lib/x86_64-linux-gnu/libz.so.1")}
+        notices = [(notice, "licenses/launcher/linux/zlib1g.txt")]
+
+        def runtime(_binary, _executable, staging, runtime_version, system, given=()):
+            self.runtime_notices = given
+            return fake_runtime(staging, "abc123", runtime_version, system)
+        with mock.patch.object(launcher_file, "make_runtime", side_effect=runtime), \
+                mock.patch.object(launcher_file.subprocess, "run", side_effect=headless_stand_in), \
+                mock.patch.object(release.window_bundle, "require_build_system"), \
+                mock.patch.object(release.window_bundle, "build_window_bundle",
+                                  return_value=(bundle, sources)), \
+                mock.patch.object(release.bundle_audit, "require_window_bundle") as audit, \
+                mock.patch.object(release.linux_notices, "bundle_notices",
+                                  return_value=notices) as gathered:
+            verified = launcher_file.make_launcher_file(
+                self.folder, self.folder / "gauntlet", self.program, self.headless, self.output,
+                VERSION, LINUX, bundled=True)
+        self.assertEqual(verified, f"Verified {VERSION} ({LINUX})")
+        audit.assert_called_once_with(bundle)
+        self.assertEqual(gathered.call_args[0][0], sources)
+        self.assertEqual(self.runtime_notices, tuple(notices))
+        found = payload.read_sections(self.output, verify=True)
+        self.assertEqual([(section.name, section.sha256) for section in found.sections][:1],
+                         [(payload.WINDOW_BUNDLE_SECTION, sha256(bundle))])
+
     def test_a_linux_package_is_the_headless_program_carrying_the_window_then_the_runtime(self):
         self.headless.write_bytes(TINY_ELF)
         self.output = self.folder / "package" / launcher_file.output_name(VERSION, LINUX)
@@ -489,8 +522,9 @@ class LauncherFileTests(unittest.TestCase):
     def test_the_launcher_file_is_assembled_from_both_programs_by_the_table(self):
         with mock.patch.object(launcher_file, "assemble", wraps=launcher_file.assemble) as assemble:
             self.assertEqual(self.make(), VERIFIED)
-        (system, window, headless, runtime, staged), _ = assemble.call_args
+        (system, window, headless, runtime, staged), given = assemble.call_args
         self.assertEqual((system, window, headless), (SYSTEM, self.program, self.headless))
+        self.assertEqual(given, {"bundled": False})
         self.assertEqual((runtime.name, staged.name), (payload.RUNTIME_SECTION, self.output.name))
         self.assertEqual(runtime.parent, staged.parent)
         assemble.assert_called_once()
@@ -596,12 +630,14 @@ class CommandTests(unittest.TestCase):
                 if name in ("tools.claim", "tools.build_game", "run", "tools.make_launcher_file")]
 
     def test_the_command_line_names_the_package_and_its_test_build(self):
-        for argv, tests in ((["package"], False), (["package", "--tests"], True)):
+        for argv, tests, bundled in ((["package"], False, False),
+                                     (["package", "--tests"], True, False),
+                                     (["package", "--bundled"], False, True)):
             with self.subTest(argv=argv), \
                     mock.patch.object(launcher, "stop_on_signals"), \
                     mock.patch.object(launcher, "package_launcher", return_value=0) as package:
                 self.assertEqual(launcher.main(argv), 0)
-            package.assert_called_once_with(tests)
+            package.assert_called_once_with(tests, bundled)
 
     def test_the_package_module_is_the_release_scripts_one(self):
         self.assertIs(launcher.release_tools(), launcher_file)
@@ -620,7 +656,7 @@ class CommandTests(unittest.TestCase):
             ("tools.make_launcher_file", (self.binary, self.executable,
                                           programs / launcher.WINDOW_PROGRAM,
                                           programs / launcher.HEADLESS_PROGRAM, self.output,
-                                          VERSION, SYSTEM)),
+                                          VERSION, SYSTEM, False)),
         ])
         self.assertEqual(out.splitlines(), [VERIFIED, f"Launcher file: {self.output}",
                                             launcher.PACKAGE_NEXT_STEP])

@@ -12,6 +12,7 @@ mod commands;
 mod dialogs;
 mod events;
 mod frame;
+mod host;
 mod lifecycle;
 mod native_message;
 mod opening;
@@ -28,6 +29,9 @@ fn main() -> std::process::ExitCode {
     #[cfg(target_os = "linux")]
     if gdl_session::entry_route::is_probe(&std::env::args_os().skip(1).collect::<Vec<_>>()) {
         return std::process::ExitCode::SUCCESS;
+    }
+    if let Err(error) = host::prepare() {
+        return host::refuse(&error);
     }
     startup::run()
 }

@@ -59,27 +59,31 @@ impl<R: Runtime> Dialogs for PluginDialogs<R> {
             .find(|(console, _)| *console == slot)
             .expect("every source slot has a native filter")
             .1;
-        local_path(
-            self.app
-                .dialog()
-                .file()
-                .set_parent(&window)
-                .set_title(title)
-                .add_filter(filter, extensions)
-                .blocking_pick_file(),
-        )
+        let mut picker = self
+            .app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title(title)
+            .add_filter(filter, extensions);
+        if let Some(folder) = crate::host::starting_folder() {
+            picker = picker.set_directory(folder);
+        }
+        local_path(picker.blocking_pick_file())
     }
 
     fn pick_folder(&self, purpose: Purpose) -> Option<PathBuf> {
         let window = self.app.get_webview_window(WINDOW_LABEL)?;
-        local_path(
-            self.app
-                .dialog()
-                .file()
-                .set_parent(&window)
-                .set_title(self.strings.folder_dialog(purpose))
-                .blocking_pick_folder(),
-        )
+        let mut picker = self
+            .app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title(self.strings.folder_dialog(purpose));
+        if let Some(folder) = crate::host::starting_folder() {
+            picker = picker.set_directory(folder);
+        }
+        local_path(picker.blocking_pick_folder())
     }
 }
 

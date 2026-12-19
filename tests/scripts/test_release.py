@@ -35,6 +35,7 @@ LINUX_WINDOW = (PROGRAMS[payload.LINUX_PLATFORM][:ELF_PADDING] + b"\x01"
                 + PROGRAMS[payload.LINUX_PLATFORM][ELF_PADDING + 1:])
 WINDOW_PROGRAMS = {payload.WINDOWS_PLATFORM: PROGRAMS[payload.WINDOWS_PLATFORM],
                    payload.LINUX_PLATFORM: LINUX_WINDOW}
+WINDOW_BUNDLE = b"PK window bundle"
 BETA = "1.0.0-beta"
 FONT_NOTICES = ("OFL-AlmendraSC-Regular.txt", "OFL-MedievalSharp.txt", "NOTICE-AuntJudy.txt")
 
@@ -149,6 +150,7 @@ class ReleaseTests(unittest.TestCase):
                     "release.version", return_value=self.tag[1:]), mock.patch(
                     "release.subprocess.check_output", side_effect=["commit\n", ""]), mock.patch(
                     "release.require_clean_launcher_source"), mock.patch(
+                    "release.window_bundle.require_build_system"), mock.patch(
                     "release.devenv.environment", return_value={}), mock.patch(
                     "release.devenv.release_preset", return_value=preset), mock.patch(
                     "release.devenv.run", side_effect=RuntimeError("stop before configure")) as run:
@@ -359,6 +361,8 @@ class ReleaseTests(unittest.TestCase):
             self.assertNotIn(word, text)
         self.assertIn("licenses/launcher/rust.txt", text)
         self.assertIn("licenses/launcher/webview2.txt", text)
+        self.assertIn("licenses/launcher/linux/packages.txt", text)
+        self.assertIn("LD_PRELOAD", text)
 
     def test_a_notice_larger_than_the_licence_page_shows_is_refused(self):
         notice = self.root / "notice.txt"
@@ -639,6 +643,8 @@ class ReleaseBuildTests(unittest.TestCase):
         config.write_text("{}", encoding="utf-8")
         notice = self.root / "project-notice.txt"
         notice.write_bytes(self.notice)
+        self.bundle = self.root / payload.WINDOW_BUNDLE_SECTION
+        self.bundle.write_bytes(WINDOW_BUNDLE)
         args = SimpleNamespace(output=self.output, allow_dirty=False, debug_output=self.debug_output)
         display = {name: value for name, value in os.environ.items()
                    if name not in ("DISPLAY", "WAYLAND_DISPLAY")}
@@ -654,6 +660,10 @@ class ReleaseBuildTests(unittest.TestCase):
                                                                  (config, "data/config.json"),
                                                                  *self.game_libraries]),
                                   ("release.licenses", [(notice, "licenses/project.txt")]),
+                                  ("release.window_bundle.require_build_system", None),
+                                  ("release.window_bundle.build_window_bundle", (self.bundle, {})),
+                                  ("release.bundle_audit.require_window_bundle", frozenset()),
+                                  ("release.linux_notices.bundle_notices", []),
                                   ("release.compiler_runtime_files", self.libraries)):
                 stack.enter_context(mock.patch(target, return_value=value))
             self.linux_imports = stack.enter_context(mock.patch.object(
@@ -706,10 +716,12 @@ class ReleaseBuildTests(unittest.TestCase):
                           *((str(staged), launcher_file.CHECK_TIMEOUT) for _ in members)])
         self.assertEqual(staged.parent, Path(twin[0]).parent)
         self.assertEqual(staged.name, self.outputs(windows)[0].name if windows else payload.linux_member(BETA))
-        self.assertEqual(rest, [BETA, self.system(windows)])
+        self.assertEqual(rest, [BETA, self.system(windows), not windows])
         (assembled,) = self.assemble.call_args_list
-        self.assertEqual(assembled.args, (self.system(windows), *self.programs,
-                                          staged.parent / payload.RUNTIME_SECTION, staged))
+        window = self.programs[0] if windows else self.bundle
+        self.assertEqual(assembled.args, (self.system(windows), window, self.programs[1],
+                                          staged.parent / payload.RUNTIME_SECTION, staged,
+                                          not windows))
 
     def test_a_windows_build_writes_the_launcher_its_licences_and_their_checksum_list(self):
         self.build(windows=True)
@@ -760,12 +772,12 @@ class ReleaseBuildTests(unittest.TestCase):
             unpacked = self.root / "unpacked"
             unpacked.write_bytes(archive.extractfile(member).read())
         self.assertTrue(unpacked.read_bytes().startswith(payload.ELFMAG))
-        launcher_file.check_sections(unpacked, BETA, payload.LINUX_PLATFORM)
+        launcher_file.check_sections(unpacked, BETA, payload.LINUX_PLATFORM, bundled=True)
         found = payload.read_sections(unpacked, verify=True)
         window, headless = self.programs
         self.assertEqual(unpacked.read_bytes()[:found.program_length], headless.read_bytes())
         self.assertEqual([(section.name, section.sha256) for section in found.sections][:1],
-                         [(payload.WINDOW_SECTION, hashlib.sha256(LINUX_WINDOW).hexdigest())])
+                         [(payload.WINDOW_BUNDLE_SECTION, hashlib.sha256(WINDOW_BUNDLE).hexdigest())])
         member_check = self.calls.index([str(self.staged_member()), "--check-payload"])
         window_check = next(index for index, command in enumerate(self.calls)
                             if "--check-window" in command)
@@ -798,7 +810,7 @@ class ReleaseBuildTests(unittest.TestCase):
 
     def staged_member(self):
         (call,) = self.assemble.call_args_list
-        return call.args[-1]
+        return call.args[4]
 
     def test_a_linux_member_started_while_its_file_is_busy_is_started_again(self):
         self.member_busy = 1
@@ -835,11 +847,11 @@ class ReleaseBuildTests(unittest.TestCase):
 
     def test_a_launcher_file_that_carries_another_window_than_the_one_built_is_refused(self):
         def digest(path):
-            if path.name == "gdl-launcher":
+            if path.name in ("gdl-launcher", payload.WINDOW_BUNDLE_SECTION):
                 return "0" * 64
             return hashlib.sha256(path.read_bytes()).hexdigest()
         with mock.patch("release.digest", side_effect=digest):
-            with self.assertRaisesRegex(ValueError, "another window program"):
+            with self.assertRaisesRegex(ValueError, "another window bundle"):
                 self.build(windows=False)
             self.assert_nothing_written()
             self.linux_imports.assert_not_called()

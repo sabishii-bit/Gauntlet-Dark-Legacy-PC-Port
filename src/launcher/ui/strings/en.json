@@ -334,6 +334,8 @@
     "native.entry.noDisplay.title": "No display.",
     "native.entry.noRunnablePlace.body": "No folder here allows running programs. See the details.",
     "native.entry.noRunnablePlace.title": "Nowhere to run the launcher's window.",
+    "native.entry.noSpace.body": "It needs about 250 MB free.",
+    "native.entry.noSpace.title": "Not enough disk space to open the launcher.",
     "native.entry.systemTooOld.body": "Needs glibc {minimum} or newer.",
     "native.entry.systemTooOld.title": "This Linux is too old.",
     "native.entry.webkitMissing.anyDistribution.body": "Install WebKitGTK 4.1, then restart the launcher.",
