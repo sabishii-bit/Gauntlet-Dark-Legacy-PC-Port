@@ -592,6 +592,7 @@ def main():
                                 help="start the built Linux launcher on SteamOS-like and bare "
                                      "systems in containers")
     hosts.add_argument("--release-folder", type=Path, default=ROOT / "out/releases")
+    hosts.add_argument("--work", type=Path, default=ROOT / "out/linux-hosts")
     args = parser.parse_args()
     if args.command == "check-tag":
         print(validate_tag(args.tag))
@@ -603,7 +604,7 @@ def main():
             print(f"Verified {len(notices)} launcher dependency notices")
     elif args.command == "check-linux-hosts":
         import linux_hosts
-        linux_hosts.check_linux_hosts(args.release_folder.resolve(), version())
+        linux_hosts.check_linux_hosts(args.release_folder.resolve(), version(), args.work.resolve())
     else:
         build_release(args)
 

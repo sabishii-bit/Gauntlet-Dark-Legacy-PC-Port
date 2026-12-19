@@ -97,6 +97,18 @@ jobs:
       - name: Start the Linux launcher on SteamOS-like and bare systems
         if: runner.os == 'Linux'
         run: python scripts/release/release.py check-linux-hosts --release-folder out/releases
+      - name: Keep the Linux host checks' logs
+        if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-hosts-logs
+          path: |
+            out/linux-hosts/
+            !out/linux-hosts/*/member
+            !out/linux-hosts/*/runtime/
+            !out/linux-hosts/*/images/
+          if-no-files-found: ignore
+          retention-days: 14
       - uses: actions/upload-artifact@v4
         with:
           name: launcher-${{ runner.os }}

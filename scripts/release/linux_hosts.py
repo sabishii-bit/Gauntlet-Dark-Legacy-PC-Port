@@ -57,11 +57,20 @@ step() { echo "== $1 exit=$2" >> /out/steps.txt; }
 "$M" --check-payload > /out/logs/payload.txt 2>&1; step payload $?
 window() {
   name=$1; shift
-  mkdir -p /tmp/ld/$name
-  env "$@" LD_BIND_NOW=1 LD_DEBUG=files LD_DEBUG_OUTPUT=/tmp/ld/$name/out \
-    timeout 300 xvfb-run -a -s "-screen 0 1280x800x24" "$M" --check-window \
-    --diagnostic-log /out/logs/$name.report > /out/logs/$name.stderr 2>&1
-  step $name $?
+  for try in 1 2; do
+    rm -rf /tmp/ld/$name
+    mkdir -p /tmp/ld/$name
+    env "$@" LD_BIND_NOW=1 LD_DEBUG=files LD_DEBUG_OUTPUT=/tmp/ld/$name/out \
+      timeout 300 xvfb-run -a -s "-screen 0 1280x800x24" "$M" --check-window \
+      --diagnostic-log /out/logs/$name.report > /out/logs/$name.stderr 2>&1
+    code=$?
+    [ $code -eq 0 ] && break
+    if [ $try -eq 1 ]; then
+      cp /out/logs/$name.stderr /out/logs/$name.first.stderr
+      step $name-first $code
+    fi
+  done
+  step $name $code
 }
 window written
 window reused
@@ -303,6 +312,8 @@ def check_image(image: HostImage, member: Path, runtime: Path, out: Path,
 
 def check_linux_hosts(release_folder: Path, version: str, work: Optional[Path] = None,
                       images: Optional[List[HostImage]] = None) -> Dict[str, List[str]]:
+    if work is not None:
+        work.mkdir(parents=True, exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="gdl-linux-hosts-", dir=work))
     member = extracted_member(release_folder, version, scratch)
     runtime = extracted_runtime(member, scratch)

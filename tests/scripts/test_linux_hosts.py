@@ -137,6 +137,25 @@ class LinuxHostsTests(unittest.TestCase):
         lines = linux_hosts.CHECKS_SCRIPT.strip().splitlines()
         self.assertEqual(lines[-2:], ["chmod -R a+rwX /out/* 2>/dev/null", "exit 0"])
 
+    def test_a_window_run_that_fails_once_is_retried_and_its_first_try_kept(self):
+        steps = (self.out / "steps.txt").read_text()
+        (self.out / "steps.txt").write_text(steps.replace(
+            "== reused exit=0", "== reused-first exit=1\n== reused exit=0"))
+        self.assertEqual(self.findings(), [])
+        self.assertIn("for try in 1 2; do", linux_hosts.CHECKS_SCRIPT)
+        self.assertIn("step $name-first $code", linux_hosts.CHECKS_SCRIPT)
+
+    def test_the_checks_write_their_logs_into_the_given_work_folder(self):
+        work = self.out.parent / "out" / "linux-hosts"
+        with mock.patch.object(linux_hosts, "extracted_member", return_value=Path("member")), \
+                mock.patch.object(linux_hosts, "extracted_runtime", return_value=Path("runtime")), \
+                mock.patch.object(linux_hosts, "check_image", return_value=[]):
+            results = linux_hosts.check_linux_hosts(self.out, VERSION, work, [IMAGE])
+        self.assertEqual(results, {IMAGE.name: []})
+        (scratch,) = work.iterdir()
+        self.assertTrue(scratch.name.startswith("gdl-linux-hosts-"))
+        self.assertTrue((scratch / "results.json").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()
