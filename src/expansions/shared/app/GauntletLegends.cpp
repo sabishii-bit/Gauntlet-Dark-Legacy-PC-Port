@@ -403,11 +403,28 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
             }
             ClassDataSet classes;
             classes.load(m_options.unpackedDirectory / "pdata");
-            // A tower stands a party come back from a stage where the native tower does: in
-            // that stage's wing while it is open to the party, else at its own entrance.
+            if (n64 && !m_legendsAdvice) {
+                m_legendsAdvice = std::make_shared<LegendsAdviceState>();
+            }
+            auto native = std::make_shared<LegendsLevel>(renderDevice(), map, std::move(adapter),
+                                                         files.root(), m_options.unpackedDirectory,
+                                                         n64 ? m_legendsAdvice : nullptr);
+            native->initializeParty(party);
+            if (opening.entrySpoken) {
+                native->entrySpoken();
+            }
+            const bool tower = native->adapter().isTower();
+            const bool visiting = !m_legendsEntryParty.empty();
+            const auto* const departed = dynamic_cast<const LegendsLevel*>(imported);
+            ending = n64 && tower &&
+                     (opening.ending || (departed != nullptr && departed->endsCampaign()));
+            const std::vector<PartyMember>& seen = !visiting ? party
+                                                   : m_legendsTowerParty.empty()
+                                                       ? m_legendsEntryParty
+                                                       : m_legendsTowerParty;
+            const bool announcing = n64 && tower && (visiting || ending);
             std::optional<formats::LegendsMapStart> arrival;
-            if (adapter->isTower()) {
-                const auto* departed = dynamic_cast<const LegendsLevel*>(imported);
+            if (tower) {
                 const std::optional<std::string> left =
                     opening.left ? opening.left
                     : departed != nullptr && departed->platform() == opening.platform
@@ -424,11 +441,9 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
                         held.obelisks |= own.obelisks;
                         held.shards |= own.shards;
                     }
-                    const auto sections = adapter->towerSections(map.starts);
-                    const usize section = adapter->towerSection(*left, held);
-                    if (section > 0 && section < sections.size()) {
-                        arrival = sections[section].entrance;
-                    }
+                    arrival = native->adapter().towerArrival(
+                        map.starts, *left, held,
+                        announcing && native->towerCeremonyPending(seen, party, ending));
                 }
             }
             LegendsTraversal entrance;
@@ -446,27 +461,7 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
             start.kind = LocatorKind::Start;
             start.position = entrance.start();
             start.rotation.y = entrance.actor().yaw() - kPi;
-            if (n64 && !m_legendsAdvice) {
-                m_legendsAdvice = std::make_shared<LegendsAdviceState>();
-            }
-            auto native = std::make_shared<LegendsLevel>(renderDevice(), map, std::move(adapter),
-                                                         files.root(), m_options.unpackedDirectory,
-                                                         n64 ? m_legendsAdvice : nullptr);
-            native->initializeParty(party);
-            if (opening.entrySpoken) {
-                native->entrySpoken();
-            }
-            // Within a visit the N64 Tower shows what the party has brought it since its last stay
-            // there; a first visit queues nothing, as the native Tower opens straight into play.
-            const bool visiting = !m_legendsEntryParty.empty();
-            const auto* const won = dynamic_cast<const LegendsLevel*>(imported);
-            ending = n64 && native->adapter().isTower() &&
-                     (opening.ending || (won != nullptr && won->endsCampaign()));
-            if (n64 && native->adapter().isTower() && (visiting || ending)) {
-                const std::vector<PartyMember>& seen = !visiting ? party
-                                                       : m_legendsTowerParty.empty()
-                                                           ? m_legendsEntryParty
-                                                           : m_legendsTowerParty;
+            if (announcing) {
                 native->announceProgress(seen, party, ending);
             }
             auto next = std::make_unique<PlaySession>();

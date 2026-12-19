@@ -271,6 +271,19 @@ void LegendsSceneAdapter::queueTowerCeremonies(const LegendsProgress& before,
     updateTowerProgress(false);
 }
 
+bool LegendsSceneAdapter::towerCeremonyPending(const LegendsProgress& before,
+                                               const LegendsProgress& after, bool ending) const {
+    if (!m_tower || !m_towerCeremony) {
+        return false;
+    }
+    LegendsTowerCeremony probe = *m_towerCeremony;
+    probe.begin(before, after);
+    if (ending) {
+        probe.queueEnding();
+    }
+    return probe.pending();
+}
+
 void LegendsSceneAdapter::startTowerCeremonies(const WorldCamera& camera, const Vec3& attention,
                                                const Vec3& party) {
     if (m_tower && m_towerCeremony) {

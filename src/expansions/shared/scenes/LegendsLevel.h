@@ -111,6 +111,8 @@ public:
      * the Underworld: Sumner banishes Garm, then gives the page that closes his history. */
     void announceProgress(std::span<const PartyMember> before, std::span<const PartyMember> after,
                           bool ending = false);
+    bool towerCeremonyPending(std::span<const PartyMember> before,
+                              std::span<const PartyMember> after, bool ending) const;
     /** Only the app's completed native departure calls this; console jumps do not. */
     void completeTravel(std::span<PartyMember> party) const;
     std::vector<ImportedPickup> takePickups() override;

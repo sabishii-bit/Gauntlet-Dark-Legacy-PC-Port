@@ -455,6 +455,7 @@ add_executable(tests
     expansions/n64/level/LegendsSumnerTests.cpp
     expansions/n64/scenes/LegendsSumnerTextTests.cpp
     expansions/n64/scenes/LegendsSumnerIntegrationTests.cpp
+    expansions/n64/scenes/LegendsTowerCeremonySightTests.cpp
     game/level/ImportedLevelWorldTests.cpp
     game/scenes/ImportedPlaySceneTests.cpp
     game/scenes/PlaySceneGatewaysTests.cpp

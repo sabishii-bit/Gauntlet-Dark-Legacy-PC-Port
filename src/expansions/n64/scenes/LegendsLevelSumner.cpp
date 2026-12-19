@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <span>
 #include <utility>
+#include <vector>
 
 #include "engine/platform/Paths.h"
 
@@ -29,6 +31,26 @@ Vec3 partyFeet(std::span<PlayerActor*> party) {
         }
     }
     return arrived > 0 ? feet / static_cast<f32>(arrived) : feet;
+}
+
+std::vector<LegendsProgress> standingProgress(std::span<const PartyMember> party) {
+    std::vector<LegendsProgress> result;
+    for (const auto& member : party) {
+        if (!member.fallen && member.save.character >= 0 && member.save.character < kClassCount) {
+            result.push_back(member.save.progress().legendsProgress(LegendsPlatform::N64));
+        }
+    }
+    return result;
+}
+
+LegendsProgress towerPieces(std::span<const PartyMember> party) {
+    LegendsProgress result;
+    for (const auto& value : standingProgress(party)) {
+        result.runestones |= value.runestones;
+        result.shards |= value.shards;
+        result.obelisks |= value.obelisks;
+    }
+    return result;
 }
 } // namespace
 
@@ -113,29 +135,14 @@ void LegendsLevel::announceProgress(std::span<const PartyMember> before,
         return;
     }
     m_endingPageOwed = ending;
-    const auto progress = [](std::span<const PartyMember> party) {
-        std::vector<LegendsProgress> result;
-        for (const auto& member : party) {
-            if (!member.fallen && member.save.character >= 0 &&
-                member.save.character < kClassCount) {
-                result.push_back(member.save.progress().legendsProgress(LegendsPlatform::N64));
-            }
-        }
-        return result;
-    };
-    const auto old = progress(before);
-    const auto current = progress(after);
-    const auto combined = [](std::span<const LegendsProgress> party) {
-        LegendsProgress result;
-        for (const auto& value : party) {
-            result.runestones |= value.runestones;
-            result.shards |= value.shards;
-            result.obelisks |= value.obelisks;
-        }
-        return result;
-    };
-    m_world.adapter()->queueTowerCeremonies(combined(old), combined(current), ending);
-    m_historyMilestone = m_sumner->milestone(current);
+    m_world.adapter()->queueTowerCeremonies(towerPieces(before), towerPieces(after), ending);
+    m_historyMilestone = m_sumner->milestone(standingProgress(after));
+}
+
+bool LegendsLevel::towerCeremonyPending(std::span<const PartyMember> before,
+                                        std::span<const PartyMember> after, bool ending) const {
+    return m_sumner &&
+           adapter().towerCeremonyPending(towerPieces(before), towerPieces(after), ending);
 }
 
 bool LegendsLevel::updateN64Sumner(std::span<PlayerActor*> players, f32 seconds, bool blocked) {
