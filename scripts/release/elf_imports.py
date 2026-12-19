@@ -23,8 +23,6 @@ DT_RPATH = 15
 DT_RUNPATH = 29
 DYNAMIC_STRINGS = (DT_NEEDED, DT_RPATH, DT_RUNPATH)
 MAX_TABLE = 16 << 20
-GLIBC_VERSION = re.compile(r"GLIBC_([0-9]+(?:\.[0-9]+)+)")
-VERSION_FAMILIES = ("GLIBC", "GLIBCXX", "CXXABI", "GCC")
 FAMILY_VERSION = re.compile(r"(GLIBC|GLIBCXX|CXXABI|GCC)_([0-9]+(?:\.[0-9]+)+)")
 GLIBC_CEILING = (2, 39)
 ENTRY_NEEDED = frozenset({"libgcc_s.so.1", "libc.so.6", "ld-linux-x86-64.so.2"})
@@ -140,12 +138,6 @@ def needed_versions(data: bytes, count: int, strings: bytes, path: Path) -> List
             break
         at += following
     return names
-
-
-def highest_glibc(names: Iterable[str]) -> Tuple[int, ...]:
-    found = [tuple(int(part) for part in match.group(1).split("."))
-             for match in map(GLIBC_VERSION.fullmatch, names) if match]
-    return max(found, default=())
 
 
 def highest_versions(names: Iterable[str]) -> Dict[str, Tuple[int, ...]]:

@@ -65,8 +65,10 @@ class ReaderTests(ImportsTestCase):
     def test_versions_are_ordered_by_their_numbers(self):
         path = self.written("program", elf_image([LIBC], glibc("2.4", "2.39", "2.10")))
         self.assertEqual(elf_imports.read_imports(path).glibc, (2, 39))
-        self.assertGreater(elf_imports.highest_glibc(["GLIBC_2.40"]), elf_imports.GLIBC_CEILING)
-        self.assertEqual(elf_imports.highest_glibc(["GLIBC_2.2.5", "GLIBC_2.3"]), (2, 3))
+        self.assertGreater(elf_imports.highest_versions(["GLIBC_2.40"])["GLIBC"],
+                           elf_imports.GLIBC_CEILING)
+        self.assertEqual(elf_imports.highest_versions(["GLIBC_2.2.5", "GLIBC_2.3"])["GLIBC"],
+                         (2, 3))
 
     def test_the_dynamic_reader_gives_the_search_paths_and_every_familys_highest_version(self):
         versions = [(LIBC, ["GLIBC_2.2.5", "GLIBC_2.38", "GLIBC_PRIVATE"]),
@@ -217,7 +219,8 @@ class BuiltProgramImportsTests(unittest.TestCase):
                 found = elf_imports.read_imports(program)
                 self.assertEqual(list(found.needed), readelf_needed(program))
                 self.assertEqual(found.glibc,
-                                 elf_imports.highest_glibc(readelf_versions(program)))
+                                 elf_imports.highest_versions(
+                                     readelf_versions(program)).get("GLIBC", ()))
 
 
 if __name__ == "__main__":

@@ -187,9 +187,6 @@ def assemble(system: str, window: Path, headless: Path, runtime: Path, output: P
 
 
 def check_sections(path: Path, version: str, system: str, bundled: bool = False) -> None:
-    """Reads the launcher file at `path` back as the launcher reads it, every section's digest
-    checked, and refuses it unless it carries the sections SECTIONS names for `system`, in that
-    order, and its runtime is of `version` for `system`."""
     found = payload.read_sections(path, verify=True)
     names = [section.name for section in found.sections]
     expected = list(sections_for(system, bundled))
