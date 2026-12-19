@@ -46,6 +46,11 @@ fn launched_args(system: &Recorded) -> Vec<OsString> {
 #[test]
 fn a_bundle_is_placed_in_the_cache_first() {
     let (_, system) = run(Recorded::new(), bundled(), &[]);
+    let file = &system.events()[1];
+    assert!(
+        file.starts_with("file path=") && file.contains(" window=") && file.contains(" sha256="),
+        "{file}"
+    );
     let places: Vec<PlaceKind> = system.places[0].iter().map(|place| place.kind).collect();
     assert_eq!(places, [PlaceKind::Cache, PlaceKind::Runtime]);
     assert_eq!(

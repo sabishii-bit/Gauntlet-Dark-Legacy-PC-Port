@@ -8,7 +8,7 @@ use gdl_install::window_copy::{
     CopyError, CopyEvent, CopyPlace, PlacedWindow, Placement, ProbeRun, ProbeStatus, SkipReason,
     WindowPlacementStrategy, places_for,
 };
-use gdl_install::{Previous, Sections, WINDOW_SECTION};
+use gdl_install::{Previous, Sections, WINDOW_BUNDLE_SECTION, WINDOW_SECTION};
 use gdl_native::{
     EntryReason, MessageBuilder, NativeAnswer, NativeMessage, Presentation, Shown, Words,
 };
@@ -624,11 +624,9 @@ impl<S: EntrySystem> EntryFacade<S> {
         match own {
             Ok(Some(sections)) => {
                 let mut fields = vec![("path", path), ("size", sections.file_len().to_string())];
-                if let Some(window) = sections
-                    .sections()
-                    .iter()
-                    .find(|section| section.name == WINDOW_SECTION)
-                {
+                if let Some(window) = sections.sections().iter().find(|section| {
+                    [WINDOW_SECTION, WINDOW_BUNDLE_SECTION].contains(&section.name.as_str())
+                }) {
                     fields.push(("window", format!("{}@{}", window.size, window.offset)));
                     fields.push(("sha256", window.sha256.hex()));
                 }
