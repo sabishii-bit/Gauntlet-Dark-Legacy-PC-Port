@@ -78,6 +78,9 @@ jobs:
           restore-keys: launcher-${{ runner.os }}-
       - name: Build tools
         run: python scripts/setup.py --yes --no-build --launcher
+      - name: Bring the installed Ubuntu packages to the archive's versions for the window bundle
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo DEBIAN_FRONTEND=noninteractive apt-get -y -o APT::Get::Always-Include-Phased-Updates=true -o Dpkg::Options::=--force-confold upgrade
       - name: Networking toolchain
         run: rustup toolchain install 1.98.0 --profile minimal
       - name: Networking license tool
