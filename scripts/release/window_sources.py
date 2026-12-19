@@ -121,8 +121,8 @@ def gather_sources(table: str, output: Path, fetch: Fetcher = fetch_url) -> List
     output.mkdir(parents=True)
     for package in packages:
         gather_package(package, output, fetch)
-    (output / linux_notices.PACKAGE_TABLE).write_text(table, encoding="utf-8")
-    (output / CHANGES).write_text(CHANGES_TEXT, encoding="utf-8")
+    (output / linux_notices.PACKAGE_TABLE).write_text(table, encoding="utf-8", newline="\n")
+    (output / CHANGES).write_text(CHANGES_TEXT, encoding="utf-8", newline="\n")
     return packages
 
 

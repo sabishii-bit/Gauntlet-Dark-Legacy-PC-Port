@@ -64,8 +64,10 @@ class WindowSourcesTests(unittest.TestCase):
                       "3.24.41-4ubuntu1.3/gtk%2B3.0_3.24.41-4ubuntu1.3.dsc", fake.asked)
         self.assertIn("/+sourcefiles/systemd/1%3A255.4-1ubuntu8.6/systemd_255.4-1ubuntu8.6.dsc",
                       "".join(fake.asked))
-        self.assertEqual((output / "packages.txt").read_text(encoding="utf-8"), TABLE)
-        self.assertIn("RUNPATH", (output / "CHANGES.txt").read_text(encoding="utf-8"))
+        self.assertEqual((output / "packages.txt").read_bytes(), TABLE.encode("utf-8"))
+        self.assertEqual((output / "CHANGES.txt").read_bytes(),
+                         window_sources.CHANGES_TEXT.encode("utf-8"))
+        self.assertIn("RUNPATH", window_sources.CHANGES_TEXT)
 
     def test_a_file_that_differs_from_its_description_is_refused(self):
         fake = FakeLaunchpad()
