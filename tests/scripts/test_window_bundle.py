@@ -193,7 +193,7 @@ class WindowBundleTests(unittest.TestCase):
 
     def test_a_library_outside_the_multiarch_folders_is_refused(self):
         self.system.library("libbar.so.2", [LIBC], folder=self.system.outside)
-        self.system.library("libfoo.so.1", ["libbar.so.2"], runpath=str(self.system.outside))
+        self.system.library("libfoo.so.1", ["libbar.so.2"], runpath="$ORIGIN/../../../opt/lib")
         self.refused("libbar.so.2.*outside the system's library folders")
 
     def test_a_library_no_folder_holds_is_refused(self):

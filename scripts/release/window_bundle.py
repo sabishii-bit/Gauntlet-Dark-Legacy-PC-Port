@@ -387,7 +387,7 @@ class WindowBundleBuilder:
         for folder in search_folders(found, needed_by.parent):
             candidate = folder / soname
             if candidate.is_file():
-                if not self.in_library_folder(candidate):
+                if not self.in_library_folder(Path(os.path.normpath(candidate))):
                     raise BundleError(f"{soname}, which {needed_by} needs, lies in {folder}, "
                                       "outside the system's library folders")
                 return candidate
