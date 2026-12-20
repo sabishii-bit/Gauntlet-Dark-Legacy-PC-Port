@@ -20,7 +20,7 @@
 #include "game/enemies/Enemies.h"
 #include "game/enemies/EnemyKinds.h"
 #include "game/rollback/ConsoleAction.h"
-#include "game/scenes/ConsoleStage.h"
+#include "game/scenes/ConsoleStageFacade.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/play/PlayFixture.h"
 

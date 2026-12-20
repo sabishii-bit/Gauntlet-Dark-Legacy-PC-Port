@@ -22,7 +22,7 @@
 #include "game/players/PlayerActor.h"
 #include "game/rollback/SharedConsoleWords.h"
 #include "game/scenes/ConsoleReplies.h"
-#include "game/scenes/ConsoleStage.h"
+#include "game/scenes/ConsoleStageFacade.h"
 
 namespace gdl::game {
 namespace {

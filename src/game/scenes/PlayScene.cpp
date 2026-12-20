@@ -10,7 +10,7 @@
 
 #include "game/audio/LevelSoundscape.h"
 #include "game/level/TriggerCues.h"
-#include "game/scenes/ConsoleStage.h"
+#include "game/scenes/ConsoleStageFacade.h"
 #include "game/scenes/play/ImportedPlayMediator.h"
 #include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayCombatFacade.h"

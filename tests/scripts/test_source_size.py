@@ -61,7 +61,7 @@ class SourceSizeTests(unittest.TestCase):
             paths = [
                 root / "src/game/scenes/PlayScene.h",
                 root / "src/game/scenes/PlayScene.cpp",
-                root / "src/game/scenes/ConsoleStage.cpp",
+                root / "src/game/scenes/ConsoleStageFacade.cpp",
                 root / "src/game/scenes/play/phase/Arrival.cpp",
                 root / "tests/game/scenes/play/phase/ArrivalTests.cpp",
                 root / "src/game/players/SceneryStepCorrection.cpp",

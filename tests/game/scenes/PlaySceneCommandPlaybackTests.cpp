@@ -16,7 +16,7 @@
 #include "game/players/ItemPickup.h"
 #include "game/players/PlayerActor.h"
 #include "game/rollback/InputCommand.h"
-#include "game/scenes/ConsoleStage.h"
+#include "game/scenes/ConsoleStageFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 
 TEST_CASE("an offline step chooses offline play's reply where the shared game words its own",

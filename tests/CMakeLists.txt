@@ -239,7 +239,7 @@ if(GDL_ENABLE_NETPLAY)
         game/scenes/PlaySceneLocalRewindTests.cpp
         game/scenes/PlaySceneConsoleTests.cpp
         game/scenes/PlaySceneCommandPlaybackTests.cpp
-        game/scenes/ConsoleStageTests.cpp
+        game/scenes/ConsoleStageFacadeTests.cpp
         game/scenes/PlaySceneOutputTests.cpp
         game/rollback/SimulationObserverBossTests.cpp
         game/rollback/NativeRollbackSceneTests.cpp
@@ -355,7 +355,7 @@ target_sources(tests PRIVATE engine/io/Sha256Tests.cpp game/netplay/AssetDigestT
     game/scenes/PlaySceneLocalRewindTests.cpp
     game/scenes/PlaySceneConsoleTests.cpp
     game/scenes/PlaySceneCommandPlaybackTests.cpp
-    game/scenes/ConsoleStageTests.cpp
+    game/scenes/ConsoleStageFacadeTests.cpp
     game/scenes/PlaySceneOutputTests.cpp
     game/rollback/SimulationObserverBossTests.cpp
     game/rollback/NativeRollbackSceneTests.cpp

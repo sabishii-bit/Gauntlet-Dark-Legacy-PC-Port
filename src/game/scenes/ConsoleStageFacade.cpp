@@ -1,4 +1,4 @@
-#include "game/scenes/ConsoleStage.h"
+#include "game/scenes/ConsoleStageFacade.h"
 
 #include <span>
 

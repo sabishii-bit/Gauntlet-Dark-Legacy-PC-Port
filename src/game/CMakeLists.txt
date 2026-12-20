@@ -605,8 +605,8 @@ add_library(game STATIC
     scenes/FixtureConsoleCommands.cpp
     scenes/ConsoleReplies.h
     scenes/ConsoleReplies.cpp
-    scenes/ConsoleStage.h
-    scenes/ConsoleStage.cpp
+    scenes/ConsoleStageFacade.h
+    scenes/ConsoleStageFacade.cpp
     scenes/ConsoleTravel.h
     scenes/ConsoleTravel.cpp
     scenes/SceneDescription.h
