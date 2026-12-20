@@ -152,6 +152,7 @@ public:
         HandlerChains(PlayMotionMediator& motion, PlayEncounterMediator& encounter,
                       PlayTriggerMediator& triggers, ImportedPlayMediator& imported,
                       PlayPickupMediator& loot, PlayPortalMediator& passage);
+        ~HandlerChains() = default;
         GDL_NON_COPYABLE_NON_MOVABLE(HandlerChains);
         const Handler& interruptions() const { return m_gameOver; }
         const Handler& pauses() const { return m_leaving; }

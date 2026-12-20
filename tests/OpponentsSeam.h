@@ -17,14 +17,13 @@
 #include "game/enemies/LevelOpponents.h"
 #include "game/level/ItemFigure.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayCombatFacade.h"
 
 namespace gdl::test {
 class OpponentsSeam {
 public:
-    explicit OpponentsSeam(const game::LevelOpponents& opponents)
-        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
-        : m_opponents(const_cast<game::LevelOpponents&>(opponents)) {}
     explicit OpponentsSeam(game::PlayScene& scene) : OpponentsSeam(scene.opponents()) {}
+    explicit OpponentsSeam(game::PlayCombatFacade& combat) : OpponentsSeam(combat.opponents()) {}
 
     bool loadKind(s32 kind) { return m_opponents.enemies().loadKind(kind); }
     std::optional<s32> spawnEnemy(const game::EnemySpawn& spawn,
@@ -97,6 +96,9 @@ public:
     }
 
 private:
+    explicit OpponentsSeam(const game::LevelOpponents& opponents)
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+        : m_opponents(const_cast<game::LevelOpponents&>(opponents)) {}
     game::LevelOpponents& m_opponents;
 };
 }

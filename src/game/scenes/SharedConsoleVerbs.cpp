@@ -251,7 +251,7 @@ public:
     }
     std::string_view usageNote() const override { return SpawnRequest::kUsageNote; }
     bool takesArguments() const override { return true; }
-    Reach check(Arguments arguments, ConsolePlay) const override {
+    Reach check(Arguments arguments, [[maybe_unused]] ConsolePlay play) const override {
         if (const auto spawn = parseSpawn(arguments); !spawn) {
             return gdl::Unexpected(unreadable(spawn.error(), spawnUsage()));
         }

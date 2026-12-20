@@ -14,7 +14,7 @@ using namespace gdl::game;
 TEST_CASE("A command on an empty arena neither creates a boss nor strikes a missing generator",
           "[play-parts]") {
     test::PlayFixture stage;
-    test::OpponentsSeam commands(stage.combat.opponents());
+    test::OpponentsSeam commands(stage.combat);
     commands.wakeBoss();
     CHECK_FALSE(stage.combat.bosses().present());
     CHECK(commands.bossArchive() == nullptr);
