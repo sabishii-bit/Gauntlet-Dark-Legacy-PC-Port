@@ -29,27 +29,31 @@ PlayOutcome PlayTickContext::advanceNative(f64 deltaSeconds, const SessionInputs
     const auto [ticks, seconds] = beginTick(deltaSeconds);
 
     const Tick tick{ticks, seconds, inputs};
-    if (const auto* interrupt = m_strategies.interruption(*this)) {
-        return interrupt->advance(*this, tick);
+    if (const auto outcome = m_handlers.interruptions().handle(*this, tick)) {
+        return *outcome;
     }
     m_travel.advanceTransition(seconds);
-    if (const auto* pause = m_strategies.pause(*this)) {
-        return pause->advance(*this, tick);
+    if (const auto outcome = m_handlers.pauses().handle(*this, tick)) {
+        return *outcome;
     }
     return resume(tick);
 }
-const PlayTickContext::Strategy*
-PlayTickContext::select(std::initializer_list<const Strategy*> strategies,
-                        const PlayTickContext& context) {
-    for (const Strategy* strategy : strategies) {
-        if (strategy->active(context)) {
-            return strategy;
-        }
-    }
-    return nullptr;
-}
 PlayOutcome PlayTickContext::resume(Tick tick) {
-    return m_strategies.activity(*this).advance(*this, tick);
+    return m_handlers.activities().handle(*this, tick).value_or(PlayOutcome::Running);
+}
+PlayTickContext::HandlerChains::HandlerChains(PlayMotionMediator& motion,
+                                              PlayEncounterMediator& encounter,
+                                              PlayTriggerMediator& triggers,
+                                              ImportedPlayMediator& imported,
+                                              PlayPickupMediator& loot, PlayPortalMediator& passage)
+    : m_cutscene(motion, encounter, triggers), m_leaving(motion, encounter), m_spawning(imported),
+      m_relics(triggers), m_playing(motion, encounter, loot, imported, triggers, passage) {
+    m_gameOver.setNext(m_cutscene);
+    m_cutscene.setNext(m_messages);
+    m_leaving.setNext(m_hints);
+    m_spawning.setNext(m_promotion);
+    m_promotion.setNext(m_relics);
+    m_relics.setNext(m_playing);
 }
 PlayTickContext::TickClock PlayTickContext::beginTick(f64 deltaSeconds) {
     m_combat.syncMechanics();
@@ -88,7 +92,7 @@ PlayTickContext::TickClock PlayTickContext::beginTick(f64 deltaSeconds) {
     return {ticks, seconds};
 }
 
-PlayOutcome PlayTickContext::GameOverStrategy::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::GameOverHandler::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     context.m_world->update(seconds, context.m_party.timeStopped());
     context.m_travel.animatePortals(seconds);
@@ -99,8 +103,8 @@ PlayOutcome PlayTickContext::GameOverStrategy::advance(PlayTickContext& context,
     }
     return context.m_party.gameOver().finished() ? PlayOutcome::GameOver : PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::SwitchCutsceneStrategy::advance(PlayTickContext& context,
-                                                             Tick tick) const {
+PlayOutcome PlayTickContext::SwitchCutsceneHandler::advance(PlayTickContext& context,
+                                                            Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     context.m_world->update(seconds, context.m_party.timeStopped());
     context.m_world->updateTriggers(seconds, m_triggers.visitors(), true,
@@ -137,12 +141,12 @@ PlayOutcome PlayTickContext::SwitchCutsceneStrategy::advance(PlayTickContext& co
     context.m_output.updateAmbience();
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::MessagesStrategy::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::MessagesHandler::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     context.m_dialogue.advanceScroll(ticks, inputs);
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::LeavingStrategy::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::LeavingHandler::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     context.m_hudLayer.clearHelp();
     auto* imported = context.m_world->imported();
@@ -194,8 +198,7 @@ PlayOutcome PlayTickContext::LeavingStrategy::advance(PlayTickContext& context, 
                ? PlayOutcome::Travel
                : PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::HintScrollStrategy::advance(PlayTickContext& context,
-                                                         Tick tick) const {
+PlayOutcome PlayTickContext::HintScrollHandler::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     const s32 reader = context.m_dialogue.liveHintReader();
     if (reader >= 0) {
@@ -212,7 +215,7 @@ PlayOutcome PlayTickContext::HintScrollStrategy::advance(PlayTickContext& contex
     }
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::SpawningStrategy::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::SpawningHandler::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     const LevelInfo* entrance = context.m_world->level();
     context.m_cameras.watchOpponents(entrance != nullptr && entrance->earlyEnemies);
@@ -269,7 +272,7 @@ PlayOutcome PlayTickContext::SpawningStrategy::advance(PlayTickContext& context,
     }
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::PromotionStrategy::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::PromotionHandler::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     const bool entering = context.m_party.animateEntrance(ticks, seconds);
     context.m_travel.animatePromotion(seconds);
@@ -283,7 +286,7 @@ PlayOutcome PlayTickContext::PromotionStrategy::advance(PlayTickContext& context
     context.m_travel.advancePromotion(ticks);
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::RelicsStrategy::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::RelicsHandler::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     const bool entering = context.m_party.animateEntrance(ticks, seconds);
     context.m_world->update(seconds, context.m_party.timeStopped());
@@ -305,7 +308,7 @@ PlayOutcome PlayTickContext::RelicsStrategy::advance(PlayTickContext& context, T
     context.m_travel.advanceRelics(ticks, seconds);
     return PlayOutcome::Running;
 }
-PlayOutcome PlayTickContext::PlayingStrategy::advance(PlayTickContext& context, Tick tick) const {
+PlayOutcome PlayTickContext::PlayingHandler::advance(PlayTickContext& context, Tick tick) const {
     const auto& [ticks, seconds, inputs] = tick;
     const bool welcomeHeld = context.m_dialogue.holdWelcome(ticks);
 
@@ -357,8 +360,8 @@ PlayOutcome PlayTickContext::PlayingStrategy::advance(PlayTickContext& context, 
     context.m_output.updateAmbience();
     return PlayOutcome::Running;
 }
-void PlayTickContext::PlayingStrategy::advancePowerupsAndWorld(PlayTickContext& context, s32 ticks,
-                                                               f32 seconds, bool held) const {
+void PlayTickContext::PlayingHandler::advancePowerupsAndWorld(PlayTickContext& context, s32 ticks,
+                                                              f32 seconds, bool held) const {
     const auto clock = m_encounter.powerupClock(held);
     for (const PowerupEnding& ending : context.m_party.wearPowerups(seconds, clock)) {
         const u32 cue = ending.sound == "S_UNPOJO"         ? 1

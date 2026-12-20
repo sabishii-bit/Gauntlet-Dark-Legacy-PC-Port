@@ -67,9 +67,7 @@ PlayScene::PlayScene()
                                                      *m_encounter)),
       m_tick(std::make_unique<PlayTickContext>(
           *m_audio, *m_level, *m_party, *m_combat, *m_dialogue, *m_travel, *m_cameras, *m_output,
-          *m_hudLayer,
-          PlayTickContext::StrategySelector{*m_motion, *m_encounter, *m_triggers, *m_imported,
-                                            *m_loot, *m_passage})),
+          *m_hudLayer, *m_motion, *m_encounter, *m_triggers, *m_imported, *m_loot, *m_passage)),
       m_rewind(std::make_unique<PlayRewindFacade>(*m_audio, *m_staticTextures, *m_level, *m_party,
                                                   *m_combat, *m_dialogue, *m_travel, *m_cameras,
                                                   *m_hudLayer, *m_console, *m_shop)) {}
