@@ -13,6 +13,7 @@
 #include "engine/math/Math.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "TestSupport.h"
 #include "game/characters/CharacterSave.h"
 #include "game/characters/ClassData.h"
@@ -180,9 +181,9 @@ TEST_CASE("native Courtyard tentacle knocks down the knight on the water-side sw
     arrival.welcome = false;
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, arrival));
-    scene.directOpponents().closeEnemies();
-    scene.directOpponents().clearGenerators();
-    scene.directOpponents().closeCritters();
+    test::OpponentsSeam(scene).closeEnemies();
+    test::OpponentsSeam(scene).clearGenerators();
+    test::OpponentsSeam(scene).closeCritters();
     for (s32 frame = 0;
          frame < 1200 && !(crossing.fired && world.triggers().settled(crossing.target)); ++frame) {
         REQUIRE(scene.update(step, {}) == PlayOutcome::Running);
@@ -199,9 +200,9 @@ TEST_CASE("native Courtyard tentacle knocks down the knight on the water-side sw
     REQUIRE(scene.animator(0));
     // Only the tentacle can supply the hit; a nearby grunt must not make this
     // regression pass while the actual trap misses.
-    scene.directOpponents().closeEnemies();
-    scene.directOpponents().clearGenerators();
-    scene.directOpponents().closeCritters();
+    test::OpponentsSeam(scene).closeEnemies();
+    test::OpponentsSeam(scene).clearGenerators();
+    test::OpponentsSeam(scene).closeCritters();
     usize tentacle = 0;
     while (tentacle < scene.fixtures().traps().size() &&
            (scene.fixtures().traps().trap(tentacle).subtype != Traps::kBlades ||

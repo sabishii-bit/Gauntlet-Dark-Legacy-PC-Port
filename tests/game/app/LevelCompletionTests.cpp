@@ -10,6 +10,7 @@
 #include "engine/codec/MoviePlayback.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "TestSupport.h"
 #include "game/app/LevelCompletion.h"
 #include "game/app/Scenario.h"
@@ -41,7 +42,7 @@ TEST_CASE("Garm death reaches the wizard farewell and hands travel to the victor
     context.levels = &levels;
     PlayScene play;
     REQUIRE(play.open(device, context, world, scenario.partyMembers(), scenario.tower));
-    play.directOpponents().wakeBoss();
+    test::OpponentsSeam(play).wakeBoss();
     for (s32 frame = 0; frame < 300; ++frame) {
         play.update(1.0 / 30, {});
     }
@@ -50,7 +51,7 @@ TEST_CASE("Garm death reaches the wizard farewell and hands travel to the victor
     EnemyHit hit;
     hit.damage = 100000;
     hit.player = 0;
-    REQUIRE(play.directOpponents().hurtBoss(hit) > 0);
+    REQUIRE(test::OpponentsSeam(play).hurtBoss(hit) > 0);
     REQUIRE_FALSE(play.bossView()->alive);
     CHECK_FALSE(play.victory().finished()); // lethal damage is not the end of the death sequence
     bool farewell = false;

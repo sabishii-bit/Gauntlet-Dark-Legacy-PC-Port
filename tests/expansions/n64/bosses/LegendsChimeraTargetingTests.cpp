@@ -10,6 +10,7 @@
 #include "engine/io/File.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "TestSupport.h"
 #include "expansions/n64/formats/LegendsN64Texture.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
@@ -299,7 +300,7 @@ TEST_CASE("Native boss preference retains ordinary fallback and fixed cursor bea
         CHECK(glm::distance(*selected, original.ordinary) < .001f);
     }
     SECTION("absent boss falls back to physically targetable scenery") {
-        test.scene.directOpponents().closeBoss();
+        test::OpponentsSeam(test.scene).closeBoss();
         REQUIRE_FALSE(test.scene.bosses().present());
         const auto selected = test.attacks.aim(actor, original.direction, test.targets());
         REQUIRE(selected);

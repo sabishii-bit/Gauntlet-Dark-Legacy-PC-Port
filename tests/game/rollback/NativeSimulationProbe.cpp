@@ -29,6 +29,7 @@
 #include "engine/math/Math.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "game/app/NativeOnlineIdentity.h"
 #include "game/characters/CharacterProfile.h"
 #include "game/mechanics/MechanicCatalog.h"
@@ -640,7 +641,7 @@ void run(const Options& options) {
             measure(enemySaveTimes, [&] { saved = scene.enemies().saveLocal(*enemySaved); });
             require(saved, "Local enemy save refused");
             measure(enemyRestoreTimes,
-                    [&] { restored = scene.directOpponents().restoreEnemies(*enemySaved); });
+                    [&] { restored = test::OpponentsSeam(scene).restoreEnemies(*enemySaved); });
             require(restored, "Local enemy restore refused");
         }
         readyTicks += scene.spawning() ? 0U : 1U;

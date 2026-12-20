@@ -14,6 +14,7 @@
 #include "engine/world/TreePose.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "TestSupport.h"
 #include "expansions/n64/bosses/LegendsBossAssets.h"
 #include "expansions/n64/formats/LegendsN64Critter.h"
@@ -443,7 +444,7 @@ TEST_CASE("Native Chimera scene breath remains at the rendered mouth between sim
     REQUIRE_FALSE(test.scene.spawning());
     REQUIRE(test.imported->opponentsReady());
     REQUIRE_FALSE(test.scene.animator(0)->entering());
-    test.scene.directOpponents().wakeBoss();
+    test::OpponentsSeam(test.scene).wakeBoss();
     REQUIRE(test.scene.bosses().resources().size() == 1);
     const auto& stock = *test.scene.bosses().resources().front();
     struct Head {
@@ -489,7 +490,7 @@ TEST_CASE("Native Chimera scene breath remains at the rendered mouth between sim
             REQUIRE(head.meshNode < stock.tree->nodes.size());
             const auto model = stock.archive.models.find(stock.tree->nodes[head.meshNode].object);
             REQUIRE(model);
-            const auto* loadedMesh = test.scene.directOpponents().loadBossMesh(0, *model);
+            const auto* loadedMesh = test::OpponentsSeam(test.scene).loadBossMesh(0, *model);
             REQUIRE(loadedMesh);
             const auto& mesh = *loadedMesh;
             REQUIRE_FALSE(mesh.parts.empty());
@@ -575,7 +576,7 @@ TEST_CASE("Native Chimera combined breath retains the cancelling damage and effe
         REQUIRE_FALSE(test.scene.spawning());
         REQUIRE(test.imported->opponentsReady());
         REQUIRE_FALSE(test.scene.animator(0)->entering());
-        test.scene.directOpponents().wakeBoss();
+        test::OpponentsSeam(test.scene).wakeBoss();
         test.forceAttack(0, "SUPER", yaw);
         usize renderedFrames = 0;
         f32 greatestSeparation = 0;
@@ -675,7 +676,7 @@ TEST_CASE("Native Chimera's legend rite holds, slows and disarms nobody in its o
     test.step(); // the gesture's own pace (none) governs the step after it ends
     // Engaged, the party still walks at its own pace, faster than the base game's crawl allows.
     constexpr f32 kCrawlStep = 2.0f / 60.0f;
-    test.scene.directOpponents().wakeBoss();
+    test::OpponentsSeam(test.scene).wakeBoss();
     REQUIRE(bosses.view().engaged);
     const auto walked = [&] {
         input[0].move = {{0, 1}, 1};

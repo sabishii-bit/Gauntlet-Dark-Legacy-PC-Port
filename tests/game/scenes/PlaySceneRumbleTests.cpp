@@ -10,6 +10,7 @@
 
 #include "FakeGameServices.h"
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "TestSupport.h"
 #include "game/combat/ArmorFlags.h"
 #include "game/combat/PowerupFlags.h"
@@ -108,12 +109,12 @@ TEST_CASE("a real melee animation gives one hit pulse to its attacker's input sl
     const auto& actor = *scene.actor(kPlayer);
     const auto& enemies = scene.enemies();
     REQUIRE(enemies.within(actor.position(), 8).empty());
-    REQUIRE(scene.directOpponents().loadKind(kGruntKind));
+    REQUIRE(test::OpponentsSeam(scene).loadKind(kGruntKind));
     EnemySpawn spawn;
     spawn.placed = true;
     spawn.position = actor.position() + Vec3{4.5f, 0, 0};
     spawn.direction = {-1, 0, 0};
-    const auto enemy = scene.directOpponents().spawnEnemy(spawn, {});
+    const auto enemy = test::OpponentsSeam(scene).spawnEnemy(spawn, {});
     REQUIRE(enemy);
     const f32 health = enemies.healthOf(*enemy);
     for (s32 frame = 0; frame < fps * 3 && enemies.healthOf(*enemy) == health; ++frame) {

@@ -12,6 +12,7 @@
 #include "engine/io/NativeStateDigest.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "TestSupport.h"
 #include "game/characters/Progression.h"
 #include "game/enemies/Enemies.h"
@@ -287,7 +288,7 @@ TEST_CASE("native scene hash detects hidden player projectile world and fixture 
     // slot (fxhittime[seat + 1]): nothing stands this early in G2, and no great one at all.
     const auto& swarm = fixture->scene.enemies();
     const auto owner = static_cast<usize>(player.actor.player()) + 1;
-    fixture->scene.directOpponents().holdEnemyHits(0, owner, 0.125f);
+    test::OpponentsSeam(fixture->scene).holdEnemyHits(0, owner, 0.125f);
     REQUIRE(swarm.hitWaiting(0, owner));
     changed();
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture

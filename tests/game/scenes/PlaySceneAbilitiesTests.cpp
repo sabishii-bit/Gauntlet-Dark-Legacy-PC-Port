@@ -16,6 +16,7 @@
 #include "engine/math/Math.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "PlaySceneFixture.h"
 #include "game/characters/Party.h"
 #include "game/combat/DamageTypes.h"
@@ -635,17 +636,17 @@ TEST_CASE("G4 ghosts stay on their own side of the trapped-chest fence",
     constexpr s32 kGhostKind = 20;
     const auto& enemies = scene.enemies();
     REQUIRE(enemyKind(kGhostKind).name == std::string_view{"GHO"});
-    REQUIRE(scene.directOpponents().loadKind(kGhostKind));
+    REQUIRE(test::OpponentsSeam(scene).loadKind(kGhostKind));
     EnemySpawn spawn;
     spawn.kind = kGhostKind;
     spawn.tier = tier;
     spawn.placed = true;
     spawn.position = barrier.position + Vec3{side * 5, -1.8f, 0};
-    const auto ghost = scene.directOpponents().spawnEnemy(spawn, {});
+    const auto ghost = test::OpponentsSeam(scene).spawnEnemy(spawn, {});
     REQUIRE(ghost);
 
     const Vec3 initialPosition = enemies.positionOf(*ghost);
-    scene.directOpponents().finishEntrance(*ghost, 2, 1.0f / 30.0f, 180);
+    test::OpponentsSeam(scene).finishEntrance(*ghost, 2, 1.0f / 30.0f, 180);
     REQUIRE_FALSE(enemies.animatorOf(*ghost)->entering());
     REQUIRE(enemies.positionOf(*ghost) == initialPosition);
     const ItemArchive* archive = enemies.archiveOf(kGhostKind);
@@ -662,7 +663,7 @@ TEST_CASE("G4 ghosts stay on their own side of the trapped-chest fence",
     const auto model = archive->models.find(node.objectFrames[sequence].object);
     REQUIRE(model);
     const auto ghostTextures =
-        scene.directOpponents().loadEnemyTextures(device, kGhostKind, *model);
+        test::OpponentsSeam(scene).loadEnemyTextures(device, kGhostKind, *model);
     REQUIRE_FALSE(ghostTextures.empty());
     device.draws.clear();
     scene.render(device, makeScreenProjection(640, 448), 640, 448);

@@ -6,6 +6,7 @@
 #include "engine/assets/WorldLayout.h"
 #include "engine/math/Math.h"
 
+#include "OpponentsSeam.h"
 #include "PlaySceneConsoleFixture.h"
 #include "game/characters/Relics.h"
 #include "game/combat/DamageTypes.h"
@@ -239,7 +240,7 @@ TEST_CASE("every shared verb answers with its words today", "[native-console][as
     const auto golemCostumes = [&scene] {
         std::set<const ItemArchive*> costumes;
         for (s32 id = 0; id < Critters::kMost; ++id) {
-            const ItemArchive* costume = scene.directOpponents().critterArchive(id);
+            const ItemArchive* costume = test::OpponentsSeam(scene).critterArchive(id);
             if (costume != nullptr && scene.critters().kindOf(id) == CombatantKind::Golem) {
                 costumes.insert(costume);
             }

@@ -85,7 +85,7 @@ public:
     const EffectTrees& effects() const { return m_effects; }
     const MechanicsFacade& mechanics() const { return m_mechanics; }
     const LevelFixtures& fixtures() const { return m_fixtures; }
-    PlayOpponentFacade directOpponents() { return PlayOpponentFacade(m_opponents); }
+    PlayOpponentFacade opponentFacade() { return PlayOpponentFacade(m_opponents); }
     const LevelOpponents& opponents() const { return m_opponents; }
     const BossSequence& bossSequence() const { return m_bossSequence; }
     const PlayerMissiles& missiles() const { return m_arsenal.missiles(); }

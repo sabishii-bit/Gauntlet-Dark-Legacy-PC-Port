@@ -536,9 +536,6 @@ const LevelFixtures& PlayScene::fixtures() const {
     return m_combat->fixtures();
 }
 
-PlayOpponentFacade PlayScene::directOpponents() {
-    return m_combat->directOpponents();
-}
 const LevelOpponents& PlayScene::opponents() const {
     return m_combat->opponents();
 }

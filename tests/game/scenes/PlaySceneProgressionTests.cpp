@@ -11,6 +11,7 @@
 #include "engine/math/Math.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "PlaySceneFixture.h"
 #include "game/characters/Party.h"
 #include "game/combat/DamageTypes.h"
@@ -134,12 +135,12 @@ TEST_CASE("walking into a grunt deals automatic melee damage without firing equi
     const auto& enemies = scene.enemies();
     REQUIRE(enemies.within(start, 8).empty());
     REQUIRE(scene.generators().within(start, 8).empty());
-    REQUIRE(scene.directOpponents().loadKind(kGruntKind));
+    REQUIRE(test::OpponentsSeam(scene).loadKind(kGruntKind));
     EnemySpawn spawn;
     spawn.placed = true;
     spawn.position = goal;
     spawn.direction = Vec3{-1, 0, 0};
-    const auto enemy = scene.directOpponents().spawnEnemy(spawn, {});
+    const auto enemy = test::OpponentsSeam(scene).spawnEnemy(spawn, {});
     REQUIRE(enemy);
     const f32 health = enemies.healthOf(*enemy);
     REQUIRE(health > 0);
@@ -705,7 +706,7 @@ TEST_CASE("the fields' zombies are bred from their generators, chase the party, 
     REQUIRE(fewest < most);
 
     const usize before = scene.combat().effects().count();
-    scene.directOpponents().strikeGenerator(nearest, 40.0f, 0);
+    test::OpponentsSeam(scene).strikeGenerator(nearest, 40.0f, 0);
     REQUIRE(scene.generators().stateOf(nearest) < 3);
     for (s32 i = 0; i < 3000 && scene.generators().standing(nearest); ++i) {
         scene.update(1.0 / 60.0, throwing);

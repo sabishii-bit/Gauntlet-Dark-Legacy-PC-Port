@@ -12,6 +12,7 @@
 #include "engine/io/NativeStateDigest.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "TestSupport.h"
 #include "game/characters/CharacterProfile.h"
 #include "game/characters/Progression.h"
@@ -87,11 +88,11 @@ TEST_CASE("native watchdog observes boss generators without a restore-domain cer
     info.radius = 2;
     // This is the native boss-effect birth API. Missing artwork legitimately
     // leaves the gameplay generator present; no checkpoint state is injected.
-    REQUIRE(fixture->scene.directOpponents().placeBossGenerator(fixture->device, info, noArt,
-                                                                kGruntKind, Mat4{1}, nullptr));
+    REQUIRE(test::OpponentsSeam(fixture->scene)
+                .placeBossGenerator(fixture->device, info, noArt, kGruntKind, Mat4{1}, nullptr));
     const auto born = fixture->digest();
     CHECK(born != before);
-    REQUIRE(fixture->scene.directOpponents().strikeGenerator(index, 1, 0));
+    REQUIRE(test::OpponentsSeam(fixture->scene).strikeGenerator(index, 1, 0));
     CHECK(fixture->digest() != born);
 }
 
@@ -224,7 +225,7 @@ TEST_CASE("native watchdog includes a real boss encounter without claiming full 
     REQUIRE(fixture->scene.bosses().present());
     REQUIRE_FALSE(fixture->scene.bosses().view().awake);
     const auto sleeping = fixture->digest();
-    fixture->scene.directOpponents().wakeBoss();
+    test::OpponentsSeam(fixture->scene).wakeBoss();
     REQUIRE(fixture->scene.bosses().view().awake);
     CHECK(fixture->digest() != sleeping);
     const auto& fighter = fixture->scene.bosses().fighter();

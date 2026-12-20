@@ -10,6 +10,7 @@
 #include "engine/math/Math.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "PlaySceneFixture.h"
 #include "game/app/Scenario.h"
 #include "game/characters/Party.h"
@@ -272,7 +273,7 @@ TEST_CASE("the swamp's lizards play their whole entrance in the scene before wal
     }
     CAPTURE(actions, playerFrames, sequences);
     REQUIRE(born.has_value());
-    const TreeInfo* tree = scene.directOpponents().loadAppearance({10, 1, 0, false});
+    const TreeInfo* tree = test::OpponentsSeam(scene).loadAppearance({10, 1, 0, false});
     REQUIRE(tree != nullptr);
     const auto entrance = tree->findSequence("START");
     REQUIRE(entrance.has_value());
@@ -319,7 +320,7 @@ TEST_CASE("the lich comes for a party that waits by the crypt's gate",
         scene.update(1.0 / 60.0, still);
     }
 
-    scene.directOpponents().wakeBoss();
+    test::OpponentsSeam(scene).wakeBoss();
     for (s32 i = 0; i < 60 * 12; ++i) {
         scene.update(1.0 / 60.0, still);
     }
@@ -330,7 +331,7 @@ TEST_CASE("the lich comes for a party that waits by the crypt's gate",
     if (left < 1.0f) {
         EnemyHit hit;
         hit.damage = scene.bossView()->maxHealth * (1.0f - left);
-        scene.directOpponents().hurtBoss(hit);
+        test::OpponentsSeam(scene).hurtBoss(hit);
     }
     std::vector<std::string> moves;
     s32 attacks = 0;
@@ -433,12 +434,12 @@ TEST_CASE("auto aim off keeps a standing throw on the player's facing",
     const Vec3 goal = actor.position() + Vec3{10.0f * std::sin(aside), 0, 10.0f * std::cos(aside)};
     REQUIRE(world.collision().floorAt(goal, 0.5f, 0.5f));
     const auto& enemies = scene.enemies();
-    REQUIRE(scene.directOpponents().loadKind(kGruntKind));
+    REQUIRE(test::OpponentsSeam(scene).loadKind(kGruntKind));
     EnemySpawn spawn;
     spawn.placed = true;
     spawn.position = goal;
     spawn.direction = Vec3{-1, 0, 0};
-    const auto enemy = scene.directOpponents().spawnEnemy(spawn, {});
+    const auto enemy = test::OpponentsSeam(scene).spawnEnemy(spawn, {});
     REQUIRE(enemy);
     REQUIRE(scene.combat().missiles().count() == 0);
     for (s32 frame = 0; frame < 90 && scene.combat().missiles().count() == 0; ++frame) {

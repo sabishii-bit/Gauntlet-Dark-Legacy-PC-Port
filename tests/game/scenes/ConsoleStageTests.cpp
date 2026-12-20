@@ -17,8 +17,12 @@
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
+#include "game/enemies/Enemies.h"
+#include "game/enemies/EnemyKinds.h"
 #include "game/rollback/ConsoleAction.h"
+#include "game/scenes/ConsoleStage.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayFixture.h"
 
 namespace {
 using namespace gdl;
@@ -127,4 +131,14 @@ TEST_CASE("console travel names the place, whether it is a challenge, and the wa
           PlayScene::ConsoleTravelRequest{LevelRef::tower(), at, yaw});
     CHECK(tower->scene.destination() == LevelRef::tower());
     CHECK_FALSE(tower->scene.secretTravel());
+}
+
+TEST_CASE("The console stage spawns through named operations that need a loaded kind",
+          "[console-stage]") {
+    test::PlayFixture parts;
+    ConsoleStageFacade stage(parts.session, parts.party, parts.combat, parts.console, parts.cameras,
+                             parts.encounter, parts.travel, PlayOutputFacade::ConsolePlay::Offline);
+    CHECK_FALSE(stage.loadEnemyKind(kGruntKind));
+    CHECK_FALSE(stage.spawnEnemy({.kind = kGruntKind, .placed = true}, {}).has_value());
+    CHECK(parts.combat.opponents().enemies().count() == 0);
 }

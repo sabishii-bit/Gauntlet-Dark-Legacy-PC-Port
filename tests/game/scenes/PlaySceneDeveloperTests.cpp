@@ -9,6 +9,7 @@
 #include "engine/world/SelectionHighlight.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "PlaySceneFixture.h"
 #include "game/characters/Party.h"
 #include "game/config/GameConfig.h"
@@ -165,23 +166,23 @@ TEST_CASE("the console stands the swarm, the great ones, generators and pickups 
     const Vec3 spot = actor.position() + actor.facing() * 6.0f;
 
     const usize generators = scene.generators().count();
-    const auto stood = scene.directOpponents().spawnGenerator(device, kGruntKind, 2, spot, 0.0f);
+    const auto stood = test::OpponentsSeam(scene).spawnGenerator(device, kGruntKind, 2, spot, 0.0f);
     REQUIRE(stood.has_value());
     CHECK(scene.generators().count() == generators + 1);
     CHECK(scene.generators().kindOf(*stood) == kGruntKind);
 
-    REQUIRE(scene.directOpponents().loadKind(kGruntKind));
+    REQUIRE(test::OpponentsSeam(scene).loadKind(kGruntKind));
     const auto grunt =
-        scene.directOpponents().spawnEnemy(EnemySpawn{.kind = kGruntKind,
-                                                      .tier = 1,
-                                                      .position = spot,
-                                                      .direction = -actor.facing(),
-                                                      .placed = true},
-                                           scene.opponents().views(scene.participants()));
+        test::OpponentsSeam(scene).spawnEnemy(EnemySpawn{.kind = kGruntKind,
+                                                         .tier = 1,
+                                                         .position = spot,
+                                                         .direction = -actor.facing(),
+                                                         .placed = true},
+                                              scene.opponents().views(scene.participants()));
     REQUIRE(grunt.has_value());
     CHECK(scene.enemies().alive(*grunt));
 
-    CHECK(scene.directOpponents().spawnGolem(spot, 0.0f).has_value());
+    CHECK(test::OpponentsSeam(scene).spawnGolem(spot, 0.0f).has_value());
 
     const auto& infos = world.layout().itemInfos();
     const auto pickup = std::ranges::find_if(
@@ -239,17 +240,17 @@ TEST_CASE("in the tower the console stands visitors from other levels: the swarm
     REQUIRE(townAudio != nullptr);
     CHECK(scene.borrowOpponentSounds(*townInfo, townAudio));
     CHECK_FALSE(scene.borrowOpponentSounds(*townInfo, nullptr));
-    REQUIRE(scene.directOpponents().loadKind(kGruntKind));
+    REQUIRE(test::OpponentsSeam(scene).loadKind(kGruntKind));
     EnemySpawn birth;
     birth.kind = kGruntKind;
     birth.position = spot;
     birth.direction = -actor.facing();
     birth.placed = true;
     const auto grunt =
-        scene.directOpponents().spawnEnemy(birth, scene.opponents().views(scene.participants()));
+        test::OpponentsSeam(scene).spawnEnemy(birth, scene.opponents().views(scene.participants()));
     REQUIRE(grunt.has_value());
     CHECK(scene.enemies().alive(*grunt));
-    CHECK(scene.directOpponents().spawnGenerator(device, kGruntKind, 1, spot, 0.0f).has_value());
+    CHECK(test::OpponentsSeam(scene).spawnGenerator(device, kGruntKind, 1, spot, 0.0f).has_value());
 
     const auto temple = levels.byName("E1");
     REQUIRE(temple.has_value());
@@ -260,7 +261,7 @@ TEST_CASE("in the tower the console stands visitors from other levels: the swarm
     REQUIRE(brood.has_value());
     CHECK(scene.generators().kindOf(*brood) == Generators::kTempleBrood);
 
-    CHECK(scene.directOpponents().spawnGolem(spot, 0.0f, 'G').has_value());
+    CHECK(test::OpponentsSeam(scene).spawnGolem(spot, 0.0f, 'G').has_value());
 
     WorldLayout townLayout;
     REQUIRE(townLayout.load(root / town->directory));

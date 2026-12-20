@@ -13,6 +13,7 @@
 #include "engine/math/Math.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "TestSupport.h"
 #include "game/combat/ArmorFlags.h"
 #include "game/combat/PowerupFlags.h"
@@ -153,8 +154,8 @@ TEST_CASE("walking onto Ice Camp's runestone switch raises its lift during the c
     const std::array party{PartyMember{0, CharacterSave{}}};
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, options));
-    scene.directOpponents().closeEnemies();
-    scene.directOpponents().clearGenerators();
+    test::OpponentsSeam(scene).closeEnemies();
+    test::OpponentsSeam(scene).clearGenerators();
     for (s32 frame = 0; frame < 600 && scene.spawning(); ++frame) {
         scene.update(1.0 / 60, {});
     }
@@ -219,8 +220,8 @@ TEST_CASE("a player activates and crosses the first Underworld descending pillar
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, options));
     // Isolate terrain traversal from the nearby generators and crowd collision.
-    scene.directOpponents().closeEnemies();
-    scene.directOpponents().clearGenerators();
+    test::OpponentsSeam(scene).closeEnemies();
+    test::OpponentsSeam(scene).clearGenerators();
     constexpr s32 kPillar = 55;
     const Vec3 destination = world.layout().worldPosition(kPillar);
     for (s32 frame = 0; frame < 900; ++frame) {
@@ -576,9 +577,9 @@ TEST_CASE("Fields bridge camera reveals its placed general without advancing com
     const Vec3 stood = scene.critters().positionOf(*id);
     const auto move = scene.critters().moveTypeOf(*id);
     const auto lookout = scene.critters().lookoutOf(*id);
-    scene.directOpponents().freezeCritter(*id, 1);
-    scene.directOpponents().blindCritter(*id, 1);
-    scene.directOpponents().curbCritter(*id, 1.0f / 600);
+    test::OpponentsSeam(scene).freezeCritter(*id, 1);
+    test::OpponentsSeam(scene).blindCritter(*id, 1);
+    test::OpponentsSeam(scene).curbCritter(*id, 1.0f / 600);
     s32 heldFrames = 0;
     while (scene.travel().switchCutscene().active() && heldFrames < 600) {
         scene.update(1.0 / 60, {});
@@ -630,8 +631,8 @@ TEST_CASE("the developer console presses Ice Camp's runestone switch, camera sho
     const std::array party{PartyMember{0, CharacterSave{}}};
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, options));
-    scene.directOpponents().closeEnemies();
-    scene.directOpponents().clearGenerators();
+    test::OpponentsSeam(scene).closeEnemies();
+    test::OpponentsSeam(scene).clearGenerators();
     for (s32 frame = 0; frame < 600 && scene.spawning(); ++frame) {
         scene.update(1.0 / 60, {});
     }

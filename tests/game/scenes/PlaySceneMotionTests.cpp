@@ -13,6 +13,7 @@
 #include "engine/math/Math.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "TestSupport.h"
 #include "game/combat/ArmorFlags.h"
 #include "game/combat/MissileTarget.h"
@@ -97,24 +98,24 @@ struct FieldsFoe {
         // The level's own generators and swarm go, so that none of them comes to steer the hero.
         for (s32 id = 0; std::cmp_less(id, scene.generators().count()); ++id) {
             if (scene.generators().standing(id)) {
-                scene.directOpponents().strikeGenerator(id, 1.0e9f, -1);
+                test::OpponentsSeam(scene).strikeGenerator(id, 1.0e9f, -1);
             }
         }
         for (s32 id = 0; id < Enemies::kMost; ++id) {
             if (enemies.alive(id)) {
                 EnemyHit hit;
                 hit.damage = 1.0e9f;
-                scene.directOpponents().hurtEnemy(id, hit);
+                test::OpponentsSeam(scene).hurtEnemy(id, hit);
             }
         }
-        REQUIRE(scene.directOpponents().loadKind(kind));
+        REQUIRE(test::OpponentsSeam(scene).loadKind(kind));
         EnemySpawn spawn;
         spawn.kind = kind;
         spawn.placed = true;
         spawn.asleep = kind != kDeathKind;
         spawn.position = start + foeDistance * toFoe();
         spawn.direction = foeFacing;
-        const auto id = scene.directOpponents().spawnEnemy(spawn, {});
+        const auto id = test::OpponentsSeam(scene).spawnEnemy(spawn, {});
         REQUIRE(id);
         foe = *id;
     }

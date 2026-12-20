@@ -8,6 +8,7 @@
 #include "engine/math/Math.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "PlaySceneFixture.h"
 #include "game/app/Scenario.h"
 #include "game/characters/Party.h"
@@ -406,7 +407,7 @@ TEST_CASE("the Chimera slain in its scimitar's rite keeps the party held, then c
     EnemyHit slay;
     slay.damage = 100000.0f;
     slay.player = 0;
-    scene.directOpponents().hurtBoss(slay);
+    test::OpponentsSeam(scene).hurtBoss(slay);
     REQUIRE(scene.bosses().fighter().dying());
 
     input[0].move = {{-1, 0}, 1};
@@ -686,14 +687,14 @@ TEST_CASE("a boss level's powerups run down three times as fast through its boss
     REQUIRE_FALSE(awaitingEntrance(scene));
     CHECK(armorLeft(scene) == kTimedArmor);
     const f32 step = 1.0f / static_cast<f32>(rate);
-    scene.directOpponents().wakeBoss();
+    test::OpponentsSeam(scene).wakeBoss();
     scene.update(1.0 / rate, still);
     REQUIRE(scene.bosses().view().engaged);
     CHECK(armorLeft(scene) == Approx(kTimedArmor - 3 * step));
     EnemyHit slay;
     slay.damage = 100000.0f;
     slay.player = 0;
-    scene.directOpponents().hurtBoss(slay);
+    test::OpponentsSeam(scene).hurtBoss(slay);
     REQUIRE(scene.bosses().fighter().dying());
 
     s32 throes = 0;

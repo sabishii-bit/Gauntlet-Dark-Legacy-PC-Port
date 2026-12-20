@@ -239,7 +239,6 @@ public:
     }
 };
 
-/** spawn: the swarm, a great one, a generator, a pickup or an object before the seat. */
 class SpawnVerb final : public SharedConsoleVerb {
 public:
     std::string_view name() const override { return "spawn"; }
@@ -252,7 +251,7 @@ public:
     }
     std::string_view usageNote() const override { return SpawnRequest::kUsageNote; }
     bool takesArguments() const override { return true; }
-    Reach check(Arguments arguments, ConsolePlay /*play*/) const override {
+    Reach check(Arguments arguments, ConsolePlay) const override {
         if (const auto spawn = parseSpawn(arguments); !spawn) {
             return gdl::Unexpected(unreadable(spawn.error(), spawnUsage()));
         }
@@ -288,7 +287,6 @@ public:
             }
             return spot;
         };
-        // What stood borrows the map's voices; offline the reply first says when it lends none.
         std::optional<std::string> voices;
         const auto borrowVoices = [&] {
             if (from && !stage.borrowVoices(*from)) {
@@ -301,13 +299,13 @@ public:
             const auto views = stage.opponentViews();
             s32 count = 0;
             for (s32 i = 0; i < spawn->count && stage.spawnRoom(); ++i) {
-                if (stage.directOpponents().loadKind(spawn->enemyKind) &&
-                    stage.directOpponents().spawnEnemy({.kind = spawn->enemyKind,
-                                                        .tier = spawn->tier,
-                                                        .position = spotAt(i),
-                                                        .direction = -facing,
-                                                        .placed = true},
-                                                       views)) {
+                if (stage.loadEnemyKind(spawn->enemyKind) &&
+                    stage.spawnEnemy({.kind = spawn->enemyKind,
+                                      .tier = spawn->tier,
+                                      .position = spotAt(i),
+                                      .direction = -facing,
+                                      .placed = true},
+                                     views)) {
                     ++count;
                     stage.countSpawn();
                 }
@@ -322,14 +320,10 @@ public:
             const char realm = from && !from->name.empty() ? from->name.front() : '\0';
             std::optional<s32> id;
             switch (spawn->critter) {
-            case CombatantKind::Golem:
-                id = stage.directOpponents().spawnGolem(spotAt(0), yaw, realm);
-                break;
-            case CombatantKind::General:
-                id = stage.directOpponents().spawnGeneral(spotAt(0), yaw, 0, realm);
-                break;
+            case CombatantKind::Golem: id = stage.spawnGolem(spotAt(0), yaw, realm); break;
+            case CombatantKind::General: id = stage.spawnGeneral(spotAt(0), yaw, 0, realm); break;
             case CombatantKind::Gargoyle:
-                id = stage.directOpponents().spawnGargoyle(spotAt(0), yaw, spawn->form, realm);
+                id = stage.spawnGargoyle(spotAt(0), yaw, spawn->form, realm);
                 break;
             case CombatantKind::Unknown:
             case CombatantKind::Boss: break;
@@ -344,7 +338,7 @@ public:
             const LevelRef* source = nullptr;
             WorldLayout layout;
             const ItemInfo* record = nullptr;
-            std::optional<std::string> unpacked; ///< offline, that the map's layout is missing
+            std::optional<std::string> unpacked;
             if (spawn->brood) {
                 const s32 realm = from ? from->realmId : stage.level().realmId;
                 if (realm != TowerAccess::kTempleWorld && realm != TowerAccess::kUnderworldWorld) {
@@ -397,7 +391,6 @@ public:
                 stage.countSpawn();
                 return std::format("Stood {} of {}", spawn->name, source.name);
             }
-            // A thing named without a map was looked for among the pickups as well.
             return spawn->kind == Kind::Thing && !from
                        ? thingMissingReply(play, spawn->name, source.name)
                        : objectMissingReply(play, spawn->name, source.name);

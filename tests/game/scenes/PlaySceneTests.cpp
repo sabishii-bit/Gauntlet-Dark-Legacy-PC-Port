@@ -11,6 +11,7 @@
 #include "engine/ui/Canvas.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "PlaySceneFixture.h"
 #include "game/app/Scenario.h"
 #include "game/characters/Party.h"
@@ -100,12 +101,12 @@ TEST_CASE("D1 bridge occupancy follows living enemy support and replays its deat
     REQUIRE(support);
     CAPTURE(target, support->point.x, support->point.y, support->point.z);
     const auto& enemies = scene.enemies();
-    REQUIRE(scene.directOpponents().loadKind(kGruntKind));
+    REQUIRE(test::OpponentsSeam(scene).loadKind(kGruntKind));
     EnemySpawn spawn;
     spawn.algorithm = kStandCastWay;
     spawn.position = support->point;
     spawn.placed = true;
-    const auto enemy = scene.directOpponents().spawnEnemy(spawn, {});
+    const auto enemy = test::OpponentsSeam(scene).spawnEnemy(spawn, {});
     REQUIRE(enemy);
     REQUIRE(enemies.alive(*enemy));
 
@@ -121,7 +122,7 @@ TEST_CASE("D1 bridge occupancy follows living enemy support and replays its deat
     PlayScene::LocalSnapshot beforeDeath;
     REQUIRE(scene.saveLocal(beforeDeath));
     const auto release = [&] {
-        scene.directOpponents().hurtEnemy(
+        test::OpponentsSeam(scene).hurtEnemy(
             *enemy, EnemyHit{.damage = 100000, .player = 0, .where = std::nullopt});
         REQUIRE_FALSE(enemies.alive(*enemy));
 
@@ -518,11 +519,11 @@ TEST_CASE("Temple switch cutscene carries its chest and enemy continuously",
     REQUIRE(chest.floor);
     const Vec3 initial = chest.figure.position();
     const auto& enemies = scene.enemies();
-    REQUIRE(scene.directOpponents().loadKind(kGruntKind));
+    REQUIRE(test::OpponentsSeam(scene).loadKind(kGruntKind));
     EnemySpawn spawn;
     spawn.placed = true;
     spawn.position = initial - Vec3{0, ItemFigure::kFloorLift, 0};
-    const auto enemy = scene.directOpponents().spawnEnemy(spawn, {});
+    const auto enemy = test::OpponentsSeam(scene).spawnEnemy(spawn, {});
     REQUIRE(enemy);
     const auto placement = world.collision().objectTransform(chest.floor->object);
     REQUIRE(placement);

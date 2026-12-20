@@ -20,6 +20,7 @@
 #include "engine/world/TreePose.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "TestSupport.h"
 #include "expansions/n64/formats/LegendsN64Texture.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
@@ -135,7 +136,7 @@ struct SkorneScene {
         REQUIRE(imported->opponentsReady());
         REQUIRE_FALSE(scene.animator(0)->entering());
         REQUIRE(scene.bosses().present());
-        scene.directOpponents().wakeBoss();
+        test::OpponentsSeam(scene).wakeBoss();
         scene.setCheats(0, {});
     }
 

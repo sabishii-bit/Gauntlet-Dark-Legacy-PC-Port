@@ -15,6 +15,7 @@
 #include "engine/io/AssetLocator.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "TestSupport.h"
 #include "game/camera/CameraMovementLimit.h"
 #include "game/characters/Progression.h"
@@ -205,8 +206,8 @@ TEST_CASE("Imported maps retain ordinary gameplay while supplying native camera 
     CHECK(scene.viewCamera().position == imported->native.position);
 
     SECTION("native pressure bridges receive retained ordinary enemy floor owners") {
-        REQUIRE(scene.directOpponents().loadKind(kGruntKind));
-        const auto enemy = scene.directOpponents().spawnEnemy(
+        REQUIRE(test::OpponentsSeam(scene).loadKind(kGruntKind));
+        const auto enemy = test::OpponentsSeam(scene).spawnEnemy(
             EnemySpawn{.kind = kGruntKind, .position = {10, 0, 10}, .placed = true, .asleep = true},
             {});
         REQUIRE(enemy);
@@ -215,7 +216,7 @@ TEST_CASE("Imported maps retain ordinary gameplay while supplying native camera 
         REQUIRE(scene.update(1.0 / 30, {}) == PlayOutcome::Running);
         CHECK(imported->supportUpdates > updates);
         REQUIRE(imported->supportingFloors == std::vector<s32>{0});
-        scene.directOpponents().closeEnemies();
+        test::OpponentsSeam(scene).closeEnemies();
         REQUIRE(scene.update(1.0 / 30, {}) == PlayOutcome::Running);
         CHECK(imported->supportingFloors.empty());
     }

@@ -39,7 +39,6 @@
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/SceneSelection.h"
 #include "game/scenes/TowerCeremonies.h"
-#include "game/scenes/play/PlayOpponentFacade.h"
 #include "game/scenes/play/PlayRecords.h"
 #include "game/tower/GameOver.h"
 #include "game/tower/LevelArrivalPresentation.h"
@@ -206,7 +205,6 @@ public:
     const ExitPortals& portals() const;
     const LevelFixtures& fixtures() const;
 
-    PlayOpponentFacade directOpponents();
     const LevelOpponents& opponents() const;
     const Enemies& enemies() const;
     const Generators& generators() const;

@@ -6,6 +6,7 @@
 #include "engine/io/AssetLocator.h"
 
 #include "LegendsDreamcastBossCompletionFixture.h"
+#include "OpponentsSeam.h"
 #include "expansions/dreamcast/bosses/LegendsDreamcastBosses.h"
 #include "expansions/shared/scenes/LegendsTraversal.h"
 #include "game/config/GameConfig.h"
@@ -408,11 +409,11 @@ TEST_CASE("Dreamcast boss keys rise at the key spot through the scene's own oppo
     REQUIRE_FALSE(play.spawning());
     play.setCheats(0, {.god = true});
     const auto& bosses = play.bosses();
-    play.directOpponents().wakeBoss();
+    test::OpponentsSeam(play).wakeBoss();
     EnemyHit lethal;
     lethal.player = 0;
     lethal.damage = 100000;
-    play.directOpponents().hurtBoss(lethal);
+    test::OpponentsSeam(play).hurtBoss(lethal);
     REQUIRE(bosses.fighter().dying());
     REQUIRE(bosses.keySpot());
     const Vec3 key = *bosses.keySpot();

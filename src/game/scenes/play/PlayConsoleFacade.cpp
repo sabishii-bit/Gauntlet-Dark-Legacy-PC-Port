@@ -31,8 +31,8 @@ std::optional<s32> PlayConsoleFacade::spawnGenerator(s32 kind, s32 tier, const V
     if (source && !items) {
         return std::nullopt;
     }
-    return m_combat.directOpponents().spawnGenerator(*m_device, kind, tier, position, yaw, items,
-                                                     record);
+    return m_combat.opponentFacade().spawnGenerator(*m_device, kind, tier, position, yaw, items,
+                                                    record);
 }
 ItemArchive* PlayConsoleFacade::loadItems(const LevelRef& level) {
     for (auto& [name, archives] : m_borrowedItems) {

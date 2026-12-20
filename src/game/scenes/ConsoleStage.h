@@ -1,5 +1,6 @@
 #pragma once
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,6 +20,7 @@
 #include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayEncounterMediator.h"
 #include "game/scenes/play/PlayLevelContext.h"
+#include "game/scenes/play/PlayOpponentFacade.h"
 #include "game/scenes/play/PlayOutputFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 
@@ -77,15 +79,27 @@ public:
     bool spawnRoom() const;
 
     void countSpawn();
-    PlayOpponentFacade directOpponents() { return m_combat.directOpponents(); }
+    bool loadEnemyKind(s32 kind) { return m_combat.opponentFacade().loadKind(kind); }
+    std::optional<s32> spawnEnemy(const EnemySpawn& spawn, std::span<const EnemyView> players) {
+        return m_combat.opponentFacade().spawnEnemy(spawn, players);
+    }
+    std::optional<s32> spawnGolem(const Vec3& spot, f32 yaw, char realm) {
+        return m_combat.opponentFacade().spawnGolem(spot, yaw, realm);
+    }
+    std::optional<s32> spawnGeneral(const Vec3& spot, f32 yaw, f32 sight, char realm) {
+        return m_combat.opponentFacade().spawnGeneral(spot, yaw, sight, realm);
+    }
+    std::optional<s32> spawnGargoyle(const Vec3& spot, f32 yaw, std::string_view form, char realm) {
+        return m_combat.opponentFacade().spawnGargoyle(spot, yaw, form, realm);
+    }
 
     std::vector<EnemyView> opponentViews() const;
 
-    ConsoleStageFacade(const PlayLevelContext& session, PlayPartyFacade& party,
+    ConsoleStageFacade(const PlayLevelContext& levelRef, PlayPartyFacade& party,
                        PlayCombatFacade& combat, PlayConsoleFacade& console,
                        PlayCameraFacade& cameras, PlayEncounterMediator& encounter,
                        PlayTravelFacade& travel, PlayOutputFacade::ConsolePlay play)
-        : m_level(session), m_party(party), m_combat(combat), m_console(console),
+        : m_level(levelRef), m_party(party), m_combat(combat), m_console(console),
           m_cameras(cameras), m_encounter(encounter), m_travel(travel), m_play(play) {}
     std::string apply(const ConsoleAction& action);
 

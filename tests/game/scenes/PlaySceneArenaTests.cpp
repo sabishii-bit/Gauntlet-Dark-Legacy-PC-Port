@@ -14,6 +14,7 @@
 #include "engine/math/Math.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "PlaySceneFixture.h"
 #include "game/app/Scenario.h"
 #include "game/bosses/BossSequence.h"
@@ -206,7 +207,7 @@ TEST_CASE("in the town's crypt the lich rises for the party, its meter over the 
     CHECK(bossRoot.z == mark->position.z);
     const Vec3 shardSpot = bossRoot + Vec3{-4, 4, 0};
     CHECK(scene.bosses().keySpot() == shardSpot);
-    scene.directOpponents().hurtBoss(slay);
+    test::OpponentsSeam(scene).hurtBoss(slay);
     scene.update(1.0 / 60.0, still);
     REQUIRE_FALSE(scene.bossView()->alive);
     REQUIRE_FALSE(scene.victory().running());
@@ -363,13 +364,13 @@ TEST_CASE("the Plague Fiend scene lends its boss frames to the arena rocks and a
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, options));
     REQUIRE(scene.fixtures().safeRocks().size() == 3);
-    const auto* boss = scene.directOpponents().bossArchive();
+    const auto* boss = test::OpponentsSeam(scene).bossArchive();
     REQUIRE(boss != nullptr);
     const auto first = boss->textures.find("BLOB_BOSS00");
     REQUIRE(first.has_value());
     std::set<const Texture*> frames;
     for (u32 i = 0; i < 15; ++i) {
-        frames.insert(scene.directOpponents().bossTexture(device, *first + i));
+        frames.insert(test::OpponentsSeam(scene).bossTexture(device, *first + i));
     }
     const PlayScene::Inputs still{};
     for (s32 tick = 0; tick < 1000 && awaitingEntrance(scene); ++tick) {
@@ -596,7 +597,7 @@ TEST_CASE("in the mountain's lair the ice axe is held in the hand, thrown with t
         }
     }
     const f32 afterImpact = scene.bossView()->health;
-    scene.directOpponents().landLegend();
+    test::OpponentsSeam(scene).landLegend();
     REQUIRE(scene.bossView()->health == afterImpact);
 
     for (s32 i = 0; i < 120; ++i) {
@@ -613,7 +614,7 @@ TEST_CASE("in the mountain's lair the ice axe is held in the hand, thrown with t
     EnemyHit slay;
     slay.damage = 100000.0f;
     slay.player = 0;
-    scene.directOpponents().hurtBoss(slay);
+    test::OpponentsSeam(scene).hurtBoss(slay);
     const usize itemsBefore = world.placedItems().size();
     for (s32 i = 0; i < 600 && !world.goldLeft(); ++i) {
         scene.update(1.0 / 60.0, still);
