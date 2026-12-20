@@ -49,11 +49,10 @@ public:
     /** The menu keeps the services it is opened with, so they may not be a temporary. */
     bool open(RenderDevice&, const GameServices&&, std::span<const PartyMember>, s32,
               LiveSettings* = nullptr, const LevelWorld* = nullptr) = delete;
-    /** How an online game's menu opens: the game goes on under it for everyone. */
     struct OnlineOpen {
-        s32 seat = 0;            ///< the seat its label names
-        s32 controlsPlayer = -1; ///< the one player whose controls Settings opens; -1 every one
-        bool keyboard = true;    ///< the keyboard's own keys work that player's Controls page
+        s32 seat = 0;
+        s32 controlsPlayer = -1;
+        bool keyboard = true;
         bool canShop = false;
     };
     bool openOnline(RenderDevice& device, const GameServices& services, const OnlineOpen& online,
