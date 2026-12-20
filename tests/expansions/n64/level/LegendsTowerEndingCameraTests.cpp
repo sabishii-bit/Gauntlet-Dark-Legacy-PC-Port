@@ -83,8 +83,8 @@ TEST_CASE("the N64 ending circles the party and Sumner 10 degrees up from 200 ro
                         eyeAbout(kCircleDistance, kCirclePitch, kCircleYaw)) < kRestTolerance);
 }
 
-TEST_CASE("an N64 Tower return queues a ceremony, and so stands at the entrance, only for a new "
-          "runestone, door, shard or its ending",
+TEST_CASE("an N64 Tower return queues a ceremony only for a new runestone, door, shard or its "
+          "ending",
           "[legends][tower-ceremony][tower-return]") {
     struct Return {
         LegendsProgress before;
