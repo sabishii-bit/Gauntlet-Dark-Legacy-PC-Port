@@ -56,7 +56,8 @@ public:
                         const std::array<std::vector<ShopOrder>, InputCommand::kSeats>& orders);
     void takeReceipts(std::span<const PlayScene::OutputLedger::Action> actions,
                       std::span<const u8> localSeats);
-    bool keepAgreed(u64 epoch, u64 through, OnlineParty& selection, const OnlineSession& session);
+    [[nodiscard]] bool keepAgreedSaveDue(u64 epoch, u64 through, OnlineParty& selection,
+                                         const OnlineSession& session);
     void render(RenderDevice& device, const Mat4& projection, f32 width, f32 height);
 
 private:

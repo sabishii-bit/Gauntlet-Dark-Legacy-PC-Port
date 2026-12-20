@@ -342,7 +342,7 @@ struct NativeOnlinePlay::Data {
         }
     }
     void keepShopTrades(u64 through) {
-        if (towerShop.keepAgreed(epoch, through, *selection, *session)) {
+        if (towerShop.keepAgreedSaveDue(epoch, through, *selection, *session)) {
             saveLocals();
         }
     }

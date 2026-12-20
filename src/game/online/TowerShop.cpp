@@ -194,8 +194,8 @@ void TowerShop::takeReceipts(std::span<const PlayScene::OutputLedger::Action> ac
     }
 }
 
-bool TowerShop::keepAgreed(u64 epoch, u64 through, OnlineParty& selection,
-                           const OnlineSession& session) {
+bool TowerShop::keepAgreedSaveDue(u64 epoch, u64 through, OnlineParty& selection,
+                                  const OnlineSession& session) {
     const auto settlement = m_visits.settle(epoch, through);
     for (const auto& receipt : settlement.receipts) {
         if (!selection.checkpointSeat(session, receipt.seat, receipt.profile)) {
