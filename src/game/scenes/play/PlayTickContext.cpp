@@ -55,6 +55,19 @@ PlayTickContext::HandlerChains::HandlerChains(PlayMotionMediator& motion,
     m_promotion.setNext(m_relics);
     m_relics.setNext(m_playing);
 }
+std::vector<PlayTickContext::Stage> PlayTickContext::order(Chain chain) const {
+    const Handler* handler = &m_handlers.interruptions();
+    if (chain == Chain::Pauses) {
+        handler = &m_handlers.pauses();
+    } else if (chain == Chain::Activities) {
+        handler = &m_handlers.activities();
+    }
+    std::vector<Stage> stages;
+    for (; handler != nullptr; handler = handler->next()) {
+        stages.push_back(handler->stage());
+    }
+    return stages;
+}
 PlayTickContext::TickClock PlayTickContext::beginTick(f64 deltaSeconds) {
     m_combat.syncMechanics();
     m_party.captureFigures();

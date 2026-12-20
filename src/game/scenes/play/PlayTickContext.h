@@ -1,5 +1,6 @@
 #pragma once
 #include <optional>
+#include <vector>
 
 #include "engine/core/SpecialMembers.h"
 #include "engine/core/Types.h"
@@ -36,12 +37,24 @@ public:
           m_dialogue(dialogueRef), m_travel(travelRef), m_cameras(camerasRef), m_output(outputRef),
           m_hudLayer(hudLayerRef),
           m_handlers(motionRef, encounterRef, triggersRef, importedRef, lootRef, passageRef) {}
+    enum class Stage : u8 {
+        GameOver,
+        SwitchCutscene,
+        Messages,
+        Leaving,
+        HintScroll,
+        Spawning,
+        Promotion,
+        Relics,
+        Playing,
+    };
+    enum class Chain : u8 { Interruptions, Pauses, Activities };
     void connectLevel(LevelWorld* world) { m_world = world; }
+    std::vector<Stage> order(Chain chain) const;
     void startGameOver();
     PlayOutcome advanceNative(f64 deltaSeconds, const SessionInputs::Frame& inputs);
 
 private:
-    friend struct PlayTickContextTestPeer;
     struct Tick {
         s32 ticks;
         f32 seconds;
@@ -54,6 +67,7 @@ private:
         GDL_NON_COPYABLE_NON_MOVABLE(Handler);
         void setNext(const Handler& next) { m_next = &next; }
         const Handler* next() const { return m_next; }
+        virtual Stage stage() const = 0;
         std::optional<PlayOutcome> handle(PlayTickContext& context, Tick tick) const {
             if (active(context)) {
                 return advance(context, tick);
@@ -67,6 +81,10 @@ private:
         virtual PlayOutcome advance(PlayTickContext& context, Tick tick) const = 0;
     };
     class GameOverHandler final : public Handler {
+    public:
+        Stage stage() const override { return Stage::GameOver; }
+
+    private:
         bool active(const PlayTickContext& context) const override {
             return context.m_party.gameOver().active();
         }
@@ -74,6 +92,7 @@ private:
     };
     class SwitchCutsceneHandler final : public Handler {
     public:
+        Stage stage() const override { return Stage::SwitchCutscene; }
         SwitchCutsceneHandler(PlayMotionMediator& motionRef, PlayEncounterMediator& encounterRef,
                               PlayTriggerMediator& triggersRef)
             : m_motion(motionRef), m_encounter(encounterRef), m_triggers(triggersRef) {}
@@ -88,6 +107,10 @@ private:
         PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
     };
     class MessagesHandler final : public Handler {
+    public:
+        Stage stage() const override { return Stage::Messages; }
+
+    private:
         bool active(const PlayTickContext& context) const override {
             return context.m_dialogue.messageActive();
         }
@@ -95,6 +118,7 @@ private:
     };
     class LeavingHandler final : public Handler {
     public:
+        Stage stage() const override { return Stage::Leaving; }
         LeavingHandler(PlayMotionMediator& motionRef, PlayEncounterMediator& encounterRef)
             : m_motion(motionRef), m_encounter(encounterRef) {}
 
@@ -107,6 +131,10 @@ private:
         PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
     };
     class HintScrollHandler final : public Handler {
+    public:
+        Stage stage() const override { return Stage::HintScroll; }
+
+    private:
         bool active(const PlayTickContext& context) const override {
             return context.m_dialogue.visiting();
         }
@@ -114,6 +142,7 @@ private:
     };
     class SpawningHandler final : public Handler {
     public:
+        Stage stage() const override { return Stage::Spawning; }
         explicit SpawningHandler(ImportedPlayMediator& importedRef) : m_imported(importedRef) {}
 
     private:
@@ -124,6 +153,10 @@ private:
         PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
     };
     class PromotionHandler final : public Handler {
+    public:
+        Stage stage() const override { return Stage::Promotion; }
+
+    private:
         bool active(const PlayTickContext& context) const override {
             return context.m_travel.promotionReady();
         }
@@ -131,6 +164,7 @@ private:
     };
     class RelicsHandler final : public Handler {
     public:
+        Stage stage() const override { return Stage::Relics; }
         explicit RelicsHandler(PlayTriggerMediator& triggersRef) : m_triggers(triggersRef) {}
 
     private:
@@ -142,6 +176,7 @@ private:
     };
     class PlayingHandler final : public Handler {
     public:
+        Stage stage() const override { return Stage::Playing; }
         PlayingHandler(PlayMotionMediator& motionRef, PlayEncounterMediator& encounterRef,
                        PlayPickupMediator& lootRef, ImportedPlayMediator& importedRef,
                        PlayTriggerMediator& triggersRef, PlayPortalMediator& passageRef)
