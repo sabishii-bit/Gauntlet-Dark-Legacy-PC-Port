@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -12,6 +13,7 @@
 #include "engine/core/Types.h"
 #include "engine/math/Math.h"
 
+#include "game/characters/Party.h"
 #include "game/enemies/Enemies.h"
 #include "game/enemies/EnemyAnimator.h"
 #include "game/enemies/EnemyMind.h"
@@ -38,6 +40,7 @@ constexpr u32 kClockMarginFrames = 900;
 constexpr u32 kWakeFrames = 900;
 constexpr u32 kCryFrames = 6;
 constexpr f32 kBomberApproach = 0.5f;
+constexpr usize kHandedOutSlot = 60;
 
 struct SecretExit {
     std::string parent;
@@ -362,5 +365,29 @@ TEST_CASE("a secret level lost on the clock saves each online machine's own play
     for (const auto& machine : room.machines) {
         CHECK_FALSE(machine->config.game.autoSave);
         CHECK(machine->store.autoSaves == 1);
+    }
+}
+
+TEST_CASE("a slot handed out by a won secret level's online save stays on this machine's own "
+          "copy and never reaches the shared party",
+          "[native-online-play][native-secret][secret-return][assets]") {
+    const auto exit = skyExit();
+    CAPTURE(exit.parent, exit.secret);
+    NativeRoom room({.machines = 2, .initialLevel = exit.parent, .soloCamera = true});
+    for (usize index = 0; index < room.machines.size(); ++index) {
+        room.machines[index]->store.hook = [index](std::span<PartyMember> members) {
+            REQUIRE(members.size() == 1);
+            members[0].slot = kHandedOutSlot + index;
+        };
+    }
+    playSecretRoundTrip(room, exit, Finish::Coins);
+    for (usize index = 0; index < room.machines.size(); ++index) {
+        CAPTURE(index);
+        auto& machine = *room.machines[index];
+        CHECK(machine.store.autoSaves == 1);
+        CHECK(machine.party.localMembers()[0].slot == kHandedOutSlot + index);
+        for (const auto& member : machine.play.scene()->party()) {
+            CHECK_FALSE(member.slot);
+        }
     }
 }
