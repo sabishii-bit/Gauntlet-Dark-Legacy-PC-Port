@@ -6,7 +6,6 @@
 
 #include "expansions/shared/formats/LegendsMap.h"
 #include "game/players/PlayerActor.h"
-#include "game/players/SceneryStep.h" // IWYU pragma: export
 
 namespace gdl::game {
 class LegendsTraversal {

@@ -141,7 +141,7 @@ struct CompletionFixture {
         victor.spawn(0, *scene.liveSave(0), nullptr, scene.actor(0)->position(), 0);
         std::array<PlayerActor*, 1> players{&victor};
         native->bossDefeated(boss->position, players);
-        *scene.liveSave(0) = victor.save();
+        REQUIRE(scene.replaceSave(0, victor.save()));
         PlayOutcome outcome = PlayOutcome::Running;
         for (s32 tick = 0; tick < 60 * 180 && outcome == PlayOutcome::Running; ++tick) {
             outcome = scene.update(1.0 / 60, {});
@@ -157,8 +157,12 @@ TEST_CASE("Dreamcast Skorne chains retain approach results through the boss's fi
     for (const auto* const approach : {"levele1", "levelf1"}) {
         DYNAMIC_SECTION(approach) {
             CompletionFixture first{LegendsPlatform::Dreamcast, false, approach};
-            first.scene.liveSave(0)->gold += 300;
-            first.scene.liveSave(0)->progress().experience += 25;
+            {
+                auto updated = *first.scene.liveSave(0);
+                updated.gold += 300;
+                updated.progress().experience += 25;
+                REQUIRE(first.scene.replaceSave(0, updated));
+            }
             first.leave();
             CHECK_FALSE(completedLegendsTravel(first.scene));
             auto carried = first.scene.party();
@@ -183,8 +187,12 @@ TEST_CASE("Dreamcast Skorne chains retain approach results through the boss's fi
                                    carried};
             const auto baseline = *carried[0].resultsCheckpoint;
             CHECK(boss.scene.levelResults()[0].totals == first.scene.levelResults()[0].totals);
-            boss.scene.liveSave(0)->gold += 200;
-            boss.scene.liveSave(0)->progress().experience += 40;
+            {
+                auto updated = *boss.scene.liveSave(0);
+                updated.gold += 200;
+                updated.progress().experience += 40;
+                REQUIRE(boss.scene.replaceSave(0, updated));
+            }
             boss.defeatBoss();
             const auto final = completedLegendsTravel(boss.scene);
             REQUIRE(final);
@@ -217,8 +225,12 @@ TEST_CASE("Dreamcast Battlefield halves travel directly and combine their final 
     for (const auto* const approach : {"levelh1", "levelh2", "levelh3"}) {
         DYNAMIC_SECTION(approach) {
             CompletionFixture first{LegendsPlatform::Dreamcast, false, approach};
-            first.scene.liveSave(0)->gold += 300;
-            first.scene.liveSave(0)->progress().experience += 25;
+            {
+                auto updated = *first.scene.liveSave(0);
+                updated.gold += 300;
+                updated.progress().experience += 25;
+                REQUIRE(first.scene.replaceSave(0, updated));
+            }
             first.leave();
             CHECK_FALSE(completedLegendsTravel(first.scene));
             auto carried = first.scene.party();
@@ -233,8 +245,12 @@ TEST_CASE("Dreamcast Battlefield halves travel directly and combine their final 
             const auto destination = *first.native->destination();
             CompletionFixture second{LegendsPlatform::Dreamcast, false, destination, carried};
             CHECK(second.scene.levelResults()[0].totals == first.scene.levelResults()[0].totals);
-            second.scene.liveSave(0)->gold += 200;
-            second.scene.liveSave(0)->progress().experience += 40;
+            {
+                auto updated = *second.scene.liveSave(0);
+                updated.gold += 200;
+                updated.progress().experience += 40;
+                REQUIRE(second.scene.replaceSave(0, updated));
+            }
             second.leave();
             const auto final = completedLegendsTravel(second.scene);
             REQUIRE(final);
@@ -263,9 +279,13 @@ TEST_CASE("Native level exits retain their results through piles and shopping",
         DYNAMIC_SECTION(legendsPlatformName(platform)) {
             CompletionFixture fixture{platform, false};
             auto& scene = fixture.scene;
-            CHECK_FALSE(completedLegendsTravel(scene)); // Also the Quit Level path.
-            scene.liveSave(0)->gold += 300;
-            scene.liveSave(0)->progress().experience += 25;
+            CHECK_FALSE(completedLegendsTravel(scene));
+            {
+                auto updated = *scene.liveSave(0);
+                updated.gold += 300;
+                updated.progress().experience += 25;
+                REQUIRE(scene.replaceSave(0, updated));
+            }
             fixture.leave();
             const auto before = scene.party();
             auto completion = completedLegendsTravel(scene);
@@ -412,7 +432,11 @@ TEST_CASE("Native completion Done and recovery menus preserve the admitted depar
     for (const auto platform : {LegendsPlatform::N64, LegendsPlatform::Dreamcast}) {
         DYNAMIC_SECTION(legendsPlatformName(platform)) {
             CompletionFixture fixture{platform, false};
-            fixture.scene.liveSave(0)->gold += 300;
+            {
+                auto updated = *fixture.scene.liveSave(0);
+                updated.gold += 300;
+                REQUIRE(fixture.scene.replaceSave(0, updated));
+            }
             fixture.leave();
             auto completion = completedLegendsTravel(fixture.scene);
             REQUIRE(completion);

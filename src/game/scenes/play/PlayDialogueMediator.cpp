@@ -21,16 +21,16 @@ constexpr std::string_view kScrollBurnSound = "S_OPTMENUSCROLL";
 
 void PlayDialogueMediator::updateSumnerVisit(f32 seconds) {
     const std::optional<s32> player =
-        TowerWelcome::visitorOf(m_session.world()->triggers(), m_party.simulation());
+        TowerWelcome::visitorOf(m_world->triggers(), m_party.members());
     if (m_sumnerVisit.visit(seconds, player, m_sumner.loaded(), m_messages.text(),
-                            m_session.services().config, m_session.services().strings,
+                            m_level.services().config, m_level.services().strings,
                             offersGateways())) {
         m_sumner.play(SumnerFigure::kWelcomeIndex);
     }
 }
 
 void PlayDialogueMediator::updateHints(const SessionInputs::Frame& inputs, s32 ticks) {
-    if (m_session.world()->imported()) {
+    if (m_world->imported()) {
         updateImportedDialogue(inputs, ticks);
         return;
     }
@@ -44,7 +44,7 @@ void PlayDialogueMediator::updateHints(const SessionInputs::Frame& inputs, s32 t
         }
     };
     const HintMenuEvent event =
-        m_sumnerVisit.updateNative(*m_session.device(), static_cast<s32>(player), input.menu, ticks,
+        m_sumnerVisit.updateNative(*m_device, static_cast<s32>(player), input.menu, ticks,
                                    input.hintTopic, input.hintRevision);
     switch (event.kind) {
     case HintMenuEvent::Kind::Moved: sound(kMenuMoveSound); break;
@@ -59,7 +59,7 @@ void PlayDialogueMediator::updateHints(const SessionInputs::Frame& inputs, s32 t
         for (const PlayerRuntime& runtime : m_party.members()) {
             party.push_back(runtime.actor.save().progress());
         }
-        m_sumnerVisit.answer(event.topic, m_messages.text(), m_session.services().strings,
+        m_sumnerVisit.answer(event.topic, m_messages.text(), m_level.services().strings,
                              HintKnowledge::ofParty(party));
         break;
     }
@@ -85,16 +85,16 @@ void PlayDialogueMediator::updateHints(const SessionInputs::Frame& inputs, s32 t
 PlayInput PlayDialogueMediator::captureNativeInput(s32 player, PlayInput input) const {
     input.hintTopic = 0;
     input.hintRevision = 0;
-    if (!m_session.isOpen() || player < 0 || player != m_sumnerVisit.owner() ||
+    if (!m_level.isOpen() || player < 0 || player != m_sumnerVisit.owner() ||
         !m_sumnerVisit.active()) {
         return input;
     }
     MenuInput pointer = input.menu;
     if (pointer.pointerNormalized) {
-        if (!m_session.presentedCanvas()) {
+        if (!m_presentedCanvas) {
             return input;
         }
-        pointer = mapMenuPointer(std::move(pointer), *m_session.presentedCanvas());
+        pointer = mapMenuPointer(std::move(pointer), *m_presentedCanvas);
     }
     input.menu.back |= pointer.pointerBack;
     input.hintTopic = m_sumnerVisit.captureTopic(player, pointer);
@@ -128,15 +128,14 @@ void PlayDialogueMediator::advanceScroll(s32 ticks, const SessionInputs::Frame& 
         m_audio.playNamed(kScrollBurnSound);
     }
     if (!m_messages.active()) {
-        arrivalScrollOpened(m_session.welcome().scrollClosed(
-            *m_session.device(), m_messages, m_session.services().strings,
-            m_session.world()->layout(), m_sumner));
+        arrivalScrollOpened(m_welcome.scrollClosed(
+            *m_device, m_messages, m_level.services().strings, m_world->layout(), m_sumner));
     }
 }
 
 bool PlayDialogueMediator::openMessage(std::string_view name, usize page) {
-    return m_session.device() != nullptr && liveHintReader() < 0 &&
-           m_messages.open(*m_session.device(), name, m_session.services().strings, page);
+    return m_device != nullptr && liveHintReader() < 0 &&
+           m_messages.open(*m_device, name, m_level.services().strings, page);
 }
 
 bool PlayDialogueMediator::hintScrollShown() const {
@@ -145,42 +144,42 @@ bool PlayDialogueMediator::hintScrollShown() const {
     }
 
     const s32 owner = m_sumnerVisit.owner();
-    return owner < 0 || owner >= PlaySessionContext::kPlayerCount ||
-           ((static_cast<u32>(m_session.localSeats()) >> static_cast<u32>(owner)) & 1U) != 0;
+    return owner < 0 || owner >= PlayLevelContext::kPlayerCount ||
+           ((static_cast<u32>(m_party.localSeats()) >> static_cast<u32>(owner)) & 1U) != 0;
 }
 
 s32 PlayDialogueMediator::liveHintReader() const {
     const s32 owner = m_sumnerVisit.owner();
-    const bool live = m_session.liveHints() && m_sumnerVisit.active() &&
-                      m_session.world() != nullptr && m_session.world()->imported() == nullptr &&
-                      owner >= 0 && owner < PlaySessionContext::kPlayerCount;
+    const bool live = m_liveHints && m_sumnerVisit.active() && m_world != nullptr &&
+                      m_world->imported() == nullptr && owner >= 0 &&
+                      owner < PlayLevelContext::kPlayerCount;
     return live ? owner : -1;
 }
 
 void PlayDialogueMediator::arrivalScrollOpened(TowerWelcome::Due opened) {
     if (opened == TowerWelcome::Due::Gateways) {
-        TowerWelcome::tellGateways(m_party.simulation());
+        m_party.tellGateways();
     }
 }
 
 bool PlayDialogueMediator::offersGateways() const {
-    return m_session.links().gateways != nullptr &&
-           std::ranges::any_of(m_party.simulation(), [](const PlayerRuntime& runtime) {
+    return m_gateways != nullptr &&
+           std::ranges::any_of(m_party.members(), [](const PlayerRuntime& runtime) {
                return !runtime.departed && beatenGarm(runtime.actor.save());
            });
 }
 
 void PlayDialogueMediator::openGatewayChoices() {
-    if (m_session.links().gateways == nullptr || m_session.services().strings == nullptr) {
+    if (m_gateways == nullptr || m_level.services().strings == nullptr) {
         return;
     }
 
-    m_gatewayChoices = gatewayChoices(m_session.links().gateways->worlds(), m_gatewayHere);
+    m_gatewayChoices = gatewayChoices(m_gateways->worlds(), m_gatewayHere);
     std::vector<MenuItem> rows;
     rows.reserve(m_gatewayChoices.size());
     for (usize i = 0; i < m_gatewayChoices.size(); ++i) {
         const GatewayChoice& choice = m_gatewayChoices[i];
-        MenuItem row{std::string(m_session.services().strings->get(choice.label)),
+        MenuItem row{std::string(m_level.services().strings->get(choice.label)),
                      static_cast<s32>(i)};
         row.enabled = choice.enabled;
         rows.push_back(std::move(row));
@@ -201,7 +200,7 @@ bool PlayDialogueMediator::takeGatewayChoice(s32 code) {
 }
 
 void PlayDialogueMediator::openImportedDialogue() {
-    auto* imported = m_session.world()->imported();
+    auto* imported = m_world->imported();
     if (!imported || m_messages.active() || m_sumnerVisit.active()) {
         return;
     }
@@ -209,11 +208,11 @@ void PlayDialogueMediator::openImportedDialogue() {
     if (!request) {
         return;
     }
-    if (!m_session.services().strings || !m_session.services().config) {
+    if (!m_level.services().strings || !m_level.services().config) {
         imported->dismissDialogue();
         return;
     }
-    const auto& strings = *m_session.services().strings;
+    const auto& strings = *m_level.services().strings;
     HintMenuLabels labels;
     if (!request->title.empty()) {
         labels.title = strings.get(request->title);
@@ -227,13 +226,13 @@ void PlayDialogueMediator::openImportedDialogue() {
     }
 
     m_gatewayHere = {};
-    if (request->gateways && m_session.links().gateways != nullptr) {
+    if (request->gateways && m_gateways != nullptr) {
         const usize row = std::min(request->gateways->row, labels.topics.size());
         labels.topics.insert(labels.topics.begin() + static_cast<std::ptrdiff_t>(row),
                              MenuItem{std::string{strings.get(kGatewayTopicText)}, kGatewayTopic});
         m_gatewayHere = GatewayDestination{request->gateways->world};
     }
-    const auto& config = *m_session.services().config;
+    const auto& config = *m_level.services().config;
     MenuScreen screen;
     screen.width = static_cast<s32>(config.display.virtualWidth);
     screen.height = static_cast<s32>(config.display.virtualHeight);
@@ -249,7 +248,7 @@ void PlayDialogueMediator::openImportedDialogue() {
 }
 
 void PlayDialogueMediator::updateImportedDialogue(const SessionInputs::Frame& inputs, s32 ticks) {
-    auto* imported = m_session.world()->imported();
+    auto* imported = m_world->imported();
     if (!imported) {
         return;
     }
@@ -259,16 +258,16 @@ void PlayDialogueMediator::updateImportedDialogue(const SessionInputs::Frame& in
                           : MenuInput{};
 
     if (input.pointerNormalized) {
-        if (m_session.presentedCanvas()) {
-            input = mapMenuPointer(std::move(input), *m_session.presentedCanvas());
+        if (m_presentedCanvas) {
+            input = mapMenuPointer(std::move(input), *m_presentedCanvas);
         } else {
             input.pointer.reset();
         }
     }
     input.back |= input.escape || input.pointerBack;
-    const auto event = m_sumnerVisit.update(*m_session.device(), input, ticks);
+    const auto event = m_sumnerVisit.update(*m_device, input, ticks);
     if (event.kind == HintMenuEvent::Kind::Asked && event.topic == kGatewayTopic &&
-        m_session.links().gateways != nullptr) {
+        m_gateways != nullptr) {
         openGatewayChoices();
     } else if (event.kind == HintMenuEvent::Kind::Chose) {
         takeGatewayChoice(event.topic);
@@ -277,14 +276,14 @@ void PlayDialogueMediator::updateImportedDialogue(const SessionInputs::Frame& in
     } else if (event.kind == HintMenuEvent::Kind::Asked) {
         const auto keys = imported->answerDialogue(event.topic);
         m_sumnerVisit.closeTopics();
-        if (m_session.services().strings) {
+        if (m_level.services().strings) {
             std::vector<std::string> pages;
             pages.reserve(keys.size());
             for (const auto& key : keys) {
-                pages.emplace_back(m_session.services().strings->get(key));
+                pages.emplace_back(m_level.services().strings->get(key));
             }
             if (!pages.empty()) {
-                m_messages.openImported(*m_session.device(), pages, m_session.services().strings);
+                m_messages.openImported(*m_device, pages, m_level.services().strings);
             }
         }
         imported->dismissDialogue();
@@ -294,10 +293,9 @@ void PlayDialogueMediator::updateImportedDialogue(const SessionInputs::Frame& in
 }
 
 void PlayDialogueMediator::loadMessages(RenderDevice& device, TextureSet& textures) {
-    auto& world = *m_session.world();
-    const auto& services = m_session.services();
-    m_messages.load(device, textures, m_session.services().unpackedRoot,
-                    m_session.services().strings);
+    auto& world = *m_world;
+    const auto& services = m_level.services();
+    m_messages.load(device, textures, m_level.services().unpackedRoot, m_level.services().strings);
     if (auto* imported = world.imported()) {
         imported->bindStrings(services.strings);
         m_messages.setPresentation(imported->messagePresentation());
@@ -307,8 +305,8 @@ void PlayDialogueMediator::loadMessages(RenderDevice& device, TextureSet& textur
 void PlayDialogueMediator::loadGuide(RenderDevice& device, TextureSet& textures,
                                      LevelWorld& world) {
     if (world.isTower() || world.imported()) {
-        m_sumnerVisit.load(device, textures, m_session.world()->powerups(),
-                           m_session.services().unpackedRoot, m_session.services().strings);
+        m_sumnerVisit.load(device, textures, m_world->powerups(), m_level.services().unpackedRoot,
+                           m_level.services().strings);
     }
     if (world.isTower()) {
         m_sumner.load(device, world.items(), world.layout());
@@ -325,8 +323,24 @@ bool PlayDialogueMediator::prepare(RenderDevice& device) {
 }
 
 void PlayDialogueMediator::arrive() {
-    arrivalScrollOpened(m_session.welcome().arrived(*m_session.device(), m_messages,
-                                                    m_session.services().strings,
-                                                    m_session.world()->layout(), m_sumner));
+    arrivalScrollOpened(m_welcome.arrived(*m_device, m_messages, m_level.services().strings,
+                                          m_world->layout(), m_sumner));
+}
+void PlayDialogueMediator::beginWelcome(const PlayOptions& options,
+                                        std::span<const PartyMember> party) {
+    auto& world = *m_world;
+    m_levelBeaten = world.isTower() ? options.beaten : std::nullopt;
+    m_welcome.open(
+        world, world.isTower() && options.welcome.value_or(TowerWelcome::freshParty(party)),
+        m_levelBeaten,
+        world.isTower() && options.gatewayScroll && TowerWelcome::owesGateways(party, m_gateways));
+}
+void PlayDialogueMediator::saveControl(PlayControlState& out) const {
+    out.welcome = m_welcome;
+    out.liveHints = m_liveHints;
+}
+void PlayDialogueMediator::restoreControl(const PlayControlState& in) {
+    m_welcome = in.welcome;
+    m_liveHints = in.liveHints;
 }
 }

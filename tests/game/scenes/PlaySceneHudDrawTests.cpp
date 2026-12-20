@@ -33,6 +33,7 @@
 #include "game/level/LevelWorld.h"
 #include "game/party/PlayerRuntime.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayHudFacade.h"
 
 namespace {
 
@@ -113,28 +114,24 @@ TEST_CASE("a G1 scene's HUD overlay stays byte for byte what it was",
     up[1].selector.up = true;
     play(1, up);
     play(40, still);
-    REQUIRE(scene.hud().selector(1).showing());
-    // A gargoyle's piece underfoot: a card over its taker's box, and each standing player's
-    // count of the eagle's pieces.
+    REQUIRE(scene.overlay().hud().selector(1).showing());
     REQUIRE(world.placeItem(device, "GARGEAGL", scene.actor(0)->position()));
     for (s32 tick = 0; tick < 120 && scene.pickups().cards().empty(); ++tick) {
         play(1, still);
     }
     REQUIRE(scene.pickups().cards().size() == 1);
     play(20, still);
-    // Seat 2 reaches for a potion it has not got, and is told so over its head, once the pause
-    // after a lesson it was given meanwhile is over.
     PlayScene::Inputs reach{};
     reach[2].usePotion = true;
-    for (s32 tick = 0; tick < 600 && !scene.help().showing(); ++tick) {
+    for (s32 tick = 0; tick < 600 && !scene.overlay().hud().help().showing(); ++tick) {
         play(1, reach);
     }
     play(5, still);
-    REQUIRE(scene.help().showing());
-    REQUIRE(scene.help().player() == 2);
+    REQUIRE(scene.overlay().hud().help().showing());
+    REQUIRE(scene.overlay().hud().help().player() == 2);
     REQUIRE(scene.pickups().cards().size() == 1);
     REQUIRE(scene.pickups().counts(0)[0].showing());
-    REQUIRE(scene.runeMeter().visible());
+    REQUIRE(scene.overlay().runeMeter().visible());
 
     device.draws.clear();
     device.bloomDrawOffsets.clear();
@@ -232,13 +229,12 @@ TEST_CASE("a G1 scene's boxes show the bosses' keys while the relics show, and t
         return verticesOf(std::span{device.draws}.subspan(device.bloomDrawOffsets.front()));
     };
     const auto holds = [](const std::vector<ImmediateVertex>& drawn,
-                          const std::vector<ImmediateVertex>& boxes) {
-        return std::ranges::search(drawn, boxes).begin() != drawn.end();
+                          const std::vector<ImmediateVertex>& wanted) {
+        return std::ranges::search(drawn, wanted).begin() != drawn.end();
     };
 
-    // As the level opens the keys show in the box,
     scene.update(1.0 / 60.0, PlayScene::Inputs{});
-    REQUIRE(scene.hud().relicsShown());
+    REQUIRE(scene.overlay().hud().relicsShown());
     const auto opening = overlay();
     const auto keyed = boxes(true);
     const auto keyless = boxes(false);
@@ -246,11 +242,11 @@ TEST_CASE("a G1 scene's boxes show the bosses' keys while the relics show, and t
     REQUIRE(keyed != keyless);
     CHECK(holds(opening, keyed));
     CHECK_FALSE(holds(opening, keyless));
-    // and once the relics' while is over they go.
-    for (s32 tick = 0; tick <= PartyHud::kRelicTicks && scene.hud().relicsShown(); ++tick) {
+    for (s32 tick = 0; tick <= PartyHud::kRelicTicks && scene.overlay().hud().relicsShown();
+         ++tick) {
         scene.update(1.0 / 60.0, PlayScene::Inputs{});
     }
-    REQUIRE_FALSE(scene.hud().relicsShown());
+    REQUIRE_FALSE(scene.overlay().hud().relicsShown());
     const auto later = overlay();
     CHECK(holds(later, boxes(false)));
     CHECK_FALSE(holds(later, boxes(true)));

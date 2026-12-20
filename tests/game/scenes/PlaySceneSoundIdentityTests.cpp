@@ -141,9 +141,7 @@ TEST_CASE("the scene's own sounds keep their emitters", "[scene-sound-identity][
     PlayScene::Inputs leading{};
     leading[3].move = MoveInput{Vec2{0, 1}, 1};
     CHECK(f->until(leading, kAction, 3) == std::vector<std::string>{"33 0 1 3 cue 11"});
-    // The blow that takes a member past the warning names it from inside the hurt; the
-    // spikes' next blow is a groan, by the hurt's kind.
-    const auto& traps = f->scene.traps();
+    const auto& traps = f->scene.fixtures().traps();
     usize spike = traps.size();
     for (usize index = 0; index < traps.size() && spike == traps.size(); ++index) {
         const auto& trap = traps.trap(index);

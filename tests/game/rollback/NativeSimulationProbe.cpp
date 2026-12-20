@@ -29,6 +29,7 @@
 #include "engine/math/Math.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "game/app/NativeOnlineIdentity.h"
 #include "game/characters/CharacterProfile.h"
 #include "game/mechanics/MechanicCatalog.h"
@@ -38,6 +39,7 @@
 #include "game/rollback/NativeProbeTiming.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayCombatFacade.h"
 
 namespace {
 using namespace gdl;
@@ -639,13 +641,13 @@ void run(const Options& options) {
             measure(enemySaveTimes, [&] { saved = scene.enemies().saveLocal(*enemySaved); });
             require(saved, "Local enemy save refused");
             measure(enemyRestoreTimes,
-                    [&] { restored = scene.enemies().restoreLocal(*enemySaved); });
+                    [&] { restored = test::OpponentsSeam(scene).restoreEnemies(*enemySaved); });
             require(restored, "Local enemy restore refused");
         }
         readyTicks += scene.spawning() ? 0U : 1U;
         movedTicks += before == scene.actor(0)->position() ? 0U : 1U;
         mostEnemies = std::max(mostEnemies, scene.enemies().count());
-        mostProjectiles = std::max(mostProjectiles, scene.missiles().count());
+        mostProjectiles = std::max(mostProjectiles, scene.combat().missiles().count());
         if (options.renderEvery != 0 && tick % options.renderEvery == 0) {
             measure(renderTimes, [&] {
                 require(device.beginFrame(), "Headless frame refused");

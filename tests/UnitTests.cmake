@@ -2,26 +2,26 @@ add_executable(tests
     game/scenes/play/PlayRenderFacadeTests.cpp
     game/scenes/play/PlayPortalMediatorTests.cpp
     game/scenes/play/PlayTickContextTests.cpp
-    game/scenes/play/PlayRewindFacadeTests.cpp
-    game/scenes/play/PlayStageFacadeTests.cpp
+    game/scenes/play/PlayMementoOriginatorTests.cpp
     game/scenes/play/ImportedPlayMediatorTests.cpp
     game/scenes/play/PlayTriggerMediatorTests.cpp
     game/scenes/play/PlayEncounterMediatorTests.cpp
     game/scenes/play/PlayMotionMediatorTests.cpp
     game/scenes/play/PlayPickupMediatorTests.cpp
-    game/scenes/play/PlayOutputJournalTests.cpp
+    game/scenes/play/PlayOutputFacadeTests.cpp
     game/scenes/play/PlayShopFacadeTests.cpp
     game/scenes/play/PlayHudFacadeTests.cpp
     game/scenes/play/PlayConsoleFacadeTests.cpp
     game/scenes/play/PlayDialogueMediatorTests.cpp
     game/scenes/play/PlayTravelFacadeTests.cpp
-    game/scenes/play/PlayCameraChainTests.cpp
+    game/scenes/play/PlayCameraFacadeTests.cpp
     game/scenes/play/PlayHistoryProxyTests.cpp
     game/scenes/play/PlayRecordsTests.cpp
-    game/scenes/play/PlaySessionContextTests.cpp
+    game/scenes/play/PlayLevelContextTests.cpp
     game/scenes/play/PlayPartyFacadeTests.cpp
+    game/scenes/play/PlayAttackFacadeTests.cpp
+    game/scenes/play/PlayOpponentFacadeTests.cpp
     game/scenes/play/PlayCombatFacadeTests.cpp
-    game/players/SceneryStepTests.cpp
     expansions/n64/level/LegendsUnlocksTests.cpp
     expansions/n64/level/LegendsPortalAppearanceTests.cpp
     expansions/n64/bosses/LegendsBossesTests.cpp
@@ -35,6 +35,7 @@ add_executable(tests
     expansions/n64/bosses/LegendsBossMeleeTests.cpp
     expansions/n64/bosses/LegendsBossBreathTests.cpp
     expansions/n64/bosses/LegendsSkorneGameplayTests.cpp
+    expansions/n64/bosses/LegendsHellGameplayTests.cpp
     expansions/n64/level/LegendsBossEruptionTests.cpp
     expansions/n64/formats/LegendsN64CritterTests.cpp
     expansions/n64/critters/LegendsCrittersTests.cpp
@@ -342,6 +343,7 @@ add_executable(tests
     engine/world/ParticleFieldTests.cpp
     engine/world/ParticleLocalRewindTests.cpp
     engine/world/TreeParticlesTests.cpp
+    engine/world/WorldCollisionBoundsTests.cpp
     engine/world/WorldCollisionTests.cpp
     engine/world/TreeModelTests.cpp
     engine/world/AnimationPlayerTests.cpp
@@ -461,6 +463,8 @@ add_executable(tests
     game/scenes/ImportedPlaySceneTests.cpp
     game/scenes/PlaySceneGatewaysTests.cpp
     expansions/n64/scenes/LegendsGameplayTests.cpp
+    expansions/n64/scenes/LegendsTowerGameplayTests.cpp
+    expansions/n64/scenes/LegendsHazardGameplayTests.cpp
     expansions/n64/scenes/LegendsTowerTests.cpp
     expansions/n64/scenes/LegendsRidersTests.cpp
     expansions/n64/scenes/LegendsBattleSwitchTests.cpp
@@ -524,6 +528,7 @@ add_executable(tests
     expansions/dreamcast/bosses/LegendsDreamcastBossesTests.cpp
     expansions/dreamcast/bosses/LegendsDreamcastBossVisitTests.cpp
     expansions/dreamcast/scenes/LegendsDreamcastBossCompletionTests.cpp
+    expansions/dreamcast/scenes/LegendsDreamcastBossArrivalTests.cpp
     expansions/dreamcast/level/LegendsDreamcastTrapsTests.cpp
     expansions/dreamcast/level/LegendsDreamcastSpikeDamageTests.cpp
     expansions/dreamcast/level/LegendsDreamcastHazardsTests.cpp
@@ -718,7 +723,8 @@ add_executable(tests
     game/tower/TowerRelicsTests.cpp
     game/tower/TowerCompletionTests.cpp
     game/bosses/LegendPresentationTests.cpp
-    game/scenes/PlaySceneTests.cpp
+    game/scenes/PlaySceneLifecycleTests.cpp
+    ${GDL_PLAY_SCENE_TESTS}
     game/scenes/PlaySceneHudDrawTests.cpp
     game/scenes/PlaySceneHudStyleTests.cpp
     game/scenes/PlaySceneSoundtrackTests.cpp

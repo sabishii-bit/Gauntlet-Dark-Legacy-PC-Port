@@ -109,7 +109,7 @@ def source_sizes(root: pathlib.Path) -> dict[str, int]:
                 continue
             if not path.is_file():
                 continue
-            with path.open(encoding="utf-8") as source:
+            with path.open(encoding="utf-8", errors="surrogateescape") as source:
                 lines = sum(1 for _ in source)
             if lines > SOURCE_LIMIT:
                 sizes[path.relative_to(root).as_posix()] = lines

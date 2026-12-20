@@ -11,16 +11,16 @@ TEST_CASE(
     "Trigger visitors leave gaps for downed players and ghosts and keep moving floor ownership",
     "[play-parts]") {
     test::PlayFixture stage;
-    const PlayTriggerMediator subject{stage.audio,  stage.triggerCues, stage.session,
-                                      stage.party,  stage.combat,      stage.dialogue,
-                                      stage.travel, stage.hudLayer};
+    PlayTriggerMediator subject{stage.triggerCues, stage.party,  stage.combat,
+                                stage.dialogue,    stage.travel, stage.hudLayer};
 
+    subject.connectLevel(&stage.world);
     stage.add(1);
     stage.add(3);
     stage.add(0, {0, 2, 4});
-    stage.party.simulation()[0].life = PlayerLife::Dying;
-    stage.party.simulation()[1].ghost = true;
-    stage.party.simulation()[2].floor.object = 26;
+    stage.arrange(0, [](auto& player) { player.life = PlayerLife::Dying; });
+    stage.combat.setCheats(3, {.noclip = true});
+    stage.arrange(2, [](auto& player) { player.floor.object = 26; });
     const auto group = subject.visitors();
     REQUIRE(group.size() == 1);
     CHECK(group.front().party == 2);

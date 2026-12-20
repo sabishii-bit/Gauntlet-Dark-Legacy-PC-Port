@@ -847,4 +847,46 @@ TEST_CASE("an actor's pace follows its record's level once told to look again",
     CHECK(actor.speed() == bare.speed());
 }
 
-} // namespace
+TEST_CASE("a scenery step correction moves the body to a shorter point along its step",
+          "[game][player-actor][scenery-step]") {
+    const ClassStats stats = warrior();
+    const WorldCollision collision = room();
+    PlayerActor actor;
+    actor.spawn(1, CharacterSave{}, &stats, Vec3{0, 0, 0}, 0.0f);
+    actor.settle(collision);
+    const PlayerActor before = actor;
+    actor.place({0.2f, 0, 0});
+    actor.save().progress().health = 150;
+    REQUIRE(actor.correctSceneryStep(before, Vec3{0.1f, 0, 0}, 1.0f / 60, collision));
+    CHECK(actor.position().x == Approx(0.1f).margin(0.001f));
+    CHECK(actor.position().z == Approx(0.0f).margin(0.001f));
+    CHECK(actor.save().progress().health == 150);
+}
+
+TEST_CASE("a refused scenery step correction restores the body but keeps the new save and facing",
+          "[game][player-actor][scenery-step]") {
+    PlayerActor actor;
+    actor.spawn(2, CharacterSave{}, nullptr, Vec3{3, 0, 4}, 0);
+    const PlayerActor before = actor;
+    actor.place({4, 0, 4});
+    actor.turnTo(1.0f);
+    actor.save().progress().health = 177;
+    const WorldCollision collision;
+    CHECK_FALSE(actor.correctSceneryStep(before, Vec3{5, 0, 4}, 1.0f / 60, collision));
+    CHECK(actor.position() == before.position());
+    CHECK(actor.yaw() == 1.0f);
+    CHECK(actor.save().progress().health == 177);
+}
+
+TEST_CASE("a scenery step correction outside the world's coordinate limit is refused",
+          "[game][player-actor][scenery-step]") {
+    PlayerActor actor;
+    actor.spawn(1, CharacterSave{}, nullptr, Vec3{3, 0, 4}, 0);
+    const PlayerActor before = actor;
+    actor.place({3.5f, 0, 4});
+    const WorldCollision collision;
+    CHECK_FALSE(actor.correctSceneryStep(before, Vec3{200'000.0f, 0, 4}, 1.0f / 60, collision));
+    CHECK(actor.position() == before.position());
+}
+
+}

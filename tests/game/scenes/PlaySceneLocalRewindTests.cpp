@@ -15,10 +15,15 @@
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
+#include "game/level/SpawnedObjects.h"
 #include "game/rollback/LocalStateHistory.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/NativeDigestProfileSupport.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayCameraFacade.h"
+#include "game/scenes/play/PlayCombatFacade.h"
+#include "game/scenes/play/PlayPartyFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
 using namespace gdl;
@@ -154,8 +159,15 @@ Observation observe(Fixture& fixture) {
                        fixture.scene.spawning(),
                        fixture.scene.leaving(),
                        fixture.scene.secretTravel(),
-                       fixture.scene.transition().phase(),
-                       fixture.stopTimeTotal};
+                       fixture.scene.travel().transition().phase(),
+                       fixture.stopTimeTotal,
+                       {},
+                       nullptr,
+                       {},
+                       nullptr,
+                       {},
+                       nullptr,
+                       {}};
     REQUIRE(result.native);
     result.opponents = &fixture.scene.opponents();
     REQUIRE(result.opponents->saveLocal(result.nativeOpponents));
@@ -319,13 +331,13 @@ TEST_CASE("local console camera changes neither native state nor the next native
     const auto expected = scene.nativeAgreementDigest();
     REQUIRE(expected);
     REQUIRE(scene.restoreLocal(before));
-    WorldCamera free = scene.simulationCamera();
+    WorldCamera free = scene.cameras().simulationCamera();
     free.position += Vec3{900, 900, 900};
     free.yaw += 1.0f;
     scene.setViewOverride(free);
     CHECK(scene.nativeAgreementDigest() == initial);
     CHECK(scene.viewCamera().position == free.position);
-    CHECK(scene.simulationCamera().position != free.position);
+    CHECK(scene.cameras().simulationCamera().position != free.position);
     REQUIRE(scene.recordStep(1, 361, kStep, {}).outcome == PlayOutcome::Running);
     CHECK(scene.nativeAgreementDigest() == expected);
     scene.setViewOverride(std::nullopt);
@@ -434,13 +446,13 @@ TEST_CASE("console spawn budget is bounded and restored with its active objects"
     const std::vector<ConsoleAction> crowded(257, ConsoleAction{0, command});
     const auto step = scene.recordStep(1, 1, kStep, {}, crowded);
     REQUIRE(step.consoleReplies.size() == crowded.size());
-    CHECK(scene.spawnedObjectCount() == 256);
+    CHECK(scene.spawnedObjects().count() == 256);
     CHECK(step.consoleReplies.back().text == "The stage's console spawn limit is reached.");
     REQUIRE(scene.restoreLocal(before));
-    CHECK(scene.spawnedObjectCount() == 0);
+    CHECK(scene.spawnedObjects().count() == 0);
     const std::array one{ConsoleAction{0, command}};
     REQUIRE(scene.recordStep(1, 1, kStep, {}, one).outcome == PlayOutcome::Running);
-    CHECK(scene.spawnedObjectCount() == 1);
+    CHECK(scene.spawnedObjects().count() == 1);
 }
 
 TEST_CASE("whole native scenes rewind wrong one to eight tick branches and replay their journal",
@@ -642,7 +654,7 @@ TEST_CASE("native scenes measure a warmed sixteen slot ring with two and four pa
                   << " p95=" << times[kSamples * 95 / 100] << " max=" << times.back() << '\n';
     };
     std::cout << level << " native whole-scene, ticks=" << firstTick << '-' << fixture->tick
-              << ", players=" << fixture->scene.actorCount()
+              << ", players=" << fixture->scene.roster().size()
               << ", enemies initial/max=" << initialEnemies << '/' << mostEnemies
               << ", generators=" << fixture->scene.generators().count()
               << ", boss awake/alive=" << bossAwake << '/' << bossAlive
@@ -692,10 +704,10 @@ TEST_CASE("native snapshot profiling separates warmed owners in active Ghost Tow
             case 4: fixture->world.collision().saveLocal(history->collision[slot]); break;
             case 5: fixture->world.placedItems().saveLocal(history->pickups[slot]); break;
             case 6: return fixture->scene.opponents().saveLocal(history->opponents[slot]);
-            case 7: fixture->scene.chests().saveLocal(history->chests[slot]); break;
-            case 8: fixture->scene.barrels().saveLocal(history->barrels[slot]); break;
-            case 9: fixture->scene.traps().saveLocal(history->traps[slot]); break;
-            case 10: fixture->scene.effects().saveLocal(history->effects[slot]); break;
+            case 7: fixture->scene.fixtures().chests().saveLocal(history->chests[slot]); break;
+            case 8: fixture->scene.fixtures().barrels().saveLocal(history->barrels[slot]); break;
+            case 9: fixture->scene.fixtures().traps().saveLocal(history->traps[slot]); break;
+            case 10: fixture->scene.combat().effects().saveLocal(history->effects[slot]); break;
             default: return false;
             }
             return true;

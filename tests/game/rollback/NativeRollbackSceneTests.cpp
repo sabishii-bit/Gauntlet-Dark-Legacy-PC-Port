@@ -31,6 +31,7 @@
 #include "game/rollback/RollbackInputs.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
 using namespace gdl;
@@ -80,11 +81,8 @@ InputCommand actual(const Settings& settings, u8 seat, u64 tick) {
         input.aimDirection = Vec3{1, 0, 0};
         input.attack = (tick >= 20 && tick < 75) || (tick >= 145 && tick < 210);
         input.attackPressed = tick == 20 || tick == 145;
-        // Start a potion from idle, not during the previous throw's recovery;
-        // the release must also finish before the observation at tick 240.
-        input.usePotion = tick == 4 + seat * 2 || tick == 112 + seat * 2;
+        input.usePotion = tick == 4U + seat * 2U || tick == 112U + seat * 2U;
     }
-    // The driver steadies what it samples; the expected command must match it bit for bit.
     return SessionInputs::command(input, kEpoch, tick, settings.grants[seat], seat).steadied();
 }
 
@@ -217,7 +215,7 @@ Observation observe(NativeScene& source) {
                        {},
                        source.scene.viewCamera(),
                        source.scene.challenge().state(),
-                       source.scene.transition().phase()};
+                       source.scene.travel().transition().phase()};
     REQUIRE(result.native);
     for (const auto& player : source.scene.participants()) {
         result.players.push_back({player.actor.position(), player.actor.facing(), player.life,
@@ -431,8 +429,8 @@ void run(const Settings& settings) {
         REQUIRE(reference.unlocks.masks.empty());
         expected = observe(reference);
         if (!settings.secret) {
-            CAPTURE(reference.scene.scroll().active(), reference.scene.switchCutscene().active(),
-                    reference.scene.spawning());
+            CAPTURE(reference.scene.scroll().active(),
+                    reference.scene.travel().switchCutscene().active(), reference.scene.spawning());
             REQUIRE(std::ranges::any_of(reference.scene.participants(), [](const auto& player) {
                 return player.actor.save().progress().inventory.potions.size() < 5;
             }));

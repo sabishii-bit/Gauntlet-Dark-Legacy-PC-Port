@@ -14,6 +14,7 @@
 #include "engine/world/TreePose.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "TestSupport.h"
 #include "expansions/n64/bosses/LegendsBossAssets.h"
 #include "expansions/n64/formats/LegendsN64Critter.h"
@@ -23,6 +24,7 @@
 #include "game/critters/Combatant.h"
 #include "game/effects/CritterCueEmission.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayCombatFacade.h"
 
 namespace {
 using namespace gdl;
@@ -232,7 +234,7 @@ TEST_CASE("Native Chimera backs away ten a second through its death throes",
 TEST_CASE("Native Chimera attacks a grounded distant player through actual PlayScene entry",
           "[legends][native-chimera][native-chimera-gameplay][assets]") {
     ChimeraScene test;
-    auto& bosses = test.scene.bosses();
+    const auto& bosses = test.scene.bosses();
     REQUIRE(bosses.present());
     REQUIRE(bosses.view().kind == 35);
     const auto* const position = bosses.position();
@@ -442,9 +444,9 @@ TEST_CASE("Native Chimera scene breath remains at the rendered mouth between sim
     REQUIRE_FALSE(test.scene.spawning());
     REQUIRE(test.imported->opponentsReady());
     REQUIRE_FALSE(test.scene.animator(0)->entering());
-    test.scene.bosses().wake();
+    test::OpponentsSeam(test.scene).wakeBoss();
     REQUIRE(test.scene.bosses().resources().size() == 1);
-    auto& stock = *test.scene.bosses().resources().front();
+    const auto& stock = *test.scene.bosses().resources().front();
     struct Head {
         s32 id;
         const char* move;
@@ -475,8 +477,8 @@ TEST_CASE("Native Chimera scene breath remains at the rendered mouth between sim
             const auto node = stock.tree->findNode(head.node);
             REQUIRE(node);
             const EffectTrees::Effect* effect = nullptr;
-            for (usize i = 0; i < test.scene.effects().count(); ++i) {
-                const auto& candidate = test.scene.effects().effect(i);
+            for (usize i = 0; i < test.scene.combat().effects().count(); ++i) {
+                const auto& candidate = test.scene.combat().effects().effect(i);
                 if (candidate.tree && candidate.tree->name == head.effect) {
                     effect = &candidate;
                 }
@@ -488,7 +490,9 @@ TEST_CASE("Native Chimera scene breath remains at the rendered mouth between sim
             REQUIRE(head.meshNode < stock.tree->nodes.size());
             const auto model = stock.archive.models.find(stock.tree->nodes[head.meshNode].object);
             REQUIRE(model);
-            const auto& mesh = stock.archive.models.mesh(*model);
+            const auto* loadedMesh = test::OpponentsSeam(test.scene).loadBossMesh(0, *model);
+            REQUIRE(loadedMesh);
+            const auto& mesh = *loadedMesh;
             REQUIRE_FALSE(mesh.parts.empty());
             REQUIRE_FALSE(mesh.parts.front().indices.empty());
             const auto headVertex = mesh.vertices[mesh.parts.front().indices.front()].position;
@@ -572,7 +576,7 @@ TEST_CASE("Native Chimera combined breath retains the cancelling damage and effe
         REQUIRE_FALSE(test.scene.spawning());
         REQUIRE(test.imported->opponentsReady());
         REQUIRE_FALSE(test.scene.animator(0)->entering());
-        test.scene.bosses().wake();
+        test::OpponentsSeam(test.scene).wakeBoss();
         test.forceAttack(0, "SUPER", yaw);
         usize renderedFrames = 0;
         f32 greatestSeparation = 0;
@@ -580,10 +584,10 @@ TEST_CASE("Native Chimera combined breath retains the cancelling damage and effe
             test.step();
             REQUIRE(test.scene.bosses().moveName() == "SUPER");
             const EffectTrees::Effect* effect = nullptr;
-            for (usize i = 0; i < test.scene.effects().count(); ++i) {
-                const auto& candidate = test.scene.effects().effect(i);
+            for (usize i = 0; i < test.scene.combat().effects().count(); ++i) {
+                const auto& candidate = test.scene.combat().effects().effect(i);
                 if (candidate.tree && candidate.tree->name == "SUPERFIREFX") {
-                    REQUIRE(effect == nullptr); // one compound tree, not three independent cues
+                    REQUIRE(effect == nullptr);
                     effect = &candidate;
                 }
             }
@@ -644,7 +648,7 @@ TEST_CASE("Native Chimera's legend rite holds, slows and disarms nobody in its o
     constexpr u64 kAllLegends = 0x1f;
     ChimeraScene test{kAllLegends, 2};
     REQUIRE_FALSE(test.imported->legendRiteRestrainsParty());
-    auto& bosses = test.scene.bosses();
+    const auto& bosses = test.scene.bosses();
     const LegendRite& rite = bosses.legend();
     REQUIRE(rite.stage() == LegendRite::Stage::Carried);
     REQUIRE(rite.restrainsParty());
@@ -669,10 +673,9 @@ TEST_CASE("Native Chimera's legend rite holds, slows and disarms nobody in its o
         test.step(); // the gesture's recovery holds the feet
     }
     REQUIRE_FALSE(test.scene.animator(0)->conjuring());
-    test.step(); // the gesture's own pace (none) governs the step after it ends
-    // Engaged, the party still walks at its own pace, faster than the base game's crawl allows.
+    test.step();
     constexpr f32 kCrawlStep = 2.0f / 60.0f;
-    bosses.wake();
+    test::OpponentsSeam(test.scene).wakeBoss();
     REQUIRE(bosses.view().engaged);
     const auto walked = [&] {
         input[0].move = {{0, 1}, 1};

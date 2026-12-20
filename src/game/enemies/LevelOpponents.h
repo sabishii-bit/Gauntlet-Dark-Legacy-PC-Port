@@ -190,8 +190,7 @@ public:
         }
         return std::ranges::any_of(m_yells, [](SoundHandle yell) { return yell != kNoSound; });
     }
-    /** Outside-pool phases that can change bodies, items, or missile blockers.
-     * Ordinary native enemies and generators alone do not trigger this gate. */
+    usize recordedYells() const { return m_sim.yells.size(); }
     bool hasUncapturedState() const;
     /** `stops` are what else stands in the way of the swarm's missiles, `walkedInto` what
      * of the fixtures stands where the great ones walk. */

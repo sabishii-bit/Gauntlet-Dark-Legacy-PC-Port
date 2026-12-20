@@ -33,6 +33,7 @@
 #include "game/app/Scenario.h"
 #include "game/console/ConsoleHost.h"
 #include "game/console/ConsoleListings.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 #include "game/tower/TowerGateways.h"
 
 namespace gdl::game {
@@ -238,8 +239,12 @@ void Gauntlet::consoleLegendsUnlockTower(DevConsole& console) {
         const auto unlocks = LegendsN64Unlocks::decode(readFile(*program));
         s32 changed = 0;
         for (s32 player = 0; player < PlayScene::kPlayerCount; ++player) {
-            if (auto* save = m_play->scene.liveSave(player)) {
-                if (unlocks.unlockAll(save->progress().legendsProgress(LegendsPlatform::N64))) {
+            if (const auto* current = m_play->scene.liveSave(player)) {
+                auto save = *current;
+                const bool unlocked =
+                    unlocks.unlockAll(save.progress().legendsProgress(LegendsPlatform::N64));
+                m_play->scene.replaceSave(player, std::move(save));
+                if (unlocked) {
                     ++changed;
                 }
             }
@@ -326,11 +331,13 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
     if (internalTravel &&
         !(imported != nullptr && imported->travelRequested() && m_play->scene.leaving() &&
           (nativeDeparture
-               ? nativeDeparture->covered(m_play->scene.transition().covering())
-               : m_play->scene.transition().covering() && m_play->scene.departure().finished()))) {
+               ? nativeDeparture->covered(m_play->scene.travel().transition().covering())
+               : m_play->scene.travel().transition().covering() &&
+                     m_play->scene.travel().departure().finished()))) {
         return refuse("The native departure has not finished.");
     }
-    if (gateway && !(m_play->scene.gatewayDeparture() && m_play->scene.transition().covering())) {
+    if (gateway &&
+        !(m_play->scene.gatewayDeparture() && m_play->scene.travel().transition().covering())) {
         return refuse("The departure through the gateway has not finished.");
     }
     const PlaySession* const left = m_play.get();
@@ -426,13 +433,13 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
                                         native->announceProgress(seen, party, ending);
             std::optional<formats::LegendsMapStart> arrival;
             if (tower) {
-                const std::optional<std::string> left =
+                const std::optional<std::string> leftMap =
                     opening.left ? opening.left
                     : departed != nullptr && departed->platform() == opening.platform
                         ? std::optional{paths::utf8(departed->directory().filename())}
                         : std::nullopt;
-                if (left) {
-                    arrival = native->towerArrival(map.starts, *left, party, ceremonyQueued);
+                if (leftMap) {
+                    arrival = native->towerArrival(map.starts, *leftMap, party, ceremonyQueued);
                 }
             }
             LegendsTraversal entrance;
@@ -597,7 +604,7 @@ bool Gauntlet::commitLegendsProgress() {
             const auto after = std::ranges::find_if(visiting, [&](const PartyMember& member) {
                 return member.player == before.player;
             });
-            auto* live = m_legendsOrigin->scene.liveSave(before.player);
+            const auto* live = m_legendsOrigin->scene.liveSave(before.player);
             if (!live) {
                 m_console.print("The native visit could not be returned to its original party.");
                 return false;
@@ -615,7 +622,7 @@ bool Gauntlet::commitLegendsProgress() {
             changes.emplace_back(before.player, std::move(candidate));
         }
         for (auto& [player, save] : changes) {
-            *m_legendsOrigin->scene.liveSave(player) = std::move(save);
+            m_legendsOrigin->scene.replaceSave(player, std::move(save));
             const auto returned = std::ranges::find(visiting, player, &PartyMember::player);
             m_legendsOrigin->scene.setSaveSlot(player, returned->slot);
             m_legendsOrigin->scene.restat(player);
@@ -628,12 +635,14 @@ bool Gauntlet::commitLegendsProgress() {
         return true;
     }
     const s32 player = traversal->actor().player();
-    auto* live = m_play->scene.liveSave(player);
-    if (!live || !m_legendsPreview.transferProgress(*live)) {
+    const auto* live = m_play->scene.liveSave(player);
+    auto updated = live ? *live : CharacterSave{};
+    if (!live || !m_legendsPreview.transferProgress(updated)) {
         m_console.print("Legends rewards were not applied: the parked character changed during "
                         "this visit. Its newer state was preserved.");
         return false;
     }
+    m_play->scene.replaceSave(player, std::move(updated));
     m_play->scene.restat(player);
     return true;
 }

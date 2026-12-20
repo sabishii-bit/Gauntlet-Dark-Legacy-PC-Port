@@ -328,7 +328,7 @@ TEST_CASE("native Thunder Hammer outputs replay without vibrating twice",
 TEST_CASE("authored trap damage emits a value cue instead of calling the controller",
           "[play-scene-output][play-scene-output-damage][assets]") {
     auto f = std::make_unique<Fixture>("G1");
-    const auto& traps = f->scene.traps();
+    const auto& traps = f->scene.fixtures().traps();
     usize spike = traps.size();
     for (usize index = 0; index < traps.size(); ++index) {
         const auto& trap = traps.trap(index);

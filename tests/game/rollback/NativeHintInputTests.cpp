@@ -19,6 +19,7 @@
 #include "game/audio/SceneSoundEvents.h"
 #include "game/level/LevelTriggers.h"
 #include "game/online/NativeRollbackDriver.h"
+#include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/tower/TowerWelcome.h"
 #include "game/widgets/BurnDialogueScroll.h"
 
@@ -137,12 +138,12 @@ struct Pair {
     explicit Pair(u8 delay, bool live = false)
         : host(std::make_unique<Peer>(1, delay, live)),
           guest(std::make_unique<Peer>(2, delay, live)) {
-        for (u32 tick = 0; tick < 900 && !host->scene.hints().active(); ++tick) {
+        for (u32 tick = 0; tick < 900 && !host->scene.dialogue().hintMenu().active(); ++tick) {
             step();
         }
-        REQUIRE(host->scene.hints().active());
-        REQUIRE(guest->scene.hints().active());
-        REQUIRE(host->scene.hints().topics().definition().playerLabel == "Player 4");
+        REQUIRE(host->scene.dialogue().hintMenu().active());
+        REQUIRE(guest->scene.dialogue().hintMenu().active());
+        REQUIRE(host->scene.dialogue().hintMenu().topics().definition().playerLabel == "Player 4");
     }
     void pump() {
         using A = NativeRollbackDriver::Admission;
@@ -235,7 +236,7 @@ TEST_CASE("Sumner topic revisions reject old pages backs closes and tolerate byt
 TEST_CASE("native sparse-seat Sumner mouse clicks survive a stall exactly once",
           "[native-rollback-lifecycle][hint-input][assets]") {
     Pair pair(0);
-    const auto& menu = pair.guest->scene.hints();
+    const auto& menu = pair.guest->scene.dialogue().hintMenu();
     const auto pointer = click(menu.topics(), 1);
     PlayInput clickInput;
     clickInput.menu = pointer;
@@ -274,21 +275,21 @@ TEST_CASE("native sparse-seat Sumner mouse clicks survive a stall exactly once",
     for (const auto* peer : {pair.host.get(), pair.guest.get()}) {
         REQUIRE_FALSE(peer->last.frames.empty());
         CHECK(peer->last.frames.back().input.commands[3].hintTopic == 2);
-        REQUIRE(peer->scene.hints().reading());
-        CHECK(peer->scene.hints().page().definition().title == "The Lich");
+        REQUIRE(peer->scene.dialogue().hintMenu().reading());
+        CHECK(peer->scene.dialogue().hintMenu().page().definition().title == "The Lich");
     }
     SessionInputs::Frame back;
     back[0].menu.back = true;
     pair.step({}, back);
-    REQUIRE_FALSE(pair.host->scene.hints().reading());
+    REQUIRE_FALSE(pair.host->scene.dialogue().hintMenu().reading());
     for (s32 tick = 0; tick < 8; ++tick) {
         pair.step();
-        CHECK_FALSE(pair.host->scene.hints().reading());
-        CHECK_FALSE(pair.guest->scene.hints().reading());
+        CHECK_FALSE(pair.host->scene.dialogue().hintMenu().reading());
+        CHECK_FALSE(pair.guest->scene.dialogue().hintMenu().reading());
         CHECK(pair.guest->last.frames.back().input.commands[3].hintTopic == 0);
     }
-    CHECK(pair.host->scene.hints().topics().selection() == 1);
-    CHECK(pair.guest->scene.hints().topics().selection() == 1);
+    CHECK(pair.host->scene.dialogue().hintMenu().topics().selection() == 1);
+    CHECK(pair.guest->scene.dialogue().hintMenu().topics().selection() == 1);
 }
 
 TEST_CASE("Sumner checks the semantic sender against the live menu owner",
@@ -440,7 +441,7 @@ TEST_CASE("online, Sumner's scroll holds only its reader while the other players
     const s32 readerName = member(*pair.host, kReader).nameTicks;
     const s32 playerName = member(*pair.host, kPlayer).nameTicks;
     REQUIRE(playerName > kWalkTicks);
-    const AnimationPlayer& sumner = pair.host->scene.sumner().animation();
+    const AnimationPlayer& sumner = pair.host->scene.dialogue().sumner().animation();
     REQUIRE(sumner.playing());
     const f32 tickFrames =
         1.0f / (static_cast<f32>(pair.host->scene.simulationTickRate()) * sumner.secondsPerFrame());
@@ -479,7 +480,7 @@ TEST_CASE("online, Sumner's scroll holds only its reader while the other players
     bool struck = false;
     for (s32 tick = 0; tick < kStrikeTicks; ++tick) {
         for (const Peer* peer : peers) {
-            CHECK(peer->scene.hints().reading());
+            CHECK(peer->scene.dialogue().hintMenu().reading());
             CHECK_FALSE(striking(*peer, kReader));
             CHECK(member(*peer, kReader).actor.position() == readerAt);
         }
@@ -487,7 +488,7 @@ TEST_CASE("online, Sumner's scroll holds only its reader while the other players
         pair.step();
     }
     CHECK(struck);
-    REQUIRE(pair.guest->scene.hints().reading());
+    REQUIRE(pair.guest->scene.dialogue().hintMenu().reading());
     CHECK(rendered(*pair.guest).draws > 0);
     CHECK(rendered(*pair.host).draws == 0);
     SessionInputs::Frame back;
@@ -498,8 +499,8 @@ TEST_CASE("online, Sumner's scroll holds only its reader while the other players
     CHECK(heardScroll(*pair.host) == 0);
     for (s32 tick = 0; tick < kStrikeTicks; ++tick) {
         for (const Peer* peer : peers) {
-            REQUIRE(peer->scene.hints().active());
-            CHECK_FALSE(peer->scene.hints().reading());
+            REQUIRE(peer->scene.dialogue().hintMenu().active());
+            CHECK_FALSE(peer->scene.dialogue().hintMenu().reading());
             CHECK_FALSE(striking(*peer, kReader));
             CHECK(member(*peer, kReader).actor.position() == readerAt);
         }
@@ -515,7 +516,7 @@ TEST_CASE("online, Sumner's scroll holds only its reader while the other players
             const_cast<PlayerActor*>(peer->scene.actor(seat))->place(at);
         }
     };
-    const u8 revision = pair.host->scene.hints().revision();
+    const u8 revision = pair.host->scene.dialogue().hintMenu().revision();
     put(kReader, awaySpot);
     pair.step();
     CHECK_FALSE(
@@ -528,8 +529,7 @@ TEST_CASE("online, Sumner's scroll holds only its reader while the other players
         pair.step();
         for (const Peer* peer : peers) {
             REQUIRE(peer->scene.hintScrollOwner() == kReader);
-            CHECK(peer->scene.hints().revision() == revision);
-            // Nor does the tower's notice, due all along, open over it.
+            CHECK(peer->scene.dialogue().hintMenu().revision() == revision);
             CHECK_FALSE(peer->scene.scroll().active());
         }
     }
@@ -545,7 +545,7 @@ TEST_CASE("online, Sumner's scroll holds only its reader while the other players
     SessionInputs::Frame leave;
     leave[0].menu.back = true;
     pair.step({}, leave);
-    REQUIRE(pair.host->scene.hints().burning());
+    REQUIRE(pair.host->scene.dialogue().hintMenu().burning());
     CHECK(heard(*pair.guest, burnCue) == 1);
     CHECK(heardScroll(*pair.host) == 0);
     const Shown burning = rendered(*pair.guest);
@@ -554,7 +554,8 @@ TEST_CASE("online, Sumner's scroll holds only its reader while the other players
     const Shown elsewhere = rendered(*pair.host);
     CHECK(elsewhere.draws == 0);
     CHECK(elsewhere.uploads == 0);
-    for (s32 tick = 0; tick < kBurnTicks && pair.host->scene.hints().active(); ++tick) {
+    for (s32 tick = 0; tick < kBurnTicks && pair.host->scene.dialogue().hintMenu().active();
+         ++tick) {
         for (const Peer* peer : peers) {
             CHECK_FALSE(peer->scene.scroll().active());
         }
@@ -564,7 +565,7 @@ TEST_CASE("online, Sumner's scroll holds only its reader while the other players
         pair.step();
     }
     for (const Peer* peer : peers) {
-        REQUIRE_FALSE(peer->scene.hints().active());
+        REQUIRE_FALSE(peer->scene.dialogue().hintMenu().active());
         REQUIRE(peer->scene.scroll().active());
         CHECK(member(*peer, kPlayer).actor.save().progress().crystals[kNoticeRealm] == -1);
     }

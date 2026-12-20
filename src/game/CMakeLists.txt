@@ -241,8 +241,6 @@ add_library(game STATIC
     players/CursorAim.cpp
     console/NoclipMotion.cpp
     players/PlayerActor.h
-    players/SceneryStep.cpp
-    players/SceneryStep.h
     players/PlayerActor.cpp
     players/PlayerCapture.h
     players/PlayerCapture.cpp
@@ -554,20 +552,22 @@ add_library(game STATIC
     party/PlayerHealth.cpp
     scenes/play/PlayHistoryProxy.h
     scenes/play/PlayRecords.h
-    scenes/play/PlaySessionContext.h
-    scenes/play/PlaySessionContext.cpp
+    scenes/play/PlayLevelContext.h
+    scenes/play/PlayLevelContext.cpp
     scenes/play/PlayPartyFacade.h
     scenes/play/PlayPartyFacade.cpp
+    scenes/play/PlayAttackFacade.h
+    scenes/play/PlayOpponentFacade.h
     scenes/play/PlayCombatFacade.h
     scenes/play/PlayCombatFacade.cpp
     scenes/play/PlayDialogueMediator.h
     scenes/play/PlayDialogueMediator.cpp
     scenes/play/PlayTravelFacade.h
     scenes/play/PlayTravelFacade.cpp
-    scenes/play/PlayCameraChain.h
-    scenes/play/PlayCameraChain.cpp
-    scenes/play/PlayOutputJournal.h
-    scenes/play/PlayOutputJournal.cpp
+    scenes/play/PlayCameraFacade.h
+    scenes/play/PlayCameraFacade.cpp
+    scenes/play/PlayOutputFacade.h
+    scenes/play/PlayOutputFacade.cpp
     scenes/play/PlayShopFacade.h
     scenes/play/PlayShopFacade.cpp
     scenes/play/PlayHudFacade.h
@@ -590,10 +590,8 @@ add_library(game STATIC
     scenes/play/PlayPortalMediator.cpp
     scenes/play/PlayTickContext.h
     scenes/play/PlayTickContext.cpp
-    scenes/play/PlayRewindFacade.h
-    scenes/play/PlayRewindFacade.cpp
-    scenes/play/PlayStageFacade.h
-    scenes/play/PlayStageFacade.cpp
+    scenes/play/PlayMementoOriginator.h
+    scenes/play/PlayMementoOriginator.cpp
     scenes/PlayScene.cpp
     scenes/SharedConsoleVerbs.h
     scenes/SharedConsoleVerbs.cpp
@@ -605,8 +603,8 @@ add_library(game STATIC
     scenes/FixtureConsoleCommands.cpp
     scenes/ConsoleReplies.h
     scenes/ConsoleReplies.cpp
-    scenes/ConsoleStage.h
-    scenes/ConsoleStage.cpp
+    scenes/ConsoleStageFacade.h
+    scenes/ConsoleStageFacade.cpp
     scenes/ConsoleTravel.h
     scenes/ConsoleTravel.cpp
     scenes/SceneDescription.h

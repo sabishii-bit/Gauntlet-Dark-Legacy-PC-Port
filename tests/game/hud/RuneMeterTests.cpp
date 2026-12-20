@@ -13,6 +13,7 @@
 #include "game/hud/HudView.h"
 #include "game/hud/RuneMeter.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayHudFacade.h"
 
 namespace {
 using namespace gdl;
@@ -139,7 +140,7 @@ TEST_CASE("the level scene binds its authored runestone and stops the finder whe
     party[0].save.progress().relics.addShard(9);
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party));
-    REQUIRE(scene.runeMeter().visible());
+    REQUIRE(scene.overlay().runeMeter().visible());
     std::optional<usize> stone;
     for (usize i = 0; i < world.placedItems().size(); ++i) {
         if (world.placedItems().item(i).subtype == ItemInfo::kRunestone) {
@@ -151,11 +152,11 @@ TEST_CASE("the level scene binds its authored runestone and stops the finder whe
         scene.update(1.0 / 30, {});
     }
     REQUIRE_FALSE(scene.spawning());
-    REQUIRE(scene.runeMeter().visible());
+    REQUIRE(scene.overlay().runeMeter().visible());
     world.discardItem(*stone);
     scene.update(1.0 / 30, {});
-    CHECK_FALSE(scene.runeMeter().visible());
+    CHECK_FALSE(scene.overlay().runeMeter().visible());
     scene.close();
-    CHECK_FALSE(scene.runeMeter().visible());
+    CHECK_FALSE(scene.overlay().runeMeter().visible());
 }
-} // namespace
+}

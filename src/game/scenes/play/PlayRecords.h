@@ -86,7 +86,7 @@ public:
     PlayMemento& operator=(const PlayMemento&) = delete;
 
 private:
-    friend class PlayRewindFacade;
+    friend class PlayMementoOriginator;
     struct Data;
     std::unique_ptr<Data> m_data;
 };

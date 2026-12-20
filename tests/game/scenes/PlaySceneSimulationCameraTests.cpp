@@ -9,6 +9,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "TestSupport.h"
 #include "game/combat/MissileTarget.h"
 #include "game/enemies/Enemies.h"
@@ -246,13 +247,11 @@ TEST_CASE("the shared view holds every seat of a party inside it, except under n
     for (const MissileTarget& enemy : scene.enemies().targets()) {
         EnemyHit fatal{};
         fatal.damage = kFatal;
-        scene.enemies().hurt(enemy.id, fatal);
+        test::OpponentsSeam(scene).hurtEnemy(enemy.id, fatal);
     }
     for (usize generator = 0; generator < scene.generators().count(); ++generator) {
-        (void)scene.generators().strike(static_cast<s32>(generator), kFatal, -1);
+        (void)test::OpponentsSeam(scene).strikeGenerator(static_cast<s32>(generator), kFatal, -1);
     }
-    // The other two first walk back from the way out for half a second, so that the party is
-    // spread enough for the run, unheld, to leave the view it would be held in.
     constexpr u32 kBackTicks = 30;
     for (u32 tick = 0; tick < kBackTicks + 120; ++tick) {
         PlayScene::Inputs inputs;

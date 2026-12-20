@@ -20,6 +20,7 @@
 #include "game/scenes/AfterLevelScene.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/PlayerSelectScene.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
 using namespace gdl;
@@ -182,7 +183,7 @@ TEST_CASE("Tower promotion speaks Pojo instead of the underlying class name",
     options.position = Vec3{10000, 0, 10000};
     options.welcome = false;
     REQUIRE(scene.open(device, context, world, party, options));
-    REQUIRE(scene.promotion().active());
+    REQUIRE(scene.travel().promotion().active());
     sounds.stopAll();
     std::array<f32, 96000> flush{};
     mixer.mix(flush);

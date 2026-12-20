@@ -12,6 +12,12 @@ function(gdl_add_debug_reports target)
 endfunction()
 add_subdirectory(expansions/audio)
 
+set(GDL_PLAY_SCENE_TESTS
+    game/scenes/PlaySceneTests.cpp game/scenes/PlaySceneArrivalTests.cpp
+    game/scenes/PlaySceneDepartureTests.cpp game/scenes/PlaySceneSurvivalTests.cpp
+    game/scenes/PlaySceneProgressionTests.cpp game/scenes/PlaySceneChimeraTests.cpp
+    game/scenes/PlaySceneArenaTests.cpp game/scenes/PlaySceneAbilitiesTests.cpp
+    game/scenes/PlaySceneEncountersTests.cpp game/scenes/PlaySceneDeveloperTests.cpp)
 include(UnitTests.cmake)
 
 target_link_libraries(tests PRIVATE gdl::engine gdl::formats gdl::game Catch2::Catch2WithMain SDL3::SDL3)
@@ -49,7 +55,7 @@ add_executable(playerformtests game/party/PojoTests.cpp game/party/PojoVoiceTest
     game/effects/EffectTreesTests.cpp
     game/party/PlayerAttacksTests.cpp
     game/party/PlayerAttacksBlowPathsTests.cpp
-    game/party/PartyPickupsTests.cpp game/scenes/PlaySceneTests.cpp
+    game/party/PartyPickupsTests.cpp ${GDL_PLAY_SCENE_TESTS}
     game/characters/CharacterProfileTests.cpp
     game/party/PowerupCompanionTests.cpp fixtures/NativeModelFixture.cpp
     fixtures/ReferenceObj.cpp fixtures/NativeSoundBank.cpp)
@@ -57,7 +63,8 @@ target_link_libraries(playerformtests PRIVATE gdl::game Catch2::Catch2WithMain)
 gdl_add_debug_reports(playerformtests)
 target_include_directories(playerformtests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(playerformtests PRIVATE
-    GDL_TEST_ASSET_DIR="${GDL_ASSET_DIR}" GDL_TEST_DATA_DIR="${GDL_DATA_DIR}")
+    GDL_TEST_ASSET_DIR="${GDL_ASSET_DIR}" GDL_TEST_UNPACKED_DIR="${GDL_UNPACKED_DIR}"
+    GDL_TEST_DATA_DIR="${GDL_DATA_DIR}")
 gdl_apply_compiler_options(playerformtests)
 set_target_properties(playerformtests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>")
 if(GDL_ENABLE_NETPLAY)
@@ -73,6 +80,7 @@ if(GDL_ENABLE_NETPLAY)
     target_link_libraries(netplaytests PRIVATE gdl::game gdl::engine_net Catch2::Catch2WithMain)
     gdl_add_debug_reports(netplaytests)
     target_include_directories(netplaytests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_definitions(netplaytests PRIVATE GDL_TEST_DATA_DIR="${GDL_DATA_DIR}")
     gdl_apply_compiler_options(netplaytests)
     set_target_properties(netplaytests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>")
     # Focused native gameplay regressions without rebuilding unrelated test suites.
@@ -189,6 +197,8 @@ if(GDL_ENABLE_NETPLAY)
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineNativeBootstrapTests.cpp game/online/NativeOnlinePlayTests.cpp
         game/online/NativeOnlinePlaySecretTests.cpp
+        game/online/NativeOnlineInputTests.cpp
+        game/online/NativeOnlineTravelTests.cpp
         game/online/TowerShopTests.cpp game/online/TowerShopSavePointTests.cpp
         game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp
         game/rollback/SimulationObservationTests.cpp game/scenes/PlaySceneSimulationCameraTests.cpp
@@ -230,7 +240,8 @@ if(GDL_ENABLE_NETPLAY)
         engine/world/AnimationPlayerTests.cpp
         game/scenes/PlaySceneLocalRewindTests.cpp
         game/scenes/PlaySceneConsoleTests.cpp
-        game/scenes/ConsoleStageTests.cpp
+        game/scenes/PlaySceneCommandPlaybackTests.cpp
+        game/scenes/ConsoleStageFacadeTests.cpp
         game/scenes/PlaySceneOutputTests.cpp
         game/rollback/SimulationObserverBossTests.cpp
         game/rollback/NativeRollbackSceneTests.cpp
@@ -308,7 +319,10 @@ if(GDL_ENABLE_NETPLAY)
         game/netplay/NativeAgreementSceneTests.cpp
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineSessionTests.cpp game/netplay/OnlineNativeBootstrapTests.cpp
-        game/online/NativeOnlinePlayTests.cpp game/online/TowerShopTests.cpp
+        game/online/NativeOnlinePlayTests.cpp
+        game/online/NativeOnlinePlaySecretTests.cpp
+        game/online/NativeOnlineInputTests.cpp
+        game/online/NativeOnlineTravelTests.cpp game/online/TowerShopTests.cpp
         game/online/TowerShopSavePointTests.cpp
         game/app/OnlineRunTests.cpp
         game/netplay/NativeCampaignTransportTests.cpp
@@ -326,12 +340,13 @@ if(GDL_ENABLE_NETPLAY)
         game/audio/VoiceQueueTests.cpp game/audio/LevelSoundscapeTests.cpp
         game/bosses/BossSequenceTests.cpp fixtures/NativeSoundBank.cpp fixtures/NativeModelFixture.cpp
         fixtures/ReferenceObj.cpp game/party/PlayerAttacksTests.cpp game/party/PartyPickupsTests.cpp
-        game/scenes/PlaySceneTests.cpp engine/math/Mt19937Tests.cpp)
+        ${GDL_PLAY_SCENE_TESTS} engine/math/Mt19937Tests.cpp)
     target_link_libraries(simulationtests PRIVATE gdl::game Catch2::Catch2WithMain)
     gdl_add_debug_reports(simulationtests)
     target_include_directories(simulationtests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(simulationtests PRIVATE
-        GDL_TEST_ASSET_DIR="${GDL_ASSET_DIR}" GDL_TEST_DATA_DIR="${GDL_DATA_DIR}")
+        GDL_TEST_ASSET_DIR="${GDL_ASSET_DIR}" GDL_TEST_UNPACKED_DIR="${GDL_UNPACKED_DIR}"
+        GDL_TEST_DATA_DIR="${GDL_DATA_DIR}")
     gdl_apply_compiler_options(simulationtests)
     if(MSVC)
         target_link_options(simulationtests PRIVATE /STACK:16777216) # as the suite's, below
@@ -342,7 +357,8 @@ target_sources(tests PRIVATE engine/io/Sha256Tests.cpp game/netplay/AssetDigestT
     game/netplay/NativeTreeCheckTests.cpp
     game/scenes/PlaySceneLocalRewindTests.cpp
     game/scenes/PlaySceneConsoleTests.cpp
-    game/scenes/ConsoleStageTests.cpp
+    game/scenes/PlaySceneCommandPlaybackTests.cpp
+    game/scenes/ConsoleStageFacadeTests.cpp
     game/scenes/PlaySceneOutputTests.cpp
     game/rollback/SimulationObserverBossTests.cpp
     game/rollback/NativeRollbackSceneTests.cpp
@@ -360,6 +376,8 @@ target_sources(tests PRIVATE engine/io/Sha256Tests.cpp game/netplay/AssetDigestT
     game/rollback/MatchLockstepTests.cpp game/netplay/NativeAgreementTests.cpp
     game/netplay/OnlineNativeBootstrapTests.cpp game/online/NativeOnlinePlayTests.cpp
     game/online/NativeOnlinePlaySecretTests.cpp
+    game/online/NativeOnlineInputTests.cpp
+    game/online/NativeOnlineTravelTests.cpp
     game/online/TowerShopTests.cpp game/online/TowerShopSavePointTests.cpp
     game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp game/audio/SpeechTimingTests.cpp)
 target_link_libraries(tests PRIVATE Vulkan::Headers volk::volk GPUOpen::VulkanMemoryAllocator)

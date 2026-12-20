@@ -19,14 +19,12 @@
 #include "game/level/LockedGates.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/SceneSelection.h"
-#include "game/scenes/play/PlayConsoleFacade.h"
 
 namespace gdl::game {
 
 namespace {
 using Arguments = ConsoleCommand::Arguments;
 
-/** A door or chest of the level in play the console can name. */
 struct ConsoleFixture {
     SceneSelection::Kind kind = SceneSelection::Kind::Gate;
     usize index = 0;
@@ -46,7 +44,7 @@ std::vector<ConsoleFixture> consoleFixtures(const FixtureConsoleAccess& access) 
         return fixtures;
     }
     const WorldLayout& layout = world->layout();
-    const LockedGates& gates = scene->gates();
+    const LockedGates& gates = scene->fixtures().gates();
     for (usize i = 0; i < gates.size(); ++i) {
         if (gates.gate(i).shown) {
             fixtures.push_back(
@@ -55,7 +53,7 @@ std::vector<ConsoleFixture> consoleFixtures(const FixtureConsoleAccess& access) 
                  {std::format("gate#{}", i), instanceName(layout, gates.gate(i).instance)}});
         }
     }
-    const Chests& chests = scene->chests();
+    const Chests& chests = scene->fixtures().chests();
     for (usize i = 0; i < chests.size(); ++i) {
         if (chests.chest(i).shown && !chests.chest(i).gone) {
             fixtures.push_back(
@@ -134,7 +132,7 @@ void activate(const FixtureConsoleAccess& access, DevConsole& console, Arguments
         return;
     }
     const SwitchEntry& entry = switches[found[0]];
-    if (!scene->console().pressSwitch(static_cast<usize>(entry.index))) {
+    if (!scene->pressSwitch(static_cast<usize>(entry.index))) {
         console.print(std::format("switch#{} {} is not for this party, or stands open for good",
                                   entry.index, entry.name));
         return;
@@ -145,7 +143,6 @@ void activate(const FixtureConsoleAccess& access, DevConsole& console, Arguments
                                     entry.index, entry.name, entry.target));
 }
 
-/** lock's or unlock's body, as `verb` says, for a door or chest. */
 void changeLock(const FixtureConsoleAccess& access, DevConsole& console, Arguments arguments,
                 LockVerb verb) {
     const bool unlock = verb == LockVerb::Unlock;
@@ -154,8 +151,6 @@ void changeLock(const FixtureConsoleAccess& access, DevConsole& console, Argumen
         console.print(request.error());
         return;
     }
-    // A character's code is the profile's form, which claims it first; without that form the
-    // command says how it is used.
     if (request->character) {
         console.print(lockUsage(verb));
         return;
@@ -193,8 +188,8 @@ void changeLock(const FixtureConsoleAccess& access, DevConsole& console, Argumen
                                   ? fixture.entry.token
                                   : std::format("{} {}", fixture.entry.token, fixture.entry.name);
     if (fixture.kind == SceneSelection::Kind::Gate) {
-        const bool done = unlock ? scene->console().unlockGate(fixture.index)
-                                 : scene->console().lockGate(fixture.index);
+        const bool done =
+            unlock ? scene->unlockGate(fixture.index) : scene->lockGate(fixture.index);
         if (!done) {
             console.print(std::format("{} is {} already", label, unlock ? "open" : "shut"));
         } else {
@@ -203,14 +198,14 @@ void changeLock(const FixtureConsoleAccess& access, DevConsole& console, Argumen
         }
         return;
     }
-    if (!scene->console().setChestLocked(fixture.index, !unlock)) {
+    if (!scene->setChestLocked(fixture.index, !unlock)) {
         console.print(std::format("{} is open already", label));
         return;
     }
     console.print(unlock ? std::format("{} unlocked: it opens without a key", label)
                          : std::format("{} locked: a key opens it", label));
 }
-} // namespace
+}
 
 std::vector<SwitchEntry> switchesInPlay(const LevelWorld& world) {
     std::vector<SwitchEntry> switches;
@@ -258,4 +253,4 @@ void registerFixtureConsoleCommands(ConsoleHost& host, const FixtureConsoleAcces
         [access](Arguments arguments) { return lockWords(access, arguments); }));
 }
 
-} // namespace gdl::game
+}

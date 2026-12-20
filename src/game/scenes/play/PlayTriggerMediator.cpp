@@ -4,7 +4,7 @@
 
 namespace gdl::game {
 void PlayTriggerMediator::advanceTriggers(f32 seconds) {
-    m_session.world()->updateTriggers(seconds, visitors(), false, occupiedFloors());
+    m_world->updateTriggers(seconds, visitors(), false, occupiedFloors());
     m_combat.syncFloors();
     m_travel.syncFloors();
     handleTriggerEvents();
@@ -16,7 +16,7 @@ std::vector<TriggerVisitor> PlayTriggerMediator::visitors() const {
         if (m_party.isDown(i) || m_party.member(i).ghost) {
             continue;
         }
-        const PlayerActor& actor = m_party.actorAt(i);
+        const PlayerActor& actor = m_party.member(i).actor;
         TriggerVisitor visitor;
 
         visitor.position = actor.stepAim();
@@ -30,7 +30,7 @@ std::vector<TriggerVisitor> PlayTriggerMediator::visitors() const {
 
         if (m_party.member(i).floor.object >= 0) {
             visitor.floorObject = m_party.member(i).floor.object;
-        } else if (const auto floor = m_session.world()->collision().floorAt(
+        } else if (const auto floor = m_world->collision().floorAt(
                        visitor.position, 0.5f, 1.0f, 0.0f, WorldCollision::kPlayerSide,
                        WorldCollision::Prober::Player)) {
             visitor.floorObject = floor->object;
@@ -54,7 +54,7 @@ std::vector<s32> PlayTriggerMediator::occupiedFloors() const {
             if (state && !state->asleep) {
                 if (const s32 floor = enemies.floorOf(enemy); floor >= 0) {
                     out.push_back(floor);
-                } else if (const auto contact = m_session.world()->collision().floorAt(
+                } else if (const auto contact = m_world->collision().floorAt(
                                enemies.positionOf(enemy), 0.1f, 0.1f)) {
                     out.push_back(contact->object);
                 }
@@ -68,7 +68,7 @@ std::vector<s32> PlayTriggerMediator::occupiedFloors() const {
             continue;
         }
         if (const auto contact =
-                m_session.world()->collision().floorAt(critters.positionOf(critter), 0.1f, 0.1f)) {
+                m_world->collision().floorAt(critters.positionOf(critter), 0.1f, 0.1f)) {
             out.push_back(contact->object);
         }
     }
@@ -76,13 +76,12 @@ std::vector<s32> PlayTriggerMediator::occupiedFloors() const {
 }
 
 void PlayTriggerMediator::handleTriggerEvents() {
-    m_triggerCues.handle(
-        *m_session.world(), m_audio, m_session.services().sounds, m_session.switchCutscene(),
+    m_travel.handleTriggers(
+        m_triggerCues,
         {.help = [this](s32 id, usize index) { return m_hudLayer.postHelp(id, index); },
          .openMessage = [this](std::string_view name,
                                usize page) { return m_dialogue.openMessage(name, page); },
-         .shake =
-             [this] { m_session.shake().start(CameraShake::Target::Attention, 0, 180, 0.1f, 100); },
+         .shake = [this] { m_combat.shakeAttention(); },
          .helpAt = [this](s32 id,
                           const Vec3& position) { return m_hudLayer.postAt(id, position); }});
 }

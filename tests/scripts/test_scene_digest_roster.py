@@ -40,12 +40,11 @@ def function_body(text, signature):
 
 class SceneDigestRosterTests(unittest.TestCase):
     def test_samples_keep_their_names_and_order(self):
-        text = (SCENES / "play/PlayRewindFacade.cpp").read_text(encoding="utf-8")
-        body = function_body(text, "bool PlayRewindFacade::appendSceneDigest(")
-        self.assertIsNotNone(body, "Missing PlayRewindFacade::appendSceneDigest")
-        roster = function_body(text, "PlayRewindFacade::sceneOwners(")
-        self.assertIsNotNone(roster, "Missing PlayRewindFacade::sceneOwners")
-        # clang-format may break a call after its parenthesis.
+        text = (SCENES / "play/PlayMementoOriginator.cpp").read_text(encoding="utf-8")
+        body = function_body(text, "bool PlayMementoOriginator::appendSceneDigest(")
+        self.assertIsNotNone(body, "Missing PlayMementoOriginator::appendSceneDigest")
+        roster = function_body(text, "PlayMementoOriginator::sceneOwners(")
+        self.assertIsNotNone(roster, "Missing PlayMementoOriginator::sceneOwners")
         measured = [(m.start(), m.group(1))
                     for m in re.finditer(r'\bmeasured\(\s*"([a-z0-9-]+)"', body)]
         owners = re.findall(r'\bsample\(\s*"([a-z0-9-]+)"', roster)
@@ -60,9 +59,9 @@ class SceneDigestRosterTests(unittest.TestCase):
                          [SCHEMA], HOW)
 
     def test_resources_are_sampled_before_the_scene(self):
-        text = (SCENES / "play/PlayRewindFacade.cpp").read_text(encoding="utf-8")
-        body = function_body(text, "PlayRewindFacade::nativeAgreementDigest(")
-        self.assertIsNotNone(body, "Missing PlayRewindFacade::nativeAgreementDigest")
+        text = (SCENES / "play/PlayMementoOriginator.cpp").read_text(encoding="utf-8")
+        body = function_body(text, "PlayMementoOriginator::nativeAgreementDigest(")
+        self.assertIsNotNone(body, "Missing PlayMementoOriginator::nativeAgreementDigest")
         resources = body.find('{"resources"')
         self.assertGreaterEqual(resources, 0, HOW)
         self.assertLess(resources, body.find("appendSceneDigest("), HOW)

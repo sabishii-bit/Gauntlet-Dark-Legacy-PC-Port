@@ -12,11 +12,14 @@
 #include "engine/io/NativeStateDigest.h"
 
 #include "FakeRenderDevice.h"
+#include "OpponentsSeam.h"
 #include "TestSupport.h"
 #include "game/characters/CharacterProfile.h"
 #include "game/characters/Progression.h"
 #include "game/enemies/PlacedEnemies.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayCombatFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
 using namespace gdl;
@@ -74,7 +77,7 @@ TEST_CASE("native watchdog observes boss generators without a restore-domain cer
           "[native-agreement-scene][assets]") {
     auto fixture = std::make_unique<Fixture>();
     const auto before = fixture->digest();
-    auto& generators = fixture->scene.generators();
+    const auto& generators = fixture->scene.generators();
     const auto index = static_cast<s32>(generators.count());
     ItemArchive noArt;
     ItemInfo info;
@@ -83,13 +86,11 @@ TEST_CASE("native watchdog observes boss generators without a restore-domain cer
     info.hitPoints = 100;
     info.height = 5;
     info.radius = 2;
-    // This is the native boss-effect birth API. Missing artwork legitimately
-    // leaves the gameplay generator present; no checkpoint state is injected.
-    REQUIRE(generators.placeBoss(fixture->device, info, noArt, fixture->scene.enemies(), kGruntKind,
-                                 Mat4{1}, nullptr));
+    REQUIRE(test::OpponentsSeam(fixture->scene)
+                .placeBossGenerator(fixture->device, info, noArt, kGruntKind, Mat4{1}, nullptr));
     const auto born = fixture->digest();
     CHECK(born != before);
-    REQUIRE(generators.strike(index, 1, 0));
+    REQUIRE(test::OpponentsSeam(fixture->scene).strikeGenerator(index, 1, 0));
     CHECK(fixture->digest() != born);
 }
 
@@ -114,7 +115,7 @@ TEST_CASE("native watchdog rejects unknown missile resources instead of omitting
           "[native-agreement-scene][assets]") {
     auto fixture = std::make_unique<Fixture>();
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
-    auto& missiles = const_cast<EnemyMissiles&>(fixture->scene.enemyMissiles());
+    auto& missiles = const_cast<EnemyMissiles&>(fixture->scene.opponents().missiles());
     const TreeModel firstArt;
     const auto before = fixture->digest();
     missiles.launch(EnemyMissileKind::arrow(), {0, 10, 0}, {0, 10, 30}, 1, &firstArt, 0);
@@ -140,7 +141,7 @@ TEST_CASE("native watchdog compares full blast parameters with unchanged flight 
           "[native-agreement-scene][native-state-digest][assets]") {
     auto fixture = std::make_unique<Fixture>();
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
-    auto& missiles = const_cast<EnemyMissiles&>(fixture->scene.enemyMissiles());
+    auto& missiles = const_cast<EnemyMissiles&>(fixture->scene.opponents().missiles());
     EnemyMissiles::LocalSnapshot empty;
     missiles.saveLocal(empty);
     missiles.burst({0, 0, 0}, 5, 10, 0, 1, -1);
@@ -195,7 +196,7 @@ TEST_CASE("native watchdog walks the entire pending placement roster beyond wire
           "[native-agreement-scene][assets]") {
     auto fixture = std::make_unique<Fixture>();
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
-    auto& placements = const_cast<PlacedEnemies&>(fixture->scene.placedEnemies());
+    auto& placements = const_cast<PlacedEnemies&>(fixture->scene.opponents().placements());
     PlacedEnemies::Placement placement;
     placement.kind = kGruntKind;
     placement.spawn.kind = kGruntKind;
@@ -222,7 +223,7 @@ TEST_CASE("native watchdog includes a real boss encounter without claiming full 
     REQUIRE(fixture->scene.bosses().present());
     REQUIRE_FALSE(fixture->scene.bosses().view().awake);
     const auto sleeping = fixture->digest();
-    fixture->scene.bosses().wake();
+    test::OpponentsSeam(fixture->scene).wakeBoss();
     REQUIRE(fixture->scene.bosses().view().awake);
     CHECK(fixture->digest() != sleeping);
     const auto& fighter = fixture->scene.bosses().fighter();
@@ -240,16 +241,14 @@ TEST_CASE("first native watchdog after promotion registers the original retained
     save.progress().promotedLevel = 29;
     auto fixture = std::make_unique<Fixture>("L1", 1, save);
     auto& scene = fixture->scene;
-    REQUIRE(scene.promotion().active());
+    REQUIRE(scene.travel().promotion().active());
     auto* original = scene.participants().front().figure.get();
     REQUIRE(original);
     auto* originalEffects = original->effects();
     REQUIRE(originalEffects);
 
-    // Keep a genuine class effect alive across the native costume replacement.
-    // The first figure is retained by ownership, but has no promotion-cache entry.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
-    auto& effects = const_cast<EffectTrees&>(scene.effects());
+    auto& effects = const_cast<EffectTrees&>(scene.combat().effects());
     EffectTrees::Setting setting;
     setting.persistent = true;
     const auto effect = effects.startSet(fixture->device, *originalEffects, "JES_PWRA2",

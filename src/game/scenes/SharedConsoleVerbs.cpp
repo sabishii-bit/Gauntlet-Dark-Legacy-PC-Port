@@ -7,7 +7,6 @@
 #include <numbers>
 #include <optional>
 
-#include "engine/assets/ItemArchive.h"
 #include "engine/assets/WorldLayout.h"
 
 #include "game/characters/CharacterSave.h"
@@ -17,14 +16,13 @@
 #include "game/console/GotoRequest.h"
 #include "game/console/SpawnRequest.h"
 #include "game/critters/CombatantKind.h"
-#include "game/enemies/Enemies.h"
 #include "game/enemies/Generators.h"
 #include "game/level/TowerAccess.h"
 #include "game/players/ItemPickup.h"
 #include "game/players/PlayerActor.h"
 #include "game/rollback/SharedConsoleWords.h"
 #include "game/scenes/ConsoleReplies.h"
-#include "game/scenes/ConsoleStage.h"
+#include "game/scenes/ConsoleStageFacade.h"
 
 namespace gdl::game {
 namespace {
@@ -128,12 +126,9 @@ public:
             !std::isfinite(gift->offer.strength) || gift->offer.strength > kMaximumGrant) {
             return "A console grant must be finite and no larger than 1000000.";
         }
-        CharacterSave& save = stage.save(seat);
+        const CharacterSave& save = stage.save(seat);
         switch (gift->kind) {
         case GiftRequest::Kind::Experience: {
-            // PartyRecords applies native stage scaling and can share the award
-            // with a combo partner. Check both additions before entering its s32
-            // arithmetic; an untrusted console amount must never overflow it.
             const auto awarded = stage.fittingAward(save, gift->amount);
             if (!awarded) {
                 return "That experience grant would exceed the character's counter.";
@@ -149,8 +144,7 @@ public:
                                experienceLevel(save.experience()));
         }
         case GiftRequest::Kind::Level:
-            save.progress().experience = levelExperience(gift->amount);
-            stage.restat(seat);
+            stage.grantLevel(seat, gift->amount);
             return std::format("Level {}", gift->amount);
         case GiftRequest::Kind::Item: {
             const auto& offer = gift->offer;
@@ -173,7 +167,7 @@ public:
                     return "That item grant would exceed the powerup's counter.";
                 }
             }
-            return giftReport(*gift, takeItem(save, gift->offer, 1.0f, true));
+            return giftReport(*gift, stage.grantItem(seat, gift->offer));
         }
         case GiftRequest::Kind::Info: return "get info is a local inspection command.";
         }
@@ -242,7 +236,6 @@ public:
     }
 };
 
-/** spawn: the swarm, a great one, a generator, a pickup or an object before the seat. */
 class SpawnVerb final : public SharedConsoleVerb {
 public:
     std::string_view name() const override { return "spawn"; }
@@ -255,7 +248,7 @@ public:
     }
     std::string_view usageNote() const override { return SpawnRequest::kUsageNote; }
     bool takesArguments() const override { return true; }
-    Reach check(Arguments arguments, ConsolePlay /*play*/) const override {
+    Reach check(Arguments arguments, [[maybe_unused]] ConsolePlay play) const override {
         if (const auto spawn = parseSpawn(arguments); !spawn) {
             return gdl::Unexpected(unreadable(spawn.error(), spawnUsage()));
         }
@@ -291,7 +284,6 @@ public:
             }
             return spot;
         };
-        // What stood borrows the map's voices; offline the reply first says when it lends none.
         std::optional<std::string> voices;
         const auto borrowVoices = [&] {
             if (from && !stage.borrowVoices(*from)) {
@@ -304,13 +296,13 @@ public:
             const auto views = stage.opponentViews();
             s32 count = 0;
             for (s32 i = 0; i < spawn->count && stage.spawnRoom(); ++i) {
-                if (stage.enemies().loadKind(spawn->enemyKind) &&
-                    stage.enemies().spawn({.kind = spawn->enemyKind,
-                                           .tier = spawn->tier,
-                                           .position = spotAt(i),
-                                           .direction = -facing,
-                                           .placed = true},
-                                          views)) {
+                if (stage.loadEnemyKind(spawn->enemyKind) &&
+                    stage.spawnEnemy({.kind = spawn->enemyKind,
+                                      .tier = spawn->tier,
+                                      .position = spotAt(i),
+                                      .direction = -facing,
+                                      .placed = true},
+                                     views)) {
                     ++count;
                     stage.countSpawn();
                 }
@@ -325,14 +317,10 @@ public:
             const char realm = from && !from->name.empty() ? from->name.front() : '\0';
             std::optional<s32> id;
             switch (spawn->critter) {
-            case CombatantKind::Golem:
-                id = stage.critters().spawnGolem(spotAt(0), yaw, realm);
-                break;
-            case CombatantKind::General:
-                id = stage.critters().spawnGeneral(spotAt(0), yaw, 0, realm);
-                break;
+            case CombatantKind::Golem: id = stage.spawnGolem(spotAt(0), yaw, realm); break;
+            case CombatantKind::General: id = stage.spawnGeneral(spotAt(0), yaw, 0, realm); break;
             case CombatantKind::Gargoyle:
-                id = stage.critters().spawnGargoyle(spotAt(0), yaw, spawn->form, realm);
+                id = stage.spawnGargoyle(spotAt(0), yaw, spawn->form, realm);
                 break;
             case CombatantKind::Unknown:
             case CombatantKind::Boss: break;
@@ -344,10 +332,10 @@ public:
         }
         case Kind::Generator: {
             s32 kind = spawn->enemyKind;
-            ItemArchive* items = nullptr;
+            const LevelRef* source = nullptr;
             WorldLayout layout;
             const ItemInfo* record = nullptr;
-            std::optional<std::string> unpacked; ///< offline, that the map's layout is missing
+            std::optional<std::string> unpacked;
             if (spawn->brood) {
                 const s32 realm = from ? from->realmId : stage.level().realmId;
                 if (realm != TowerAccess::kTempleWorld && realm != TowerAccess::kUnderworldWorld) {
@@ -356,8 +344,8 @@ public:
                 kind = realm == TowerAccess::kTempleWorld ? Generators::kTempleBrood
                                                           : Generators::kHellBrood;
                 if (from) {
-                    items = stage.borrowItems(*from);
-                    if (!items) {
+                    source = &*from;
+                    if (!stage.borrowItems(*source)) {
                         return std::format("{} lends no item archive", from->name);
                     }
                     if (stage.loadLayout(*from, layout)) {
@@ -367,8 +355,7 @@ public:
                     }
                 }
             }
-            const auto id = stage.generators().spawn(stage.device(), stage.enemies(), kind,
-                                                     spawn->tier, spotAt(0), yaw, items, record);
+            const auto id = stage.spawnGenerator(kind, spawn->tier, spotAt(0), yaw, source, record);
             if (id) {
                 stage.countSpawn();
                 borrowVoices();
@@ -401,7 +388,6 @@ public:
                 stage.countSpawn();
                 return std::format("Stood {} of {}", spawn->name, source.name);
             }
-            // A thing named without a map was looked for among the pickups as well.
             return spawn->kind == Kind::Thing && !from
                        ? thingMissingReply(play, spawn->name, source.name)
                        : objectMissingReply(play, spawn->name, source.name);
@@ -440,12 +426,7 @@ public:
         if (!arguments.empty()) {
             return "unlock_tower takes no arguments.";
         }
-        const std::vector<CharacterSave*> saves = stage.presentSaves();
-        for (CharacterSave* save : saves) {
-            TowerAccess::openEverything(*save);
-        }
-        const auto opened = static_cast<s32>(saves.size());
-        // Offline, with nobody still in, there is nobody to open the tower again for.
+        const s32 opened = stage.unlockTower();
         if (opened == 0 && stage.play() == ConsolePlay::Offline) {
             return towerOpenedReply(stage.play(), opened);
         }

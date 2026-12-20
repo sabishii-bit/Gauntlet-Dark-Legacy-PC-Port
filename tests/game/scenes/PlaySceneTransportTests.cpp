@@ -12,6 +12,7 @@
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
 using namespace gdl;
@@ -49,9 +50,7 @@ TEST_CASE("S8 arrival plays the native entrance cue",
         sounds.update();
     }
     REQUIRE_FALSE(scene.spawning());
-    // This stage has no intra-level transporter pads: its warp is the secret
-    // journey, distinct from S3's native S_TRANSPORTS3 pad cue.
-    CHECK(scene.transporters().size() == 0);
+    CHECK(scene.travel().transporters().size() == 0);
     scene.close();
 }
 
@@ -76,9 +75,9 @@ TEST_CASE("the castle transporter moves a player without leaving the level or bo
     const std::array party{PartyMember{0, CharacterSave{}}};
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, options));
-    REQUIRE(scene.transporters().size() == 4);
-    REQUIRE(scene.transporters().pad(0).destination == 1);
-    const Vec3 destination = scene.transporters().pad(1).position;
+    REQUIRE(scene.travel().transporters().size() == 4);
+    REQUIRE(scene.travel().transporters().pad(0).destination == 1);
+    const Vec3 destination = scene.travel().transporters().pad(1).position;
     bool arrived = false;
     for (s32 frame = 0; frame < 300; ++frame) {
         REQUIRE(scene.update(1.0 / 30, {}) == PlayOutcome::Running);
@@ -94,7 +93,7 @@ TEST_CASE("the castle transporter moves a player without leaving the level or bo
     }
     CHECK(arrived);
     scene.close();
-    CHECK(scene.transporters().size() == 0);
+    CHECK(scene.travel().transporters().size() == 0);
 }
 
 TEST_CASE("a tower portal reads the sparse player's held direction even during a stationary attack",
@@ -146,7 +145,7 @@ TEST_CASE("a tower portal reads the sparse player's held direction even during a
             scene.actor(3)->position().z);
     CHECK(stationaryFrames >= 6);
     REQUIRE_FALSE(departed);
-    REQUIRE(scene.exitFlameOn());
+    REQUIRE(scene.audio().exitFlameOn());
     inputs[3].move = {};
     bool travelled = false;
     for (s32 frame = 0; frame < 600 && !travelled; ++frame) {

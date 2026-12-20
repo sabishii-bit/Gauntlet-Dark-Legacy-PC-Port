@@ -15,6 +15,7 @@
 #include "game/scenes/AfterLevelScene.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/PlayerSelectScene.h"
+#include "game/scenes/play/PlayPartyFacade.h"
 
 namespace {
 using namespace gdl;
@@ -264,9 +265,9 @@ TEST_CASE("four controllers retain distinct characters through death shop save a
     options.arrivalWorld = 7;
     options.arriving = true;
     REQUIRE(play.open(device, context, world, returning, options));
-    REQUIRE(play.actorCount() == 3);
+    REQUIRE(play.roster().size() == 3);
     CHECK(play.actor(1) == nullptr);
-    CHECK_FALSE(play.fallen(0));
+    CHECK_FALSE(play.roster().fallen(0));
     CHECK(play.actor(0)->save().gold == memberOf(initial, 0).save.gold);
     CHECK(play.startCamera().active());
     const TowerAccess access{returning};

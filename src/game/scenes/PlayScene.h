@@ -13,28 +13,21 @@
 #include "engine/core/Types.h"
 #include "engine/io/NativeStateDigest.h"
 #include "engine/math/Math.h"
-#include "engine/world/AmbientDimmer.h"
 
 #include "game/audio/LevelSoundscape.h"
 #include "game/bosses/BossVictory.h"
-#include "game/camera/BossCamera.h"
 #include "game/camera/TowerCamera.h"
 #include "game/characters/ClassData.h"
 #include "game/characters/LevelResults.h"
 #include "game/context/GameServices.h"
-#include "game/effects/EffectTrees.h"
 #include "game/enemies/LevelOpponents.h"
-#include "game/hud/CompanionArrows.h"
-#include "game/hud/LevelMessages.h"
-#include "game/hud/PartyHud.h"
-#include "game/hud/RuneMeter.h"
+#include "game/hud/PickupHud.h"
+#include "game/hud/StatusBox.h"
 #include "game/level/ExitPortals.h"
 #include "game/level/LevelFixtures.h"
-#include "game/level/LevelTransporters.h"
 #include "game/level/LevelWorld.h"
 #include "game/level/SecretChallenge.h"
 #include "game/level/SpawnedObjects.h"
-#include "game/level/SwitchCutscene.h"
 #include "game/party/PartyFigures.h" // IWYU pragma: export
 #include "game/party/PartyMotion.h"
 #include "game/party/PlayerAttacks.h" // IWYU pragma: export
@@ -46,17 +39,33 @@
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/SceneSelection.h"
 #include "game/scenes/TowerCeremonies.h"
-#include "game/scenes/TransitionScreen.h"
 #include "game/scenes/play/PlayRecords.h"
 #include "game/tower/GameOver.h"
 #include "game/tower/LevelArrivalPresentation.h"
-#include "game/tower/SumnerFigure.h"
 #include "game/tower/SumnerVisit.h"
 #include "game/tower/TowerWelcome.h"
 
 namespace gdl::game {
-class PlayStageFacade;
+class TriggerCues;
+class PlayLevelContext;
+class PlayOutputFacade;
+class PlayShopFacade;
+class PlayRenderFacade;
+class PlayEncounterMediator;
+class PlayMotionMediator;
+class PlayPickupMediator;
+class ImportedPlayMediator;
+class PlayTriggerMediator;
+class PlayPortalMediator;
+class PlayTickContext;
+class PlayMementoOriginator;
 class PlayConsoleFacade;
+class PlayTravelFacade;
+class PlayDialogueMediator;
+class PlayPartyFacade;
+class PlayHudFacade;
+class PlayCameraFacade;
+class PlayCombatFacade;
 class PlayScene {
 public:
     PlayScene();
@@ -87,7 +96,12 @@ public:
     bool open(RenderDevice&, const GameServices&&, LevelWorld&, std::span<const PartyMember>,
               const PlayOptions& = {}, const Links& = {}) = delete;
     void close();
-    PlayConsoleFacade& console();
+    const PlayTravelFacade& travel() const;
+    const PlayDialogueMediator& dialogue() const;
+    const PlayPartyFacade& roster() const;
+    const PlayHudFacade& overlay() const;
+    const PlayCameraFacade& cameras() const;
+    const PlayCombatFacade& combat() const;
     bool isOpen() const;
     u64 loadGeneration() const;
 
@@ -149,8 +163,6 @@ public:
     void render(RenderDevice& device, const Mat4& frameProjection, f32 frameWidth, f32 frameHeight,
                 bool optionsOpen = false, f32 frameBlend = -1.0f);
 
-    usize actorCount() const;
-
     std::span<const PlayerRuntime> participants() const;
 
     using NativeDigestProfile = PlayDigestProfile;
@@ -171,13 +183,8 @@ public:
 
     WorldCamera viewCamera() const;
 
-    WorldCamera simulationCamera() const;
-
     std::optional<Vec3> cursorAim(Vec2 cursor, const Vec3& position) const;
 
-    const BossCamera& bossCamera() const;
-    bool bossCameraOn() const;
-    BossCameraSubject bossSubject() const;
     const StartCamera& startCamera() const;
 
     SoundHandle music() const;
@@ -185,67 +192,38 @@ public:
 
     SoundHandle voice() const;
 
-    SoundHandle fieldSound() const;
-    bool exitFlameOn() const;
-    Intro intro() const;
-
-    const std::optional<LevelBeaten>& levelBeaten() const;
     const ScrollBox& scroll() const;
-    std::optional<LevelMessages::Look> scrollLook() const;
-    const HintMenu& hints() const;
 
     s32 hintScrollOwner() const;
 
     bool hintScrollShown() const;
 
-    const std::optional<GatewayDestination>& gatewayRequest() const;
-
     std::optional<GatewayDestination> gatewayDeparture() const;
 
     bool cancelGatewayDeparture();
-    const PlayerMissiles& missiles() const;
 
     const ExitPortals& portals() const;
-    const LevelTransporters& transporters() const;
-    const PortalDeparture& departure() const;
-    const SwitchCutscene& switchCutscene() const;
     const LevelFixtures& fixtures() const;
-    const Chests& chests() const;
-    const LockedGates& gates() const;
-    const Traps& traps() const;
-    const Breakables& barrels() const;
-    const SafeRocks& safeRocks() const;
 
     const LevelOpponents& opponents() const;
     const Enemies& enemies() const;
-    Enemies& enemies();
     const Generators& generators() const;
-    Generators& generators();
-    const PlacedEnemies& placedEnemies() const;
     const Critters& critters() const;
 
-    Critters& critters();
-    const EnemyMissiles& enemyMissiles() const;
     const Bosses& bosses() const;
-    Bosses& bosses();
 
     std::optional<BossView> bossView() const;
-    const BossMeters& bossMeter() const;
 
     const BossVictory& victory() const;
 
     std::optional<std::filesystem::path> memberFigureDirectory(usize partyIndex) const;
-    const HelpMessages& help() const;
-    const PartyHud& hud() const;
-    bool cinematicBars() const;
 
     bool hudVisible() const;
-    const MoveStrikes& strikes() const;
-    const AmbientDimmer& dimmer() const;
 
     void awardExperience(s32 player, s32 amount, bool kill = true);
 
-    CharacterSave* liveSave(s32 player);
+    const CharacterSave* liveSave(s32 player) const;
+    bool replaceSave(s32 player, CharacterSave save);
 
     void restat(s32 player);
 
@@ -261,15 +239,12 @@ public:
     const std::optional<ConsoleTravelRequest>& consoleTravelRequest() const;
 
     void setHudHidden(bool hidden);
-    bool hudHidden() const;
 
     void setMenuOver(bool over);
-    bool menuOver() const;
 
     void setLocalSeats(u8 mask);
 
     void setSoloCameras(bool solo);
-    bool soloCameras() const;
 
     void setFixedRoster(bool fixed);
 
@@ -281,9 +256,6 @@ public:
     const ClassStats* classStats(s32 character) const;
 
     void setViewSeat(s32 seat);
-    s32 viewSeat() const;
-
-    const CompanionArrows& companionArrows() const;
 
     void setViewOverride(const std::optional<WorldCamera>& camera);
 
@@ -293,30 +265,32 @@ public:
 
     bool noclipMove(s32 player, const Vec3& offset, std::optional<f32> yaw);
 
+    bool pressSwitch(usize index);
+    bool unlockGate(usize index);
+    bool lockGate(usize index);
+    bool setChestLocked(usize index, bool locked);
+
     std::optional<SceneSelection> pick(Vec2 cursor);
 
     void select(const std::optional<SceneSelection>& selection);
     const std::optional<SceneSelection>& selection() const;
 
     bool spawnObject(const LevelRef& level, std::string_view name, const Vec3& position, f32 yaw);
-    usize spawnedObjectCount() const;
     const SpawnedObjects& spawnedObjects() const;
 
-    ItemArchive* borrowItems(const LevelRef& level);
+    std::optional<s32> spawnGenerator(s32 kind, s32 tier, const Vec3& position, f32 yaw,
+                                      const LevelRef& source);
+    const ItemArchive* borrowItems(const LevelRef& level);
 
     bool borrowOpponentSounds(const LevelInfo& source, const LevelAudioInfo* audio);
 
     StatusBoxView status(s32 player) const;
 
-    const TurboMeter* turboMeter(s32 player) const;
-
     const PlayerRuntime* runtime(s32 player) const;
-    bool fallen(s32 player) const;
 
     void hurtPlayer(s32 player, f32 damage, HurtKind kind);
 
     void blast(const Vec3& position, f32 radius, f32 damage);
-    const TransitionScreen& transition() const;
 
     bool leaving() const;
     bool canPause(s32 player) const;
@@ -342,36 +316,45 @@ public:
 
     void setSaveSlot(s32 player, std::optional<usize> slot);
     std::vector<LevelResults> levelResults() const;
-    const EffectTrees& effects() const;
-
-    const PowerupSelector& selector(s32 player) const;
 
     void browseHud(s32 seat, const SelectorInput& presses);
 
     const PickupHud& pickups() const;
-    const RuneMeter& runeMeter() const;
-    const AmbientSounds& ambience() const;
 
     bool spawning() const;
 
-    usize spawnEffectCount() const;
-
-    std::optional<std::filesystem::path> seatFigureDirectory(s32 seat) const;
-
-    bool weaponHeld(s32 player) const;
-
     static std::filesystem::path costumeDirectory(const std::filesystem::path& unpackedRoot,
                                                   const CharacterSave& save);
-    const SumnerFigure& sumner() const;
-    const TowerPromotion& promotion() const;
-    const TowerRelics& towerRelics() const;
-    bool showingRelicCeremony() const;
-    s32 familiarTier(s32 player) const;
 
 private:
     RecordedStep advanceStep(u64 epoch, u64 tick, f64 deltaSeconds, const Inputs& inputs,
                              std::span<const ConsoleAction> actions, ConsolePlay play);
 
-    std::unique_ptr<PlayStageFacade> m_stage;
+    void connectLevel(LevelWorld* world, RenderDevice* device);
+    void loadFigures(RenderDevice& device, LevelWorld& world);
+    void bindLevel(RenderDevice& device, LevelWorld& world, const GameServices& services,
+                   std::span<const PartyMember> party);
+    std::unique_ptr<TextureSet> m_staticTextures;
+    std::unique_ptr<LevelSoundscape> m_audio;
+    std::unique_ptr<TriggerCues> m_triggerCues;
+    std::unique_ptr<PlayLevelContext> m_level;
+    std::unique_ptr<PlayPartyFacade> m_party;
+    std::unique_ptr<PlayCombatFacade> m_combat;
+    std::unique_ptr<PlayDialogueMediator> m_dialogue;
+    std::unique_ptr<PlayTravelFacade> m_travel;
+    std::unique_ptr<PlayCameraFacade> m_cameras;
+    std::unique_ptr<PlayOutputFacade> m_output;
+    std::unique_ptr<PlayShopFacade> m_shop;
+    std::unique_ptr<PlayHudFacade> m_hudLayer;
+    std::unique_ptr<PlayConsoleFacade> m_console;
+    std::unique_ptr<PlayRenderFacade> m_rendering;
+    std::unique_ptr<PlayEncounterMediator> m_encounter;
+    std::unique_ptr<PlayMotionMediator> m_motion;
+    std::unique_ptr<PlayPickupMediator> m_loot;
+    std::unique_ptr<ImportedPlayMediator> m_imported;
+    std::unique_ptr<PlayTriggerMediator> m_triggers;
+    std::unique_ptr<PlayPortalMediator> m_passage;
+    std::unique_ptr<PlayTickContext> m_tick;
+    std::unique_ptr<PlayMementoOriginator> m_originator;
 };
 }

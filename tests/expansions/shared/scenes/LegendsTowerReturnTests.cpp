@@ -23,6 +23,8 @@
 #include "game/characters/Progression.h"
 #include "game/context/GameServices.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayCameraFacade.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
 using namespace gdl;
@@ -234,15 +236,14 @@ struct ReturnScene {
     GDL_NON_COPYABLE_NON_MOVABLE(ReturnScene);
     ~ReturnScene() { scene.close(); }
 
-    /** Runs the scene until its promotions are over, and says whether the view was the
-     * ceremony's own while they ran. */
     bool watchPromotion() {
-        const WorldCamera view = scene.promotion().camera().value_or(WorldCamera{});
+        const WorldCamera view = scene.travel().promotion().camera().value_or(WorldCamera{});
         bool shown = false;
         constexpr u32 kLongest = 3600;
-        for (u32 tick = 0; tick < kLongest && scene.promotion().active(); ++tick) {
+        for (u32 tick = 0; tick < kLongest && scene.travel().promotion().active(); ++tick) {
             REQUIRE(scene.update(1.0 / 60, {}) == PlayOutcome::Running);
-            shown = shown || (scene.promotion().active() && scene.simulationCamera() == view);
+            shown = shown || (scene.travel().promotion().active() &&
+                              scene.cameras().simulationCamera() == view);
         }
         return shown;
     }
@@ -251,24 +252,24 @@ struct ReturnScene {
 void checkPromotion(LegendsPlatform platform, const std::filesystem::path& directory,
                     usize section) {
     ReturnScene f(platform, directory, section);
-    // The scene lays the ceremony out where the party stands, with the base tower's wizard.
-    REQUIRE(f.scene.promotion().active());
+    REQUIRE(f.scene.travel().promotion().active());
     const auto stage = f.level->promotionStage(f.arrival, f.world.collision());
     REQUIRE(stage);
-    REQUIRE(f.scene.promotion().camera());
-    CHECK(glm::distance(f.scene.promotion().camera()->position, stage->view.position) < 0.5f);
-    CHECK(glm::distance(Vec3{f.scene.promotion().wizardTransform()[3]}, stage->apparition) < 0.5f);
-    CHECK(f.scene.promotion().tree() != nullptr);
+    REQUIRE(f.scene.travel().promotion().camera());
+    CHECK(glm::distance(f.scene.travel().promotion().camera()->position, stage->view.position) <
+          0.5f);
+    CHECK(glm::distance(Vec3{f.scene.travel().promotion().wizardTransform()[3]},
+                        stage->apparition) < 0.5f);
+    CHECK(f.scene.travel().promotion().tree() != nullptr);
     CHECK(f.scene.liveSave(0)->progress().promotedLevel == ReturnScene::kEarned - 1);
     CHECK_FALSE(f.scene.canPause(0));
 
     CHECK(f.watchPromotion());
-    // The award is given and play goes back to the tower's own view.
-    REQUIRE_FALSE(f.scene.promotion().active());
+    REQUIRE_FALSE(f.scene.travel().promotion().active());
     CHECK(f.scene.liveSave(0)->progress().promotedLevel == ReturnScene::kEarned);
     CHECK_FALSE(f.scene.liveSave(0)->progress().promotionPending());
     REQUIRE(f.scene.update(1.0 / 60, {}) == PlayOutcome::Running);
-    CHECK(glm::distance(f.scene.simulationCamera().position, stage->view.position) > 1);
+    CHECK(glm::distance(f.scene.cameras().simulationCamera().position, stage->view.position) > 1);
 }
 
 TEST_CASE("a party come back to the N64 Tower owed a promotion is awarded it there",
@@ -303,9 +304,9 @@ TEST_CASE("a party owed nothing comes back to a Legends tower without a ceremony
         SKIP("Native N64 Tower extraction is not installed");
     }
     const ReturnScene f(LegendsPlatform::N64, directory, 1, false);
-    CHECK_FALSE(f.scene.promotion().active());
-    CHECK_FALSE(f.scene.promotion().camera());
-    CHECK(f.scene.promotion().tree() == nullptr);
+    CHECK_FALSE(f.scene.travel().promotion().active());
+    CHECK_FALSE(f.scene.travel().promotion().camera());
+    CHECK(f.scene.travel().promotion().tree() == nullptr);
 }
 
 TEST_CASE("the N64 Tower stands a party come back to a ceremony at its entrance, not in a wing",

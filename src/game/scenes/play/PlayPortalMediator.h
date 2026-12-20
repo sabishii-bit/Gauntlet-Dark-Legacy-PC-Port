@@ -5,22 +5,22 @@
 
 #include "game/audio/LevelSoundscape.h"
 #include "game/rollback/SessionInputs.h"
-#include "game/scenes/play/PlayCameraChain.h"
+#include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayEncounterMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
-#include "game/scenes/play/PlayOutputJournal.h"
+#include "game/scenes/play/PlayLevelContext.h"
+#include "game/scenes/play/PlayOutputFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
-#include "game/scenes/play/PlaySessionContext.h"
 #include "game/scenes/play/PlayTravelFacade.h"
 
 namespace gdl::game {
 class PlayPortalMediator {
 public:
-    PlayPortalMediator(LevelSoundscape& audioRef, PlaySessionContext& sessionRef,
+    PlayPortalMediator(LevelSoundscape& audioRef, const PlayLevelContext& levelRef,
                        PlayPartyFacade& partyRef, PlayTravelFacade& travelRef,
-                       PlayCameraChain& camerasRef, PlayOutputJournal& outputRef,
+                       PlayCameraFacade& camerasRef, PlayOutputFacade& outputRef,
                        PlayHudFacade& hudLayerRef, PlayEncounterMediator& encounterRef)
-        : m_audio(audioRef), m_session(sessionRef), m_party(partyRef), m_travel(travelRef),
+        : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_travel(travelRef),
           m_cameras(camerasRef), m_output(outputRef), m_hudLayer(hudLayerRef),
           m_encounter(encounterRef) {}
 
@@ -30,11 +30,11 @@ public:
 
 private:
     LevelSoundscape& m_audio;
-    PlaySessionContext& m_session;
+    const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;
     PlayTravelFacade& m_travel;
-    PlayCameraChain& m_cameras;
-    PlayOutputJournal& m_output;
+    PlayCameraFacade& m_cameras;
+    PlayOutputFacade& m_output;
     PlayHudFacade& m_hudLayer;
     PlayEncounterMediator& m_encounter;
 
