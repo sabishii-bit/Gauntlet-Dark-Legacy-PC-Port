@@ -423,15 +423,21 @@ TEST_CASE("an N64 Tower return stands at the entrance exactly when it has queued
         const std::array seen{before};
         const std::array party{after};
         level->initializeParty(party);
-        level->announceProgress(seen, party, ending);
+        const bool queued = level->announceProgress(seen, party, ending);
+        CHECK(queued == pending);
         REQUIRE(level->adapter().towerCeremony());
         CHECK(level->adapter().towerCeremony()->pending() == pending);
-        const auto arrival = level->towerArrival(map.starts, "castle1", party);
+        const auto arrival = level->towerArrival(map.starts, "castle1", party, queued);
         if (pending || after.fallen) {
             CHECK_FALSE(arrival);
         } else {
             REQUIRE(arrival);
             CHECK(arrival->position == castle);
+        }
+        if (pending && !after.fallen) {
+            const auto wing = level->towerArrival(map.starts, "castle1", party, false);
+            REQUIRE(wing);
+            CHECK(wing->position == castle);
         }
     }
 }

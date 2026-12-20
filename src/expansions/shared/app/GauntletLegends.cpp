@@ -422,9 +422,8 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
                                                    : m_legendsTowerParty.empty()
                                                        ? m_legendsEntryParty
                                                        : m_legendsTowerParty;
-            if (n64 && tower && (visiting || ending)) {
-                native->announceProgress(seen, party, ending);
-            }
+            const bool ceremonyQueued = n64 && tower && (visiting || ending) &&
+                                        native->announceProgress(seen, party, ending);
             std::optional<formats::LegendsMapStart> arrival;
             if (tower) {
                 const std::optional<std::string> left =
@@ -433,7 +432,7 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
                         ? std::optional{paths::utf8(departed->directory().filename())}
                         : std::nullopt;
                 if (left) {
-                    arrival = native->towerArrival(map.starts, *left, party);
+                    arrival = native->towerArrival(map.starts, *left, party, ceremonyQueued);
                 }
             }
             LegendsTraversal entrance;

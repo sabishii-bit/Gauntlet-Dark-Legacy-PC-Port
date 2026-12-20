@@ -129,14 +129,16 @@ void LegendsLevel::touchScenery(s32 player, const Vec3& from, const Vec3& to, f3
     }
 }
 
-void LegendsLevel::announceProgress(std::span<const PartyMember> before,
+bool LegendsLevel::announceProgress(std::span<const PartyMember> before,
                                     std::span<const PartyMember> after, bool ending) {
     if (!m_sumner) {
-        return;
+        return false;
     }
     m_endingPageOwed = ending;
     m_world.adapter()->queueTowerCeremonies(towerPieces(before), towerPieces(after), ending);
     m_historyMilestone = m_sumner->milestone(standingProgress(after));
+    const auto* const ceremony = adapter().towerCeremony();
+    return ceremony != nullptr && ceremony->pending();
 }
 
 bool LegendsLevel::updateN64Sumner(std::span<PlayerActor*> players, f32 seconds, bool blocked) {

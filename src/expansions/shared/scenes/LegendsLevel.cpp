@@ -578,7 +578,7 @@ void LegendsLevel::initializeParty(std::span<const PartyMember> party) {
 
 std::optional<formats::LegendsMapStart>
 LegendsLevel::towerArrival(std::span<const formats::LegendsMapStart> starts, std::string_view left,
-                           std::span<const PartyMember> party) const {
+                           std::span<const PartyMember> party, bool ceremonyQueued) const {
     LegendsProgress held;
     for (const auto& member : party) {
         if (!member.fallen) {
@@ -587,8 +587,7 @@ LegendsLevel::towerArrival(std::span<const formats::LegendsMapStart> starts, std
             held.shards |= own.shards;
         }
     }
-    const auto* const ceremony = adapter().towerCeremony();
-    return adapter().towerArrival(starts, left, held, ceremony != nullptr && ceremony->pending());
+    return adapter().towerArrival(starts, left, held, ceremonyQueued);
 }
 
 void LegendsLevel::completeTravel(std::span<PartyMember> party) const {

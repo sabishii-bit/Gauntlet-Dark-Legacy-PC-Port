@@ -469,7 +469,7 @@ TEST_CASE("Native Tower return presents new milestones once and restores the mat
     // these pieces. Neither the GDL nor Dreamcast campaign authorizes this gate.
     *save = CharacterSave::fromJson(save->toJson());
     const auto returned = fixture.scene.party();
-    fixture.level->announceProgress(before, returned);
+    REQUIRE(fixture.level->announceProgress(before, returned));
     fixture.step();
     const auto* ceremony = fixture.level->adapter().towerCeremony();
     REQUIRE(ceremony);
@@ -544,7 +544,7 @@ TEST_CASE("Native Tower return presents new milestones once and restores the mat
         CHECK(std::ranges::find(gestures, gesture) != gestures.end());
     }
     CHECK_FALSE(fixture.scene.scroll().active());
-    fixture.level->announceProgress(returned, returned);
+    CHECK_FALSE(fixture.level->announceProgress(returned, returned));
     fixture.step();
     CHECK_FALSE(fixture.scene.scroll().active());
     CHECK_FALSE(ceremony->pending());
