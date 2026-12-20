@@ -107,8 +107,8 @@ public:
     void holdParty(std::span<PlayerActor* const> party) override;
     void updateParty(std::span<PlayerActor*> players, f32 seconds, bool activatePowerups) override;
     void initializeParty(std::span<const PartyMember> party);
-    bool announceProgress(std::span<const PartyMember> before, std::span<const PartyMember> after,
-                          bool ending = false);
+    [[nodiscard]] bool announceProgress(std::span<const PartyMember> before,
+                                        std::span<const PartyMember> after, bool ending = false);
     std::optional<formats::LegendsMapStart>
     towerArrival(std::span<const formats::LegendsMapStart> starts, std::string_view left,
                  std::span<const PartyMember> party, bool ceremonyQueued) const;

@@ -122,7 +122,7 @@ struct SumnerScene {
         }
         level->initializeParty(party);
         if (brought || ending) {
-            level->announceProgress(left, party, ending);
+            REQUIRE(level->announceProgress(left, party, ending));
         }
         LegendsTraversal traversal;
         traversal.open(map, 0, save, classes.stats(save.character));
