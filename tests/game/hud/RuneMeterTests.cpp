@@ -159,4 +159,4 @@ TEST_CASE("the level scene binds its authored runestone and stops the finder whe
     scene.close();
     CHECK_FALSE(scene.overlay().runeMeter().visible());
 }
-} // namespace
+}

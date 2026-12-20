@@ -71,7 +71,6 @@ TEST_CASE("Dark Legacy's Tower opens afresh for a party come home through Sumner
         const Vec3 offset = tower.scene.actor(player)->position() - entrance->position;
         CHECK(std::hypot(offset.x, offset.z) <= PlayScene::kSpawnSpacing);
     }
-    // No welcome and no level beaten, but Sumner's word of his gateways for the one never told.
     CHECK(tower.scene.dialogue().welcome().intro() == PlayScene::Intro::None);
     CHECK_FALSE(tower.scene.dialogue().levelBeaten());
     CHECK(tower.tellingGateways());

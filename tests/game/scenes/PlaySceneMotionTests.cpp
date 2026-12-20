@@ -95,7 +95,6 @@ struct FieldsFoe {
         const auto& enemies = scene.enemies();
         REQUIRE(enemies.within(start, 12).empty());
         REQUIRE(scene.generators().within(start, 8).empty());
-        // The level's own generators and swarm go, so that none of them comes to steer the hero.
         for (s32 id = 0; std::cmp_less(id, scene.generators().count()); ++id) {
             if (scene.generators().standing(id)) {
                 test::OpponentsSeam(scene).strikeGenerator(id, 1.0e9f, -1);

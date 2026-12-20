@@ -86,7 +86,6 @@ void visitSumner(GatewayTower& tower, std::span<const PartyMember> party, f64 st
     REQUIRE(tower.scene.dialogue().hintMenu().topics().isOpen());
 }
 
-/** The labels of a menu's rows and whether each can be chosen. */
 std::vector<std::string> labels(const OptionMenu& menu) {
     std::vector<std::string> out;
     for (const MenuItem& item : menu.definition().items) {
@@ -121,7 +120,6 @@ void checkOnScroll(const OptionMenu& menu) {
 const std::vector<std::string> kPlaces{"The Dark Legacy", "Legend of What Once Was",
                                        "Legend of What Could Have Been"};
 
-/** How many of the teleport's sparkles are playing in the scene. */
 usize sparkles(const PlayScene& scene) {
     usize count = 0;
     for (usize i = 0; i < scene.combat().effects().count(); ++i) {
@@ -212,7 +210,7 @@ void checkCalledOff(PlayScene& scene, f64 step, bool tower) {
     CHECK(scene.travel().transition().phase() == TransitionScreen::Phase::Clearing);
     CHECK(scene.canPause(0));
     CHECK(scene.canJoin(1) == tower);
-    CHECK_FALSE(scene.cancelGatewayDeparture()); // none under way now
+    CHECK_FALSE(scene.cancelGatewayDeparture());
     PlayScene::Inputs walk{};
     walk[0].move = MoveInput{Vec2{0.0f, 1.0f}, 1.0f};
     for (s32 i = 0; i < 45; ++i) {
@@ -222,7 +220,7 @@ void checkCalledOff(PlayScene& scene, f64 step, bool tower) {
     CHECK_FALSE(scene.travel().transition().showing());
 }
 
-} // namespace
+}
 
 TEST_CASE("past Garm, Dark Legacy's Sumner lists where his gateways lead, greying the unopened",
           "[game][screens][gateways][assets]") {
@@ -231,8 +229,6 @@ TEST_CASE("past Garm, Dark Legacy's Sumner lists where his gateways lead, greyin
     GatewayTower tower;
     PlayScene& scene = tower.scene;
     visitSumner(tower, std::vector{PartyMember{0, toldOfGateways()}}, step);
-    // His four topics, then Legacy of Legends, written whole on his scroll; nothing is looked
-    // for on disk until it is asked.
     const OptionMenu& topics = scene.dialogue().hintMenu().topics();
     REQUIRE(topics.definition().items.size() == 5);
     CHECK(topics.definition().items[4].text == "Legacy of Legends");
@@ -260,24 +256,20 @@ TEST_CASE("past Garm, Dark Legacy's Sumner lists where his gateways lead, greyin
         const OptionMenu& list = scene.dialogue().hintMenu().page();
         CHECK(labels(list) == kPlaces);
         CHECK(choosable(list) == std::vector<bool>{false, n64, dreamcast});
-        // The widest, Legend of What Could Have Been, measures 586 pixels at the topics' scale,
-        // so the rows shrink together until it keeps within the room.
         CHECK(list.definition().scale == static_cast<f32>(HintMenu::kChoicesRoom) / 586.0f);
         CHECK(list.itemArea(2).width <= static_cast<f32>(HintMenu::kChoicesRoom));
         checkOnScroll(list);
         if (!n64 && !dreamcast) {
-            scene.update(step, kSelect); // nothing to choose: the list stays
+            scene.update(step, kSelect);
             CHECK(scene.dialogue().hintMenu().reading());
         }
-        // Back goes to his topics where they were left.
         scene.update(step, kBack);
         REQUIRE(scene.dialogue().hintMenu().active());
         REQUIRE_FALSE(scene.dialogue().hintMenu().reading());
         CHECK(topics.selection() == 4);
     }
-    CHECK(tower.gateways.asks == 4); // looked for afresh each time the list is asked for
+    CHECK(tower.gateways.asks == 4);
     CHECK_FALSE(scene.dialogue().gateway().destination());
-    // A world chosen is the party's request, and the scroll burns away.
     scene.update(step, kSelect);
     REQUIRE(scene.dialogue().hintMenu().reading());
     CHECK(scene.dialogue().hintMenu().page().selection() == 1);
@@ -326,7 +318,6 @@ TEST_CASE("Dark Legacy's Sumner offers no gateways before Garm falls, or online"
     visitSumner(tower, std::vector{PartyMember{0, toldOfGateways()}}, step, false);
     CHECK(tower.scene.dialogue().hintMenu().topics().definition().items.size() == 4);
     CHECK(tower.gateways.asks == 0);
-    // One member past Garm is enough: the whole party would go.
     visitSumner(tower, std::vector{PartyMember{0, unbeaten}, PartyMember{1, toldOfGateways()}},
                 step);
     CHECK(tower.scene.dialogue().hintMenu().topics().definition().items.size() == 5);
@@ -355,20 +346,16 @@ TEST_CASE("a place chosen past Dark Legacy's gateways sees the party teleported 
     scene.update(step, kSelect);
     const GatewayDestination chosen{static_cast<u8>(row - 1)};
     REQUIRE(scene.dialogue().gateway().destination() == chosen);
-    // His scroll burns away under his sweep, where a visit done gets his wave.
     CHECK(scene.dialogue().hintMenu().burning());
     CHECK(scene.dialogue().sumner().playing(SumnerFigure::kGestureIndex));
     CHECK_FALSE(scene.dialogue().sumner().playing(SumnerFigure::kGoAwayIndex));
-    // Held still, the party sparkles once the scroll has gone and leaves 35 ticks on; when the
-    // transition covers the view, the journey is the application's.
     const DepartureTimes times = followDeparture(scene, step);
     checkDepartureTimes(times, step);
-    CHECK(times.sparkles == 1); // one at the one member's feet
+    CHECK(times.sparkles == 1);
     CHECK(scene.gatewayDeparture() == chosen);
     CHECK(scene.dialogue().gateway().destination() == chosen);
     CHECK(scene.leaving());
     CHECK(scene.travel().transition().covering());
-    // A world that does not open leaves the party where it stood, in play again.
     checkCalledOff(scene, step, true);
     scene.close();
 }
@@ -388,7 +375,6 @@ TEST_CASE("with neither Legends campaign installed, Sumner's gateways take nobod
     REQUIRE(scene.dialogue().hintMenu().reading());
     REQUIRE(choosable(scene.dialogue().hintMenu().page()) ==
             std::vector<bool>{false, false, false});
-    // No place answers: the list stays, nobody is sent, Sumner keeps his sweep.
     for (s32 row = 0; row < 3; ++row) {
         scene.update(step, kSelect);
         CHECK(scene.dialogue().hintMenu().reading());
@@ -396,7 +382,6 @@ TEST_CASE("with neither Legends campaign installed, Sumner's gateways take nobod
         CHECK_FALSE(scene.dialogue().sumner().playing(SumnerFigure::kGestureIndex));
         scene.update(step, kDown);
     }
-    // Backed out of, the scroll burns away as ever and play goes on with nobody leaving.
     scene.update(step, kBack);
     REQUIRE_FALSE(scene.dialogue().hintMenu().reading());
     scene.update(step, kBack);
@@ -517,7 +502,6 @@ struct ResidentTower {
         REQUIRE(scene.dialogue().hintMenu().active());
     }
 
-    /** Opens the gateway row's list and chooses its place at `row`. */
     void choose(f64 step, s32 row) {
         scene.update(step, kDown);
         scene.update(step, kDown);
@@ -550,12 +534,10 @@ TEST_CASE("a tower past the gateways lists them where its resident says, greying
     scene.update(step, kDown);
     REQUIRE(topics.selection() == 2);
     scene.update(step, kSelect);
-    // The same list, the resident's own world greyed and the party's own tower open to it.
     REQUIRE(scene.dialogue().hintMenu().reading());
     CHECK(labels(scene.dialogue().hintMenu().page()) == kPlaces);
     CHECK(choosable(scene.dialogue().hintMenu().page()) == std::vector<bool>{true, true, false});
-    CHECK(tower.resident->answered.empty()); // the row is the scene's, never the resident's
-    // Back to its topics, then the way home chosen: the menu goes and the resident is told so.
+    CHECK(tower.resident->answered.empty());
     scene.update(step, kBack);
     REQUIRE_FALSE(scene.dialogue().hintMenu().reading());
     CHECK(topics.selection() == 2);
@@ -567,7 +549,6 @@ TEST_CASE("a tower past the gateways lists them where its resident says, greying
     CHECK_FALSE(scene.dialogue().hintMenu().active());
     CHECK(tower.resident->dismissals == 1);
     CHECK(tower.resident->answered.empty());
-    // As online, the resident's own topics alone.
     tower.talk(step, false);
     CHECK(labels(scene.dialogue().hintMenu().topics()) ==
           std::vector<std::string>{"General Hints", "Guardians", "exit"});
@@ -588,8 +569,6 @@ TEST_CASE("from a tower past the gateways the party is teleported home, or on to
     const GatewayDestination chosen = row == 0 ? GatewayDestination{} : GatewayDestination{0};
     REQUIRE(scene.dialogue().gateway().destination() == chosen);
     CHECK_FALSE(scene.dialogue().hintMenu().active());
-    // The resident holds the party still through the departure, playing it no more, and its
-    // own way out never begins: the transition is the scene's.
     const s32 played = tower.resident->played;
     const s32 held = tower.resident->held;
     const DepartureTimes times = followDeparture(scene, step);
@@ -601,7 +580,6 @@ TEST_CASE("from a tower past the gateways the party is teleported home, or on to
     CHECK(scene.gatewayDeparture() == chosen);
     CHECK(scene.leaving());
     CHECK(scene.travel().transition().covering());
-    // A place that does not open leaves the party where it stood, in play again.
     checkCalledOff(scene, step, false);
     CHECK(tower.resident->played > played);
     scene.close();

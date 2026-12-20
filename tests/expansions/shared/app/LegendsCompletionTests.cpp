@@ -279,7 +279,7 @@ TEST_CASE("Native level exits retain their results through piles and shopping",
         DYNAMIC_SECTION(legendsPlatformName(platform)) {
             CompletionFixture fixture{platform, false};
             auto& scene = fixture.scene;
-            CHECK_FALSE(completedLegendsTravel(scene)); // Also the Quit Level path.
+            CHECK_FALSE(completedLegendsTravel(scene));
             {
                 auto updated = *scene.liveSave(0);
                 updated.gold += 300;

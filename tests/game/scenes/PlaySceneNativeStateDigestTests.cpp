@@ -284,8 +284,6 @@ TEST_CASE("native scene hash detects hidden player projectile world and fixture 
     changed();
     player.entrySave.progress().health += 1;
     changed();
-    // The wait a player's shock or charge leaves on what it strikes, here on the swarm's first
-    // slot (fxhittime[seat + 1]): nothing stands this early in G2, and no great one at all.
     const auto& swarm = fixture->scene.enemies();
     const auto owner = static_cast<usize>(player.actor.player()) + 1;
     test::OpponentsSeam(fixture->scene).holdEnemyHits(0, owner, 0.125f);
@@ -321,8 +319,6 @@ TEST_CASE("native scene saved hashes reject empty foreign stale and unknown reso
     CHECK(fixture->digest() == fixture->digest(&saved));
     CHECK_FALSE(foreign->scene.nativeLocalDigest(saved));
 
-    // The snapshot itself does not load or bind resources. An unsupported
-    // borrower must refuse a digest, not silently hash a partial scene.
     const TreeModel unknown;
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
     auto& missiles = const_cast<EnemyMissiles&>(fixture->scene.opponents().missiles());

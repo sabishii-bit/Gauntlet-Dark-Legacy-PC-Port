@@ -86,8 +86,6 @@ TEST_CASE("native watchdog observes boss generators without a restore-domain cer
     info.hitPoints = 100;
     info.height = 5;
     info.radius = 2;
-    // This is the native boss-effect birth API. Missing artwork legitimately
-    // leaves the gameplay generator present; no checkpoint state is injected.
     REQUIRE(test::OpponentsSeam(fixture->scene)
                 .placeBossGenerator(fixture->device, info, noArt, kGruntKind, Mat4{1}, nullptr));
     const auto born = fixture->digest();
@@ -249,8 +247,6 @@ TEST_CASE("first native watchdog after promotion registers the original retained
     auto* originalEffects = original->effects();
     REQUIRE(originalEffects);
 
-    // Keep a genuine class effect alive across the native costume replacement.
-    // The first figure is retained by ownership, but has no promotion-cache entry.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
     auto& effects = const_cast<EffectTrees&>(scene.combat().effects());
     EffectTrees::Setting setting;

@@ -522,9 +522,6 @@ TEST_CASE("back from the fortress without the thirteenth runestone Sumner says s
     REQUIRE(scene.travel().relics().active());
     REQUIRE(scene.travel().relics().current()->kind == TowerRelics::Kind::Followup);
     REQUIRE(scene.travel().relics().current()->followup() == Kind::ThirteenMissing);
-    // The promotion opened Sumner's speaking and ended none of it, so he goes on to the
-    // battlefield's wing from the promotion's camera (its event marker is 11), not the
-    // runestone bank's 181, and at once, the promotion having spent the speech's lead.
     const auto* camera = world.layout().findLocator(LocatorKind::TriggerCamera, 251);
     REQUIRE(camera != nullptr);
     const Vec3 position = scene.actor(0)->position();
@@ -563,7 +560,6 @@ TEST_CASE("back from the fortress without the thirteenth runestone Sumner says s
     CHECK(saved[0].save.progress().promotedLevel == 30);
     CHECK(saved[0].save.progress().relics.pendingCeremonies == 0);
     scene.close();
-    // Nothing of it is kept: back another way, the party hears it no more.
     options.beaten.reset();
     REQUIRE(scene.open(device, context, world, saved, options));
     CHECK_FALSE(scene.travel().relics().active());
@@ -603,7 +599,6 @@ TEST_CASE("back from the temple with a promotion due, the Underworld opens befor
     const auto* reveal = world.layout().findLocator(LocatorKind::TriggerCamera,
                                                     TowerCompletion::camera(Kind::Underworld));
     REQUIRE(reveal != nullptr);
-    // The temple's wing is event marker 9: the promotion speaks from camera 249.
     const auto* promotionCamera = world.layout().findLocator(LocatorKind::TriggerCamera, 249);
     REQUIRE(promotionCamera != nullptr);
     REQUIRE(scene.travel().promotion().camera().has_value());
@@ -618,7 +613,6 @@ TEST_CASE("back from the temple with a promotion due, the Underworld opens befor
         const auto& relics = scene.travel().relics();
         const bool promoted = scene.actor(0)->save().progress().promotedLevel == 30;
         if (relics.phase() == TowerRelics::Phase::Reveal) {
-            // The route opens first, once the party stands, the promotion waiting for it.
             REQUIRE_FALSE(promoted);
             if (scene.travel().relicCeremonyOn()) {
                 CHECK(scene.viewCamera().position == reveal->position);

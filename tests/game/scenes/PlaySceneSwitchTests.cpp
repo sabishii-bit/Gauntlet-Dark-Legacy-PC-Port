@@ -101,9 +101,8 @@ TEST_CASE("Stop Time holds native looping platforms through entry and switch cam
             }
         }
         CHECK_FALSE(scene.travel().switchCutscene().active());
-        CHECK(animator.frame(*target) > before); // one-shot bridge movement is exempt
+        CHECK(animator.frame(*target) > before);
     }
-    // Unequipping resumes the same clocks; re-equipping holds them again.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable native inventory fixture
     auto& inventory = const_cast<PlayerActor*>(scene.actor(0))->save().progress().inventory;
     PowerupSlot* slot = nullptr;
@@ -219,7 +218,6 @@ TEST_CASE("a player activates and crosses the first Underworld descending pillar
     const std::array party{PartyMember{0, CharacterSave{}}};
     PlayScene scene;
     REQUIRE(scene.open(device, context, world, party, options));
-    // Isolate terrain traversal from the nearby generators and crowd collision.
     test::OpponentsSeam(scene).closeEnemies();
     test::OpponentsSeam(scene).clearGenerators();
     constexpr s32 kPillar = 55;
@@ -324,7 +322,6 @@ TEST_CASE("Temple switch shots hold enemy AI and input while existing player act
     REQUIRE_FALSE(scene.travel().switchCutscene().active());
     REQUIRE(scene.actor(0));
 
-    // Activate E1's first pad through the same visitor path used by party movement.
     const std::array visitors{TriggerVisitor{.position = Vec3{65.25f, 0.125f, 6.75f}}};
     world.updateTriggers(1.0f / 30, visitors);
     scene.update(1.0 / 30, {});
@@ -334,8 +331,6 @@ TEST_CASE("Temple switch shots hold enemy AI and input while existing player act
     CHECK(scene.travel().switchCutscene().target() == 560);
     const Vec3 held = scene.actor(0)->position();
     const auto health = scene.actor(0)->save().health();
-    // damage_player refuses hits during the trigger camera, even from effects
-    // that were already in flight before controls were disabled.
     scene.hurtPlayer(0, 10, HurtKind::Blow);
     CHECK(scene.actor(0)->save().health() == health);
     const auto targets = scene.enemies().targets();
@@ -395,8 +390,6 @@ TEST_CASE("Temple switch shots hold enemy AI and input while existing player act
         CHECK_FALSE(animator.potionUsed());
         throws += animator.strongReleased() ? 1 : 0;
         if (animator.strongReleased()) {
-            // This close-range throw strikes an enemy in its first physics
-            // update. A cutscene must not leave that weapon frozen in flight.
             CHECK(scene.combat().missiles().count() == 0);
         }
         for (usize i = 0; i < scene.combat().effects().count(); ++i) {
@@ -544,7 +537,7 @@ TEST_CASE("Fields bridge camera reveals its placed general without advancing com
     for (s32 frame = 0; frame < 60 && !scene.travel().switchCutscene().showing(); ++frame) {
         scene.update(1.0 / 60, {});
         if (!scene.travel().switchCutscene().showing()) {
-            CHECK_FALSE(general()); // a shot's lead-in still shows the follow camera
+            CHECK_FALSE(general());
         }
     }
     REQUIRE(scene.travel().switchCutscene().showing());
@@ -726,4 +719,4 @@ TEST_CASE("the developer console opens a gate without a key and shuts it again",
     CHECK(scene.fixtures().chests().chest(chest).locked);
 }
 
-} // namespace
+}

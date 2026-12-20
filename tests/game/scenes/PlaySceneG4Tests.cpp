@@ -144,8 +144,6 @@ TEST_CASE("G4 exit scenario walks both prerequisite switches and climbs the fina
         REQUIRE_FALSE(scene.travel().switchCutscene().active());
     };
 
-    // The scenario begins by the eastern switch. The western switch is still
-    // needed: exercise its approach instead of pre-opening both for a stair test.
     walk({27, -98});
     waitForSwitch(608);
     REQUIRE_FALSE(world.triggers().opened(607));

@@ -56,7 +56,6 @@ void changeCharacter(const ProfileConsoleAccess& access, DevConsole& console, Ar
     const bool written = unlock ? access.saves.unlockClasses(mask) : access.saves.lockClasses(mask);
     PlayScene* scene = access.scene();
     if (!unlock && scene != nullptr) {
-        // The party in play carries the old reward bits; they would bring it back.
         for (s32 player = 0; player < PlayScene::kPlayerCount; ++player) {
             if (const auto* save = scene->liveSave(player)) {
                 auto updated = *save;

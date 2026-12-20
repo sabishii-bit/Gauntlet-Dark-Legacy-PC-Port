@@ -33,8 +33,6 @@ bool commitImportedShop(PlayScene& scene, std::span<const PartyMember> before,
             return false;
         }
     }
-    // No scene reset, actor placement or entry/results-checkpoint replacement.
-    // Every seat was validated before the first save is changed.
     for (const auto& member : after) {
         scene.replaceSave(member.player, member.save);
         scene.restat(member.player);

@@ -530,7 +530,6 @@ TEST_CASE("online, Sumner's scroll holds only its reader while the other players
         for (const Peer* peer : peers) {
             REQUIRE(peer->scene.hintScrollOwner() == kReader);
             CHECK(peer->scene.dialogue().hintMenu().revision() == revision);
-            // Nor does the tower's notice, due all along, open over it.
             CHECK_FALSE(peer->scene.scroll().active());
         }
     }

@@ -308,7 +308,6 @@ TEST_CASE("Native Tower podium contact routes the complete Sumner menu to its vi
     }
     fixture.checkMenuArt();
 
-    // The first local player cannot operate the second player's native menu.
     const auto selection = menu.selection();
     fixture.choose(2, 0);
     REQUIRE(fixture.scene.dialogue().hintMenu().active());
@@ -325,7 +324,7 @@ TEST_CASE("Native Tower podium contact routes the complete Sumner menu to its vi
     CHECK(fixture.readPages() == words(fixture.strings.get(legendsN64SumnerTextKey(500))));
 
     fixture.approach();
-    fixture.choose(0); // Native Continue: return to gameplay, not the GDL hint-page menu.
+    fixture.choose(0);
     CHECK_FALSE(fixture.scene.dialogue().hintMenu().active());
     CHECK_FALSE(fixture.scene.scroll().active());
     CHECK(fixture.scene.canPause(1));
@@ -349,7 +348,6 @@ TEST_CASE("The N64 Tower's Sumner ends his menu with the gateways, his own world
     SumnerScene fixture{std::nullopt, false, true};
     fixture.approach();
     const auto& menu = fixture.scene.dialogue().hintMenu().topics();
-    // His six native rows as they were, then Legacy of Legends; nothing looked for on disk yet.
     const std::array<s32, 6> actions{0x11, 0x15, 0x2e, 0xd, 0x2f, 2};
     REQUIRE(menu.definition().items.size() == actions.size() + 1);
     for (usize i = 0; i < actions.size(); ++i) {
@@ -380,14 +378,12 @@ TEST_CASE("The N64 Tower's Sumner ends his menu with the gateways, his own world
         CHECK(list.definition().items[0].enabled);
         CHECK_FALSE(list.definition().items[1].enabled);
         CHECK(list.definition().items[2].enabled == dreamcast);
-        // Back goes to his own menu, in his own look.
         fixture.step(escape);
         REQUIRE(fixture.scene.dialogue().hintMenu().active());
         REQUIRE_FALSE(fixture.scene.dialogue().hintMenu().reading());
         CHECK(fixture.scene.dialogue().hintMenu().topics().definition().backdrop == "TEXTSCROLL");
     }
     CHECK(fixture.gateways.asks == 4);
-    // The party's own tower chosen: the menu goes, and the way home is the party's request.
     fixture.choose(6);
     const auto home = fixture.scene.dialogue().hintMenu().page().itemArea(0);
     PlayScene::Inputs click{};
@@ -397,7 +393,7 @@ TEST_CASE("The N64 Tower's Sumner ends his menu with the gateways, his own world
     REQUIRE(fixture.scene.dialogue().gateway().destination());
     CHECK(*fixture.scene.dialogue().gateway().destination() == GatewayDestination{});
     CHECK_FALSE(fixture.scene.dialogue().hintMenu().active());
-    CHECK_FALSE(fixture.scene.canPause(1)); // held now until the party is taken
+    CHECK_FALSE(fixture.scene.canPause(1));
 }
 
 TEST_CASE("Through the N64 Tower's gateways the party is teleported home or on to the Dreamcast's",
@@ -420,8 +416,6 @@ TEST_CASE("Through the N64 Tower's gateways the party is teleported home or on t
     const GatewayDestination chosen = row == 0 ? GatewayDestination{} : GatewayDestination{1};
     REQUIRE(fixture.scene.dialogue().gateway().destination() == chosen);
     CHECK_FALSE(fixture.scene.dialogue().hintMenu().active());
-    // Held where they chose, nobody pausing, both are teleported away as the good wizard takes
-    // a party; the Tower's own way out through its portals never begins.
     const std::array stood{fixture.scene.actor(0)->position(), fixture.scene.actor(1)->position()};
     const auto teleports = [&] {
         usize count = 0;
@@ -450,10 +444,9 @@ TEST_CASE("Through the N64 Tower's gateways the party is teleported home or on t
         CHECK_FALSE(fixture.level->departure());
     }
     REQUIRE(outcome == PlayOutcome::Travel);
-    CHECK(sparkled == 2); // one at each member's feet
+    CHECK(sparkled == 2);
     CHECK(fixture.scene.gatewayDeparture() == chosen);
     CHECK(fixture.scene.travel().transition().covering());
-    // A place that does not open leaves the party where it stood, free to pause and walk on.
     REQUIRE(fixture.scene.cancelGatewayDeparture());
     CHECK_FALSE(fixture.scene.leaving());
     CHECK(fixture.scene.canPause(1));
@@ -473,8 +466,6 @@ TEST_CASE("Native Tower return presents new milestones once and restores the mat
     native.runestones = 1;
     native.shards = 1;
     REQUIRE(native.recordCompleted("mount6"));
-    // Pass through the real save serialization boundary before the Tower sees
-    // these pieces. Neither the GDL nor Dreamcast campaign authorizes this gate.
     REQUIRE(fixture.scene.replaceSave(1, CharacterSave::fromJson(updated.toJson())));
     const auto returned = fixture.scene.party();
     REQUIRE(fixture.level->announceProgress(before, returned));
@@ -644,12 +635,8 @@ TEST_CASE("A Tower return opens on its ceremony with the party standing, turned 
     REQUIRE(ceremony);
     REQUIRE(ceremony->pending());
     REQUIRE_FALSE(ceremony->active());
-    // Setup e08694e4 opens the visit in state 0x12, whose arrival (game.bin e004b070) stands
-    // the party without e004b098's entrance effect. The arrival hold itself still runs.
     CHECK(fixture.scene.spawning());
     CHECK(fixture.scene.travel().arrival().effectCount() == 0);
-    // e0860198 stands Sumner at e086a678; the cut (e0860620) turns each arrived player to
-    // e0010e50's arc tangent of his x and z offsets, through e0048acc. Sumner keeps his yaw.
     const auto overlay = readFile(fixture.root / "_program/Tower.bin");
     const auto coordinate = [&](usize at) { return std::bit_cast<f32>(readU32BE(overlay, at)); };
     const Vec3 sumner{coordinate(0xa678), coordinate(0xa67c), coordinate(0xa680)};

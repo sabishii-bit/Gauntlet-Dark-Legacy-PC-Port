@@ -143,4 +143,4 @@ TEST_CASE("pausing a native moving crossing silences its loop until gameplay res
     CHECK(scene.audio().fieldSound() == kNoSound);
 }
 
-} // namespace
+}

@@ -250,8 +250,6 @@ TEST_CASE("native scene readiness includes Sumner only for the tower and revokes
     REQUIRE(owners->scene.nativePresentationReady());
     CHECK(owners->device.texturesCreated == uploads);
     CHECK(owners->device.draws.empty());
-    // This fixture owns the menu; drop its borrowed art to model an optional
-    // tower-load failure, without modifying message assets or gameplay state.
     // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
     const_cast<HintMenu&>(owners->scene.dialogue().hintMenu()).setArt({});
     CHECK(owners->scene.nativePresentationReady() == (name != "L1"));

@@ -236,8 +236,6 @@ struct ReturnScene {
     GDL_NON_COPYABLE_NON_MOVABLE(ReturnScene);
     ~ReturnScene() { scene.close(); }
 
-    /** Runs the scene until its promotions are over, and says whether the view was the
-     * ceremony's own while they ran. */
     bool watchPromotion() {
         const WorldCamera view = scene.travel().promotion().camera().value_or(WorldCamera{});
         bool shown = false;
@@ -254,7 +252,6 @@ struct ReturnScene {
 void checkPromotion(LegendsPlatform platform, const std::filesystem::path& directory,
                     usize section) {
     ReturnScene f(platform, directory, section);
-    // The scene lays the ceremony out where the party stands, with the base tower's wizard.
     REQUIRE(f.scene.travel().promotion().active());
     const auto stage = f.level->promotionStage(f.arrival, f.world.collision());
     REQUIRE(stage);
@@ -268,7 +265,6 @@ void checkPromotion(LegendsPlatform platform, const std::filesystem::path& direc
     CHECK_FALSE(f.scene.canPause(0));
 
     CHECK(f.watchPromotion());
-    // The award is given and play goes back to the tower's own view.
     REQUIRE_FALSE(f.scene.travel().promotion().active());
     CHECK(f.scene.liveSave(0)->progress().promotedLevel == ReturnScene::kEarned);
     CHECK_FALSE(f.scene.liveSave(0)->progress().promotionPending());

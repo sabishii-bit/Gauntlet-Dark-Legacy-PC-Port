@@ -50,8 +50,6 @@ TEST_CASE("S8 arrival plays the native entrance cue",
         sounds.update();
     }
     REQUIRE_FALSE(scene.spawning());
-    // This stage has no intra-level transporter pads: its warp is the secret
-    // journey, distinct from S3's native S_TRANSPORTS3 pad cue.
     CHECK(scene.travel().transporters().size() == 0);
     scene.close();
 }

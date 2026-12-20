@@ -252,8 +252,6 @@ TEST_CASE("the shared view holds every seat of a party inside it, except under n
     for (usize generator = 0; generator < scene.generators().count(); ++generator) {
         (void)test::OpponentsSeam(scene).strikeGenerator(static_cast<s32>(generator), kFatal, -1);
     }
-    // The other two first walk back from the way out for half a second, so that the party is
-    // spread enough for the run, unheld, to leave the view it would be held in.
     constexpr u32 kBackTicks = 30;
     for (u32 tick = 0; tick < kBackTicks + 120; ++tick) {
         PlayScene::Inputs inputs;

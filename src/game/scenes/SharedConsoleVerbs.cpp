@@ -129,9 +129,6 @@ public:
         const CharacterSave& save = stage.save(seat);
         switch (gift->kind) {
         case GiftRequest::Kind::Experience: {
-            // PartyRecords applies native stage scaling and can share the award
-            // with a combo partner. Check both additions before entering its s32
-            // arithmetic; an untrusted console amount must never overflow it.
             const auto awarded = stage.fittingAward(save, gift->amount);
             if (!awarded) {
                 return "That experience grant would exceed the character's counter.";

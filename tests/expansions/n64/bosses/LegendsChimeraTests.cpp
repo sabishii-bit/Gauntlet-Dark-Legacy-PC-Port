@@ -587,7 +587,7 @@ TEST_CASE("Native Chimera combined breath retains the cancelling damage and effe
             for (usize i = 0; i < test.scene.combat().effects().count(); ++i) {
                 const auto& candidate = test.scene.combat().effects().effect(i);
                 if (candidate.tree && candidate.tree->name == "SUPERFIREFX") {
-                    REQUIRE(effect == nullptr); // one compound tree, not three independent cues
+                    REQUIRE(effect == nullptr);
                     effect = &candidate;
                 }
             }
@@ -673,8 +673,7 @@ TEST_CASE("Native Chimera's legend rite holds, slows and disarms nobody in its o
         test.step(); // the gesture's recovery holds the feet
     }
     REQUIRE_FALSE(test.scene.animator(0)->conjuring());
-    test.step(); // the gesture's own pace (none) governs the step after it ends
-    // Engaged, the party still walks at its own pace, faster than the base game's crawl allows.
+    test.step();
     constexpr f32 kCrawlStep = 2.0f / 60.0f;
     test::OpponentsSeam(test.scene).wakeBoss();
     REQUIRE(bosses.view().engaged);

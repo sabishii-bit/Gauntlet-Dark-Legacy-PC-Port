@@ -53,7 +53,7 @@ TEST_CASE("Garm death reaches the wizard farewell and hands travel to the victor
     hit.player = 0;
     REQUIRE(test::OpponentsSeam(play).hurtBoss(hit) > 0);
     REQUIRE_FALSE(play.bossView()->alive);
-    CHECK_FALSE(play.victory().finished()); // lethal damage is not the end of the death sequence
+    CHECK_FALSE(play.victory().finished());
     bool farewell = false;
     PlayOutcome outcome = PlayOutcome::Running;
     for (s32 frame = 0; frame < 3600 && outcome == PlayOutcome::Running; ++frame) {

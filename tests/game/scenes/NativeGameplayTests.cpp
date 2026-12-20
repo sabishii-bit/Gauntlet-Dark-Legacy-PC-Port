@@ -116,7 +116,7 @@ TEST_CASE("native tower gameplay loads player tuning and responds to movement an
     device.draws.clear();
     scene.render(device, makeScreenProjection(512, 384), 512, 384);
     REQUIRE_FALSE(device.draws.empty());
-    scene.close(); // release figures/effect borrowers before world and device
+    scene.close();
     CHECK(scene.combat().missiles().count() == 0);
     CHECK(scene.roster().empty());
 }
@@ -198,8 +198,6 @@ TEST_CASE("native Courtyard tentacle knocks down the knight on the water-side sw
     REQUIRE(scene.open(device, context, world, party, options));
     REQUIRE(scene.actor(0));
     REQUIRE(scene.animator(0));
-    // Only the tentacle can supply the hit; a nearby grunt must not make this
-    // regression pass while the actual trap misses.
     test::OpponentsSeam(scene).closeEnemies();
     test::OpponentsSeam(scene).clearGenerators();
     test::OpponentsSeam(scene).closeCritters();

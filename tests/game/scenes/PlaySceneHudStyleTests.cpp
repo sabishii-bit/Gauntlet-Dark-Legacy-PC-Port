@@ -363,8 +363,6 @@ TEST_CASE("the selector's presses reach no page while the scene holds them",
     press();
     CHECK(browses() == 1);
 
-    // While Sumner's hint menu is up nothing is browsed, nor while it burns away; then the
-    // presses are again.
     REQUIRE(scene.relocate(kSumnerSpot));
     for (u32 guard = 0; guard < 600 && !scene.dialogue().hintMenu().active(); ++guard) {
         fixture->step({});
@@ -488,7 +486,6 @@ TEST_CASE("under the live-hints rule Sumner's scroll keeps only its reader's pre
     REQUIRE(scene.dialogue().hintMenu().active());
     const s32 reader = scene.hintScrollOwner();
     REQUIRE((reader == 0 || reader == 1));
-    // Both seats turn a page down; only the one not reading is heeded.
     const usize from = record.calls.size();
     fixture->step(everyone(Press::Down));
     CHECK(browsedFrom(record, from) == std::vector{1 - reader});
@@ -720,7 +717,6 @@ TEST_CASE("a companion's arrow keeps above the panels of the look the HUD is dra
         REQUIRE(scene.overlay().arrows().shown() == 1);
         std::optional<f32> bottom;
         for (const test::RecordedDraw& draw : fixture->device.draws) {
-            // The arrow is a triangle in its character's colour; its dark rim is left out.
             if (draw.texture != &fixture->device.whiteTexture() || draw.vertices.size() != 3) {
                 continue;
             }

@@ -656,21 +656,16 @@ TEST_CASE("Imported maps retain ordinary gameplay while supplying native camera 
             REQUIRE(scene.open(device, context, world, pair, options));
             return entrances;
         };
-        // Asked with both standing members, a level that does not place them leaves the
-        // ordinary materialisation: STARTFX at each member's feet and S_ENTRANCE.
         CHECK(arrive() == 1);
         CHECK(imported->placedMembers == pair.size());
         CHECK(scene.travel().arrival().effectCount() == pair.size());
         CHECK(scene.actor(0)->yaw() == 0);
-        // A level that places them gets neither, and the facing it gives them stands.
         imported->placedYaw = 1.25f;
         CHECK(arrive() == 0);
         CHECK(imported->placedMembers == pair.size());
         CHECK(scene.travel().arrival().effectCount() == 0);
         CHECK(scene.actor(0)->yaw() == 1.25f);
         CHECK(scene.actor(1)->yaw() == 1.25f);
-        // The rest of the arrival is unchanged: the hold, under which the names, the entrance
-        // and the imported party callbacks wait, runs its whole length.
         REQUIRE(scene.spawning());
         CHECK(scene.animator(0)->entering());
         const s32 partyUpdates = imported->partyUpdates;

@@ -45,7 +45,6 @@ class SceneDigestRosterTests(unittest.TestCase):
         self.assertIsNotNone(body, "Missing PlayMementoOriginator::appendSceneDigest")
         roster = function_body(text, "PlayMementoOriginator::sceneOwners(")
         self.assertIsNotNone(roster, "Missing PlayMementoOriginator::sceneOwners")
-        # clang-format may break a call after its parenthesis.
         measured = [(m.start(), m.group(1))
                     for m in re.finditer(r'\bmeasured\(\s*"([a-z0-9-]+)"', body)]
         owners = re.findall(r'\bsample\(\s*"([a-z0-9-]+)"', roster)
