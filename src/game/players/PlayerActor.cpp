@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 
 #include "engine/core/Types.h"
 #include "engine/math/ApproximateLength.h"
@@ -360,6 +361,70 @@ void PlayerActor::settle(const WorldCollision& collision) {
         m_floorObject = floor->object;
         m_floorFlags = floor->objectFlags;
     }
+}
+
+bool PlayerActor::correctSceneryStep(const PlayerActor& before, const Vec3& corrected, f32 seconds,
+                                     const WorldCollision& collision) {
+    constexpr f32 kMargin = 0.001f;
+    constexpr f32 kLongestStep = 0.1f;
+    const f32 facing = m_yaw;
+    const auto refuse = [&] {
+        CharacterSave kept = std::move(m_save);
+        *this = before;
+        m_save = std::move(kept);
+        if (std::isfinite(facing)) {
+            turnTo(facing);
+        }
+        return false;
+    };
+    if (!WorldCollision::inBounds(corrected) || !std::isfinite(seconds) || seconds <= 0 ||
+        seconds > kLongestStep || !std::isfinite(facing) ||
+        std::abs(corrected.y - m_position.y) > kMargin) {
+        return refuse();
+    }
+    const Vec2 offset{corrected.x - before.position().x, corrected.z - before.position().z};
+    const Vec2 original{m_position.x - before.position().x, m_position.z - before.position().z};
+    const f32 distance = glm::length(offset);
+    if (distance > glm::length(original) + kMargin) {
+        return refuse();
+    }
+    const Vec3 centre = before.followPoint() + Vec3{0, kWallSphereLift, 0};
+    const Vec3 horizontal{offset.x, 0, offset.y};
+
+    if (collision.sweepSphere(centre, centre + horizontal, before.reach())) {
+        return refuse();
+    }
+    PlayerActor candidate = before;
+    candidate.m_save = m_save;
+    candidate.clearWallContacts();
+    candidate.turnTo(facing);
+
+    if (distance > 0) {
+        const f32 pace = candidate.speed();
+        if (!std::isfinite(pace) || pace <= 0) {
+            return refuse();
+        }
+        const f32 scale = distance / (pace * seconds);
+        if (!std::isfinite(scale)) {
+            return refuse();
+        }
+        candidate.update({offset / distance, 1}, 0, seconds, &collision, scale, true);
+    } else {
+        candidate.update({}, 0, seconds, &collision, 1, true);
+    }
+    const Vec2 reached{candidate.position().x, candidate.position().z};
+    if (glm::distance(reached, Vec2{corrected.x, corrected.z}) > kMargin) {
+        return refuse();
+    }
+    candidate.fall(seconds, collision);
+    const Vec3 endCentre = candidate.followPoint() + Vec3{0, kWallSphereLift, 0};
+    if (!WorldCollision::inBounds(candidate.position()) ||
+        collision.sweepSphere(centre, endCentre, candidate.reach()) ||
+        glm::distance(collision.resolveSphere(endCentre, candidate.reach()), endCentre) > kMargin) {
+        return refuse();
+    }
+    *this = std::move(candidate);
+    return true;
 }
 
 Mat4 PlayerActor::transform() const {

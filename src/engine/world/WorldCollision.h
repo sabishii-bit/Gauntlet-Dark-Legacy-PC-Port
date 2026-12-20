@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -60,9 +61,13 @@ struct FloorHit {
  */
 class WorldCollision {
 public:
-    static constexpr f32 kFloorNormalY = 0.5f; ///< a normal with less y is a wall
+    static constexpr f32 kFloorNormalY = 0.5f;
     static constexpr f32 kCellSize = 8.0f;
-    // FloorCollide / PlayerWallCollide / EnemyWallCollide pass these masks to WorldCollide.
+    static constexpr f32 kCoordinateLimit = 100'000.0f;
+    static bool inBounds(const Vec3& point) {
+        return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z) &&
+               glm::all(glm::lessThanEqual(glm::abs(point), Vec3{kCoordinateLimit}));
+    }
     static constexpr u32 kFloorQueryFlags = 0x23C;
     static constexpr u32 kWallQueryFlags = 0x13A;
     /** WeaponWallCollide's 0x23E less 0x200 (the secondary channel never counts as a hit).

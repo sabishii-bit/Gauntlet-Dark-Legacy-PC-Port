@@ -121,15 +121,11 @@ public:
         m_position.y += height;
         m_stepAim.y += height;
     }
-    /** Follows its floor down when that has gone lower than it, sinking at most sixteen a
-     * second and never faster (PlayerMotion's floor_base); a floor that rose lifts it at
-     * once. True while it is above its floor. */
     bool fall(f32 seconds, const WorldCollision& collision);
 
-    /** Drops the character onto the floor under it, when there is one. */
     void settle(const WorldCollision& collision);
-    /** Takes the pace its record's class and level give it again, after the record
-     * changed under it. */
+    bool correctSceneryStep(const PlayerActor& before, const Vec3& corrected, f32 seconds,
+                            const WorldCollision& collision);
     void restat(const ClassStats* stats);
 
     s32 player() const { return m_player; }

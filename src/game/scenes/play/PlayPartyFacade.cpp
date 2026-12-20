@@ -13,7 +13,6 @@
 #include "game/party/PartyMotion.h"
 #include "game/party/PartyPickups.h"
 #include "game/party/PlayerPowerups.h"
-#include "game/players/SceneryStepCorrection.h"
 #include "game/scenes/play/PlayCameraFacade.h"
 #include "game/shop/ShopOrders.h"
 #include "game/shop/ShopPurchase.h"
@@ -643,8 +642,8 @@ std::vector<CameraSubject> PlayPartyFacade::move(std::span<const PlayInput> inpu
             if (glm::distance(corrected, actor.position()) > .00001f ||
                 !std::isfinite(corrected.x) || !std::isfinite(corrected.y) ||
                 !std::isfinite(corrected.z)) {
-                SceneryStepCorrection(corrected, seconds)
-                    .apply(actor, importedBefore[i], m_world->collision());
+                actor.correctSceneryStep(importedBefore[i], corrected, seconds,
+                                         m_world->collision());
             }
             subjects[i] = {actor.position(), actor.followPoint(), actor.height() * .5f};
         }
