@@ -277,7 +277,7 @@ Vec3 orbitEye(f32 distance, f32 pitch, f32 yaw) {
     orbit.yaw = yaw;
     return kEntranceCentre - orbit.forward() * distance;
 }
-} // namespace
+}
 
 TEST_CASE("an N64 Tower return with a runestone rests in clear sight and its glides pass walls "
           "no more than measured",

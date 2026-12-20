@@ -13,7 +13,7 @@ namespace {
 constexpr s32 kFrameMiddle = static_cast<s32>(LegendsN64Frame::kWidth) / 2;
 constexpr std::string_view kWordGaps = " \t\r";
 
-} // namespace
+}
 
 LegendsCaptionBlockBuilder& LegendsCaptionBlockBuilder::text(std::string_view value) {
     m_text = value;
@@ -88,4 +88,4 @@ LegendsCaptionBlock LegendsCaptionBlockBuilder::build() const {
     return block;
 }
 
-} // namespace gdl::game
+}

@@ -91,7 +91,7 @@ LegendsTowerCeremony::CaptionLayout endingLayout() {
     ceremony.update(1.0f / 30);
     return ceremony.captionLayout();
 }
-} // namespace
+}
 
 TEST_CASE("N64 caption blocks break only at line feeds", "[legends][dialogue][tower-ceremony]") {
     const BitmapFont font = syntheticFont();

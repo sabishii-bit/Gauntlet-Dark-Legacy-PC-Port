@@ -42,4 +42,4 @@ private:
     f32 m_container = LegendsN64Frame::kWidth;
 };
 
-} // namespace gdl::game
+}

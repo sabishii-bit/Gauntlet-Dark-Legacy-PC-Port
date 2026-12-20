@@ -45,7 +45,7 @@ LegendsProgress pieces(u64 runestones, u64 shards, u64 obelisks) {
     result.obelisks = obelisks;
     return result;
 }
-} // namespace
+}
 
 TEST_CASE("the N64 ending circles the party and Sumner 10 degrees up from 200 round to 80, then "
           "looks down on the rune circle at 25",
