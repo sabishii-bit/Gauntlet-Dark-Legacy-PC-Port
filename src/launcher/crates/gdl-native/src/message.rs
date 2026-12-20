@@ -33,6 +33,7 @@ pub enum EntryReason {
     LibraryTooOld { library: String },
     SystemTooOld { minimum: String },
     NoRunnablePlace,
+    NoSpace,
     WindowFailed { rule: &'static str },
 }
 
@@ -47,6 +48,7 @@ impl EntryReason {
             EntryReason::LibraryTooOld { .. } => "libraryTooOld",
             EntryReason::SystemTooOld { .. } => "systemTooOld",
             EntryReason::NoRunnablePlace => "noRunnablePlace",
+            EntryReason::NoSpace => "noSpace",
             EntryReason::WindowFailed { rule } => rule,
         }
     }
@@ -150,7 +152,7 @@ impl MessageBuilder {
             EntryReason::SystemTooOld { minimum } => {
                 MessageBuilder::worded(&entry, rule).value(MINIMUM, minimum.clone())
             }
-            EntryReason::NoDisplay | EntryReason::NoRunnablePlace => {
+            EntryReason::NoDisplay | EntryReason::NoRunnablePlace | EntryReason::NoSpace => {
                 MessageBuilder::worded(&entry, rule)
             }
         }
@@ -327,6 +329,11 @@ mod tests {
                 "native.entry.noRunnablePlace.body",
             ),
             (
+                EntryReason::NoSpace,
+                "native.entry.noSpace.title",
+                "native.entry.noSpace.body",
+            ),
+            (
                 EntryReason::WindowFailed {
                     rule: "probeTimedOut",
                 },
@@ -418,6 +425,7 @@ mod tests {
                 "libraryTooOld",
                 "systemTooOld",
                 "noRunnablePlace",
+                "noSpace",
                 "probeTimedOut",
             ]
         );

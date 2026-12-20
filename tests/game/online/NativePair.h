@@ -155,10 +155,14 @@ struct NativePair {
             context->unpackedRoot = root;
             context->assets = music ? &assets : nullptr;
         }
-        hostStore.hook = [](std::span<PartyMember> members) {
-            REQUIRE(members.size() == 1);
+        hostStore.hook = [secondHostPlayer](std::span<PartyMember> members) {
+            REQUIRE(members.size() == (secondHostPlayer ? 2U : 1U));
             CHECK(members[0].player == kHostDevice);
             CHECK(members[0].slot == 22);
+            if (secondHostPlayer) {
+                CHECK(members[1].player == kSecondHostDevice);
+                CHECK(members[1].slot == 23);
+            }
         };
         guestStore.hook = [](std::span<PartyMember> members) {
             REQUIRE(members.size() == 1);

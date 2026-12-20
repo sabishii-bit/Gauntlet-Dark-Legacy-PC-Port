@@ -79,6 +79,20 @@ pub(crate) fn panic_message(text: &str, environment: &[(OsString, OsString)]) ->
         .build(Words::embedded())
 }
 
+pub(crate) fn show_on_host(
+    message: &NativeMessage,
+    presentation: Presentation,
+    display: bool,
+) -> gdl_native::Shown {
+    gdl_native::show_in(
+        message,
+        presentation,
+        display,
+        &crate::host::environment(),
+        crate::host::working_folder().as_deref(),
+    )
+}
+
 pub(crate) fn display(environment: &[(OsString, OsString)]) -> bool {
     display_present(environment, |path| fs::metadata(path).is_ok())
 }

@@ -86,7 +86,8 @@ class HookTests(unittest.TestCase):
 
 class LauncherSetupTests(unittest.TestCase):
     def test_every_manager_lists_the_window_packages(self):
-        expected = {"apt-get": {"libwebkit2gtk-4.1-dev", "xvfb"},
+        expected = {"apt-get": {"libwebkit2gtk-4.1-dev", "xvfb", "patchelf", "librsvg2-common",
+                                "libglib2.0-bin"},
                     "dnf": {"webkit2gtk4.1-devel", "xorg-x11-server-Xvfb"},
                     "pacman": {"webkit2gtk-4.1", "xorg-server-xvfb"}}
         for manager, packages in setup.PACKAGES.items():

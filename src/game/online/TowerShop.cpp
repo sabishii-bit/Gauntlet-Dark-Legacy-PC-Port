@@ -195,18 +195,15 @@ void TowerShop::takeReceipts(std::span<const PlayScene::OutputLedger::Action> ac
     }
 }
 
-TowerShop::Kept TowerShop::keepAgreed(u64 epoch, u64 through, OnlineParty& selection,
-                                      const OnlineSession& session) {
+bool TowerShop::keepAgreedSaveDue(u64 epoch, u64 through, OnlineParty& selection,
+                                  const OnlineSession& session) {
     const auto settlement = m_visits.settle(epoch, through);
-    Kept kept{.progress = false, .saveDue = settlement.saveDue};
     for (const auto& receipt : settlement.receipts) {
-        if (selection.checkpointSeat(session, receipt.seat, receipt.profile)) {
-            kept.progress = true;
-        } else {
+        if (!selection.checkpointSeat(session, receipt.seat, receipt.profile)) {
             log::warn("Online shop: seat {}'s agreed record is not its character's", receipt.seat);
         }
     }
-    return kept;
+    return settlement.saveDue;
 }
 
 void TowerShop::render(RenderDevice& device, const Mat4& projection, f32 width, f32 height) {

@@ -298,7 +298,6 @@ struct NativeOnlinePlay::Data {
     std::array<PlayScene::ConsoleCheats, InputCommand::kSeats> consoleCheats{};
     std::array<PlayScene::ConsoleCheats, InputCommand::kSeats> levelConsoleCheats{};
     bool advanced = false, afterShop = false, saveAfterShop = false, shopFinished = false;
-    bool completedProgress = false;
 
     /** Gives a stage of the tower the shop its players trade in, each alone; other stages have
      * none. False when the catalog cannot be read. */
@@ -332,26 +331,24 @@ struct NativeOnlinePlay::Data {
         const auto* agreement = match.nativeAgreement();
         return agreement != nullptr && match.context().epoch == epoch ? agreement->agreedTick() : 0;
     }
-    void autoSaveLocals() {
-        if (!shown.game.autoSave || store == nullptr || selection == nullptr) {
+    void saveLocals() {
+        if (store == nullptr || selection == nullptr) {
             return;
         }
         try {
             store->autoSave(selection->localMembers());
         } catch (const std::exception& error) {
-            log::warn("Online shop trades could not be auto-saved: {}", error.what());
+            log::warn("Online progress could not be saved: {}", error.what());
         }
     }
     void keepShopTrades(u64 through) {
-        const auto kept = towerShop.keepAgreed(epoch, through, *selection, *session);
-        completedProgress = completedProgress || kept.progress;
-        if (kept.saveDue) {
-            autoSaveLocals();
+        if (towerShop.keepAgreedSaveDue(epoch, through, *selection, *session)) {
+            saveLocals();
         }
     }
     void saveShopTrades() {
         if (towerShop.visits().takeUnsaved()) {
-            autoSaveLocals();
+            saveLocals();
         }
     }
 
@@ -408,7 +405,6 @@ struct NativeOnlinePlay::Data {
         consoleReplies.clear();
         consoleCheats = levelConsoleCheats = {};
         advanced = afterShop = saveAfterShop = shopFinished = false;
-        completedProgress = false;
     }
     Phase fail(Failure reason) {
         if (phase == Phase::Failed) {
@@ -579,11 +575,9 @@ struct NativeOnlinePlay::Data {
             fail(Failure::Party);
             return false;
         }
-        completedProgress = true;
-        if (save && services.config->game.autoSave && store != nullptr) {
-            store->autoSave(selection->localMembers());
+        if (save) {
+            saveLocals();
         }
-        // Local save slots never flow back into the canonical native party.
         return true;
     }
 
@@ -709,14 +703,11 @@ struct NativeOnlinePlay::Data {
                     if (unlocks != nullptr) {
                         unlocks->unlockClasses(reward);
                     }
-                    if (services.config->game.autoSave && store != nullptr) {
-                        store->autoSave(selection->localMembers());
-                    }
+                }
+                if (!boundary->consoleTravel) {
+                    saveLocals();
                 }
             } else if (boundary && boundary->consoleTravel) {
-                // Debug travel is still a confirmed common boundary, but it does not
-                // award a level or force the normal results/shop route. Replacing a
-                // challenge keeps its suspended parent; leaving it discards that parent.
                 if (!destination->isSecret()) {
                     parent.reset();
                     secretParent.reset();
@@ -1466,22 +1457,6 @@ const GameConfig& NativeOnlinePlay::presentedConfig() const {
 }
 const NativePlaySetup* NativeOnlinePlay::setup() const {
     return m_data->setup.get();
-}
-bool NativeOnlinePlay::hasCompletedProgress() const {
-    return m_data->completedProgress && m_data->selection != nullptr && m_data->store != nullptr;
-}
-bool NativeOnlinePlay::saveCompletedProgress() {
-    if (!hasCompletedProgress()) {
-        return false;
-    }
-    try {
-        // This is the authenticated completed local copy, not scene.party().
-        // Saving may allocate local slots, which never feed the shared roster.
-        return m_data->store->saveParty(m_data->selection->localMembers());
-    } catch (const std::exception& error) {
-        log::warn("Completed local progress could not be saved: {}", error.what());
-        return false;
-    }
 }
 bool NativeOnlinePlay::canShop() const {
     const auto& data = *m_data;

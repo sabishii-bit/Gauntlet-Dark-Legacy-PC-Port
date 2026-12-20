@@ -100,8 +100,6 @@ public:
     /** Takes from `local`, this machine's settings as just saved, what each player may change
      * for themselves during the game; the room's rules and the language stay as agreed. */
     void followSettings(const GameConfig& local);
-    bool hasCompletedProgress() const;
-    bool saveCompletedProgress();
     std::optional<Vec3> cursorAim(s32 device, Vec2 cursor) const;
     bool consoleHost() const;
     bool consoleAllowed() const;

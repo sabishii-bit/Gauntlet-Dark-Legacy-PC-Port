@@ -31,7 +31,6 @@ GameConfig playerChoices() {
     local.display.ambientOcclusion = true;
     local.combat.enemyHealthBars = false;
     local.camera.compass = true;
-    local.game.autoSave = true;
     local.menu.shopSell = {Key::Z};
     local.menu.padShopSell = {PadButton::LeftBumper};
     local.play.attack = {Key::P};
@@ -70,6 +69,7 @@ GameConfig roomValues() {
     room.display.windowHeight = 1080;
     room.display.vsync = false;
     room.save.slots = 12;
+    room.game.autoSave = true;
     return room;
 }
 } // namespace
@@ -112,6 +112,7 @@ TEST_CASE("an online game keeps the room's rules, the host's contract, the tick 
     CHECK(shown.game.expandedShop);
     CHECK(shown.timing.tickRate == 60);
     CHECK(shown.text.language == "de");
+    CHECK(shown.game.autoSave);
     // Taking the defaults back leaves the game exactly as it started.
     followLivePresentation(shown, GameConfig{});
     CHECK(shown.toJson() == started);

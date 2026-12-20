@@ -16,6 +16,7 @@ pub const PLAYER_CHOICES: [&str; 4] = [
 ];
 
 const SESSION_TYPE_VARIABLE: &str = "XDG_SESSION_TYPE";
+const GAMESCOPE_DISPLAY_VARIABLE: &str = "GAMESCOPE_WAYLAND_DISPLAY";
 const WAYLAND_SESSION_TYPE: &str = "wayland";
 const WAYLAND_DISPLAY_VARIABLE: &str = "WAYLAND_DISPLAY";
 const TURNED_ON: &str = "1";
@@ -29,12 +30,25 @@ const APPLIED_LABEL: &str = "Web engine defaults";
 
 pub type Assignment = (&'static str, &'static str);
 
-pub fn defaults(environment: &[(OsString, OsString)], nvidia: bool) -> Vec<Assignment> {
+pub fn defaults(
+    environment: &[(OsString, OsString)],
+    nvidia: bool,
+    bundled: bool,
+) -> Vec<Assignment> {
     let chosen = PLAYER_CHOICES
         .iter()
         .any(|name| variable(environment, name).is_some());
-    if !nvidia || chosen {
+    if chosen {
         return Vec::new();
+    }
+    let gamescope =
+        variable(environment, GAMESCOPE_DISPLAY_VARIABLE).is_some_and(|name| !name.is_empty());
+    if !nvidia {
+        return if bundled && gamescope {
+            vec![(DMABUF_RENDERER_VARIABLE, TURNED_ON)]
+        } else {
+            Vec::new()
+        };
     }
     let name = if wayland(environment) {
         EXPLICIT_SYNC_VARIABLE
@@ -153,13 +167,44 @@ mod tests {
                         _ => Vec::new(),
                     };
                     assert_eq!(
-                        defaults(&environment(&pairs), nvidia),
+                        defaults(&environment(&pairs), nvidia, false),
                         expected,
                         "{session} nvidia={nvidia} {choice:?}"
                     );
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_bundled_window_under_gamescope_turns_the_dmabuf_renderer_off() {
+        let gamescope = [
+            ("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0"),
+            ("DISPLAY", ":0"),
+        ];
+        assert_eq!(
+            defaults(&environment(&gamescope), false, true),
+            [(DMABUF_RENDERER_VARIABLE, "1")]
+        );
+        assert!(defaults(&environment(&gamescope), false, false).is_empty());
+        assert!(
+            defaults(
+                &environment(&[("GAMESCOPE_WAYLAND_DISPLAY", "")]),
+                false,
+                true
+            )
+            .is_empty()
+        );
+        let chosen = [
+            ("GAMESCOPE_WAYLAND_DISPLAY", "gamescope-0"),
+            ("WEBKIT_DISABLE_COMPOSITING_MODE", "1"),
+        ];
+        assert!(defaults(&environment(&chosen), false, true).is_empty());
+        assert!(defaults(&[], false, true).is_empty());
+        assert_eq!(
+            defaults(&environment(&gamescope), true, true),
+            [(DMABUF_RENDERER_VARIABLE, "1")]
+        );
     }
 
     #[test]
@@ -180,7 +225,10 @@ mod tests {
             ] {
                 let mut pairs = session.clone();
                 pairs.push((name, "1"));
-                assert!(defaults(&environment(&pairs), true).is_empty(), "{name}");
+                assert!(
+                    defaults(&environment(&pairs), true, false).is_empty(),
+                    "{name}"
+                );
             }
         }
     }
@@ -196,7 +244,7 @@ mod tests {
         ] {
             let pairs = [("DISPLAY", ":0"), unrelated];
             assert_eq!(
-                defaults(&environment(&pairs), true),
+                defaults(&environment(&pairs), true, false),
                 [(DMABUF_RENDERER_VARIABLE, "1")],
                 "{unrelated:?}"
             );
@@ -205,8 +253,11 @@ mod tests {
 
     #[test]
     fn no_session_variables_mean_x11() {
-        assert_eq!(defaults(&[], true), [(DMABUF_RENDERER_VARIABLE, "1")]);
-        assert!(defaults(&[], false).is_empty());
+        assert_eq!(
+            defaults(&[], true, false),
+            [(DMABUF_RENDERER_VARIABLE, "1")]
+        );
+        assert!(defaults(&[], false, false).is_empty());
     }
 
     fn sysfs(modules: &[&str], cards: &[(&str, Option<&str>)]) -> tempfile::TempDir {

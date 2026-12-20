@@ -183,8 +183,6 @@ void NetplayMenu::show(RenderDevice& device, const StringTable& strings, const V
         break;
     case Page::Finished:
         title = words("netplay.finishedTitle");
-        row(words("netplay.saveProgress"), Action::SaveCompletedProgress,
-            view.canSaveCompletedProgress);
         row(words("netplay.returnTitle"), Action::ReturnTitle);
         break;
     case Page::Leave:

@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 pub mod automatic;
+pub mod bundle_environment;
 pub mod check_states;
 pub mod codes;
 pub mod diagnostics;

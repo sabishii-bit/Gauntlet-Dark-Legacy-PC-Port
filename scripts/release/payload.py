@@ -50,6 +50,7 @@ BLOCK = 1 << 20
 U64_MAX = (1 << 64) - 1
 RUNTIME_SECTION = "runtime.zip"
 WINDOW_SECTION = "launcher"
+WINDOW_BUNDLE_SECTION = "window.zip"
 
 # Where the trailer keeps the table's length, in 8 little-endian bytes, and its SHA-256 digest.
 TABLE_LEN_FIELD = 8

@@ -169,11 +169,6 @@ constexpr std::array<Switch<CombatConfig>, 4> kCombatSwitches{
      {2, "settings.autoActivateItems", &CombatConfig::autoActivateItems},
      {3, "settings.autoAim", &CombatConfig::autoAim}}};
 
-/** Whether a switch is each player's to change in an online game; the others are the room's
- * rules or the host's contract. */
-constexpr bool ownOnline(bool GameOptionsConfig::*field) {
-    return field == &GameOptionsConfig::autoSave;
-}
 constexpr bool ownOnline(bool CombatConfig::*field) {
     return field == &CombatConfig::enemyHealthBars;
 }
@@ -731,8 +726,8 @@ void SettingsMenu::rebuild(s32 selection) {
                 add(text(link.label), link.code);
             }
         }
-        for (const auto& entry : kGameSwitches) {
-            if (!m_room || ownOnline(entry.field)) {
+        if (!m_room) {
+            for (const auto& entry : kGameSwitches) {
                 rows.toggle(text(entry.label), entry.code, m_config.game.*entry.field);
             }
         }

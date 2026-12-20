@@ -39,7 +39,6 @@ public:
         FriendlyFire,
         Camera,
         Rule, ///< one of the mechanics the room may switch on, `Event::rule`
-        SaveCompletedProgress,
         ReturnTitle,
         Leave,
         Back
@@ -56,7 +55,6 @@ public:
         bool selected = false;
         bool ready = false;
         bool canStart = false;
-        bool canSaveCompletedProgress = false;
         std::string invitation;
         std::string status;
         bool operator==(const View&) const = default;

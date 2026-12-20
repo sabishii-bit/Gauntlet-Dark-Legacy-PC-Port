@@ -119,13 +119,17 @@ def launcher_notices(binary: Path, staging: Path) -> list:
     return files
 
 
-def make_runtime(binary: Path, executable: Path, staging: Path, version: str, system: str) -> Path:
+def make_runtime(binary: Path, executable: Path, staging: Path, version: str, system: str,
+                 notices: tuple = ()) -> Path:
     """Writes into `staging` the runtime zip of the game built in `binary`, as a release makes it
     but with the launcher's notices, and gives its path."""
     root = release.ROOT
     files = release.public_game_files(binary, executable, staging, tracked_data(root))
     files.extend(launcher_notices(binary, staging))
+    files.extend(notices)
     files.extend(release.compiler_runtime_files())
+    if notices:
+        files.extend(release.linux_notices.common_licence_texts(files))
     files.extend(release.release_markers(staging))
     runtime = staging / payload.RUNTIME_SECTION
     release.make_payload(runtime, files, version, source_commit(root), system, executable.name)
@@ -165,23 +169,27 @@ def claim(output: Path) -> None:
                          "changed since; move it elsewhere to make a new one")
 
 
-def assemble(system: str, window: Path, headless: Path, runtime: Path, output: Path) -> None:
-    sections = SECTIONS[system]
-    if sections == entry_file.ENTRY_SECTIONS:
-        entry_file.assemble_entry_file(headless, window, runtime, output)
+def sections_for(system: str, bundled: bool) -> tuple:
+    if bundled and system == payload.LINUX_PLATFORM:
+        return entry_file.BUNDLED_SECTIONS
+    return SECTIONS[system]
+
+
+def assemble(system: str, window: Path, headless: Path, runtime: Path, output: Path,
+             bundled: bool = False) -> None:
+    sections = sections_for(system, bundled)
+    if sections in (entry_file.ENTRY_SECTIONS, entry_file.BUNDLED_SECTIONS):
+        entry_file.assemble_entry_file(headless, window, runtime, output, sections[0])
         return
     host = headless if payload.WINDOW_SECTION in sections else window
     parts = [(name, window if name == payload.WINDOW_SECTION else runtime) for name in sections]
     payload.append_sections(host, output, parts)
 
 
-def check_sections(path: Path, version: str, system: str) -> None:
-    """Reads the launcher file at `path` back as the launcher reads it, every section's digest
-    checked, and refuses it unless it carries the sections SECTIONS names for `system`, in that
-    order, and its runtime is of `version` for `system`."""
+def check_sections(path: Path, version: str, system: str, bundled: bool = False) -> None:
     found = payload.read_sections(path, verify=True)
     names = [section.name for section in found.sections]
-    expected = list(SECTIONS[system])
+    expected = list(sections_for(system, bundled))
     if names != expected:
         raise ValueError(f"{path} carries the sections {names}, not {expected}")
     record = payload.runtime_build_info(path)
@@ -224,13 +232,19 @@ def publish(staged: Path, output: Path) -> None:
 
 
 def make_launcher_file(binary: Path, executable: Path, program: Path, headless: Path,
-                       output: Path, version: str, system: str) -> str:
+                       output: Path, version: str, system: str, bundled: bool = False) -> str:
     output.parent.mkdir(parents=True, exist_ok=True)
     with payload.temporary_directory(output.parent, STAGING_PREFIX) as staging:
-        runtime = make_runtime(binary, executable, staging, version, system)
+        notices: tuple = ()
+        if bundled:
+            release.window_bundle.require_build_system()
+            program, sources = release.window_bundle.build_window_bundle(program, staging)
+            release.bundle_audit.require_window_bundle(program)
+            notices = tuple(release.linux_notices.bundle_notices(sources, staging))
+        runtime = make_runtime(binary, executable, staging, version, system, notices)
         staged = staging / output.name
-        assemble(system, program, headless, runtime, staged)
-        check_sections(staged, version, system)
+        assemble(system, program, headless, runtime, staged, bundled=bundled)
+        check_sections(staged, version, system, bundled=bundled)
         verified = check_twin(headless, runtime, staging, f"Verified {version} ({system})")
         publish(staged, output)
     return verified

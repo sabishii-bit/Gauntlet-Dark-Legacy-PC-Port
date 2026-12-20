@@ -1080,7 +1080,7 @@ impl System for Native {
         handed_own_file(inherited_sections(hand_off.fd))
     }
     fn environment(&mut self) -> Environment {
-        std::env::vars_os().collect()
+        crate::host::environment()
     }
     fn args(&mut self) -> Vec<OsString> {
         std::env::args_os().skip(1).collect()
@@ -1203,7 +1203,7 @@ impl System for Native {
         message: &NativeMessage,
         environment: &Environment,
     ) -> NativeAnswer {
-        let shown = gdl_native::show(
+        let shown = crate::native_message::show_on_host(
             message,
             Presentation::Shown,
             native_message::display(environment),

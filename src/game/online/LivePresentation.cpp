@@ -14,7 +14,6 @@ void followLivePresentation(GameConfig& shown, const GameConfig& local) {
     shown.display.ambientOcclusion = local.display.ambientOcclusion;
     shown.combat.enemyHealthBars = local.combat.enemyHealthBars;
     shown.camera.compass = local.camera.compass;
-    shown.game.autoSave = local.game.autoSave;
     // The online shop reads its Sell, Exit and sideways trades through these.
     shown.menu = local.menu;
     shown.play = local.play;

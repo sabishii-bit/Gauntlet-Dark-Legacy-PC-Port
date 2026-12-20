@@ -3,7 +3,7 @@ use std::sync::OnceLock;
 
 use serde_json::Value;
 
-pub const NATIVE_KEYS: [&str; 38] = [
+pub const NATIVE_KEYS: [&str; 40] = [
     "window.title",
     "action.play",
     "action.copyDetails",
@@ -40,6 +40,8 @@ pub const NATIVE_KEYS: [&str; 38] = [
     "native.entry.noDisplay.body",
     "native.entry.noRunnablePlace.title",
     "native.entry.noRunnablePlace.body",
+    "native.entry.noSpace.title",
+    "native.entry.noSpace.body",
     "native.link.webview2",
     "native.link.webview2Standalone",
 ];

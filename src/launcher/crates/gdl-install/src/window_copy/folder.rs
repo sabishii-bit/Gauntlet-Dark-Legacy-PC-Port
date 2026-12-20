@@ -44,6 +44,10 @@ impl PrivateFolder {
         &self.path
     }
 
+    pub(super) fn handle(&self) -> &File {
+        &self.leaf
+    }
+
     pub(super) fn open_existing(&self, name: &OsStr) -> io::Result<File> {
         platform::open_file_at(
             &self.leaf,

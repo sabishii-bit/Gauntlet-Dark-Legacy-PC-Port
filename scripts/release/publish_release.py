@@ -16,8 +16,11 @@ import subprocess
 import tarfile
 import tempfile
 import time
+from urllib.parse import quote
 
 from release import ROOT, digest, validate_tag
+from feed_proxy import FeedProxy, repository
+from keyring_proxy import KEYRING_SOURCE, KeyringProxy, SignatureRefused, compiled_keys, key_id, release_keys
 import launcher_file
 import payload
 from payload import SEMVER, is_prerelease, version_order
@@ -40,6 +43,17 @@ PROGRAM_MAGIC = {payload.WINDOWS_PLATFORM: payload.IMAGE_DOS_SIGNATURE,
 GAME_EXECUTABLES = {payload.WINDOWS_PLATFORM: "gauntlet.exe", payload.LINUX_PLATFORM: "gauntlet"}
 CI_LAUNCHER_JOBS = ("Launcher (windows-latest)", "Launcher (ubuntu-24.04)")
 STAGING_PREFIX = "gdl-publish-"
+RELEASE_ROWS = ".[] | tojson"
+RAW_CONTENT = "Accept: application/vnd.github.raw+json"
+ATTEMPTED_OUTPUT = "attempted=true\n"
+LIVE_DEADLINE = 65 * 60
+LIVE_POLL = 30
+RATE_LIMIT_POLL = 120
+LAUNCHER_TIMEOUT = 120
+RETRIED_CODES = ("net.rateLimited", "net.offline", "net.failed")
+RATE_LIMITED = "net.rateLimited"
+REFUSAL = re.compile(r"^error: (?P<code>[A-Za-z0-9.]+) \((?P<rule>[^)]*)\): .*$", re.MULTILINE)
+XDG_FOLDERS = ("CONFIG", "CACHE", "STATE", "DATA")
 
 
 def is_alpha(tag):
@@ -165,14 +179,50 @@ def check_publication():
         raise ValueError("Publication requires the matching version tag, not a branch")
     changelog(tag)
     publication_is_prerelease(tag)
+    keys = compiled_keys(ROOT)
+    feed = FeedProxy(repository(ROOT))
     # --paginate includes old versions and drafts. Authentication/network failures abort,
     # rather than being mistaken for proof that the version has not been published.
     existing = subprocess.check_output(
         ["gh", "api", "--paginate", "repos/{owner}/{repo}/releases", "--jq", ".[].tag_name"],
         cwd=ROOT, text=True).splitlines()
     require_new_version(tag, existing)
+    rows = release_rows()
+    for platform in payload.RELEASE_PLATFORMS:
+        feed.releases(rows, platform)
+    require_ci_key_trusted(keys.ci, installed_keyrings(rows))
     require_green_ci(os.environ["GITHUB_SHA"])
     return tag
+
+
+def release_rows():
+    listed = subprocess.check_output(
+        ["gh", "api", "--paginate", "repos/{owner}/{repo}/releases", "--jq", RELEASE_ROWS],
+        cwd=ROOT, encoding="utf-8")
+    return [json.loads(line) for line in listed.splitlines() if line.strip()]
+
+
+def installed_keyrings(rows):
+    keyrings = []
+    for row in rows:
+        published = FeedProxy.published(row)
+        if published is None or is_alpha(published[0]):
+            continue
+        tag = published[0]
+        source = subprocess.check_output(
+            ["gh", "api", "-H", RAW_CONTENT,
+             f"repos/{{owner}}/{{repo}}/contents/{KEYRING_SOURCE.as_posix()}?ref={quote(tag, safe='')}"],
+            cwd=ROOT, encoding="utf-8")
+        keyrings.append((tag, release_keys(source, f"{tag}'s {KEYRING_SOURCE.name}")))
+    return keyrings
+
+
+def require_ci_key_trusted(ci_line, keyrings):
+    (ci_id, ci_key), = KeyringProxy.of([ci_line]).keys
+    for tag, lines in keyrings:
+        if KeyringProxy.of(lines).chosen_key(ci_id) != ci_key:
+            raise ValueError(f"Launchers of {tag} would refuse what CI signs: their keyring lacks the CI key "
+                             f"{key_id(ci_line)}")
 
 
 def publication_is_prerelease(tag):
@@ -220,7 +270,7 @@ def refuse_alpha_runtime(names):
 
 def platform_assets(version, platform):
     return (payload.launcher_asset(version, platform), payload.licences_asset(version, platform),
-            payload.checksums_asset(version, platform))
+            payload.checksums_asset(version, platform), payload.signature_asset(version, platform))
 
 
 def require_regular_asset(path):
@@ -276,7 +326,8 @@ def check_program(program, version, platform):
         if stream.read(len(magic)) != magic:
             raise ValueError(f"{program.name} is not a {platform} program")
     try:
-        launcher_file.check_sections(program, version, platform)
+        launcher_file.check_sections(program, version, platform,
+                                     bundled=platform == payload.LINUX_PLATFORM)
     except payload.SectionsError:
         raise
     except ValueError as error:
@@ -295,9 +346,19 @@ def check_launcher(path, version, platform):
         check_program(linux_program(path, version, staging), version, platform)
 
 
+def require_signed(keyring, checksums, signature, version):
+    with open(signature, "rb") as stream:
+        signed = stream.read(MAX_LIST_LEN + 1)
+    try:
+        keyring.verify_list(checksums.read_bytes(), checksums.name, version, signed)
+    except SignatureRefused as refusal:
+        raise ValueError(f"Invalid release signature {signature.name}: {refusal}") from None
+
+
 def validated_assets(folder, tag):
     """Require both platform packages and their exact checksum inventories before publishing."""
     version = tag[1:]
+    keyring = KeyringProxy.of([compiled_keys(ROOT).ci])
     present = sorted(path.name for path in folder.iterdir())
     refuse_alpha_runtime(present)
     expected = {name for platform in payload.RELEASE_PLATFORMS
@@ -310,8 +371,8 @@ def validated_assets(folder, tag):
         raise ValueError(f"Missing release assets: {', '.join(missing)}")
     assets = []
     for platform in payload.RELEASE_PLATFORMS:
-        launcher, licences, checksums = (folder / name for name in platform_assets(version, platform))
-        for path in (launcher, licences, checksums):
+        launcher, licences, checksums, signature = (folder / name for name in platform_assets(version, platform))
+        for path in (launcher, licences, checksums, signature):
             require_regular_asset(path)
         listed = checksum_list(checksums)
         refuse_alpha_runtime(listed)
@@ -323,15 +384,139 @@ def validated_assets(folder, tag):
         for name, sha in listed.items():
             if digest(folder / name) != sha:
                 raise ValueError(f"Invalid release checksum: {name}")
+        require_signed(keyring, checksums, signature, version)
         check_launcher(launcher, version, platform)
-        assets.extend((launcher, licences, checksums))
+        assets.extend((launcher, licences, checksums, signature))
     return assets
+
+
+def record_attempt():
+    output = os.environ.get("GITHUB_OUTPUT")
+    if output:
+        with open(output, "a", encoding="utf-8") as stream:
+            stream.write(ATTEMPTED_OUTPUT)
+
+
+def published_release(rows, feed, tag, folder):
+    if not any(FeedProxy.published(row) == (tag, tag[1:]) for row in rows):
+        raise ValueError(f"Release {tag} is not published")
+    found = {}
+    for platform in payload.RELEASE_PLATFORMS:
+        release = next((release for release in feed.releases(rows, platform) if release.tag == tag), None)
+        if release is None:
+            raise ValueError(f"Release {tag} carries no {platform} launcher")
+        for asset in (release.launcher, release.checksums, release.signature):
+            path = folder / asset.name
+            if not path.is_file() or (path.stat().st_size, digest(path)) != (asset.size, asset.sha256):
+                raise ValueError(f"The published {asset.name} is not the file CI built and signed")
+        found[platform] = release
+    print(f"Published {tag}: each platform's launcher, list and signature are the files CI built and signed")
+    return found
+
+
+def require_published_signatures(rows, feed, keys, tag):
+    compiled = [(f"the keyring compiled into {tag}", KeyringProxy.of(keys))]
+    installed = [(f"the keyring of {older}", KeyringProxy.of(lines)) for older, lines in installed_keyrings(rows)]
+    with payload.temporary_directory(Path(tempfile.gettempdir()), STAGING_PREFIX) as staging:
+        for platform in payload.RELEASE_PLATFORMS:
+            for release in feed.releases(rows, platform):
+                into = staging / release.tag / platform
+                into.mkdir(parents=True)
+                assets = (release.checksums, release.signature)
+                subprocess.run(["gh", "release", "download", release.tag,
+                                *(part for asset in assets for part in ("--pattern", asset.name)),
+                                "--dir", str(into)], cwd=ROOT, check=True)
+                for asset in assets:
+                    path = into / asset.name
+                    if not path.is_file() or (path.stat().st_size, digest(path)) != (asset.size, asset.sha256):
+                        raise ValueError(f"The download of {asset.name} of {release.tag} is not GitHub's file")
+                listed, signed = ((into / asset.name).read_bytes() for asset in assets)
+                for judge, keyring in compiled + (installed if release.tag == tag else []):
+                    try:
+                        keyring.verify_list(listed, release.checksums.name, release.version, signed)
+                    except SignatureRefused as refusal:
+                        raise ValueError(f"The published {release.signature.name} of {release.tag} is refused "
+                                         f"by {judge}: {refusal}") from None
+                print(f"Signed as launchers require: {release.signature.name}")
+
+
+def feed_report(done):
+    if done.returncode == 0:
+        return dict(line.split(": ", 1) for line in done.stdout.splitlines() if ": " in line), None
+    refusal = REFUSAL.search(done.stderr) if done.returncode == 1 else None
+    if refusal is None:
+        raise ValueError(f"The published Linux launcher exited {done.returncode}: {done.stderr.strip()}")
+    if refusal["code"] not in RETRIED_CODES:
+        raise ValueError(f"The published Linux launcher refuses the feed: {refusal[0]}")
+    return None, refusal
+
+
+def require_feed_reads(tag, folder, feed_url, run, sleep, clock):
+    version = tag[1:]
+    platform = payload.LINUX_PLATFORM
+    wanted = {"platform": platform, "running": version, "newer": "no"}
+    for field, name in (("launcher", payload.launcher_asset(version, platform)),
+                        ("checksums", payload.checksums_asset(version, platform)),
+                        ("signature", payload.signature_asset(version, platform))):
+        wanted[field] = f"{name} {(folder / name).stat().st_size} {digest(folder / name)}"
+    with payload.temporary_directory(Path(tempfile.gettempdir()), STAGING_PREFIX) as staging:
+        program = linux_program(folder / payload.launcher_asset(version, platform), version, staging)
+        os.chmod(program, payload.LAUNCHER_MODE)
+        home = staging / "home"
+        environment = {"PATH": os.environ.get("PATH", os.defpath), "LANG": "C.UTF-8", "HOME": str(home),
+                       **{f"XDG_{folder_name}_HOME": str(home / folder_name.lower())
+                          for folder_name in XDG_FOLDERS}}
+        command = [str(program), "--check-feed", *(["--feed", feed_url] if feed_url else [])]
+        deadline = clock() + LIVE_DEADLINE
+        while True:
+            pause, limited = LIVE_POLL, False
+            try:
+                report, refusal = feed_report(run(command, env=environment, capture_output=True, text=True,
+                                                  timeout=LAUNCHER_TIMEOUT, cwd=staging, check=False))
+            except subprocess.TimeoutExpired:
+                report, last = None, f"no answer within {LAUNCHER_TIMEOUT} s"
+            else:
+                if report is None:
+                    last, limited = refusal[0], refusal["code"] == RATE_LIMITED
+                    pause = RATE_LIMIT_POLL if limited else LIVE_POLL
+                elif report.get("newest") == version:
+                    break
+                else:
+                    last = f"its newest release is {report.get('newest')}"
+            if clock() + pause > deadline:
+                raise ValueError(f"The published Linux launcher did not find {tag} in the feed within "
+                                 f"{LIVE_DEADLINE // 60} minutes; last: {last}"
+                                 + ("; GitHub limits unauthenticated reads, so run this job again later"
+                                    if limited else ""))
+            sleep(pause)
+    for field, value in wanted.items():
+        if report.get(field) != value:
+            raise ValueError(f"The published Linux launcher reads {field}: {report.get(field)}, not {value}")
+    print(f"The published Linux launcher reads the feed and finds {tag} signed")
+
+
+def check_live(tag, folder, feed_url=None, run=subprocess.run, sleep=time.sleep, clock=time.monotonic):
+    keys = compiled_keys(ROOT)
+    feed = FeedProxy(repository(ROOT))
+    rows = release_rows()
+    published_release(rows, feed, tag, folder)
+    require_published_signatures(rows, feed, keys, tag)
+    require_feed_reads(tag, folder, feed_url, run, sleep, clock)
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true", help="check eligibility without publishing")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check", action="store_true", help="check eligibility without publishing")
+    modes.add_argument("--check-live", action="store_true",
+                       help="read the published release as installed launchers read it")
+    parser.add_argument("--feed", help="the loopback feed a test-hooks launcher reads instead of GitHub's")
     args = parser.parse_args(argv)
+    if args.feed and not args.check_live:
+        parser.error("--feed goes with --check-live")
+    if args.check_live:
+        check_live(validate_tag(os.environ["RELEASE_TAG"]), ROOT / "release-assets", args.feed)
+        return
     tag = check_publication()
     if args.check:
         print(f"Eligible new release: {tag}")
@@ -342,6 +527,7 @@ def main(argv=None):
     with tempfile.TemporaryDirectory(prefix="gdl-release-notes-") as temporary:
         path = Path(temporary) / "notes.txt"
         path.write_text(notes, encoding="utf-8")
+        record_attempt()
         subprocess.run(["gh", "release", "create", tag, "--verify-tag", *(["--prerelease"] if prerelease else ["--latest"]),
                         "--title", f"Gauntlet Dark Legacy {tag}", "--notes-file", str(path),
                         *map(str, assets)], cwd=ROOT, check=True)

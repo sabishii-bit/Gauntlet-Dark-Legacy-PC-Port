@@ -16,15 +16,15 @@
 #include "expansions/n64/formats/LegendsN64Texture.h"
 #include "expansions/n64/hud/LegendsN64Frame.h"
 #include "expansions/n64/hud/LegendsN64Scroll.h"
+#include "expansions/n64/menu/LegendsCaptionBlockBuilder.h"
 #include "game/widgets/ScrollBox.h"
 
 namespace gdl::game {
 
 namespace {
 
-/** The frame's middle column, where e086098c centres the Tower captions and the topic menu
- * stands its column. */
 constexpr f32 kFrameMiddle = LegendsN64Frame::kWidth / 2;
+constexpr s32 kCaptionOutline = 1;
 
 /** e00717a0/e0071a10's long-page scroll: 350 wide at (40, 40) of the frame, sixteen rows taller
  * than its text, which starts six rows under its top and 60 in (the width's 12/70, rounded). */
@@ -126,53 +126,25 @@ bool LegendsDialogue::load(RenderDevice& device, const std::filesystem::path& na
     return true;
 }
 
-std::vector<std::string> LegendsDialogue::wrapCaption(const TextPainter& painter,
-                                                      std::string_view text, f32 width, f32 scale) {
-    std::vector<std::string> lines;
-    std::string line;
-    usize at = 0;
-    while (at < text.size()) {
-        const usize start = text.find_first_not_of(" \n\t\r", at);
-        if (start == std::string_view::npos) {
-            break;
-        }
-        const usize end = std::min(text.find_first_of(" \n\t\r", start), text.size());
-        const std::string_view word = text.substr(start, end - start);
-        const std::string joined =
-            line.empty() ? std::string{word} : line + ' ' + std::string{word};
-        if (!line.empty() && static_cast<f32>(painter.measure(joined, scale)) > width) {
-            lines.push_back(std::move(line));
-            line = word;
-        } else {
-            line = joined;
-        }
-        at = end;
-    }
-    if (!line.empty()) {
-        lines.push_back(std::move(line));
-    }
-    return lines;
-}
-
 void LegendsDialogue::drawCeremonyCaption(Canvas& canvas, std::string_view text, f32 opacity,
                                           s32 top, f32 scale, f32 width) const {
     if (text.empty() || opacity <= 0 || !m_text.ready()) {
         return;
     }
-    // Tower e0860620 selects font5, scale1, y30. e086098c centres each
-    // caption at native x208 and fades over .3 seconds at both ends.
+    const LegendsCaptionBlock block = LegendsCaptionBlockBuilder{m_text}
+                                          .text(text)
+                                          .top(top)
+                                          .scale(scale)
+                                          .container(width)
+                                          .build();
+    const auto alpha = static_cast<u8>(std::clamp(opacity, 0.0f, 1.0f) * 255);
+    const TextStyle outline{
+        .scale = scale, .color = Color::black().withAlpha(alpha), .expand = kCaptionOutline};
+    const TextStyle ink{.scale = scale, .color = Color::white().withAlpha(alpha)};
     const CanvasFrame frame{canvas, LegendsN64Frame::transform()};
-    const TextStyle style{
-        .scale = scale,
-        .color = Color::white().withAlpha(static_cast<u8>(std::clamp(opacity, 0.0f, 1.0f) * 255))};
-    if (width <= 0) {
-        m_text.draw(canvas, -static_cast<s32>(kFrameMiddle), top, text, style);
-        return;
-    }
-    s32 y = top;
-    for (const std::string& line : wrapCaption(m_text, text, width, scale)) {
-        m_text.draw(canvas, -static_cast<s32>(kFrameMiddle), y, line, style);
-        y += m_text.lineHeight(scale);
+    for (const LegendsCaptionLine& line : block.lines) {
+        m_text.draw(canvas, block.left, line.top, line.text, outline);
+        m_text.draw(canvas, block.left, line.top, line.text, ink);
     }
 }
 

@@ -464,6 +464,18 @@ pub(crate) fn unlink_at(folder: &File, name: &OsStr) -> io::Result<()> {
     checked(unsafe { libc::unlinkat(folder.as_raw_fd(), name.as_ptr(), 0) }).map(drop)
 }
 
+pub(crate) fn remove_folder_at(folder: &File, name: &OsStr) -> io::Result<()> {
+    let name = entry_name(name)?;
+    checked(unsafe { libc::unlinkat(folder.as_raw_fd(), name.as_ptr(), libc::AT_REMOVEDIR) })
+        .map(drop)
+}
+
+pub(crate) fn available_bytes(file: &File) -> io::Result<u64> {
+    let mut volume: libc::statvfs = unsafe { std::mem::zeroed() };
+    checked(unsafe { libc::fstatvfs(file.as_raw_fd(), &mut volume) })?;
+    Ok(volume.f_bavail.saturating_mul(volume.f_frsize))
+}
+
 pub(crate) fn fstatvfs_noexec(file: &File) -> io::Result<bool> {
     let mut volume: libc::statvfs = unsafe { std::mem::zeroed() };
     checked(unsafe { libc::fstatvfs(file.as_raw_fd(), &mut volume) })?;

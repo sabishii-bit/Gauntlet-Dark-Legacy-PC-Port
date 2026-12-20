@@ -10,7 +10,9 @@ use gdl_fixtures::{append_sections, tiny_elf};
 use gdl_install::window_copy::{
     CopyError, CopyEvent, CopyPlace, PlacedWindow, Placement, ProbeRun, ProbeStatus,
 };
-use gdl_install::{LAUNCHER_IDENTIFIER, Previous, RUNTIME_SECTION, Sections, WINDOW_SECTION};
+use gdl_install::{
+    LAUNCHER_IDENTIFIER, Previous, RUNTIME_SECTION, Sections, WINDOW_BUNDLE_SECTION, WINDOW_SECTION,
+};
 use gdl_native::{NativeAnswer, NativeMessage, Presentation, Shown};
 use gdl_session::entry_log::log_path;
 use gdl_session::headless::OwnFile;
@@ -84,6 +86,9 @@ pub(super) struct Recorded {
     pub(super) headless: Vec<Vec<OsString>>,
     pub(super) usage: usize,
     pub(super) output: Vec<String>,
+    pub(super) cwd: Option<PathBuf>,
+    pub(super) damaged: bool,
+    pub(super) discarded: Vec<PathBuf>,
 }
 
 impl Recorded {
@@ -130,6 +135,9 @@ impl Recorded {
             headless: Vec::new(),
             usage: 0,
             output: Vec::new(),
+            cwd: Some(PathBuf::from(HOME).join("Downloads")),
+            damaged: false,
+            discarded: Vec::new(),
         }
     }
 
@@ -241,6 +249,7 @@ impl EntrySystem for Recorded {
                     placement,
                     place,
                     elapsed: Duration::from_millis(PLACE_MS),
+                    hold: None,
                 })
             }
             Placed::Failed(error) => Err(error),
@@ -324,6 +333,13 @@ impl EntrySystem for Recorded {
     ) -> io::Error {
         self.execs.push((argv(HANDED_FD), env.to_vec()));
         io::Error::from_raw_os_error(self.exec_error)
+    }
+    fn working_directory(&mut self) -> Option<PathBuf> {
+        self.cwd.clone()
+    }
+    fn discard_damaged(&mut self, bundle: &Path) -> io::Result<bool> {
+        self.discarded.push(bundle.to_path_buf());
+        Ok(self.damaged)
     }
     fn headless(&mut self, args: &[OsString], _own: &mut OwnFile) -> u8 {
         self.headless.push(args.to_vec());
@@ -418,6 +434,19 @@ pub(super) fn own_of(bytes: &[u8]) -> OwnFile {
 
 pub(super) fn carried() -> OwnFile {
     own_of(&launcher_bytes().0)
+}
+
+pub(super) fn bundled() -> OwnFile {
+    let mut bytes = tiny_elf();
+    append_sections(
+        &mut bytes,
+        &[
+            (WINDOW_BUNDLE_SECTION, b"the window bundle"),
+            (RUNTIME_SECTION, b"runtime"),
+        ],
+        0,
+    );
+    own_of(&bytes)
 }
 
 pub(super) fn unreadable() -> OwnFile {

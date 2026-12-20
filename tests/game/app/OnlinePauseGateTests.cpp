@@ -100,7 +100,6 @@ TEST_CASE("a way out chosen on the online menu is still taken when the game ends
     // A resume, or nothing chosen, leaves for nowhere: the game's own end page shows.
     CHECK(OnlinePauseGate::leaveOnEnd(PauseOutcome::Resume) == PauseOutcome::Running);
     CHECK(OnlinePauseGate::leaveOnEnd(PauseOutcome::Running) == PauseOutcome::Running);
-    CHECK(OnlinePauseGate::leaveOnEnd(PauseOutcome::SaveProgress) == PauseOutcome::Running);
 }
 
 TEST_CASE("the online menu's clicks are its own, not the game's of the players playing on",

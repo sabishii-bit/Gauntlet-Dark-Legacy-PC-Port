@@ -360,7 +360,6 @@ NetplayMenu::View OnlineRun::lobby() const {
 #if GDL_ENABLE_NETPLAY
     if (m_impl) {
         const auto& run = *m_impl;
-        view.canSaveCompletedProgress = run.nativePlay.hasCompletedProgress();
         if (run.finished || run.nativePlay.phase() == NativeOnlinePlay::Phase::Finished ||
             run.nativePlay.phase() == NativeOnlinePlay::Phase::Failed ||
             run.session->phase() == OnlineSession::Phase::Failed) {
@@ -550,20 +549,6 @@ void OnlineRun::followSettings(const GameConfig& local) {
     }
 #else
     (void)local;
-#endif
-}
-bool OnlineRun::hasCompletedProgress() const {
-#if GDL_ENABLE_NETPLAY
-    return m_impl && m_impl->nativePlay.hasCompletedProgress();
-#else
-    return false;
-#endif
-}
-bool OnlineRun::saveCompletedProgress() {
-#if GDL_ENABLE_NETPLAY
-    return m_impl && m_impl->nativePlay.saveCompletedProgress();
-#else
-    return false;
 #endif
 }
 void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& menu, bool read) {
@@ -820,7 +805,6 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
         case NativeOnlinePlay::Phase::Playing:
         case NativeOnlinePlay::Phase::Shopping:
         case NativeOnlinePlay::Phase::Paused:
-            // A notice, such as a drop or a save, before a menu's own line.
             if (run.noticeUntil && now < *run.noticeUntil) {
                 status(*run.device, run.notice);
             } else if (!run.menuLine.empty()) {

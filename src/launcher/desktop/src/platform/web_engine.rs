@@ -7,13 +7,13 @@ use std::path::Path;
 
 use gdl_session::web_engine_env::{self, Assignment};
 
-const OWN_THREADS: &str = "/proc/self/task";
+pub(super) const OWN_THREADS: &str = "/proc/self/task";
 
 pub(crate) fn apply_web_engine_defaults(
     environment: &[(OsString, OsString)],
 ) -> io::Result<Vec<Assignment>> {
     let nvidia = web_engine_env::nvidia_present(Path::new(web_engine_env::SYSFS));
-    let defaults = web_engine_env::defaults(environment, nvidia);
+    let defaults = web_engine_env::defaults(environment, nvidia, crate::host::bundled());
     set_web_engine_defaults(&defaults)?;
     Ok(defaults)
 }
@@ -26,25 +26,25 @@ fn set_web_engine_defaults(defaults: &[Assignment]) -> io::Result<()> {
     )
 }
 
-fn set_when_alone(
-    defaults: &[Assignment],
+pub(super) fn set_when_alone<N, V>(
+    changes: &[(N, V)],
     count_threads: impl FnOnce() -> io::Result<usize>,
-    mut set: impl FnMut(&'static str, &'static str),
+    mut set: impl FnMut(&N, &V),
 ) -> io::Result<()> {
-    if defaults.is_empty() {
+    if changes.is_empty() {
         return Ok(());
     }
     let threads = count_threads()?;
     if threads != 1 {
         return Err(io::Error::other(format!("{threads} threads run")));
     }
-    for &(name, value) in defaults {
+    for (name, value) in changes {
         set(name, value);
     }
     Ok(())
 }
 
-fn threads(tasks: &Path) -> io::Result<usize> {
+pub(super) fn threads(tasks: &Path) -> io::Result<usize> {
     Ok(fs::read_dir(tasks)?.count())
 }
 
@@ -85,7 +85,7 @@ mod tests {
     #[test]
     fn nothing_to_set_needs_no_thread_count() {
         assert!(set_web_engine_defaults(&[]).is_ok());
-        let unasked = set_when_alone(
+        let unasked = set_when_alone::<&str, &str>(
             &[],
             || panic!("the threads were counted"),
             |name, _| panic!("{name} was set"),
@@ -102,17 +102,17 @@ mod tests {
         ];
         for (defaults, expected) in [
             (
-                web_engine_env::defaults(&wayland, true),
+                web_engine_env::defaults(&wayland, true, false),
                 vec![(EXPLICIT_SYNC_VARIABLE, "1")],
             ),
             (
-                web_engine_env::defaults(&[], true),
+                web_engine_env::defaults(&[], true, false),
                 vec![(DMABUF_RENDERER_VARIABLE, "1")],
             ),
             (both.to_vec(), both.to_vec()),
         ] {
             let mut set = Vec::new();
-            set_when_alone(&defaults, || Ok(1), |name, value| set.push((name, value))).unwrap();
+            set_when_alone(&defaults, || Ok(1), |name, value| set.push((*name, *value))).unwrap();
             assert_eq!(set, expected);
         }
     }
@@ -124,7 +124,7 @@ mod tests {
             let refused = set_when_alone(
                 &[(DMABUF_RENDERER_VARIABLE, "1")],
                 || Ok(count),
-                |name, value| set.push((name, value)),
+                |name, value| set.push((*name, *value)),
             );
             assert_eq!(
                 refused.unwrap_err().to_string(),
@@ -136,7 +136,7 @@ mod tests {
         let uncounted = set_when_alone(
             &[(DMABUF_RENDERER_VARIABLE, "1")],
             || Err(io::Error::other("no task folder")),
-            |name, value| set.push((name, value)),
+            |name, value| set.push((*name, *value)),
         );
         assert_eq!(uncounted.unwrap_err().to_string(), "no task folder");
         assert!(set.is_empty());

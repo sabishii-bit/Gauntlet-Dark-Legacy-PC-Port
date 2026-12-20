@@ -344,11 +344,7 @@ void Gauntlet::UnlockRouting::unlockClasses(u16 mask) {
 }
 
 void Gauntlet::PartyRouting::autoSave(std::span<PartyMember> party) {
-    m_game.autoSave(party);
-}
-
-bool Gauntlet::PartyRouting::saveParty(std::span<PartyMember> party) {
-    return m_game.saveLocalParty(party);
+    m_game.saveLocalParty(party);
 }
 
 bool Gauntlet::SettingsRouting::save(const GameConfig& next) {
@@ -1594,9 +1590,9 @@ void Gauntlet::autoSave(std::span<PartyMember> party) {
     }
 }
 
-bool Gauntlet::saveLocalParty(std::span<PartyMember> party) {
+void Gauntlet::saveLocalParty(std::span<PartyMember> party) {
     if (party.empty() || !m_saves.open(m_config.saveDirectory(), m_config.save.slots)) {
-        return false;
+        return;
     }
     const auto result = autoSaveParty(m_saves, party);
     if (result.written > 0) {
@@ -1606,7 +1602,6 @@ bool Gauntlet::saveLocalParty(std::span<PartyMember> party) {
         log::warn("Local save: {} saved, {} failed, {} without an available slot", result.written,
                   result.failed, result.unavailable);
     }
-    return result.written == party.size() && result.failed == 0 && result.unavailable == 0;
 }
 
 std::vector<PartyMember> Gauntlet::participants() const {

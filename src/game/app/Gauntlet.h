@@ -190,12 +190,10 @@ private:
     private:
         Gauntlet& m_game;
     };
-    /** Saves the online game's local characters as the party in play is saved. */
     class PartyRouting final : public PartyStore {
     public:
         explicit PartyRouting(Gauntlet& game) : m_game(game) {}
         void autoSave(std::span<PartyMember> party) override;
-        bool saveParty(std::span<PartyMember> party) override;
 
     private:
         Gauntlet& m_game;
@@ -376,7 +374,7 @@ private:
     void updateJourney(f64 deltaSeconds, const SceneInput& sceneInput);
     bool updateCompletion(f64 deltaSeconds);
     void autoSave(std::span<PartyMember> party);
-    bool saveLocalParty(std::span<PartyMember> party);
+    void saveLocalParty(std::span<PartyMember> party);
     bool startTower(std::span<const PartyMember> party, const PlayOptions& options = {});
     /** Loads `level` and brings the party into it. */
     bool startLevel(const LevelRef& level, std::span<const PartyMember> party,

@@ -31,8 +31,7 @@ enum class PauseOutcome : u8 {
     ReturnTower,
     Shop,
     Inventory,
-    Desktop,     ///< the player, asked, quits the game to the desktop
-    SaveProgress ///< an online game's Save Progress, chosen; the menu stays open
+    Desktop
 };
 
 /** A paused party's menu. File operations never mutate a running scene directly. */
@@ -50,18 +49,12 @@ public:
     /** The menu keeps the services it is opened with, so they may not be a temporary. */
     bool open(RenderDevice&, const GameServices&&, std::span<const PartyMember>, s32,
               LiveSettings* = nullptr, const LevelWorld* = nullptr) = delete;
-    /** How an online game's menu opens: the game goes on under it for everyone. */
     struct OnlineOpen {
-        s32 seat = 0;            ///< the seat its label names
-        bool canSave = false;    ///< completed progress waits to be saved
-        s32 controlsPlayer = -1; ///< the one player whose controls Settings opens; -1 every one
-        bool keyboard = true;    ///< the keyboard's own keys work that player's Controls page
+        s32 seat = 0;
+        s32 controlsPlayer = -1;
+        bool keyboard = true;
         bool canShop = false;
     };
-    /** Opens an online game's menu: Settings (as SettingsMenu::Room lists them), in the base
-     * Tower Shop for every player of this machine, Save Progress and Leave Game. What would
-     * change what every player shares, the party or a level given up, is not offered. Leave
-     * Game asks first, then leaves for the main menu or the desktop. */
     bool openOnline(RenderDevice& device, const GameServices& services, const OnlineOpen& online,
                     LiveSettings* settings = nullptr, const LevelWorld* level = nullptr);
     bool openOnline(RenderDevice&, const GameServices&&, const OnlineOpen&, LiveSettings* = nullptr,
@@ -85,8 +78,6 @@ public:
     /** Burns the menu away and resumes, as Start on its main page does, from any page: the
      * settings leave as Back out of them would. */
     void resume();
-    /** An online game's: whether completed progress waits to be saved, its row chosen. */
-    void setSaveAvailable(bool available);
     void setShopAvailable(bool available);
     /** Follows the level the game has moved on to: the main page's title and rows, the chosen
      * row kept by what it does, and the settings' from their next opening. An online game's
@@ -167,7 +158,6 @@ private:
     TickAccumulator m_ticks{kTicks};
     bool m_open = false;
     bool m_preloaded = false;
-    bool m_saveAvailable = false;
     bool m_shopAvailable = false;
     bool m_inTower = true;
     bool m_inImportedTower = false; ///< an imported game's own tower: quit from like ours

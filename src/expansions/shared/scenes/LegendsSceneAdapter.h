@@ -111,6 +111,9 @@ public:
      * from the stage `left`, by the native tower's own rule: that stage's wing while it is open
      * to the party, else the hall, the first. */
     usize towerSection(std::string_view left, const LegendsProgress& held) const;
+    std::optional<formats::LegendsMapStart>
+    towerArrival(std::span<const formats::LegendsMapStart> starts, std::string_view left,
+                 const LegendsProgress& held, bool ceremonyPending) const;
     const LegendsTowerCeremony* towerCeremony() const {
         return m_towerCeremony ? &*m_towerCeremony : nullptr;
     }

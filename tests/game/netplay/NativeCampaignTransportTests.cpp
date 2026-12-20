@@ -358,7 +358,6 @@ TEST_CASE("real iroh campaign exits through tally and shop into the agreed tower
         CHECK(peer.saved.front().save.classes[index + 2].experience == 123456);
         CHECK(peer.saved.front().save.moviesSeen == std::vector<std::string>{"LOCAL"});
         CHECK(peer.saved.front().save.progress().levels.hasBeaten(source->realmId, source->index));
-        CHECK(peer.play.hasCompletedProgress());
     }
     const u64 confirmed = std::max(host->play.confirmedTick(), guest->play.confirmedTick());
     until(
@@ -373,7 +372,6 @@ TEST_CASE("real iroh campaign exits through tally and shop into the agreed tower
                 CHECK(peer->session.match().context() == towerContext);
                 CHECK(peer->store.autoSaves == 1);
                 CHECK(peer->unlocks.masks.empty());
-                CHECK(peer->store.saves == 0);
                 CHECK(peer->play.simulatedTick() - peer->play.confirmedTick() <= 8);
             }
         });

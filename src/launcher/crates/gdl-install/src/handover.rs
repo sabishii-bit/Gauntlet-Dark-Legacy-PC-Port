@@ -28,8 +28,6 @@ use gdl_files::{
 use gdl_release::{Platform, Version, launcher_asset, linux_member};
 use serde_json::{Map, Value};
 
-#[cfg(target_os = "linux")]
-use crate::LAUNCHER_IDENTIFIER;
 use crate::compat::{JOURNAL_SCHEMA, stamp_of};
 use crate::expansions::{ExpansionJournal, journal_name};
 use crate::folder::{InstallFolder, JOURNAL_DIR, LockError, STATE_DIR, names_in};
@@ -41,8 +39,6 @@ use crate::probe::{PROCESS_EXECUTABLE, PROCESSES};
 use crate::receipt::installed_launcher_name;
 use crate::recover::{RecoverError, jobs_left};
 use crate::update::{UPDATE_JOURNAL, UpdateJournal, is_retired_launcher_name, retired_name};
-#[cfg(target_os = "linux")]
-use crate::window_copy::{COPY_FOLDER, MEMFD_NAME, is_copy_name};
 
 /// How long the new copy waits for the launcher an update replaced to exit before it ends it, and
 /// a launcher the game handed a plain start to waits for the game before it leaves it running.
@@ -81,9 +77,6 @@ const ENDED_EXIT_CODE: u32 = 1;
 /// What Linux puts after the path of the file a process runs once that file was removed.
 #[cfg(target_os = "linux")]
 const DELETED_SUFFIX: &str = " (deleted)";
-
-#[cfg(target_os = "linux")]
-const MEMFD_IMAGE_PREFIX: &str = "/memfd:";
 
 /// The folder in [`PROCESSES`] of the process that looks into it.
 #[cfg(target_os = "linux")]
@@ -433,7 +426,7 @@ pub(crate) fn is_launcher_image(image: &Path, root: &Path, platform: Platform) -
     let image = drop_deleted(image);
     let root = strip_verbatim(root);
     #[cfg(target_os = "linux")]
-    if platform == Platform::LinuxX64 && is_window_copy(&image, &root) {
+    if platform == Platform::LinuxX64 && crate::window_copy::is_window_image(&image, &root) {
         return true;
     }
     let (Some(folder), Some(name)) = (image.parent(), image.file_name()) else {
@@ -463,29 +456,9 @@ fn drop_deleted(image: PathBuf) -> PathBuf {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn is_window_copy(image: &Path, root: &Path) -> bool {
-    let memfd = image
-        .to_str()
-        .and_then(|text| text.strip_prefix(MEMFD_IMAGE_PREFIX));
-    if memfd == Some(MEMFD_NAME) {
-        return true;
-    }
-    let (Some(folder), Some(name)) = (image.parent(), image.file_name().and_then(OsStr::to_str))
-    else {
-        return false;
-    };
-    let identifier = Some(OsStr::new(LAUNCHER_IDENTIFIER));
-    is_copy_name(name)
-        && (same_path(folder, &root.join(STATE_DIR).join(COPY_FOLDER))
-            || folder.file_name() == identifier
-            || (folder.file_name() == Some(OsStr::new(COPY_FOLDER))
-                && folder.parent().and_then(Path::file_name) == identifier))
-}
-
 /// Whether the paths `a` and `b` name the same entry by their names: the same components, each the
 /// same name as [`same_name`] compares them.
-fn same_path(a: &Path, b: &Path) -> bool {
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
     let (mut a, mut b) = (a.components(), b.components());
     loop {
         match (a.next(), b.next()) {

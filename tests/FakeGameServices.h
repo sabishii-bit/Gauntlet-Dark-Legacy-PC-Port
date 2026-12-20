@@ -70,8 +70,6 @@ public:
     u32 asks = 0;
 };
 
-/** A test's save store: counts each checkpoint save and each explicit one, after `hook` has
- * seen the party; an explicit save answers `saveSucceeds`. */
 class RecordingPartyStore final : public game::PartyStore {
 public:
     void autoSave(std::span<game::PartyMember> party) override {
@@ -80,18 +78,9 @@ public:
         }
         ++autoSaves;
     }
-    bool saveParty(std::span<game::PartyMember> party) override {
-        if (hook) {
-            hook(party);
-        }
-        ++saves;
-        return saveSucceeds;
-    }
 
-    std::function<void(std::span<game::PartyMember>)> hook; ///< runs first on every save
+    std::function<void(std::span<game::PartyMember>)> hook;
     u32 autoSaves = 0;
-    u32 saves = 0;
-    bool saveSucceeds = true;
 };
 
 /** A test's running settings: a save is refused while `fail` holds, else written back to
