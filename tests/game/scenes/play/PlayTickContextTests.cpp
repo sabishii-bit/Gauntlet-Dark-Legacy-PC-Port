@@ -1,3 +1,6 @@
+#include <typeindex>
+#include <vector>
+
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/core/Types.h"
@@ -5,6 +8,48 @@
 #include "FakeHudStyles.h"
 #include "HudLookScene.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/ImportedPlayMediator.h"
+#include "game/scenes/play/PlayFixture.h"
+#include "game/scenes/play/PlayPortalMediator.h"
+#include "game/scenes/play/PlayTickContext.h"
+#include "game/scenes/play/PlayTriggerMediator.h"
+
+namespace gdl::game {
+struct PlayTickContextTestPeer {
+    using Kinds = std::vector<std::type_index>;
+    static Kinds interruptions(const PlayTickContext& context) {
+        return walk(context.m_handlers.interruptions());
+    }
+    static Kinds pauses(const PlayTickContext& context) {
+        return walk(context.m_handlers.pauses());
+    }
+    static Kinds activities(const PlayTickContext& context) {
+        return walk(context.m_handlers.activities());
+    }
+    static Kinds interruptionOrder() {
+        return {typeid(PlayTickContext::GameOverHandler),
+                typeid(PlayTickContext::SwitchCutsceneHandler),
+                typeid(PlayTickContext::MessagesHandler)};
+    }
+    static Kinds pauseOrder() {
+        return {typeid(PlayTickContext::LeavingHandler),
+                typeid(PlayTickContext::HintScrollHandler)};
+    }
+    static Kinds activityOrder() {
+        return {typeid(PlayTickContext::SpawningHandler), typeid(PlayTickContext::PromotionHandler),
+                typeid(PlayTickContext::RelicsHandler), typeid(PlayTickContext::PlayingHandler)};
+    }
+
+private:
+    static Kinds walk(const PlayTickContext::Handler& first) {
+        Kinds kinds;
+        for (const auto* handler = &first; handler != nullptr; handler = handler->next()) {
+            kinds.emplace_back(typeid(*handler));
+        }
+        return kinds;
+    }
+};
+}
 
 namespace {
 using namespace gdl;
@@ -61,5 +106,23 @@ TEST_CASE("A closed tick never runs a handler or advances presentation", "[play-
     CHECK(scene.update(1.0, {}) == PlayOutcome::Running);
     CHECK(scene.loadGeneration() == generation);
     CHECK_FALSE(scene.isOpen());
+}
+
+TEST_CASE("Each tick chain hands the tick on in its fixed priority order", "[play-parts]") {
+    test::PlayFixture play;
+    PlayTriggerMediator triggers{play.triggerCues, play.party,  play.combat,
+                                 play.dialogue,    play.travel, play.hudLayer};
+    ImportedPlayMediator imported{play.session, play.party,     play.dialogue, play.travel,
+                                  play.output,  play.encounter, play.loot};
+    PlayPortalMediator passage{play.audio,   play.session, play.party,    play.travel,
+                               play.cameras, play.output,  play.hudLayer, play.encounter};
+    const PlayTickContext context{play.audio,    play.session, play.party,     play.combat,
+                                  play.dialogue, play.travel,  play.cameras,   play.output,
+                                  play.hudLayer, play.motion,  play.encounter, triggers,
+                                  imported,      play.loot,    passage};
+    using Peer = PlayTickContextTestPeer;
+    CHECK((Peer::interruptions(context) == Peer::interruptionOrder()));
+    CHECK((Peer::pauses(context) == Peer::pauseOrder()));
+    CHECK((Peer::activities(context) == Peer::activityOrder()));
 }
 }

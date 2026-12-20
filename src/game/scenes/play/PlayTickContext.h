@@ -24,7 +24,24 @@
 namespace gdl::game {
 class PlayTickContext {
 public:
+    PlayTickContext(LevelSoundscape& audioRef, const PlayLevelContext& levelRef,
+                    PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
+                    PlayDialogueMediator& dialogueRef, PlayTravelFacade& travelRef,
+                    PlayCameraFacade& camerasRef, PlayOutputFacade& outputRef,
+                    PlayHudFacade& hudLayerRef, PlayMotionMediator& motionRef,
+                    PlayEncounterMediator& encounterRef, PlayTriggerMediator& triggersRef,
+                    ImportedPlayMediator& importedRef, PlayPickupMediator& lootRef,
+                    PlayPortalMediator& passageRef)
+        : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_combat(combatRef),
+          m_dialogue(dialogueRef), m_travel(travelRef), m_cameras(camerasRef), m_output(outputRef),
+          m_hudLayer(hudLayerRef),
+          m_handlers(motionRef, encounterRef, triggersRef, importedRef, lootRef, passageRef) {}
     void connectLevel(LevelWorld* world) { m_world = world; }
+    void startGameOver();
+    PlayOutcome advanceNative(f64 deltaSeconds, const SessionInputs::Frame& inputs);
+
+private:
+    friend struct PlayTickContextTestPeer;
     struct Tick {
         s32 ticks;
         f32 seconds;
@@ -36,6 +53,7 @@ public:
         virtual ~Handler() = default;
         GDL_NON_COPYABLE_NON_MOVABLE(Handler);
         void setNext(const Handler& next) { m_next = &next; }
+        const Handler* next() const { return m_next; }
         std::optional<PlayOutcome> handle(PlayTickContext& context, Tick tick) const {
             if (active(context)) {
                 return advance(context, tick);
@@ -49,7 +67,6 @@ public:
         virtual PlayOutcome advance(PlayTickContext& context, Tick tick) const = 0;
     };
     class GameOverHandler final : public Handler {
-    public:
         bool active(const PlayTickContext& context) const override {
             return context.m_party.gameOver().active();
         }
@@ -60,18 +77,17 @@ public:
         SwitchCutsceneHandler(PlayMotionMediator& motionRef, PlayEncounterMediator& encounterRef,
                               PlayTriggerMediator& triggersRef)
             : m_motion(motionRef), m_encounter(encounterRef), m_triggers(triggersRef) {}
-        bool active(const PlayTickContext& context) const override {
-            return context.m_travel.switchCutscene().active();
-        }
-        PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
 
     private:
         PlayMotionMediator& m_motion;
         PlayEncounterMediator& m_encounter;
         PlayTriggerMediator& m_triggers;
+        bool active(const PlayTickContext& context) const override {
+            return context.m_travel.switchCutscene().active();
+        }
+        PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
     };
     class MessagesHandler final : public Handler {
-    public:
         bool active(const PlayTickContext& context) const override {
             return context.m_dialogue.messageActive();
         }
@@ -81,17 +97,16 @@ public:
     public:
         LeavingHandler(PlayMotionMediator& motionRef, PlayEncounterMediator& encounterRef)
             : m_motion(motionRef), m_encounter(encounterRef) {}
-        bool active(const PlayTickContext& context) const override {
-            return context.m_travel.leaving();
-        }
-        PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
 
     private:
         PlayMotionMediator& m_motion;
         PlayEncounterMediator& m_encounter;
+        bool active(const PlayTickContext& context) const override {
+            return context.m_travel.leaving();
+        }
+        PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
     };
     class HintScrollHandler final : public Handler {
-    public:
         bool active(const PlayTickContext& context) const override {
             return context.m_dialogue.visiting();
         }
@@ -100,16 +115,15 @@ public:
     class SpawningHandler final : public Handler {
     public:
         explicit SpawningHandler(ImportedPlayMediator& importedRef) : m_imported(importedRef) {}
+
+    private:
+        ImportedPlayMediator& m_imported;
         bool active(const PlayTickContext& context) const override {
             return context.m_travel.spawning();
         }
         PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
-
-    private:
-        ImportedPlayMediator& m_imported;
     };
     class PromotionHandler final : public Handler {
-    public:
         bool active(const PlayTickContext& context) const override {
             return context.m_travel.promotionReady();
         }
@@ -118,13 +132,13 @@ public:
     class RelicsHandler final : public Handler {
     public:
         explicit RelicsHandler(PlayTriggerMediator& triggersRef) : m_triggers(triggersRef) {}
+
+    private:
+        PlayTriggerMediator& m_triggers;
         bool active(const PlayTickContext& context) const override {
             return context.m_travel.relicCeremonyOn();
         }
         PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
-
-    private:
-        PlayTriggerMediator& m_triggers;
     };
     class PlayingHandler final : public Handler {
     public:
@@ -133,8 +147,6 @@ public:
                        PlayTriggerMediator& triggersRef, PlayPortalMediator& passageRef)
             : m_motion(motionRef), m_encounter(encounterRef), m_loot(lootRef),
               m_imported(importedRef), m_triggers(triggersRef), m_passage(passageRef) {}
-        bool active([[maybe_unused]] const PlayTickContext& context) const override { return true; }
-        PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
 
     private:
         PlayMotionMediator& m_motion;
@@ -143,10 +155,11 @@ public:
         ImportedPlayMediator& m_imported;
         PlayTriggerMediator& m_triggers;
         PlayPortalMediator& m_passage;
+        bool active([[maybe_unused]] const PlayTickContext& context) const override { return true; }
+        PlayOutcome advance(PlayTickContext& context, Tick tick) const override;
         void advancePowerupsAndWorld(PlayTickContext& context, s32 ticks, f32 seconds,
                                      bool held) const;
     };
-
     class HandlerChains {
     public:
         HandlerChains(PlayMotionMediator& motion, PlayEncounterMediator& encounter,
@@ -169,22 +182,11 @@ public:
         RelicsHandler m_relics;
         PlayingHandler m_playing;
     };
-    PlayTickContext(LevelSoundscape& audioRef, const PlayLevelContext& levelRef,
-                    PlayPartyFacade& partyRef, PlayCombatFacade& combatRef,
-                    PlayDialogueMediator& dialogueRef, PlayTravelFacade& travelRef,
-                    PlayCameraFacade& camerasRef, PlayOutputFacade& outputRef,
-                    PlayHudFacade& hudLayerRef, PlayMotionMediator& motionRef,
-                    PlayEncounterMediator& encounterRef, PlayTriggerMediator& triggersRef,
-                    ImportedPlayMediator& importedRef, PlayPickupMediator& lootRef,
-                    PlayPortalMediator& passageRef)
-        : m_audio(audioRef), m_level(levelRef), m_party(partyRef), m_combat(combatRef),
-          m_dialogue(dialogueRef), m_travel(travelRef), m_cameras(camerasRef), m_output(outputRef),
-          m_hudLayer(hudLayerRef),
-          m_handlers(motionRef, encounterRef, triggersRef, importedRef, lootRef, passageRef) {}
-    void startGameOver();
-    PlayOutcome advanceNative(f64 deltaSeconds, const SessionInputs::Frame& inputs);
+    struct TickClock {
+        s32 ticks = 0;
+        f32 seconds = 0.0f;
+    };
 
-private:
     LevelWorld* m_world = nullptr;
     LevelSoundscape& m_audio;
     const PlayLevelContext& m_level;
@@ -196,12 +198,7 @@ private:
     PlayOutputFacade& m_output;
     PlayHudFacade& m_hudLayer;
     HandlerChains m_handlers;
-    struct TickClock {
-        s32 ticks = 0;
-        f32 seconds = 0.0f;
-    };
     TickClock beginTick(f64 deltaSeconds);
-
     PlayOutcome resume(Tick tick);
 };
 }
