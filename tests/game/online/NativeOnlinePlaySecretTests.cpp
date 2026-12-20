@@ -352,3 +352,15 @@ TEST_CASE("every realm's secret level returns two online peers to its parent and
         }
     }
 }
+
+TEST_CASE("a secret level lost on the clock saves each online machine's own players once",
+          "[native-online-play][native-secret][secret-return][assets]") {
+    const auto exit = skyExit();
+    CAPTURE(exit.parent, exit.secret);
+    NativeRoom room({.machines = 2, .initialLevel = exit.parent, .soloCamera = true});
+    playSecretRoundTrip(room, exit, Finish::Clock);
+    for (const auto& machine : room.machines) {
+        CHECK_FALSE(machine->config.game.autoSave);
+        CHECK(machine->store.autoSaves == 1);
+    }
+}

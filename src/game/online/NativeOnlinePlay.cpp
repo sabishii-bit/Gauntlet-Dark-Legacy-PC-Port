@@ -703,12 +703,11 @@ struct NativeOnlinePlay::Data {
                     if (unlocks != nullptr) {
                         unlocks->unlockClasses(reward);
                     }
+                }
+                if (!boundary->consoleTravel) {
                     saveLocals();
                 }
             } else if (boundary && boundary->consoleTravel) {
-                // Debug travel is still a confirmed common boundary, but it does not
-                // award a level or force the normal results/shop route. Replacing a
-                // challenge keeps its suspended parent; leaving it discards that parent.
                 if (!destination->isSecret()) {
                     parent.reset();
                     secretParent.reset();

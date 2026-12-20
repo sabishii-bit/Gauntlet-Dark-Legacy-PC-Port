@@ -22,7 +22,7 @@
   "src/game/menu/SettingsMenu.cpp": 1302,
   "src/game/netplay/MatchSession.cpp": 1984,
   "src/game/netplay/OnlineSession.cpp": 1063,
-  "src/game/online/NativeOnlinePlay.cpp": 1612,
+  "src/game/online/NativeOnlinePlay.cpp": 1611,
   "src/game/party/PlayerAttacks.cpp": 3108,
   "src/game/party/PlayerFigure.cpp": 1065,
   "src/game/players/PlayerAnimator.cpp": 2274,
