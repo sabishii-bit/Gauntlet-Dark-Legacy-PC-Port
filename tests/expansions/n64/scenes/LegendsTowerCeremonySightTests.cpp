@@ -46,14 +46,14 @@ struct WallPasses {
     usize crowded = 0;
 };
 
-constexpr WallPasses kRuneGlides{.blocked = 14, .crowded = 5};
-constexpr std::array<WallPasses, 4> kDoorGlides{{{.blocked = 12, .crowded = 3},
-                                                 {.blocked = 0, .crowded = 0},
-                                                 {.blocked = 3, .crowded = 1},
-                                                 {.blocked = 16, .crowded = 5}}};
-constexpr WallPasses kShardGlides{.blocked = 0, .crowded = 0};
-constexpr WallPasses kWindowGlides{.blocked = 0, .crowded = 0};
-constexpr WallPasses kEndingGlides{.blocked = 26, .crowded = 23};
+constexpr WallPasses kRuneGlideAllowance{.blocked = 14, .crowded = 5};
+constexpr std::array<WallPasses, 4> kDoorGlideAllowances{{{.blocked = 12, .crowded = 3},
+                                                          {.blocked = 0, .crowded = 0},
+                                                          {.blocked = 3, .crowded = 1},
+                                                          {.blocked = 16, .crowded = 5}}};
+constexpr WallPasses kShardGlideAllowance{.blocked = 0, .crowded = 0};
+constexpr WallPasses kWindowGlideAllowance{.blocked = 0, .crowded = 0};
+constexpr WallPasses kEndingGlideAllowance{.blocked = 26, .crowded = 23};
 
 Vec3 closestOnTriangle(const Vec3& point, const std::array<Vec3, 3>& triangle) {
     const auto& [a, b, c] = triangle;
@@ -256,13 +256,13 @@ LegendsProgress obelisks(u64 bits) {
     return result;
 }
 
-void checkNativeSight(const CeremonyScene::Watch& watched, const WallPasses& glides) {
+void checkSightWithin(const CeremonyScene::Watch& watched, const WallPasses& allowance) {
     CHECK(watched.filmed > watched.held);
     CHECK(watched.held > 0);
     CHECK(watched.heldPasses.blocked == 0);
     CHECK(watched.heldPasses.crowded == 0);
-    CHECK(watched.glidePasses.blocked <= glides.blocked);
-    CHECK(watched.glidePasses.crowded <= glides.crowded);
+    CHECK(watched.glidePasses.blocked <= allowance.blocked);
+    CHECK(watched.glidePasses.crowded <= allowance.crowded);
 }
 
 bool restsAt(const CeremonyScene::Watch& watched, const Vec3& eye) {
@@ -279,8 +279,8 @@ Vec3 orbitEye(f32 distance, f32 pitch, f32 yaw) {
 }
 } // namespace
 
-TEST_CASE("an N64 Tower return with a runestone holds its shots in clear sight and passes walls "
-          "only on the N64's own glides",
+TEST_CASE("an N64 Tower return with a runestone rests in clear sight and its glides pass walls "
+          "no more than measured",
           "[legends][tower-ceremony][tower-return][assets]") {
     for (usize count = 0; count < 13; ++count) {
         CAPTURE(count);
@@ -292,14 +292,14 @@ TEST_CASE("an N64 Tower return with a runestone holds its shots in clear sight a
         REQUIRE(fixture.arrival == std::nullopt);
         fixture.checkHallCamera();
         const auto watched = fixture.watch();
-        checkNativeSight(watched, kRuneGlides);
+        checkSightWithin(watched, kRuneGlideAllowance);
         REQUIRE(watched.settled);
         CHECK(glm::distance(watched.settled->position, kCircleEye) < .05f);
     }
 }
 
-TEST_CASE("an N64 Tower return with a door, shard or window holds its shots in clear sight and "
-          "passes walls only on the N64's own glides",
+TEST_CASE("an N64 Tower return with a door, shard or window rests in clear sight and its glides "
+          "pass walls no more than measured",
           "[legends][tower-ceremony][tower-return][assets]") {
     for (usize door = 0; door < LegendsTowerProgress::kDoorObelisks.size(); ++door) {
         CAPTURE(door);
@@ -307,14 +307,14 @@ TEST_CASE("an N64 Tower return with a door, shard or window holds its shots in c
             obelisks(kEveryObelisk & ~u64{LegendsTowerProgress::kDoorObelisks[door]}),
             obelisks(kEveryObelisk), false, kCastleWing};
         REQUIRE(fixture.arrival == std::nullopt);
-        checkNativeSight(fixture.watch(), kDoorGlides.at(door));
+        checkSightWithin(fixture.watch(), kDoorGlideAllowances.at(door));
     }
     LegendsProgress shard = obelisks(kEveryObelisk);
     shard.shards = 1;
     {
         CeremonyScene fixture{obelisks(kEveryObelisk), shard, false, kCastleWing};
         REQUIRE(fixture.arrival == std::nullopt);
-        checkNativeSight(fixture.watch(), kShardGlides);
+        checkSightWithin(fixture.watch(), kShardGlideAllowance);
     }
     LegendsProgress seen = obelisks(kEveryObelisk);
     seen.shards = 7;
@@ -323,7 +323,7 @@ TEST_CASE("an N64 Tower return with a door, shard or window holds its shots in c
     {
         CeremonyScene fixture{seen, window, false, kCastleWing};
         REQUIRE(fixture.arrival == std::nullopt);
-        checkNativeSight(fixture.watch(), kWindowGlides);
+        checkSightWithin(fixture.watch(), kWindowGlideAllowance);
     }
 }
 
@@ -334,7 +334,7 @@ TEST_CASE("the N64 ending turns about the party and Sumner at 10 degrees from 20
     REQUIRE(fixture.arrival == std::nullopt);
     fixture.checkHallCamera();
     const auto watched = fixture.watch();
-    checkNativeSight(watched, kEndingGlides);
+    checkSightWithin(watched, kEndingGlideAllowance);
     CHECK(
         restsAt(watched, orbitEye(kEndingOrbitDistance, glm::radians(10.0f), glm::radians(80.0f))));
     CHECK(restsAt(watched, kCircleEye));
