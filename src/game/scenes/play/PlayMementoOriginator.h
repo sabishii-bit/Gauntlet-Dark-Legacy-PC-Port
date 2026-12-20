@@ -18,18 +18,18 @@
 #include "game/scenes/play/PlayTravelFacade.h"
 
 namespace gdl::game {
-class PlayRewindFacade {
+class PlayMementoOriginator {
 public:
     void connectLevel(LevelWorld* world, RenderDevice* device) {
         m_world = world;
         m_device = device;
     }
-    PlayRewindFacade(LevelSoundscape& audioRef, TextureSet& staticTexturesRef,
-                     const PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
-                     PlayCombatFacade& combatRef, PlayDialogueMediator& dialogueRef,
-                     PlayTravelFacade& travelRef, PlayCameraFacade& camerasRef,
-                     PlayHudFacade& hudLayerRef, PlayConsoleFacade& consoleRef,
-                     PlayShopFacade& shop)
+    PlayMementoOriginator(LevelSoundscape& audioRef, TextureSet& staticTexturesRef,
+                          const PlayLevelContext& levelRef, PlayPartyFacade& partyRef,
+                          PlayCombatFacade& combatRef, PlayDialogueMediator& dialogueRef,
+                          PlayTravelFacade& travelRef, PlayCameraFacade& camerasRef,
+                          PlayHudFacade& hudLayerRef, PlayConsoleFacade& consoleRef,
+                          PlayShopFacade& shop)
         : m_audio(audioRef), m_staticTextures(staticTexturesRef), m_level(levelRef),
           m_party(partyRef), m_combat(combatRef), m_dialogue(dialogueRef), m_travel(travelRef),
           m_cameras(camerasRef), m_hudLayer(hudLayerRef), m_console(consoleRef), m_shop(shop) {}

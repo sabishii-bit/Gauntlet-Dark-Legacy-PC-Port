@@ -58,7 +58,7 @@ class ImportedPlayMediator;
 class PlayTriggerMediator;
 class PlayPortalMediator;
 class PlayTickContext;
-class PlayRewindFacade;
+class PlayMementoOriginator;
 class PlayConsoleFacade;
 class PlayTravelFacade;
 class PlayDialogueMediator;
@@ -355,6 +355,6 @@ private:
     std::unique_ptr<PlayTriggerMediator> m_triggers;
     std::unique_ptr<PlayPortalMediator> m_passage;
     std::unique_ptr<PlayTickContext> m_tick;
-    std::unique_ptr<PlayRewindFacade> m_rewind;
+    std::unique_ptr<PlayMementoOriginator> m_originator;
 };
 }

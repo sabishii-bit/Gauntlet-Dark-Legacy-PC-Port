@@ -19,13 +19,13 @@
 #include "game/scenes/play/PlayEncounterMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayLevelContext.h"
+#include "game/scenes/play/PlayMementoOriginator.h"
 #include "game/scenes/play/PlayMotionMediator.h"
 #include "game/scenes/play/PlayOutputFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayPickupMediator.h"
 #include "game/scenes/play/PlayPortalMediator.h"
 #include "game/scenes/play/PlayRenderFacade.h"
-#include "game/scenes/play/PlayRewindFacade.h"
 #include "game/scenes/play/PlayShopFacade.h"
 #include "game/scenes/play/PlayTickContext.h"
 #include "game/scenes/play/PlayTravelFacade.h"
@@ -68,9 +68,9 @@ PlayScene::PlayScene()
       m_tick(std::make_unique<PlayTickContext>(
           *m_audio, *m_level, *m_party, *m_combat, *m_dialogue, *m_travel, *m_cameras, *m_output,
           *m_hudLayer, *m_motion, *m_encounter, *m_triggers, *m_imported, *m_loot, *m_passage)),
-      m_rewind(std::make_unique<PlayRewindFacade>(*m_audio, *m_staticTextures, *m_level, *m_party,
-                                                  *m_combat, *m_dialogue, *m_travel, *m_cameras,
-                                                  *m_hudLayer, *m_console, *m_shop)) {}
+      m_originator(std::make_unique<PlayMementoOriginator>(
+          *m_audio, *m_staticTextures, *m_level, *m_party, *m_combat, *m_dialogue, *m_travel,
+          *m_cameras, *m_hudLayer, *m_console, *m_shop)) {}
 PlayScene::~PlayScene() = default;
 
 std::filesystem::path PlayScene::costumeDirectory(const std::filesystem::path& unpackedRoot,
@@ -242,7 +242,7 @@ bool PlayScene::open(RenderDevice& device, const GameServices& services, LevelWo
 void PlayScene::close() {
     m_level->invalidateSnapshots();
     m_rendering->select(std::nullopt);
-    m_rewind->clear();
+    m_originator->clear();
     m_output->disconnect();
     m_dialogue->bindGateways(nullptr);
     m_dialogue->clearCanvas();
@@ -296,7 +296,7 @@ void PlayScene::connectLevel(LevelWorld* world, RenderDevice* device) {
     m_party->connectLevel(world, device);
     m_hudLayer->connectLevel(world, device);
     m_console->connectLevel(world, device);
-    m_rewind->connectLevel(world, device);
+    m_originator->connectLevel(world, device);
     m_dialogue->connectLevel(world, device);
     m_cameras->connectLevel(world);
     m_triggers->connectLevel(world);
@@ -381,19 +381,19 @@ bool PlayScene::dispatchOutput(const OutputLedger::Action& action) const {
 }
 
 bool PlayScene::saveLocal(LocalSnapshot& saved) const {
-    return m_rewind->saveLocal(saved);
+    return m_originator->saveLocal(saved);
 }
 
 bool PlayScene::canRestoreLocal(const LocalSnapshot& saved) const {
-    return m_rewind->canRestoreLocal(saved);
+    return m_originator->canRestoreLocal(saved);
 }
 
 bool PlayScene::restoreLocal(const LocalSnapshot& saved) {
-    return m_rewind->restoreLocal(saved);
+    return m_originator->restoreLocal(saved);
 }
 
 bool PlayScene::matchesLocalControl(const LocalSnapshot& saved) const {
-    return m_rewind->matchesLocalControl(saved);
+    return m_originator->matchesLocalControl(saved);
 }
 
 PlayInput PlayScene::captureNativeInput(s32 player, PlayInput input) const {
@@ -447,15 +447,15 @@ std::span<const PlayerRuntime> PlayScene::participants() const {
 
 std::optional<NativeStateDigest::Digest>
 PlayScene::nativeAgreementDigest(NativeDigestProfile* profile) {
-    return m_rewind->nativeAgreementDigest(profile);
+    return m_originator->nativeAgreementDigest(profile);
 }
 
 std::optional<NativeStateDigest::Digest> PlayScene::nativeLocalDigest(const LocalSnapshot& saved) {
-    return m_rewind->nativeLocalDigest(saved);
+    return m_originator->nativeLocalDigest(saved);
 }
 
 bool PlayScene::nativePresentationReady() const {
-    return m_rewind->nativePresentationReady();
+    return m_originator->nativePresentationReady();
 }
 
 const LevelWorld* PlayScene::world() const {

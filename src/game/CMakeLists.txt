@@ -592,8 +592,8 @@ add_library(game STATIC
     scenes/play/PlayPortalMediator.cpp
     scenes/play/PlayTickContext.h
     scenes/play/PlayTickContext.cpp
-    scenes/play/PlayRewindFacade.h
-    scenes/play/PlayRewindFacade.cpp
+    scenes/play/PlayMementoOriginator.h
+    scenes/play/PlayMementoOriginator.cpp
     scenes/PlayScene.cpp
     scenes/SharedConsoleVerbs.h
     scenes/SharedConsoleVerbs.cpp

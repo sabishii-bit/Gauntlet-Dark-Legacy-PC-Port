@@ -1,4 +1,4 @@
-#include "game/scenes/play/PlayRewindFacade.h"
+#include "game/scenes/play/PlayMementoOriginator.h"
 
 #include <chrono>
 #include <format>
@@ -11,7 +11,7 @@
 
 namespace gdl::game {
 struct PlayMemento::Data {
-    const PlayRewindFacade* owner = nullptr;
+    const PlayMementoOriginator* owner = nullptr;
     const LevelWorld* worldOwner = nullptr;
     u64 generation = 0;
     PlayControlState state;
@@ -47,7 +47,7 @@ PlayMemento::~PlayMemento() = default;
 PlayMemento::PlayMemento(PlayMemento&&) noexcept = default;
 PlayMemento& PlayMemento::operator=(PlayMemento&&) noexcept = default;
 
-const auto& PlayRewindFacade::sceneOwners() {
+const auto& PlayMementoOriginator::sceneOwners() {
     using Data = LocalSnapshot::Data;
 
     static constexpr auto kOwners = local::parts(
@@ -117,7 +117,7 @@ const auto& PlayRewindFacade::sceneOwners() {
 }
 
 std::optional<NativeStateDigest::Digest>
-PlayRewindFacade::nativeLocalDigest(const LocalSnapshot& saved) {
+PlayMementoOriginator::nativeLocalDigest(const LocalSnapshot& saved) {
     if (!canRestoreLocal(saved) || !registerNativeDigestResources()) {
         return std::nullopt;
     }
@@ -131,8 +131,8 @@ PlayRewindFacade::nativeLocalDigest(const LocalSnapshot& saved) {
     return digest.checkedFinish();
 }
 
-bool PlayRewindFacade::appendSceneDigest(NativeStateDigest& digest, const LocalSnapshot* saved,
-                                         NativeDigestProfile* profile) const {
+bool PlayMementoOriginator::appendSceneDigest(NativeStateDigest& digest, const LocalSnapshot* saved,
+                                              NativeDigestProfile* profile) const {
     const auto measured = [&](std::string_view name, const auto& append) {
         if (!profile) {
             return append();
@@ -194,7 +194,7 @@ bool PlayRewindFacade::appendSceneDigest(NativeStateDigest& digest, const LocalS
     return digest.good();
 }
 
-bool PlayRewindFacade::saveLocal(LocalSnapshot& saved) const {
+bool PlayMementoOriginator::saveLocal(LocalSnapshot& saved) const {
     if (!m_level.isOpen() || m_world == nullptr) {
         saved.m_data.reset();
         return false;
@@ -219,7 +219,7 @@ bool PlayRewindFacade::saveLocal(LocalSnapshot& saved) const {
     return true;
 }
 
-bool PlayRewindFacade::canRestoreLocal(const LocalSnapshot& saved) const {
+bool PlayMementoOriginator::canRestoreLocal(const LocalSnapshot& saved) const {
     if (!m_level.isOpen() || !saved.m_data || saved.m_data->owner != this ||
         saved.m_data->worldOwner != m_world || saved.m_data->generation != m_level.generation()) {
         return false;
@@ -231,7 +231,7 @@ bool PlayRewindFacade::canRestoreLocal(const LocalSnapshot& saved) const {
     return local::admits(*this, sceneOwners(), data, local::noValues());
 }
 
-bool PlayRewindFacade::matchesLocalControl(const LocalSnapshot& saved) const {
+bool PlayMementoOriginator::matchesLocalControl(const LocalSnapshot& saved) const {
     if (!m_level.isOpen() || m_world == nullptr || !saved.m_data || saved.m_data->owner != this ||
         saved.m_data->worldOwner != m_world || saved.m_data->generation != m_level.generation()) {
         return false;
@@ -241,7 +241,7 @@ bool PlayRewindFacade::matchesLocalControl(const LocalSnapshot& saved) const {
     return current == saved.m_data->state;
 }
 
-bool PlayRewindFacade::restoreLocal(const LocalSnapshot& saved) {
+bool PlayMementoOriginator::restoreLocal(const LocalSnapshot& saved) {
     if (!canRestoreLocal(saved)) {
         return false;
     }
@@ -256,7 +256,7 @@ bool PlayRewindFacade::restoreLocal(const LocalSnapshot& saved) {
     return true;
 }
 
-bool PlayRewindFacade::nativePresentationReady() const {
+bool PlayMementoOriginator::nativePresentationReady() const {
     if (!m_level.isOpen() || m_world == nullptr || !m_dialogue.nativeReady()) {
         return false;
     }
@@ -264,7 +264,7 @@ bool PlayRewindFacade::nativePresentationReady() const {
     return m_party.presentationReady();
 }
 
-bool PlayRewindFacade::registerNativeDigestResources() {
+bool PlayMementoOriginator::registerNativeDigestResources() {
     auto& resources = m_nativeDigestResources;
     if (!resources.good() || m_world == nullptr || m_device == nullptr ||
         !resources.registerBuiltinTexture(m_device->whiteTexture(), "opaque-white")) {
@@ -310,7 +310,7 @@ bool PlayRewindFacade::registerNativeDigestResources() {
 }
 
 std::optional<NativeStateDigest::Digest>
-PlayRewindFacade::nativeAgreementDigest(NativeDigestProfile* profile) {
+PlayMementoOriginator::nativeAgreementDigest(NativeDigestProfile* profile) {
     if (profile) {
         profile->samples.clear();
     }
@@ -341,7 +341,7 @@ PlayRewindFacade::nativeAgreementDigest(NativeDigestProfile* profile) {
     }
     return digest.checkedFinish();
 }
-void PlayRewindFacade::saveControl(PlayControlState& state) const {
+void PlayMementoOriginator::saveControl(PlayControlState& state) const {
     m_party.saveControl(state);
     m_combat.saveControl(state);
     m_cameras.saveControl(state);
@@ -351,7 +351,7 @@ void PlayRewindFacade::saveControl(PlayControlState& state) const {
     m_console.saveControl(state);
     m_shop.saveControl(state);
 }
-void PlayRewindFacade::restoreControl(const PlayControlState& state) {
+void PlayMementoOriginator::restoreControl(const PlayControlState& state) {
     m_party.restoreControl(state);
     m_combat.restoreControl(state);
     m_cameras.restoreControl(state);
