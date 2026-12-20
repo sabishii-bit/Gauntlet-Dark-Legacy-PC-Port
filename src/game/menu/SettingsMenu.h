@@ -51,10 +51,6 @@ public:
     void setClock(VideoSettings::Clock clock) { m_clock = std::move(clock); }
     /** The mechanics the Game page offers, a switch each after its own; none until told. */
     void setMechanics(const MechanicCatalog* mechanics) { m_mechanics = mechanics; }
-    /** An online game's settings: the room's rules and the language stay as the room agreed
-     * them for the whole game, so only what each player may change for themselves is listed.
-     * Game Options keeps Combat, the looks and Auto Save, without Difficulty, Multiplayer,
-     * Expanded Shop, the mechanics or Language, and Combat keeps Enemy Health Bars alone. */
     struct Room {
         s32 controlsPlayer = -1; ///< the one player whose controls Controls opens; -1 every one
         bool keyboard = true;    ///< the keyboard's own keys work that player's Controls

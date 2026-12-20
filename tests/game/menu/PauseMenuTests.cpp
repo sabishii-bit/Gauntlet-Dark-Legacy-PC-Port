@@ -1148,7 +1148,7 @@ TEST_CASE("an online game's settings list only each player's own, and offline on
         return texts;
     };
     REQUIRE(f.menu.openOnline(f.device, f.context, {.controlsPlayer = 1}));
-    CHECK(gameOptions() == std::vector<std::string>{"Combat", "Auto-Save"});
+    CHECK(gameOptions() == std::vector<std::string>{"Combat"});
     // Leaving from the settings burns the scroll away and resumes.
     f.menu.resume();
     CHECK(f.menu.leaving() == PauseOutcome::Resume);

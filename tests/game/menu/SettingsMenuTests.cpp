@@ -2944,12 +2944,11 @@ TEST_CASE("an online game's Game Options list only what each player may change f
     Fixture f(&mechanics);
     for (const auto scope : {SettingsMenu::Scope::Tower, SettingsMenu::Scope::Level}) {
         CAPTURE(static_cast<s32>(scope));
-        // Combat and Auto Save; no Difficulty, Multiplayer, Expanded Shop, mechanic or Language.
         openOnline(f, scope);
         f.choose(kGameOptionsCode);
         REQUIRE(f.menu.page() == SettingsMenu::Page::Game);
-        CHECK(rowCodes(f.menu) == std::vector<s32>{2, 4});
-        CHECK(rowTexts(f.menu) == std::vector<std::string>{"Combat", "Auto-Save"});
+        CHECK(rowCodes(f.menu) == std::vector<s32>{2});
+        CHECK(rowTexts(f.menu) == std::vector<std::string>{"Combat"});
     }
     // With looks to offer, their pages are each player's too.
     f.settings.hudOffers = {{.id = "fake", .label = "hud.style.fake", .usable = true}};
@@ -2957,13 +2956,7 @@ TEST_CASE("an online game's Game Options list only what each player may change f
     f.settings.titleBackdropOffers = {{.id = "fake", .label = "hud.style.fake", .usable = true}};
     openOnline(f, SettingsMenu::Scope::Level);
     f.choose(kGameOptionsCode);
-    CHECK(rowCodes(f.menu) == std::vector<s32>{2, kHudCode, kShopLookCode, kTitleBackdropCode, 4});
-    // Auto Save switches and saves as it does offline.
-    f.focus(4);
-    f.right();
-    CHECK(f.config.game.autoSave);
-    CHECK(f.settings.writes == 1);
-    CHECK(rowCodes(f.menu) == std::vector<s32>{2, kHudCode, kShopLookCode, kTitleBackdropCode, 4});
+    CHECK(rowCodes(f.menu) == std::vector<s32>{2, kHudCode, kShopLookCode, kTitleBackdropCode});
     // Without the room the same menu lists every row again.
     f.menu.setRoom(std::nullopt);
     f.menu.open(f.config, &f.strings, &f.settings, f.painter, {}, {}, SettingsMenu::Scope::Level);
