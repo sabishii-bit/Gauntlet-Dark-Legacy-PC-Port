@@ -15,13 +15,13 @@
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
+#include "game/level/SpawnedObjects.h"
 #include "game/rollback/LocalStateHistory.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/NativeDigestProfileSupport.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayCombatFacade.h"
-#include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayTravelFacade.h"
 
@@ -446,13 +446,13 @@ TEST_CASE("console spawn budget is bounded and restored with its active objects"
     const std::vector<ConsoleAction> crowded(257, ConsoleAction{0, command});
     const auto step = scene.recordStep(1, 1, kStep, {}, crowded);
     REQUIRE(step.consoleReplies.size() == crowded.size());
-    CHECK(scene.console().objects().count() == 256);
+    CHECK(scene.spawnedObjects().count() == 256);
     CHECK(step.consoleReplies.back().text == "The stage's console spawn limit is reached.");
     REQUIRE(scene.restoreLocal(before));
-    CHECK(scene.console().objects().count() == 0);
+    CHECK(scene.spawnedObjects().count() == 0);
     const std::array one{ConsoleAction{0, command}};
     REQUIRE(scene.recordStep(1, 1, kStep, {}, one).outcome == PlayOutcome::Running);
-    CHECK(scene.console().objects().count() == 1);
+    CHECK(scene.spawnedObjects().count() == 1);
 }
 
 TEST_CASE("whole native scenes rewind wrong one to eight tick branches and replay their journal",

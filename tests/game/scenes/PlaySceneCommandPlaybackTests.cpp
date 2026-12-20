@@ -17,7 +17,6 @@
 #include "game/players/PlayerActor.h"
 #include "game/rollback/InputCommand.h"
 #include "game/scenes/ConsoleStage.h"
-#include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 
 TEST_CASE("an offline step chooses offline play's reply where the shared game words its own",
@@ -431,12 +430,12 @@ TEST_CASE("an offline step has no console spawn budget",
 
     const auto local = offline->offlineStep(crowded);
     REQUIRE(local.replies.size() == crowded.size());
-    CHECK(offline->scene.console().objects().count() == SpawnedObjects::kMaxObjects);
+    CHECK(offline->scene.spawnedObjects().count() == SpawnedObjects::kMaxObjects);
     CHECK(local.replies.back().text.starts_with("Dropped "));
 
     const auto recorded = shared->sharedStep(crowded);
     REQUIRE(recorded.consoleReplies.size() == crowded.size());
-    CHECK(shared->scene.console().objects().count() == SpawnedObjects::kMaxObjects);
+    CHECK(shared->scene.spawnedObjects().count() == SpawnedObjects::kMaxObjects);
     CHECK(recorded.consoleReplies.back().text == "The stage's console spawn limit is reached.");
 }
 

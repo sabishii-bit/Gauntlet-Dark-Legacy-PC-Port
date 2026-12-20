@@ -703,6 +703,22 @@ const SpawnedObjects& PlayScene::spawnedObjects() const {
     return m_console->objects();
 }
 
+bool PlayScene::pressSwitch(usize index) {
+    return m_console->pressSwitch(index);
+}
+
+bool PlayScene::unlockGate(usize index) {
+    return m_console->unlockGate(index);
+}
+
+bool PlayScene::lockGate(usize index) {
+    return m_console->lockGate(index);
+}
+
+bool PlayScene::setChestLocked(usize index, bool locked) {
+    return m_console->setChestLocked(index, locked);
+}
+
 std::optional<s32> PlayScene::spawnGenerator(s32 kind, s32 tier, const Vec3& position, f32 yaw,
                                              const LevelRef& source) {
     return m_console->spawnGenerator(kind, tier, position, yaw, &source);
@@ -803,9 +819,6 @@ bool PlayScene::spawning() const {
     return m_travel->arrival().active();
 }
 
-const PlayConsoleFacade& PlayScene::console() const {
-    return *m_console;
-}
 const PlayTravelFacade& PlayScene::travel() const {
     return *m_travel;
 }

@@ -20,7 +20,6 @@
 #include "game/enemies/Enemies.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/play/PlayCombatFacade.h"
-#include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
@@ -648,8 +647,8 @@ TEST_CASE("the developer console presses Ice Camp's runestone switch, camera sho
     REQUIRE(runestone < triggers.size());
     REQUIRE_FALSE(scene.travel().switchCutscene().active());
     REQUIRE_FALSE(triggers.opened(248));
-    CHECK_FALSE(scene.console().pressSwitch(triggers.size()));
-    REQUIRE(scene.console().pressSwitch(runestone));
+    CHECK_FALSE(scene.pressSwitch(triggers.size()));
+    REQUIRE(scene.pressSwitch(runestone));
     bool sawShot = false;
     for (s32 frame = 0; frame < 600; ++frame) {
         scene.update(1.0 / 60, {});
@@ -701,16 +700,16 @@ TEST_CASE("the developer console opens a gate without a key and shuts it again",
         }
     }
     REQUIRE(shut < scene.fixtures().gates().size());
-    REQUIRE(scene.console().unlockGate(shut));
+    REQUIRE(scene.unlockGate(shut));
     CHECK(scene.fixtures().gates().gate(shut).state == LockedGates::kOpening);
     CHECK_FALSE(scene.fixtures().gates().gate(shut).box.solid);
-    CHECK_FALSE(scene.console().unlockGate(shut));
-    REQUIRE(scene.console().lockGate(shut));
+    CHECK_FALSE(scene.unlockGate(shut));
+    REQUIRE(scene.lockGate(shut));
     CHECK(scene.fixtures().gates().gate(shut).state == LockedGates::kShut);
     CHECK(scene.fixtures().gates().gate(shut).box.solid ==
           scene.fixtures().gates().gate(shut).blocksPassage);
-    CHECK_FALSE(scene.console().lockGate(shut));
-    CHECK_FALSE(scene.console().unlockGate(scene.fixtures().gates().size()));
+    CHECK_FALSE(scene.lockGate(shut));
+    CHECK_FALSE(scene.unlockGate(scene.fixtures().gates().size()));
     REQUIRE(scene.fixtures().chests().size() >= 1);
     usize chest = scene.fixtures().chests().size();
     for (usize i = 0; i < scene.fixtures().chests().size(); ++i) {
@@ -720,9 +719,9 @@ TEST_CASE("the developer console opens a gate without a key and shuts it again",
         }
     }
     REQUIRE(chest < scene.fixtures().chests().size());
-    REQUIRE(scene.console().setChestLocked(chest, false));
+    REQUIRE(scene.setChestLocked(chest, false));
     CHECK_FALSE(scene.fixtures().chests().chest(chest).locked);
-    REQUIRE(scene.console().setChestLocked(chest, true));
+    REQUIRE(scene.setChestLocked(chest, true));
     CHECK(scene.fixtures().chests().chest(chest).locked);
 }
 

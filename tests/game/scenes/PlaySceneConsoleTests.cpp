@@ -16,7 +16,6 @@
 #include "game/enemies/LevelOpponents.h"
 #include "game/level/SpawnedObjects.h"
 #include "game/players/PlayerActor.h"
-#include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 
 TEST_CASE("every shared verb answers with its words today", "[native-console][assets]") {
@@ -287,19 +286,19 @@ TEST_CASE("every shared verb answers with its words today", "[native-console][as
     CHECK(fixture->say("spawn " + item) == "Dropped GAPPLE");
     CHECK(fixture->world.placedItems().size() == placed + 2);
     CHECK(fixture->say("spawn " + object) == "Stood G2POLYSURF#000 of G2");
-    CHECK(scene.console().objects().count() == 1);
+    CHECK(scene.spawnedObjects().count() == 1);
     CHECK(fixture->say("spawn object " + object) == "Stood G2POLYSURF#000 of G2");
-    CHECK(scene.console().objects().count() == 2);
+    CHECK(scene.spawnedObjects().count() == 2);
     CHECK(fixture->say("spawn object NOPE") == "No object named NOPE in G2");
     CHECK(fixture->say("spawn NOPE") == "No object named NOPE in G2");
     CHECK(fixture->say("spawn object NOPE G1") == "No object named NOPE in G1");
     CHECK(fixture->say("spawn " + item + " G1") == "No object named GAPPLE in G1");
-    CHECK(scene.console().objects().count() == 2);
+    CHECK(scene.spawnedObjects().count() == 2);
     WorldLayout fieldsLayout;
     REQUIRE(fieldsLayout.load(fixture->root / g1->directory));
     const std::string borrowed = fieldsLayout.objects().front().name;
     CHECK(fixture->say("spawn object " + borrowed + " G1") == "Stood " + borrowed + " of G1");
-    CHECK(scene.console().objects().count() == 3);
+    CHECK(scene.spawnedObjects().count() == 3);
     reopen();
 
     fixture.reset();
@@ -532,7 +531,7 @@ TEST_CASE("every shared verb answers offline in offline play's words", "[native-
     CHECK(fixture->world.placedItems().size() == placed + 2);
     CHECK(fixture->offlineSay("spawn " + object) == "Stood G2POLYSURF#000 of G2");
     CHECK(fixture->offlineSay("spawn object " + object) == "Stood G2POLYSURF#000 of G2");
-    CHECK(scene.console().objects().count() == 2);
+    CHECK(scene.spawnedObjects().count() == 2);
     CHECK(fixture->offlineSay("spawn object NOPE") ==
           "Nothing named NOPE in G2; list objects G2 names what there is");
     CHECK(fixture->offlineSay("spawn NOPE") ==
@@ -545,7 +544,7 @@ TEST_CASE("every shared verb answers offline in offline play's words", "[native-
     REQUIRE(fieldsLayout.load(fixture->root / g1->directory));
     const std::string borrowed = fieldsLayout.objects().front().name;
     CHECK(fixture->offlineSay("spawn object " + borrowed + " G1") == "Stood G1POLYSET#0 of G1");
-    CHECK(scene.console().objects().count() == 3);
+    CHECK(scene.spawnedObjects().count() == 3);
 
     fixture.reset();
     auto tower = std::make_unique<Fixture>("L1");

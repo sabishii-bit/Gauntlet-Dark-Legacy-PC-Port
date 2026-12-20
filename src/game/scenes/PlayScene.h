@@ -103,7 +103,6 @@ public:
     const PlayHudFacade& overlay() const;
     const PlayCameraFacade& cameras() const;
     const PlayCombatFacade& combat() const;
-    const PlayConsoleFacade& console() const;
     bool isOpen() const;
     u64 loadGeneration() const;
 
@@ -267,6 +266,11 @@ public:
     bool waitInTower(s32 player);
 
     bool noclipMove(s32 player, const Vec3& offset, std::optional<f32> yaw);
+
+    bool pressSwitch(usize index);
+    bool unlockGate(usize index);
+    bool lockGate(usize index);
+    bool setChestLocked(usize index, bool locked);
 
     std::optional<SceneSelection> pick(Vec2 cursor);
 

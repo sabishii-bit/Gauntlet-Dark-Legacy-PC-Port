@@ -16,8 +16,8 @@
 #include "game/enemies/Enemies.h"
 #include "game/enemies/EnemyKinds.h"
 #include "game/enemies/Generators.h"
+#include "game/level/SpawnedObjects.h"
 #include "game/scenes/SceneSelection.h"
-#include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayHudFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
 #include "game/scenes/play/PlayTravelFacade.h"
@@ -271,10 +271,10 @@ TEST_CASE("in the tower the console stands visitors from other levels: the swarm
     });
     REQUIRE(object != townLayout.objects().end());
     CHECK(scene.spawnObject(*town, object->name, spot, 0.0f));
-    CHECK(scene.console().objects().count() == 1);
+    CHECK(scene.spawnedObjects().count() == 1);
     CHECK_FALSE(scene.spawnObject(*town, "NOTHING_OF_THE_KIND", spot, 0.0f));
     scene.close();
-    CHECK(scene.console().objects().count() == 0);
+    CHECK(scene.spawnedObjects().count() == 0);
 }
 
 TEST_CASE("the console picks what stands under the cursor, marks it out while selected and "

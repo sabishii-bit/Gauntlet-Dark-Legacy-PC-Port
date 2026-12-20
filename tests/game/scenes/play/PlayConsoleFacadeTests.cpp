@@ -1,4 +1,5 @@
 #include <limits>
+#include <type_traits>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -33,5 +34,22 @@ TEST_CASE(
     frame[2].consoleFlight.x = std::numeric_limits<f32>::infinity();
     subject.advanceConsoleFlight(0.25, frame);
     CHECK(stage.party.members().front().actor.position() == spot);
+}
+
+TEST_CASE("Switch, gate and chest changes need a writable console and an open level",
+          "[play-parts]") {
+    STATIC_CHECK_FALSE(std::is_invocable_v<decltype(&PlayConsoleFacade::pressSwitch),
+                                           const PlayConsoleFacade&, usize>);
+    STATIC_CHECK_FALSE(std::is_invocable_v<decltype(&PlayConsoleFacade::unlockGate),
+                                           const PlayConsoleFacade&, usize>);
+    STATIC_CHECK_FALSE(std::is_invocable_v<decltype(&PlayConsoleFacade::lockGate),
+                                           const PlayConsoleFacade&, usize>);
+    STATIC_CHECK_FALSE(std::is_invocable_v<decltype(&PlayConsoleFacade::setChestLocked),
+                                           const PlayConsoleFacade&, usize, bool>);
+    test::PlayFixture stage;
+    CHECK_FALSE(stage.console.pressSwitch(0));
+    CHECK_FALSE(stage.console.unlockGate(0));
+    CHECK_FALSE(stage.console.lockGate(0));
+    CHECK_FALSE(stage.console.setChestLocked(0, true));
 }
 }

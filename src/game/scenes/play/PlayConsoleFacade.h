@@ -38,10 +38,10 @@ public:
                                       const LevelRef* source, const ItemInfo* record = nullptr);
     bool borrowOpponentSounds(const LevelInfo& source, const LevelAudioInfo* audio);
     void advanceConsoleFlight(f64 deltaSeconds, const SessionInputs::Frame& inputs);
-    bool pressSwitch(usize index) const;
-    bool unlockGate(usize index) const;
-    bool lockGate(usize index) const;
-    bool setChestLocked(usize index, bool locked) const;
+    bool pressSwitch(usize index);
+    bool unlockGate(usize index);
+    bool lockGate(usize index);
+    bool setChestLocked(usize index, bool locked);
     bool noclipMove(s32 player, const Vec3& offset, std::optional<f32> yaw);
 
     void clearObjects() { m_spawned.clear(); }

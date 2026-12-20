@@ -85,19 +85,19 @@ void PlayConsoleFacade::advanceConsoleFlight(f64 deltaSeconds, const SessionInpu
     }
 }
 
-bool PlayConsoleFacade::pressSwitch(usize index) const {
+bool PlayConsoleFacade::pressSwitch(usize index) {
     return m_level.isOpen() && m_world != nullptr && m_world->pressTrigger(index);
 }
 
-bool PlayConsoleFacade::unlockGate(usize index) const {
+bool PlayConsoleFacade::unlockGate(usize index) {
     return m_level.isOpen() && m_combat.unlockGate(index);
 }
 
-bool PlayConsoleFacade::lockGate(usize index) const {
+bool PlayConsoleFacade::lockGate(usize index) {
     return m_level.isOpen() && m_combat.lockGate(index);
 }
 
-bool PlayConsoleFacade::setChestLocked(usize index, bool locked) const {
+bool PlayConsoleFacade::setChestLocked(usize index, bool locked) {
     return m_level.isOpen() && m_combat.setChestLocked(index, locked);
 }
 
