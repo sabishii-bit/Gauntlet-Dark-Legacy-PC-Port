@@ -96,7 +96,6 @@ bool Gauntlet::openOnlineMenu(const SceneInput& sceneInput) {
     // this machine's settings, and the room's rules never reach them.
     if (!m_pause.openOnline(renderDevice(), services(),
                             {.seat = opening->seat,
-                             .canSave = m_online->hasCompletedProgress(),
                              .controlsPlayer = opening->device,
                              .keyboard = opening->mayPoint,
                              .canShop = m_online->canShop()},
@@ -143,7 +142,6 @@ bool Gauntlet::updateOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput) 
     case OnlinePauseGate::Closing::Stays: break;
     }
     if (m_pause.isOpen()) {
-        m_pause.setSaveAvailable(m_online->hasCompletedProgress());
         m_pause.setShopAvailable(m_online->canShop());
         m_pause.followLevel(m_online->consoleWorld());
         outcome =
@@ -155,11 +153,6 @@ bool Gauntlet::updateOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput) 
         }
     }
     switch (outcome) {
-    case PauseOutcome::SaveProgress:
-        m_online->notify(std::string(m_strings.get(m_online->saveCompletedProgress()
-                                                       ? "netplay.progressSaved"
-                                                       : "netplay.progressNotSaved")));
-        return false;
     case PauseOutcome::Shop:
         if (m_online->openShop()) {
             ui.scrollHolds = false;
@@ -289,7 +282,6 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
             ui.assetsForgotten = true;
             m_nativeTree.forget();
         }
-        ui.view.canSaveCompletedProgress = m_online->hasCompletedProgress();
         if (m_select.isOpen()) {
             updateSelect(deltaSeconds);
             return;
@@ -413,11 +405,6 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
         }
         break;
     }
-    case Action::SaveCompletedProgress:
-        ui.notice = m_strings.get(m_online && m_online->saveCompletedProgress()
-                                      ? "netplay.progressSaved"
-                                      : "netplay.progressNotSaved");
-        break;
     case Action::ReturnTitle: leaveNetplay(); return;
     case Action::Leave:
         if (ui.view.page == Page::Leave) {

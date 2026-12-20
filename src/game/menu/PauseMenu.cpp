@@ -22,7 +22,6 @@ constexpr s32 kInventoryCode = 7;
 constexpr s32 kQuitDesktopCode = 8;
 constexpr s32 kReturnMainMenuCode = 9;
 constexpr s32 kQuitGameCode = 10; ///< Quit Game, or an online game's Leave Game
-constexpr s32 kSaveProgressCode = 11;
 constexpr s32 kConfirmYes = 1;
 constexpr s32 kAbortNoRow = 1; ///< Abort Level? lists Yes over No and opens on No
 constexpr std::string_view kSealTexture = "LOGO_BURN1";
@@ -40,7 +39,6 @@ bool PauseMenu::open(RenderDevice& device, const GameServices& services,
                      const LevelWorld* level) {
     close();
     m_room.reset();
-    m_saveAvailable = false;
     m_shopAvailable = false;
     m_party.assign(party.begin(), party.end());
     if (std::ranges::none_of(party,
@@ -55,7 +53,6 @@ bool PauseMenu::openOnline(RenderDevice& device, const GameServices& services,
     close();
     m_room =
         SettingsMenu::Room{.controlsPlayer = online.controlsPlayer, .keyboard = online.keyboard};
-    m_saveAvailable = online.canSave;
     m_shopAvailable = online.canShop;
     return begin(device, services, online.seat, settings, level);
 }
@@ -295,7 +292,6 @@ MenuDefinition PauseMenu::mainPage() const {
         if (m_inTower && !m_inImportedTower) {
             menu.items.push_back({text("pause.shop"), kShopCode, 0, m_shopAvailable});
         }
-        menu.items.push_back({text("netplay.saveProgress"), kSaveProgressCode, 0, m_saveAvailable});
         menu.items.push_back({text("netplay.leaveGame"), kQuitGameCode});
     } else if (m_inTower) {
         menu.items.push_back({text("pause.manage"), kManageCode});
@@ -405,8 +401,6 @@ PauseOutcome PauseMenu::update(f64 seconds, const MenuInput& rawInput) {
         m_settings.open(m_services->config != nullptr ? *m_services->config : GameConfig{},
                         m_services->strings, m_liveSettings, m_text, m_screen, backdrop(),
                         m_inTower ? SettingsMenu::Scope::Tower : SettingsMenu::Scope::Level);
-    } else if (event.code == kSaveProgressCode) {
-        return PauseOutcome::SaveProgress;
     } else if (event.code == kManageCode) {
         return PauseOutcome::Manage;
     } else if (event.code == kShopCode) {
@@ -430,15 +424,6 @@ void PauseMenu::resume() {
     }
     if (dismiss(PauseOutcome::Resume) != PauseOutcome::Running) {
         m_pendingOutcome = PauseOutcome::Resume; // no art to burn: the next update resumes
-    }
-}
-void PauseMenu::setSaveAvailable(bool available) {
-    if (available == m_saveAvailable) {
-        return;
-    }
-    m_saveAvailable = available;
-    if (m_room && showsMain()) {
-        showMain(m_menu.selection());
     }
 }
 void PauseMenu::setShopAvailable(bool available) {

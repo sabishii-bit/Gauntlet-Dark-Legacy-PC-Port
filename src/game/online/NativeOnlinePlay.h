@@ -89,10 +89,6 @@ public:
     const GameConfig& presentedConfig() const;
     /** The setup the game opened with and the room agreed; none while closed. */
     const NativePlaySetup* setup() const;
-    /** Only completed shop/secret checkpoints and the Tower shop's trades the room agreed, never
-     * the current live scene. */
-    bool hasCompletedProgress() const;
-    bool saveCompletedProgress();
     /** Whether this machine's players may go to the online Tower's shop now. */
     bool canShop() const;
     /** Takes every player of this machine into the Tower's shop together, their devices the

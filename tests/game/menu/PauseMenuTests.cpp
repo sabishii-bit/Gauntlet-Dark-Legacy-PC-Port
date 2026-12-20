@@ -977,64 +977,44 @@ LevelRef absentTower() {
 }
 } // namespace
 
-TEST_CASE("an online game's scroll offers its settings, the Tower's shop, a save once there is "
-          "one and a way out",
+TEST_CASE("an online game's scroll offers its settings, the Tower's shop and a way out",
           "[pause][online-pause][assets]") {
     OnlineScroll f;
     LevelWorld tower;
     REQUIRE_FALSE(tower.load(f.device, f.context.unpackedRoot, absentTower()));
-    const std::vector<std::string> towerRows{"Settings", "Shop", "Save Progress", "Leave Game"};
-    const std::vector<std::string> otherRows{"Settings", "Save Progress", "Leave Game"};
+    const std::vector<std::string> towerRows{"Settings", "Shop", "Leave Game"};
+    const std::vector<std::string> otherRows{"Settings", "Leave Game"};
     REQUIRE(f.menu.openOnline(f.device, f.context, {.controlsPlayer = -1, .canShop = true}, nullptr,
                               &tower));
     CHECK(f.rows() == towerRows);
     CHECK(f.menu.menu().definition().items[1].enabled);
     f.menu.close();
     REQUIRE(f.menu.openOnline(f.device, f.context,
-                              {.seat = 2, .canSave = false, .controlsPlayer = 2, .canShop = false},
-                              nullptr, &tower));
+                              {.seat = 2, .controlsPlayer = 2, .canShop = false}, nullptr, &tower));
     const auto& definition = f.menu.menu().definition();
     CHECK(definition.title == "Tower Menu");
     CHECK(definition.playerLabel == "PLAYER: 3");
     CHECK(f.rows() == towerRows);
     CHECK_FALSE(f.menu.menu().definition().items[1].enabled);
-    CHECK_FALSE(f.menu.menu().definition().items[2].enabled);
     CHECK(f.menu.party().empty());
     f.press(true, false);
-    CHECK(f.menu.menu().selection() == 3); // the greyed shop and save are passed over
-    // Completed progress to save brings the row in; the cursor stays where it is.
-    f.menu.setSaveAvailable(true);
-    CHECK(f.menu.menu().definition().items[2].enabled);
-    CHECK(f.menu.menu().selection() == 3);
-    // The title and rows follow the stage the game moves on to, Leave Game still chosen.
+    CHECK(f.menu.menu().selection() == 2);
     LevelWorld world;
     REQUIRE_FALSE(world.load(f.device, f.context.unpackedRoot, castleLevel()));
     f.menu.followLevel(&world);
     CHECK(f.menu.menu().definition().title == "Game Menu");
     CHECK(f.rows() == otherRows);
-    CHECK(f.menu.menu().selection() == 2);
-    // Between stages, in the shop or while the next loads, there is no tower either.
+    CHECK(f.menu.menu().selection() == 1);
     f.menu.followLevel(nullptr);
     CHECK(f.menu.menu().definition().title == "Game Menu");
     CHECK(f.rows() == otherRows);
     f.menu.followLevel(&tower);
     CHECK(f.menu.menu().definition().title == "Tower Menu");
     CHECK(f.rows() == towerRows);
-    CHECK(f.menu.menu().selection() == 3);
-    // Saving keeps the scroll up, unburnt; the game says how it went.
-    f.press(true, false);
-    CHECK(f.menu.menu().selection() == 0);
-    f.press(true, false);
     CHECK(f.menu.menu().selection() == 2);
-    CHECK(f.press(false, true) == PauseOutcome::SaveProgress);
-    CHECK(f.menu.isOpen());
-    CHECK(f.menu.leaving() == PauseOutcome::Running);
-    CHECK_FALSE(f.menu.menu().closing());
-    CHECK(f.press(false, false) == PauseOutcome::Running);
     f.menu.setShopAvailable(true);
     CHECK(f.menu.menu().definition().items[1].enabled);
     CHECK(f.menu.menu().selection() == 2);
-    f.press(true, false);
     f.press(true, false);
     f.press(true, false);
     REQUIRE(f.menu.menu().selection() == 1);
@@ -1045,7 +1025,6 @@ TEST_CASE("an online game's scroll offers its settings, the Tower's shop, a save
     f.menu.setShopAvailable(false);
     CHECK_FALSE(f.menu.menu().definition().items[1].enabled);
     CHECK(f.menu.menu().selection() == 2);
-    CHECK(f.press(false, true) == PauseOutcome::SaveProgress);
 }
 
 TEST_CASE("the pause scroll's rows keep to its parchment, online as in the tower",
@@ -1068,24 +1047,18 @@ TEST_CASE("the pause scroll's rows keep to its parchment, online as in the tower
     CHECK(f.menu.menu().definition().cursorScale == 1.0f);
     onParchment();
     f.menu.close();
-    // Online the rows stand at their full size too, greyed or not, in the tower or a level.
-    for (const bool canSave : {false, true}) {
-        CAPTURE(canSave);
-        REQUIRE(f.menu.openOnline(f.device, f.context, {.canSave = canSave}));
-        REQUIRE(f.rows().size() == 3);
-        const auto& definition = f.menu.menu().definition();
-        CHECK(definition.scale == 1.0f);
-        CHECK(definition.cursorScale == definition.scale);
-        onParchment();
-        f.menu.close();
-    }
+    REQUIRE(f.menu.openOnline(f.device, f.context, {}));
+    REQUIRE(f.rows().size() == 2);
+    CHECK(f.menu.menu().definition().scale == 1.0f);
+    CHECK(f.menu.menu().definition().cursorScale == 1.0f);
+    onParchment();
+    f.menu.close();
     LevelWorld tower;
     REQUIRE_FALSE(tower.load(f.device, f.context.unpackedRoot, absentTower()));
     for (const bool canShop : {false, true}) {
         CAPTURE(canShop);
-        REQUIRE(f.menu.openOnline(f.device, f.context, {.canSave = true, .canShop = canShop},
-                                  nullptr, &tower));
-        REQUIRE(f.rows().size() == 4);
+        REQUIRE(f.menu.openOnline(f.device, f.context, {.canShop = canShop}, nullptr, &tower));
+        REQUIRE(f.rows().size() == 3);
         const auto& definition = f.menu.menu().definition();
         CHECK(definition.scale == 1.0f);
         CHECK(definition.cursorScale == definition.scale);
@@ -1098,19 +1071,18 @@ TEST_CASE("the pause scroll's rows keep to its parchment, online as in the tower
     CHECK(f.menu.menu().definition().title == "Game Menu");
     onParchment();
     f.menu.close();
-    for (const char* chosen : {"Save Progress", "Leave Game"}) {
+    for (const char* chosen : {"Settings", "Leave Game"}) {
         CAPTURE(chosen);
-        REQUIRE(f.menu.openOnline(f.device, f.context, {.canSave = true, .canShop = true}, nullptr,
-                                  &tower));
+        REQUIRE(f.menu.openOnline(f.device, f.context, {.canShop = true}, nullptr, &tower));
         while (f.rows().at(static_cast<usize>(f.menu.menu().selection())) != chosen) {
-            REQUIRE(f.menu.menu().selection() < 3);
+            REQUIRE(f.menu.menu().selection() < 2);
             f.press(true, false);
         }
         f.menu.followLevel(&world);
-        REQUIRE(f.rows().size() == 3);
+        REQUIRE(f.rows().size() == 2);
         CHECK(f.rows().at(static_cast<usize>(f.menu.menu().selection())) == chosen);
         f.menu.followLevel(&tower);
-        REQUIRE(f.rows().size() == 4);
+        REQUIRE(f.rows().size() == 3);
         CHECK(f.rows().at(static_cast<usize>(f.menu.menu().selection())) == chosen);
         f.menu.close();
     }
@@ -1120,8 +1092,7 @@ TEST_CASE("an online game's scroll asks before leaving, and its resume starts as
           "[pause][online-pause][assets]") {
     OnlineScroll f;
     const auto openOnLeave = [&] {
-        REQUIRE(f.menu.openOnline(f.device, f.context, {.seat = 0, .canSave = true}));
-        f.press(true, false);
+        REQUIRE(f.menu.openOnline(f.device, f.context, {.seat = 0}));
         f.press(true, false);
         REQUIRE(f.press(false, true) == PauseOutcome::Running);
         REQUIRE(f.menu.askingToLeave());
@@ -1135,8 +1106,8 @@ TEST_CASE("an online game's scroll asks before leaving, and its resume starts as
     // Back returns to the main page, Leave Game still chosen.
     CHECK(f.press(false, false, true) == PauseOutcome::Running);
     CHECK_FALSE(f.menu.askingToLeave());
-    CHECK(f.rows().size() == 3);
-    CHECK(f.menu.menu().selection() == 2);
+    CHECK(f.rows().size() == 2);
+    CHECK(f.menu.menu().selection() == 1);
     // Either way out is taken once the scroll has burnt away.
     f.press(false, true);
     f.menu.update(1, {});

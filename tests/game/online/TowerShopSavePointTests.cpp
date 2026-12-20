@@ -90,37 +90,25 @@ TEST_CASE("a shop trade is kept on its machine once the room agrees its tick",
     restOn(pair->guest, kGuestSeat, kKeyType);
     frame(*pair, {}, buying(kGuestSeat));
     bool tradedAhead = false;
-    for (u32 at = 0; at < kWait && !pair->guest.hasCompletedProgress(); ++at) {
+    for (u32 at = 0; at < kWait && keysOf(keptOf(pair->guestParty)) == keptKeys; ++at) {
+        tradedAhead = tradedAhead || keysOf(saveOf(pair->guest, kGuestSeat)) == keys + 1;
         frame(*pair);
-        if (!pair->guest.hasCompletedProgress()) {
-            CHECK(keysOf(keptOf(pair->guestParty)) == keptKeys);
-            tradedAhead = tradedAhead || keysOf(saveOf(pair->guest, kGuestSeat)) == keys + 1;
-        }
     }
-    REQUIRE(pair->guest.hasCompletedProgress());
+    REQUIRE(keysOf(keptOf(pair->guestParty)) == keys + 1);
     const auto bought = orders.ticks(kGuestSeat, ShopOrder::Kind::Buy);
     REQUIRE(bought.size() == 1);
     CHECK(agreedTick(pair->guestSession) >= bought.front());
     CHECK(tradedAhead);
-    CHECK(keysOf(keptOf(pair->guestParty)) == keys + 1);
     CHECK(keptOf(pair->guestParty).gold == saveOf(pair->guest, kGuestSeat).gold);
-
-    s32 written = -1;
-    pair->guestStore.hook = [&written](std::span<PartyMember> members) {
-        REQUIRE(members.size() == 1);
-        CHECK(members[0].player == kGuestDevice);
-        written = keysOf(members[0].save);
-    };
-    REQUIRE(pair->guest.saveCompletedProgress());
-    CHECK(pair->guestStore.saves == 1);
+    CHECK(visiting(pair->guest));
     CHECK(pair->guestStore.autoSaves == 0);
-    CHECK(written == keys + 1);
+    CHECK(pair->hostStore.autoSaves == 0);
     CHECK(pair->guest.world()->isTower());
-    CHECK_FALSE(pair->host.hasCompletedProgress());
     CHECK(keptOf(pair->hostParty).toJson() == host.toJson());
 }
 
-TEST_CASE("a machine's visit to the shop is auto-saved once, as its players' last Leave is agreed",
+TEST_CASE("a machine's visit to the shop is saved once, as its players' last Leave is agreed, "
+          "whatever Auto-Save says",
           "[native-online-play][tower-shop][native-save][assets]") {
     const bool autoSave = GENERATE(true, false);
     CAPTURE(autoSave);
@@ -144,10 +132,10 @@ TEST_CASE("a machine's visit to the shop is auto-saved once, as its players' las
     trade.at(kHostSeat).select = true;
     trade.at(kSecondHostSeat).select = true;
     frame(*pair, trade);
-    for (u32 at = 0; at < kWait && !pair->host.hasCompletedProgress(); ++at) {
+    for (u32 at = 0; at < kWait && keysOf(keptOf(pair->hostParty)) != keys + 1; ++at) {
         frame(*pair);
     }
-    REQUIRE(pair->host.hasCompletedProgress());
+    REQUIRE(keysOf(keptOf(pair->hostParty)) == keys + 1);
     CHECK(visiting(pair->host));
     CHECK(pair->hostStore.autoSaves == 0);
 
@@ -158,15 +146,13 @@ TEST_CASE("a machine's visit to the shop is auto-saved once, as its players' las
     REQUIRE(left.size() == 1);
     REQUIRE(orders.ticks(kSecondHostSeat, ShopOrder::Kind::Leave) == left);
     untilAgreed(*pair, pair->hostSession, left.front());
-    CHECK(pair->hostStore.autoSaves == (autoSave ? 1U : 0U));
-    if (autoSave) {
-        REQUIRE(written.size() == 1);
-        CHECK(written.front() == std::vector<s32>{keys + 1, keys + 1});
-    }
+    CHECK(pair->hostStore.autoSaves == 1);
+    REQUIRE(written.size() == 1);
+    CHECK(written.front() == std::vector<s32>{keys + 1, keys + 1});
     for (u32 at = 0; at < kAgreementPeriod * 2; ++at) {
         frame(*pair);
     }
-    CHECK(pair->hostStore.autoSaves == (autoSave ? 1U : 0U));
+    CHECK(pair->hostStore.autoSaves == 1);
 
     REQUIRE(pair->host.openShop());
     leaveShop(*pair, pair->host, {kHostSeat, kSecondHostSeat});
@@ -174,11 +160,12 @@ TEST_CASE("a machine's visit to the shop is auto-saved once, as its players' las
     const auto leftAgain = orders.ticks(kHostSeat, ShopOrder::Kind::Leave);
     REQUIRE(leftAgain.size() == 2);
     untilAgreed(*pair, pair->hostSession, leftAgain.back());
-    CHECK(pair->hostStore.autoSaves == (autoSave ? 2U : 0U));
+    CHECK(pair->hostStore.autoSaves == 2);
     CHECK(pair->guestStore.autoSaves == 0);
 }
 
-TEST_CASE("trades the room agreed are auto-saved as the game closes or fails, the rest never",
+TEST_CASE("trades the room agreed are saved as the game closes or fails, the rest never, "
+          "whatever Auto-Save says",
           "[native-online-play][tower-shop][native-save][assets]") {
     const bool autoSave = GENERATE(true, false);
     const bool failing = GENERATE(false, true);
@@ -195,10 +182,9 @@ TEST_CASE("trades the room agreed are auto-saved as the game closes or fails, th
     REQUIRE(pair->host.openShop());
     restOn(pair->host, kHostSeat, kKeyType);
     frame(*pair, buying(kHostSeat));
-    for (u32 at = 0; at < kWait && !pair->host.hasCompletedProgress(); ++at) {
+    for (u32 at = 0; at < kWait && keysOf(keptOf(pair->hostParty)) != keys + 1; ++at) {
         frame(*pair);
     }
-    REQUIRE(pair->host.hasCompletedProgress());
     REQUIRE(keysOf(keptOf(pair->hostParty)) == keys + 1);
 
     untilEarlyInPeriod(*pair, pair->host);
@@ -216,10 +202,10 @@ TEST_CASE("trades the room agreed are auto-saved as the game closes or fails, th
     } else {
         pair->host.close();
     }
-    CHECK(pair->hostStore.autoSaves == (autoSave ? 1U : 0U));
-    CHECK(written == (autoSave ? std::vector<s32>{keys + 1} : std::vector<s32>{}));
+    CHECK(pair->hostStore.autoSaves == 1);
+    CHECK(written == std::vector<s32>{keys + 1});
     pair->host.close();
-    CHECK(pair->hostStore.autoSaves == (autoSave ? 1U : 0U));
+    CHECK(pair->hostStore.autoSaves == 1);
 }
 
 TEST_CASE("a rebuilt guest keeps the host's record of its trades and saves each visit once",

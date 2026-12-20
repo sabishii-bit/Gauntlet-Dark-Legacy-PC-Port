@@ -18,7 +18,7 @@ using namespace gdl::game;
 static_assert(std::is_abstract_v<PartyStore>);
 static_assert(std::has_virtual_destructor_v<PartyStore>);
 
-TEST_CASE("a recorded party store counts each kind of save and answers explicit ones as told",
+TEST_CASE("a recorded party store counts each save after its hook has seen the party",
           "[game][online][party-store]") {
     test::RecordingPartyStore recorded;
     PartyStore& store = recorded;
@@ -30,12 +30,8 @@ TEST_CASE("a recorded party store counts each kind of save and answers explicit 
     };
     store.autoSave(party);
     CHECK(recorded.autoSaves == 1);
-    CHECK(recorded.saves == 0);
-    CHECK(store.saveParty(std::span(party).last(1)));
-    recorded.saveSucceeds = false;
-    CHECK_FALSE(store.saveParty(party));
-    CHECK(recorded.autoSaves == 1);
-    CHECK(recorded.saves == 2);
-    CHECK(seen == std::vector<s32>{2, 2, 1, 0, 2, 2});
+    store.autoSave(std::span(party).last(1));
+    CHECK(recorded.autoSaves == 2);
+    CHECK(seen == std::vector<s32>{2, 2, 1, 0});
 }
 } // namespace

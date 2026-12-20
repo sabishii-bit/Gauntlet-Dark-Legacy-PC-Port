@@ -163,27 +163,21 @@ TEST_CASE("online menu mouse hitboxes honor letterboxing and disabled actions",
     CHECK(menu.update(confirm).action == NetplayMenu::Action::Back);
 }
 
-TEST_CASE("online completed progress and terminal return are explicit local actions",
-          "[netplay][netplay-menu][native-save]") {
+TEST_CASE("the online game's finished page offers only the return to the title",
+          "[netplay][netplay-menu]") {
     test::FakeRenderDevice device;
     const StringTable strings;
     NetplayMenu menu;
     NetplayMenu::View view;
     view.page = NetplayMenu::Page::Finished;
     menu.show(device, strings, view);
-    CHECK(menu.rows() == 2);
+    CHECK(menu.rows() == 1);
     MenuInput confirm;
     confirm.select = true;
     CHECK(menu.update(confirm).action == NetplayMenu::Action::ReturnTitle);
-    view.canSaveCompletedProgress = true;
-    menu.show(device, strings, view);
     MenuInput up;
     up.up = true;
     menu.update(up);
-    CHECK(menu.update(confirm).action == NetplayMenu::Action::SaveCompletedProgress);
-    MenuInput down;
-    down.down = true;
-    menu.update(down);
     CHECK(menu.update(confirm).action == NetplayMenu::Action::ReturnTitle);
 }
 
@@ -248,7 +242,7 @@ TEST_CASE("the online pages read the shipped text table, naming difficulties as 
     view.page = NetplayMenu::Page::Finished;
     menu.show(device, strings, view);
     CHECK(menu.title() == "Online Session Ended");
-    CHECK(labels(menu) == std::vector<std::string>{"Save Progress", "Return to Title"});
+    CHECK(labels(menu) == std::vector<std::string>{"Return to Title"});
     view.page = NetplayMenu::Page::Leave;
     menu.show(device, strings, view);
     CHECK(menu.title() == "Leave the online game?");

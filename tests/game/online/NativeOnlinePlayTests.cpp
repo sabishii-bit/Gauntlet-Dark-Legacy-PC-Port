@@ -1529,13 +1529,17 @@ TEST_CASE("the online tower's shop offers the rows of the shop rule the room agr
 TEST_CASE("native online travel drains the terminal tick and retains the native shop party",
           "[native-online-play][native-travel][native-shop][assets]") {
     const bool autoSave = GENERATE(false, true);
+    CAPTURE(autoSave);
     auto pair = std::make_unique<NativePair>(immediateTower(), "", autoSave);
-    CHECK_FALSE(pair->host.hasCompletedProgress());
-    CHECK_FALSE(pair->guest.hasCompletedProgress());
-    CHECK_FALSE(pair->host.saveCompletedProgress());
-    CHECK_FALSE(pair->guest.saveCompletedProgress());
-    CHECK(pair->hostStore.saves == 0);
-    CHECK(pair->guestStore.saves == 0);
+    std::array<const PartyMember*, 2> savedFrom{};
+    for (usize machine = 0; machine < savedFrom.size(); ++machine) {
+        auto& store = machine == 0 ? pair->hostStore : pair->guestStore;
+        store.hook = [&saved = savedFrom[machine],
+                      checked = store.hook](std::span<PartyMember> members) {
+            checked(members);
+            saved = members.data();
+        };
+    }
     pair->settle();
     pair->synchronize();
     // The tower's stage carries the shop its players trade in; a level's has none.
@@ -1747,37 +1751,10 @@ TEST_CASE("native online travel drains the terminal tick and retains the native 
     CHECK(pair->hostSession.match().context() == pair->guestSession.match().context());
     CHECK(pair->hostSession.match().context().sourceEpoch == shopEpoch);
     CHECK(pair->hostSession.match().context().sourceTick == 0);
-    CHECK(pair->hostStore.autoSaves == (autoSave ? 1U : 0U));
-    CHECK(pair->guestStore.autoSaves == (autoSave ? 1U : 0U));
-    REQUIRE(pair->host.hasCompletedProgress());
-    REQUIRE(pair->guest.hasCompletedProgress());
-    const auto canonical = pair->host.scene()->party();
-    const auto agreed = *pair->hostSession.match().travelParty();
-    const auto completedGold = pair->hostParty.localMembers()[0].save.gold;
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
-    const_cast<PlayerActor*>(pair->host.scene()->actor(kSeats[0]))->save().gold =
-        completedGold + 777;
-    REQUIRE(pair->host.saveCompletedProgress());
-    CHECK(pair->hostParty.localMembers()[0].save.gold == completedGold);
-    CHECK(pair->host.scene()->actor(kSeats[0])->save().gold == completedGold + 777);
-    for (usize seat = 0; seat < agreed.size(); ++seat) {
-        if (agreed[seat]) {
-            CHECK(
-                CharacterProfilePacket::encode(*agreed[seat]) ==
-                CharacterProfilePacket::encode(*(*pair->hostSession.match().travelParty())[seat]));
-        }
-    }
-    // Restore the test's deliberate live-only mutation before more shared ticks.
-    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast): mutable test fixture
-    const_cast<PlayerActor*>(pair->host.scene()->actor(kSeats[0]))->save().gold =
-        canonical[0].save.gold;
-    pair->hostStore.saveSucceeds = pair->guestStore.saveSucceeds = false;
-    CHECK_FALSE(pair->guest.saveCompletedProgress());
-    CHECK(pair->guest.hasCompletedProgress());
-    pair->hostStore.saveSucceeds = pair->guestStore.saveSucceeds = true;
-    REQUIRE(pair->guest.saveCompletedProgress());
-    CHECK(pair->hostStore.saves == 1);
-    CHECK(pair->guestStore.saves == 2);
+    CHECK(pair->hostStore.autoSaves == 1);
+    CHECK(pair->guestStore.autoSaves == 1);
+    CHECK(savedFrom[0] == pair->hostParty.localMembers().data());
+    CHECK(savedFrom[1] == pair->guestParty.localMembers().data());
     CHECK(pair->hostParty.localMembers()[0].save.classUnlock == 0xFFFF);
     CHECK(pair->guestParty.localMembers()[0].save.classUnlock == 0xFFFF);
     for (const auto* play : {&pair->host, &pair->guest}) {
@@ -2077,10 +2054,11 @@ TEST_CASE("a parent resumed from a secret challenge rebuilds a guest divergence 
     CHECK_FALSE(pair->guestSession.match().resyncing());
 }
 
-TEST_CASE("native completion checkpoints save only local progress and honor Auto Save",
+TEST_CASE("native completion checkpoints save only local progress whatever Auto-Save says",
           "[native-online-play][native-save][native-completion][assets]") {
     (void)test::assetOrSkip("VQMOVIES/victory.avi");
     const bool autoSave = GENERATE(false, true);
+    CAPTURE(autoSave);
     PlayOptions options;
     options.welcome = false;
     auto pair = std::make_unique<NativePair>(options, "", autoSave, "H4");
@@ -2125,14 +2103,8 @@ TEST_CASE("native completion checkpoints save only local progress and honor Auto
     REQUIRE(pair->guest.phase() == NativeOnlinePlay::Phase::Playing);
     CHECK(pair->host.scene()->world()->isTower());
     CHECK(pair->guest.scene()->world()->isTower());
-    CHECK(pair->hostStore.autoSaves == (autoSave ? 1U : 0U));
-    CHECK(pair->guestStore.autoSaves == (autoSave ? 1U : 0U));
-    CHECK(pair->host.hasCompletedProgress());
-    CHECK(pair->guest.hasCompletedProgress());
-    REQUIRE(pair->host.saveCompletedProgress());
-    REQUIRE(pair->guest.saveCompletedProgress());
-    CHECK(pair->hostStore.saves == 1);
-    CHECK(pair->guestStore.saves == 1);
+    CHECK(pair->hostStore.autoSaves == 1);
+    CHECK(pair->guestStore.autoSaves == 1);
     for (const auto& member : pair->host.scene()->party()) {
         CHECK_FALSE(member.slot);
     }
@@ -2157,7 +2129,7 @@ TEST_CASE("native GameOver finishes locally while terminal input relay remains l
     REQUIRE(pair->guest.phase() == NativeOnlinePlay::Phase::Finished);
     CHECK(pair->host.outcome() == NativeRollbackDriver::Status::GameOver);
     CHECK(pair->guest.outcome() == NativeRollbackDriver::Status::GameOver);
-    CHECK_FALSE(pair->host.hasCompletedProgress());
+    CHECK(pair->hostStore.autoSaves == 0);
     CHECK_FALSE(pair->host.pause(kHostDevice));
     const auto hostTick = pair->host.simulatedTick();
     const auto guestTick = pair->guest.simulatedTick();

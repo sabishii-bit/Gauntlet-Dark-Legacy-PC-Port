@@ -124,13 +124,12 @@ void exerciseLobby(RenderDevice& hostDevice, RenderDevice& guestDevice,
     REQUIRE(guest.pause(2));
     guest.update({}, {});
     CHECK(guest.status() == "Local menu open - the game continues for everyone.");
-    // A notice, such as a save's outcome or a player dropping out, is not hidden by the menu.
-    guest.notify("Completed progress saved on this device.");
+    guest.notify("A player dropped out of the online game. The game goes on.");
     guest.update({}, {});
-    CHECK(guest.status() == "Completed progress saved on this device.");
+    CHECK(guest.status() == "A player dropped out of the online game. The game goes on.");
     guest.menuOver(true, "Leaving closes the room for everyone.");
     guest.update({}, {});
-    CHECK(guest.status() == "Completed progress saved on this device.");
+    CHECK(guest.status() == "A player dropped out of the online game. The game goes on.");
     guest.menuOver(false);
     guest.resume();
     guest.update({}, {});
@@ -384,7 +383,6 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
     for (const auto& run : runs) {
         CHECK(run->confirmedTick() <= run->simulatedTick());
         CHECK(run->simulatedTick() - run->confirmedTick() <= 8);
-        CHECK_FALSE(run->hasCompletedProgress());
     }
     // Each machine shows a connection box for every player but its own, in seat order.
     const auto names = [&](usize peer) {
@@ -445,13 +443,10 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
         CAPTURE(peer);
         CHECK(runs[peer]->playing());
         CHECK(runs[peer]->lobby().page != NetplayMenu::Page::Finished);
-        CHECK_FALSE(runs[peer]->hasCompletedProgress());
-        CHECK_FALSE(runs[peer]->saveCompletedProgress());
     }
     for (usize peer = 0; peer < runs.size(); ++peer) {
         CAPTURE(peer);
         CHECK(stores[peer].autoSaves == 0);
-        CHECK(stores[peer].saves == 0);
         CHECK(unlocks[peer].masks.empty());
     }
 }
