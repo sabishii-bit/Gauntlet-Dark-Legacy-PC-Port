@@ -433,13 +433,13 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
                                         native->announceProgress(seen, party, ending);
             std::optional<formats::LegendsMapStart> arrival;
             if (tower) {
-                const std::optional<std::string> left =
+                const std::optional<std::string> leftMap =
                     opening.left ? opening.left
                     : departed != nullptr && departed->platform() == opening.platform
                         ? std::optional{paths::utf8(departed->directory().filename())}
                         : std::nullopt;
-                if (left) {
-                    arrival = native->towerArrival(map.starts, *left, party, ceremonyQueued);
+                if (leftMap) {
+                    arrival = native->towerArrival(map.starts, *leftMap, party, ceremonyQueued);
                 }
             }
             LegendsTraversal entrance;

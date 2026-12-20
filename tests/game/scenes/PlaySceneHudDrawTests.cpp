@@ -229,8 +229,8 @@ TEST_CASE("a G1 scene's boxes show the bosses' keys while the relics show, and t
         return verticesOf(std::span{device.draws}.subspan(device.bloomDrawOffsets.front()));
     };
     const auto holds = [](const std::vector<ImmediateVertex>& drawn,
-                          const std::vector<ImmediateVertex>& boxes) {
-        return std::ranges::search(drawn, boxes).begin() != drawn.end();
+                          const std::vector<ImmediateVertex>& wanted) {
+        return std::ranges::search(drawn, wanted).begin() != drawn.end();
     };
 
     scene.update(1.0 / 60.0, PlayScene::Inputs{});

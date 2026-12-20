@@ -81,11 +81,8 @@ InputCommand actual(const Settings& settings, u8 seat, u64 tick) {
         input.aimDirection = Vec3{1, 0, 0};
         input.attack = (tick >= 20 && tick < 75) || (tick >= 145 && tick < 210);
         input.attackPressed = tick == 20 || tick == 145;
-        // Start a potion from idle, not during the previous throw's recovery;
-        // the release must also finish before the observation at tick 240.
-        input.usePotion = tick == 4 + seat * 2 || tick == 112 + seat * 2;
+        input.usePotion = tick == 4U + seat * 2U || tick == 112U + seat * 2U;
     }
-    // The driver steadies what it samples; the expected command must match it bit for bit.
     return SessionInputs::command(input, kEpoch, tick, settings.grants[seat], seat).steadied();
 }
 
