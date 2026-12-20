@@ -724,16 +724,7 @@ add_executable(tests
     game/tower/TowerCompletionTests.cpp
     game/bosses/LegendPresentationTests.cpp
     game/scenes/PlaySceneLifecycleTests.cpp
-    game/scenes/PlaySceneTests.cpp
-    game/scenes/PlaySceneArrivalTests.cpp
-    game/scenes/PlaySceneDepartureTests.cpp
-    game/scenes/PlaySceneSurvivalTests.cpp
-    game/scenes/PlaySceneProgressionTests.cpp
-    game/scenes/PlaySceneChimeraTests.cpp
-    game/scenes/PlaySceneArenaTests.cpp
-    game/scenes/PlaySceneAbilitiesTests.cpp
-    game/scenes/PlaySceneEncountersTests.cpp
-    game/scenes/PlaySceneDeveloperTests.cpp
+    ${GDL_PLAY_SCENE_TESTS}
     game/scenes/PlaySceneHudDrawTests.cpp
     game/scenes/PlaySceneHudStyleTests.cpp
     game/scenes/PlaySceneSoundtrackTests.cpp

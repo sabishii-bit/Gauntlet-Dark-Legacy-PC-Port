@@ -12,6 +12,12 @@ function(gdl_add_debug_reports target)
 endfunction()
 add_subdirectory(expansions/audio)
 
+set(GDL_PLAY_SCENE_TESTS
+    game/scenes/PlaySceneTests.cpp game/scenes/PlaySceneArrivalTests.cpp
+    game/scenes/PlaySceneDepartureTests.cpp game/scenes/PlaySceneSurvivalTests.cpp
+    game/scenes/PlaySceneProgressionTests.cpp game/scenes/PlaySceneChimeraTests.cpp
+    game/scenes/PlaySceneArenaTests.cpp game/scenes/PlaySceneAbilitiesTests.cpp
+    game/scenes/PlaySceneEncountersTests.cpp game/scenes/PlaySceneDeveloperTests.cpp)
 include(UnitTests.cmake)
 
 target_link_libraries(tests PRIVATE gdl::engine gdl::formats gdl::game Catch2::Catch2WithMain SDL3::SDL3)
@@ -49,7 +55,7 @@ add_executable(playerformtests game/party/PojoTests.cpp game/party/PojoVoiceTest
     game/effects/EffectTreesTests.cpp
     game/party/PlayerAttacksTests.cpp
     game/party/PlayerAttacksBlowPathsTests.cpp
-    game/party/PartyPickupsTests.cpp game/scenes/PlaySceneTests.cpp
+    game/party/PartyPickupsTests.cpp ${GDL_PLAY_SCENE_TESTS}
     game/characters/CharacterProfileTests.cpp
     game/party/PowerupCompanionTests.cpp fixtures/NativeModelFixture.cpp
     fixtures/ReferenceObj.cpp fixtures/NativeSoundBank.cpp)
@@ -332,7 +338,7 @@ if(GDL_ENABLE_NETPLAY)
         game/audio/VoiceQueueTests.cpp game/audio/LevelSoundscapeTests.cpp
         game/bosses/BossSequenceTests.cpp fixtures/NativeSoundBank.cpp fixtures/NativeModelFixture.cpp
         fixtures/ReferenceObj.cpp game/party/PlayerAttacksTests.cpp game/party/PartyPickupsTests.cpp
-        game/scenes/PlaySceneTests.cpp engine/math/Mt19937Tests.cpp)
+        ${GDL_PLAY_SCENE_TESTS} engine/math/Mt19937Tests.cpp)
     target_link_libraries(simulationtests PRIVATE gdl::game Catch2::Catch2WithMain)
     gdl_add_debug_reports(simulationtests)
     target_include_directories(simulationtests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
