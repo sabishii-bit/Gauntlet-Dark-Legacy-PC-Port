@@ -1,16 +1,14 @@
-#include "game/players/SceneryStepCommand.h"
+#include "game/players/SceneryStepCorrection.h"
 
 #include <cmath>
 #include <utility>
 
 #include "engine/core/Types.h"
+#include "engine/world/WorldBounds.h"
+
 namespace gdl::game {
-bool SceneryStepCommand::validPosition(const Vec3& point) {
-    return std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z) &&
-           glm::all(glm::lessThanEqual(glm::abs(point), Vec3{kPositionLimit}));
-}
-bool SceneryStepCommand::execute(PlayerActor& actor, const PlayerActor& before,
-                                 const WorldCollision& collision) const {
+bool SceneryStepCorrection::apply(PlayerActor& actor, const PlayerActor& before,
+                                  const WorldCollision& collision) const {
     constexpr f32 kMargin = 0.001f;
     const f32 facing = actor.yaw();
     const auto refuse = [&] {
@@ -22,7 +20,7 @@ bool SceneryStepCommand::execute(PlayerActor& actor, const PlayerActor& before,
         }
         return false;
     };
-    if (!validPosition(m_position) || !std::isfinite(m_seconds) || m_seconds <= 0 ||
+    if (!WorldBounds::contains(m_position) || !std::isfinite(m_seconds) || m_seconds <= 0 ||
         m_seconds > 0.1f || !std::isfinite(facing) ||
         std::abs(m_position.y - actor.position().y) > kMargin) {
         return refuse();
@@ -64,7 +62,7 @@ bool SceneryStepCommand::execute(PlayerActor& actor, const PlayerActor& before,
     }
     candidate.fall(m_seconds, collision);
     const Vec3 endCentre = candidate.followPoint() + Vec3{0, PlayerActor::kWallSphereLift, 0};
-    if (!validPosition(candidate.position()) ||
+    if (!WorldBounds::contains(candidate.position()) ||
         collision.sweepSphere(centre, endCentre, candidate.reach()) ||
         glm::distance(collision.resolveSphere(endCentre, candidate.reach()), endCentre) > kMargin) {
         return refuse();

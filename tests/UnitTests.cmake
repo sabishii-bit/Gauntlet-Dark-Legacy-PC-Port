@@ -22,7 +22,7 @@ add_executable(tests
     game/scenes/play/PlayAttackFacadeTests.cpp
     game/scenes/play/PlayOpponentFacadeTests.cpp
     game/scenes/play/PlayCombatFacadeTests.cpp
-    game/players/SceneryStepCommandTests.cpp
+    game/players/SceneryStepCorrectionTests.cpp
     expansions/n64/level/LegendsUnlocksTests.cpp
     expansions/n64/level/LegendsPortalAppearanceTests.cpp
     expansions/n64/bosses/LegendsBossesTests.cpp
@@ -344,6 +344,7 @@ add_executable(tests
     engine/world/ParticleFieldTests.cpp
     engine/world/ParticleLocalRewindTests.cpp
     engine/world/TreeParticlesTests.cpp
+    engine/world/WorldBoundsTests.cpp
     engine/world/WorldCollisionTests.cpp
     engine/world/TreeModelTests.cpp
     engine/world/AnimationPlayerTests.cpp

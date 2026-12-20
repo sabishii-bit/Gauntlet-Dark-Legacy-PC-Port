@@ -199,6 +199,7 @@ add_library(engine STATIC
     world/AssetAudit.cpp
     assets/NativeDataAudit.h
     assets/NativeDataAudit.cpp
+    world/WorldBounds.h
     world/WorldCollision.h
     world/WorldCollision.cpp
     world/TreeModel.h
