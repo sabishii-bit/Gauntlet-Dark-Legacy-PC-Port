@@ -5,7 +5,7 @@
   "src/expansions/dreamcast/shop/LegendsDreamcastShopLook.cpp": 1300,
   "src/expansions/n64/formats/LegendsN64Scene.cpp": 1495,
   "src/expansions/n64/hud/LegendsN64HudPainter.cpp": 1517,
-  "src/expansions/n64/level/LegendsTowerCeremony.cpp": 1182,
+  "src/expansions/n64/level/LegendsTowerCeremony.cpp": 1179,
   "src/expansions/shared/scenes/LegendsSceneAdapter.cpp": 1590,
   "src/game/app/Gauntlet.cpp": 1747,
   "src/game/app/OnlineRun.cpp": 1054,

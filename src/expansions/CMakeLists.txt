@@ -231,6 +231,8 @@ function(gdl_add_expansion_game_sources target)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/scenes/LegendsLevelEnemies.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/scenes/LegendsLevelEffects.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/scenes/LegendsLevelSumner.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/menu/LegendsCaptionBlockBuilder.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/menu/LegendsCaptionBlockBuilder.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/menu/LegendsDialogue.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/menu/LegendsDialogue.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/menu/LegendsN64TitleBackdrop.cpp"

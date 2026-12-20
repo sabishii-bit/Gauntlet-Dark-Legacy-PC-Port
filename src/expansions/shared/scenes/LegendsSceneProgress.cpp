@@ -1,3 +1,6 @@
+#include <optional>
+#include <span>
+#include <string_view>
 #include <utility>
 
 #include "expansions/shared/scenes/LegendsSceneAdapter.h"
@@ -67,6 +70,21 @@ usize LegendsSceneAdapter::towerSection(std::string_view left, const LegendsProg
     // The hall is the first section; the wings follow in the native table's order.
     const auto wing = m_stageUnlocks.towerWing(left, held);
     return wing ? *wing + 1 : 0;
+}
+
+std::optional<formats::LegendsMapStart>
+LegendsSceneAdapter::towerArrival(std::span<const formats::LegendsMapStart> starts,
+                                  std::string_view left, const LegendsProgress& held,
+                                  bool ceremonyPending) const {
+    if (ceremonyPending) {
+        return std::nullopt;
+    }
+    const auto sections = towerSections(starts);
+    const usize section = towerSection(left, held);
+    if (section == 0 || section >= sections.size()) {
+        return std::nullopt;
+    }
+    return sections[section].entrance;
 }
 
 void LegendsSceneAdapter::synchronizeProgress(std::span<const CharacterSave* const> party) {

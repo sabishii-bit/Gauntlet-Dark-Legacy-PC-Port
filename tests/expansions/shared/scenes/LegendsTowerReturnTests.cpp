@@ -163,6 +163,11 @@ TEST_CASE("the Dreamcast Tower stands a returning party in its wing and awards p
     CHECK(adapter->towerSection("levelb6", held) == 0);
     CHECK(adapter->towerSection("levela1", LegendsProgress{}) == 0);
     CHECK(adapter->towerSection("levelb1", LegendsProgress{}) == 1);
+    const auto arrival = adapter->towerArrival(map.starts, "levelb1", held, false);
+    REQUIRE(arrival);
+    CHECK(arrival->position == sections[1].entrance.position);
+    adapter->queueTowerCeremonies(LegendsProgress{}, held, true);
+    CHECK(adapter->towerCeremony() == nullptr);
 
     checkSections(map, sections);
 }
@@ -301,6 +306,134 @@ TEST_CASE("a party owed nothing comes back to a Legends tower without a ceremony
     CHECK_FALSE(f.scene.promotion().active());
     CHECK_FALSE(f.scene.promotion().camera());
     CHECK(f.scene.promotion().tree() == nullptr);
+}
+
+TEST_CASE("the N64 Tower stands a party come back to a ceremony at its entrance, not in a wing",
+          "[legends][tower-return][tower-ceremony][assets]") {
+    const auto directory =
+        test::dataDirectory().parent_path() / "assets/n64/extracted/levels/tower2";
+    if (!std::filesystem::is_directory(directory)) {
+        SKIP("Native N64 Tower extraction is not installed");
+    }
+    auto map = n64Tower(directory);
+    test::FakeRenderDevice device;
+    auto adapter = LegendsSceneAdapter::load(device, LegendsPlatform::N64, directory, map);
+    const auto sections = adapter->towerSections(map.starts);
+    REQUIRE(sections.size() == 6);
+    LegendsProgress held;
+    held.obelisks = ~u64{0};
+    constexpr std::array<std::string_view, 5> kWings{"castle1", "mount3", "town2", "ice5",
+                                                     "battle1"};
+    for (usize wing = 0; wing < kWings.size(); ++wing) {
+        CAPTURE(kWings[wing]);
+        const auto arrival = adapter->towerArrival(map.starts, kWings[wing], held, false);
+        REQUIRE(arrival);
+        CHECK(arrival->position == sections[wing + 1].entrance.position);
+        CHECK_FALSE(adapter->towerArrival(map.starts, kWings[wing], held, true));
+    }
+    CHECK_FALSE(adapter->towerArrival(map.starts, "hell1", held, false));
+    CHECK_FALSE(adapter->towerArrival(map.starts, "castle1", LegendsProgress{}, false));
+}
+
+TEST_CASE("the N64 Tower queues a ceremony for a new runestone, door, shard or its ending only",
+          "[legends][tower-return][tower-ceremony][assets]") {
+    const auto directory =
+        test::dataDirectory().parent_path() / "assets/n64/extracted/levels/tower2";
+    if (!std::filesystem::is_directory(directory)) {
+        SKIP("Native N64 Tower extraction is not installed");
+    }
+    auto map = n64Tower(directory);
+    test::FakeRenderDevice device;
+    const auto queued = LegendsSceneAdapter::load(device, LegendsPlatform::N64, directory, map);
+    REQUIRE(queued->towerCeremony());
+    CHECK_FALSE(queued->towerCeremony()->pending());
+    const auto pieces = [](u64 runestones, u64 shards, u64 obelisks) {
+        LegendsProgress result;
+        result.runestones = runestones;
+        result.shards = shards;
+        result.obelisks = obelisks;
+        return result;
+    };
+    struct Return {
+        LegendsProgress before;
+        LegendsProgress after;
+        bool ending = false;
+        bool pending = false;
+    };
+    const std::array<Return, 12> returns{{
+        {pieces(0, 0, 0), pieces(0, 0, 0), false, false},
+        {pieces(1, 1, 0xff), pieces(1, 1, 0xff), false, false},
+        {pieces(0, 0, 0), pieces(1, 0, 0), false, true},
+        {pieces(0x7ff, 0, 0), pieces(0xfff, 0, 0), false, true},
+        {pieces(0xfff, 0, 0), pieces(0x1fff, 0, 0), false, true},
+        {pieces(0, 0, 0x03), pieces(0, 0, 0x07), false, true},
+        {pieces(0, 0, 0x01), pieces(0, 0, 0x03), false, false},
+        {pieces(0, 0, 0), pieces(0, 1, 0), false, true},
+        {pieces(0, 7, 0), pieces(0, 15, 0), false, true},
+        {pieces(0, 0, 0), pieces(0, 0, 0), true, true},
+        {pieces(1, 1, 0xff), pieces(1, 1, 0xff), true, true},
+        {pieces(1, 0, 0), pieces(0, 0, 0), false, false},
+    }};
+    for (usize i = 0; i < returns.size(); ++i) {
+        CAPTURE(i);
+        const auto& [before, after, ending, pending] = returns[i];
+        queued->queueTowerCeremonies(before, after, ending);
+        CHECK(queued->towerCeremony()->pending() == pending);
+    }
+}
+
+TEST_CASE("an N64 Tower return stands at the entrance exactly when it has queued a ceremony",
+          "[legends][tower-return][tower-ceremony][assets]") {
+    const auto directory =
+        test::dataDirectory().parent_path() / "assets/n64/extracted/levels/tower2";
+    if (!std::filesystem::is_directory(directory)) {
+        SKIP("Native N64 Tower extraction is not installed");
+    }
+    const auto characters = test::assetOrSkip("PDATA/WAR.WAD").parent_path().parent_path();
+    auto map = n64Tower(directory);
+    test::FakeRenderDevice device;
+    const auto level = std::make_shared<LegendsLevel>(
+        device, map, LegendsSceneAdapter::load(device, LegendsPlatform::N64, directory, map, 1),
+        directory, characters);
+    const auto castle = level->adapter().towerSections(map.starts).at(1).entrance.position;
+    const auto member = [](u64 runestones, bool fallen) {
+        PartyMember result{0, CharacterSave{}};
+        auto& progress = result.save.progress().legendsProgress(LegendsPlatform::N64);
+        progress.runestones = runestones;
+        progress.obelisks = 0xff;
+        result.fallen = fallen;
+        return result;
+    };
+    struct Return {
+        PartyMember before;
+        PartyMember after;
+        bool ending = false;
+        bool pending = false;
+    };
+    const std::array<Return, 5> returns{{
+        {member(0, false), member(1, false), false, true},
+        {member(1, false), member(1, false), false, false},
+        {member(0, true), member(1, true), false, false},
+        {member(1, false), member(1, false), true, true},
+        {member(0, true), member(1, true), true, true},
+    }};
+    for (usize i = 0; i < returns.size(); ++i) {
+        CAPTURE(i);
+        const auto& [before, after, ending, pending] = returns[i];
+        const std::array seen{before};
+        const std::array party{after};
+        level->initializeParty(party);
+        level->announceProgress(seen, party, ending);
+        REQUIRE(level->adapter().towerCeremony());
+        CHECK(level->adapter().towerCeremony()->pending() == pending);
+        const auto arrival = level->towerArrival(map.starts, "castle1", party);
+        if (pending || after.fallen) {
+            CHECK_FALSE(arrival);
+        } else {
+            REQUIRE(arrival);
+            CHECK(arrival->position == castle);
+        }
+    }
 }
 
 } // namespace

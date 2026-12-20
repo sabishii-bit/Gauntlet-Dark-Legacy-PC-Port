@@ -455,6 +455,7 @@ add_executable(tests
     expansions/n64/level/LegendsSumnerTests.cpp
     expansions/n64/scenes/LegendsSumnerTextTests.cpp
     expansions/n64/scenes/LegendsSumnerIntegrationTests.cpp
+    expansions/n64/scenes/LegendsTowerCeremonySightTests.cpp
     game/level/ImportedLevelWorldTests.cpp
     game/scenes/ImportedPlaySceneTests.cpp
     game/scenes/PlaySceneGatewaysTests.cpp
@@ -465,6 +466,7 @@ add_executable(tests
     expansions/n64/scenes/LegendsProgressionTests.cpp
     expansions/n64/bosses/LegendsChimeraTests.cpp
     expansions/n64/bosses/LegendsChimeraTargetingTests.cpp
+    expansions/n64/menu/LegendsCaptionBlockBuilderTests.cpp
     expansions/n64/menu/LegendsDialogueTests.cpp
     expansions/n64/hud/LegendsN64FrameTests.cpp
     expansions/n64/hud/LegendsN64HudAssetsTests.cpp
