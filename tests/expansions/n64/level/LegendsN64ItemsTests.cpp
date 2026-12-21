@@ -14,6 +14,7 @@
 #include "game/combat/ArmorFlags.h"
 #include "game/combat/DamageTypes.h"
 #include "game/combat/PowerupFlags.h"
+#include "game/players/PlayerActor.h"
 #include "game/players/PowerupEffects.h"
 
 namespace {
@@ -127,6 +128,33 @@ TEST_CASE("N64 timed and charged powerups retain their own units under GDL rules
     }
     CHECK_FALSE(legendsN64Pickup(nativePickup(0x0201, 20, 0xc00840)));
     CHECK_FALSE(legendsN64Pickup(nativePickup(0x0201, 20, 0x840)));
+}
+
+TEST_CASE("N64 speed boots run at the top pace for their native seconds", "[legends][n64][items]") {
+    constexpr f32 kTopPace = PlayerActor::kMaxSpeed - PlayerActor::kMinSpeed;
+    auto pickup = legendsN64Pickup(nativePickup(0x0200, 20, 0x400173));
+    REQUIRE(pickup);
+    CHECK_FALSE(pickup->award);
+    CHECK(pickup->offer.kind == powerup::kSpeed);
+    CHECK(pickup->offer.flags == 0);
+    CHECK(pickup->offer.strength == 20);
+    CHECK(static_cast<f32>(pickup->offer.amount) >= kTopPace);
+    CharacterSave save;
+    REQUIRE(takeLegendsPickup(*pickup, LegendsPlatform::N64, save).took());
+    auto& inventory = save.progress().inventory;
+    REQUIRE(inventory.powerupCount() == 1);
+    CHECK(inventory.powerups[0].strength == 20);
+    const auto effects = PowerupEffects::of(inventory);
+    CHECK(effects.paceAdd >= kTopPace);
+    PlayerActor runner;
+    const f32 walking = runner.speed();
+    runner.setPaceBonus(effects.paceAdd);
+    CHECK(runner.speed() > walking);
+    CHECK(runner.speed() == PlayerActor::kMaxSpeed);
+    inventory.advance(20);
+    CHECK(PowerupEffects::of(inventory).paceAdd == 0);
+    CHECK_FALSE(legendsN64Pickup(nativePickup(0x0200, 20, 0x800173)));
+    CHECK_FALSE(legendsN64Pickup(nativePickup(0x0200, 20, 0x173)));
 }
 
 TEST_CASE("N64 collectibles award only their isolated native campaign", "[legends][n64][items]") {
@@ -263,9 +291,9 @@ TEST_CASE("N64 item adapter refuses inactive malformed and unsupported native co
     fixture.pickupHeight = -1;
     CHECK_FALSE(legendsN64Pickup(fixture));
     for (const auto& unsupported :
-         {nativePickup(0x0200, 20, 0x400173), nativePickup(0x2101, 1, 0x10000),
-          nativePickup(0x281d, 1, 0x190), nativePickup(0x2707, 1, 0x1a4),
-          nativePickup(0x2f01, 1, 0x10000280), nativePickup(0x2201, 1, 8)}) {
+         {nativePickup(0x2101, 1, 0x10000), nativePickup(0x281d, 1, 0x190),
+          nativePickup(0x2707, 1, 0x1a4), nativePickup(0x2f01, 1, 0x10000280),
+          nativePickup(0x2201, 1, 8)}) {
         CHECK_FALSE(legendsN64Pickup(unsupported, &reason));
         CHECK_FALSE(reason.empty());
     }
@@ -354,14 +382,13 @@ TEST_CASE("Native N64 map placements retain exact pickup indices and known grant
     CHECK(kinds.contains(static_cast<s32>(ItemKind::WeaponPowerup)));
     CHECK(kinds.contains(static_cast<s32>(ItemKind::ArmorPowerup)));
     CHECK(kinds.contains(static_cast<s32>(ItemKind::SpecialPowerup)));
+    CHECK(kinds.contains(static_cast<s32>(ItemKind::SpeedPowerup)));
     CHECK(kinds.contains(static_cast<s32>(ItemKind::Scroll)));
     CHECK(awards.contains(LegendsRelic::Runestone));
     CHECK(awards.contains(LegendsRelic::LegendItem));
-    // Explicitly bounded native backlog: stat-saturating boots, Death actors,
-    // character coins, scrolls, and combined key/potion bundles.
     for (const u16 key : unsupported) {
         INFO(key);
         const u16 kind = key >> 8U;
-        CHECK((key == 0x0200 || kind == 0x21 || kind == 0x27 || kind == 0x28 || kind == 0x2f));
+        CHECK((kind == 0x21 || kind == 0x27 || kind == 0x28 || kind == 0x2f));
     }
 }

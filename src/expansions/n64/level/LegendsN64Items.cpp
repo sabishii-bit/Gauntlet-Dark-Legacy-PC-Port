@@ -8,6 +8,7 @@
 #include "game/combat/ArmorFlags.h"
 #include "game/combat/DamageTypes.h"
 #include "game/combat/PowerupFlags.h"
+#include "game/players/PlayerActor.h"
 
 namespace gdl::game {
 namespace {
@@ -17,7 +18,10 @@ struct PowerupTranslation {
     s32 kind;
     u32 flags;
     bool charged;
+    s32 boost = 0;
 };
+
+constexpr s32 kTopSpeedPace = static_cast<s32>(PlayerActor::kMaxSpeed - PlayerActor::kMinSpeed) + 1;
 
 // e00560a8 names the native inventory identities; e004c2f0 applies their effects.
 // These are deliberately not the GameCube flag layout. The destination effects
@@ -53,6 +57,7 @@ constexpr std::array kPowerups{
     PowerupTranslation{0x630, powerup::kSpecial, powerup::kSkorneHorns, true},
     PowerupTranslation{0xa40, powerup::kSpecial, powerup::kRightGauntlet, true},
     PowerupTranslation{0xa50, powerup::kSpecial, powerup::kLeftGauntlet, true},
+    PowerupTranslation{0x173, powerup::kSpeed, 0, false, kTopSpeedPace},
 };
 
 bool finite(Vec3 value) {
@@ -165,7 +170,7 @@ std::optional<LegendsPickup> legendsN64Pickup(const formats::LegendsN64Fixture& 
             }
             // Native timed counters use150 ticks/second (e0054fdc/e00496d4).
             // A charged GDL slot has permanent lifetime until its uses run out.
-            pickup.offer = {powerup.kind, powerup.charged ? amount : 0, powerup.flags,
+            pickup.offer = {powerup.kind, powerup.charged ? amount : powerup.boost, powerup.flags,
                             powerup.charged ? -1.0f : static_cast<f32>(amount)};
             return pickup;
         }
