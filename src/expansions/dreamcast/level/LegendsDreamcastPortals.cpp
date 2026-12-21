@@ -246,7 +246,8 @@ bool touchesDreamcastPortal(const LegendsDreamcastPortal& portal, Vec3 feet, f32
     }
     const Vec3 away = feet - portal.position;
     const f32 reach = portal.radius + radius + static_cast<f32>(partySize - 1);
-    return std::abs(away.y) <= 3 && away.x * away.x + away.z * away.z <= reach * reach;
+    return std::abs(away.y) <= LegendsDreamcastPortal::kReach &&
+           away.x * away.x + away.z * away.z <= reach * reach;
 }
 
 std::optional<ImportedExit> dreamcastExitUnder(std::span<const LegendsDreamcastPortal> portals,

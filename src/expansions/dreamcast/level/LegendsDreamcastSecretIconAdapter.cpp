@@ -51,7 +51,8 @@ LegendsDreamcastSecretIconAdapter::touch(std::span<const LegendsPortalVisitor> v
         }
         const Vec3 away = visitor.position - m_position;
         const f32 reach = m_radius + visitor.radius;
-        if (std::abs(away.y) <= kReach && away.x * away.x + away.z * away.z <= reach * reach &&
+        if (std::abs(away.y) <= LegendsDreamcastPortal::kReach &&
+            away.x * away.x + away.z * away.z <= reach * reach &&
             (!toucher || visitor.player < *toucher)) {
             toucher = visitor.player;
         }

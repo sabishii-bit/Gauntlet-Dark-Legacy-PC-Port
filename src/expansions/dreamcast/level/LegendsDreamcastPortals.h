@@ -44,6 +44,7 @@ private:
 };
 
 struct LegendsDreamcastPortal {
+    static constexpr f32 kReach = 3;
     u32 nativeIndex = 0;
     std::string map;
     Vec3 position{0};

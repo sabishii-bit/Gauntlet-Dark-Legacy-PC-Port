@@ -1,4 +1,5 @@
 #include <array>
+#include <cmath>
 #include <filesystem>
 #include <span>
 #include <string_view>
@@ -119,6 +120,29 @@ TEST_CASE("The first living player touching a Dreamcast secret icon sends the pa
     CHECK(icon->touch(touching) == u8{1});
     CHECK(icon->used());
     CHECK_FALSE(icon->touch(touching));
+}
+
+TEST_CASE("A Dreamcast secret icon is touched as far over or under it as an exit is",
+          "[legends][coin-room][dreamcast]") {
+    LegendsDreamcastPortalPolicy policy;
+    policy.addWorld(secretWorld());
+    const auto placed = LegendsDreamcastSecretIconAdapter::of(
+        iconInfo(), iconAt({10, 0, 10}, 'S', '3'), 1, 0, policy);
+    REQUIRE(placed);
+    const LegendsDreamcastPortal exit{.nativeIndex = 1,
+                                      .map = "levels3",
+                                      .position = {10, 0, 10},
+                                      .radius = iconInfo().radius,
+                                      .minimumPlayers = 1};
+    for (const f32 height : {LegendsDreamcastPortal::kReach, -LegendsDreamcastPortal::kReach,
+                             LegendsDreamcastPortal::kReach + .1f}) {
+        CAPTURE(height);
+        auto icon = *placed;
+        const std::array over{visitor(0, {10, height, 10})};
+        const bool touched = icon.touch(over).has_value();
+        CHECK(touched == touchesDreamcastPortal(exit, Vec3{10, height, 10}, over[0].radius, 1));
+        CHECK(touched == (std::abs(height) <= LegendsDreamcastPortal::kReach));
+    }
 }
 
 TEST_CASE("Five Dreamcast levels hold a secret icon into their coin room",
