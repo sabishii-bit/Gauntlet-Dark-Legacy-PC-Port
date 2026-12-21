@@ -40,7 +40,14 @@ struct LegendsOpening {
     bool ending = false;
     /** The screen shown while the map loaded has spoken its entry phrase already. */
     bool entrySpoken = false;
+
+    bool recordsLevelLeft() const {
+        return arrival == LegendsArrival::Departure && !completionRecorded;
+    }
 };
+
+LegendsOpening legendsDeparture(LegendsPlatform platform, std::filesystem::path directory,
+                                bool coinRoom);
 
 /** What a Legends map's opening makes of the visit to the Legends campaigns and of the scene
  * it leaves. */

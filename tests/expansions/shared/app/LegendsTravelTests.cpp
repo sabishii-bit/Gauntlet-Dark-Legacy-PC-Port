@@ -1,4 +1,5 @@
 #include <cmath>
+#include <filesystem>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -34,6 +35,39 @@ TEST_CASE("only the console's goto parks the level a visit to the Legends campai
                                          LegendsArrival::Retreat, LegendsArrival::Gateway}) {
         CAPTURE(static_cast<s32>(arrival));
         CHECK(legendsVisitStep(arrival, true) == LegendsVisitStep{});
+    }
+}
+
+TEST_CASE("a way into a coin room records the level left, and on the Dreamcast parks it",
+          "[legends][legends-travel][coin-room]") {
+    const auto n64 = legendsDeparture(LegendsPlatform::N64, "levels/secret2", true);
+    CHECK(n64.platform == LegendsPlatform::N64);
+    CHECK(n64.directory == std::filesystem::path{"levels/secret2"});
+    CHECK(n64.arrival == LegendsArrival::Departure);
+    CHECK(n64.playable);
+    CHECK_FALSE(n64.party);
+    CHECK(n64.recordsLevelLeft());
+    CHECK_FALSE(n64.parksSource);
+    const auto dreamcast = legendsDeparture(LegendsPlatform::Dreamcast, "levels/levels1", true);
+    CHECK(dreamcast.recordsLevelLeft());
+    CHECK(dreamcast.parksSource);
+    const auto exit = legendsDeparture(LegendsPlatform::Dreamcast, "levels/levela2", false);
+    CHECK(exit.recordsLevelLeft());
+    CHECK_FALSE(exit.parksSource);
+}
+
+TEST_CASE("only a departure not yet recorded records the level it leaves",
+          "[legends][legends-travel][coin-room]") {
+    auto journey = legendsDeparture(LegendsPlatform::N64, "levels/tower2", false);
+    journey.completionRecorded = true;
+    CHECK_FALSE(journey.recordsLevelLeft());
+    for (const LegendsArrival arrival :
+         {LegendsArrival::Console, LegendsArrival::Retreat, LegendsArrival::Gateway}) {
+        CAPTURE(static_cast<s32>(arrival));
+        LegendsOpening opening;
+        opening.platform = LegendsPlatform::Dreamcast;
+        opening.arrival = arrival;
+        CHECK_FALSE(opening.recordsLevelLeft());
     }
 }
 

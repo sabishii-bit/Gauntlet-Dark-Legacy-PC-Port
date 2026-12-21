@@ -391,7 +391,7 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
         bool ending = false;
         if (opening.playable) {
             auto party = opening.party ? std::move(*opening.party) : m_play->scene.party();
-            if (internalTravel && !opening.completionRecorded) {
+            if (opening.recordsLevelLeft()) {
                 if (const auto* previous = dynamic_cast<const LegendsLevel*>(imported)) {
                     previous->completeTravel(party);
                 }
@@ -762,11 +762,7 @@ void Gauntlet::finishLegendsTravel() {
         return;
     }
     if (!openLegendsMap(m_console,
-                        {.platform = native->platform(),
-                         .directory = path,
-                         .arrival = LegendsArrival::Departure,
-                         .parksSource = native->platform() == LegendsPlatform::Dreamcast &&
-                                        native->entersCoinRoom()})) {
+                        legendsDeparture(native->platform(), path, native->entersCoinRoom()))) {
         m_play->scene.recoverImportedDeparture();
         m_console.print("Native destination unavailable; this level and its rewards were kept. "
                         "Leave and re-enter the portal to retry, or use Quit Level for its Tower.");
