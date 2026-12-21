@@ -244,6 +244,10 @@ void LegendsLootSelectors::query(usize slot) {
 
 void LegendsLootSelectors::freeze(usize slot) {
     query(slot);
+    auto& value = m_slots[slot];
+    if (!value.selected) {
+        value.selected = resolve(indexOf(value.selector));
+    }
     disable(slot);
 }
 

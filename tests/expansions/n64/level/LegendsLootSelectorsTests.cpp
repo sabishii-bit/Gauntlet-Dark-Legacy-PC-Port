@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <filesystem>
 
@@ -101,12 +102,19 @@ TEST_CASE(
         REQUIRE(loot.selected(0));
         CHECK(loot.selected(0)->resolvedTemplateKey == 0x401);
     }
-    SECTION("opening before the first selection freezes no invented item") {
+    SECTION("opening before the first selection rolls one of its outcomes at once") {
         loot.freeze(0);
+        REQUIRE(loot.selected(0));
+        const u16 rolled = loot.selected(0)->resolvedTemplateKey;
+        CHECK(rolled == 0x401);
+        const auto outcomes = loot.outcomes(0);
+        CHECK(std::ranges::find(outcomes, rolled, &LegendsN64Fixture::resolvedTemplateKey) !=
+              outcomes.end());
         for (s32 i = 0; i < 100; ++i) {
             loot.tick();
         }
-        CHECK_FALSE(loot.selected(0));
+        REQUIRE(loot.selected(0));
+        CHECK(loot.selected(0)->resolvedTemplateKey == rolled);
         CHECK_FALSE(loot.slots()[0].active);
     }
 }
