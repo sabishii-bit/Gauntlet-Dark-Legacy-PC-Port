@@ -197,6 +197,11 @@ public:
     std::optional<MusicDuck> ambientMusicDuck() const override { return m_ambientMusicDuck; }
     void pauseSounds() override;
     void stopSounds() override;
+    std::vector<ImportedTransporter> transporters() const override {
+        const auto pads = adapter().transporters();
+        return {pads.begin(), pads.end()};
+    }
+    void playTransporterSound() override;
     /** Stops the level's ambience and every sound of its scenery still playing, and leaves
      * its announcer speaking: the screen shown while the next level loads has the rest of
      * the stage to itself, as the original's scene reset leaves it. The sounds start again

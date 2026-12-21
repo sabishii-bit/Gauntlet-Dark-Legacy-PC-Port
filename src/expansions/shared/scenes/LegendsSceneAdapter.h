@@ -20,6 +20,7 @@
 #include "expansions/dreamcast/level/LegendsDreamcastPortals.h"
 #include "expansions/dreamcast/level/LegendsDreamcastScenery.h"
 #include "expansions/dreamcast/level/LegendsDreamcastTower.h"
+#include "expansions/dreamcast/level/LegendsDreamcastTransporterAdapter.h"
 #include "expansions/dreamcast/level/LegendsDreamcastTraps.h"
 #include "expansions/dreamcast/level/LegendsDreamcastWorldMotion.h"
 #include "expansions/n64/bosses/LegendsBosses.h"
@@ -31,6 +32,7 @@
 #include "expansions/n64/level/LegendsBossEruption.h"
 #include "expansions/n64/level/LegendsContainers.h"
 #include "expansions/n64/level/LegendsLootSelectors.h"
+#include "expansions/n64/level/LegendsN64TransporterAdapter.h"
 #include "expansions/n64/level/LegendsObelisk.h"
 #include "expansions/n64/level/LegendsPortals.h"
 #include "expansions/n64/level/LegendsScenery.h"
@@ -160,6 +162,7 @@ public:
         return m_dreamcastCameraMarkers;
     }
     std::span<const LegendsPickup> pickups() const { return m_pickups; }
+    std::span<const ImportedTransporter> transporters() const { return m_transporters; }
     std::span<const ImportedGenerator> generators() const { return m_generators; }
     std::span<const ImportedActor> actors() const { return m_actors; }
     ItemArchive* actorArchive(s32 kind) const;
@@ -713,6 +716,7 @@ private:
     std::vector<WorldLocator> m_dreamcastCameraMarkers;
     std::vector<LegendsPickup> m_pickups;
     std::vector<usize> m_pickupFigures;
+    std::vector<ImportedTransporter> m_transporters;
     std::vector<std::string> m_missing;
     std::vector<std::string> m_warnings;
 };

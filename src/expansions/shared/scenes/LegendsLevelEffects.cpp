@@ -261,6 +261,15 @@ void LegendsLevel::playSounds(SoundPlayer& output, const Vec3& listener) {
     }
 }
 
+void LegendsLevel::playTransporterSound() {
+    const auto token = platform() == LegendsPlatform::Dreamcast
+                           ? dreamcastTransporterSound(m_dreamcastRealm)
+                           : std::optional<u32>{LegendsN64TransporterAdapter::kSound};
+    if (token) {
+        m_opponentSounds.push_back(*token);
+    }
+}
+
 SoundHandle LegendsLevel::playNativeSound(SoundPlayer& output, u32 token, f32 volume, bool loop) {
     return platform() == LegendsPlatform::Dreamcast
                ? m_dreamcastSounds.play(output, token, volume, loop)

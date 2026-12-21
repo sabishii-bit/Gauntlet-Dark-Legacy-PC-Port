@@ -253,6 +253,8 @@ void LegendsSceneAdapter::loadDreamcast(RenderDevice& device,
     m_dreamcastCameraMarkers = scene.cameraMarkers;
     m_dreamcastLoot = LegendsDreamcastLoot{scene.itemInfos};
     m_dreamcastRealm = scope->realmType;
+    m_transporters =
+        LegendsDreamcastTransporterAdapter::adapt(scene, m_playerCount, m_dreamcastMovement);
     const u32 collapseSound = dreamcastCollapseSound(
         scope->realmType, legendsDreamcastBoss(readFile(*metadataPath), nativeWorld,
                                                paths::utf8(directory.filename()))
@@ -275,8 +277,6 @@ void LegendsSceneAdapter::loadDreamcast(RenderDevice& device,
             }
         }
     }
-    // Only the shipped campaign rosters supply destinations. Backups/test
-    // directories and arbitrary filesystem names cannot become exit targets.
     for (const auto* const name : {"mount", "castle", "town", "desert", "forest", "temple", "hell",
                                    "battle", "ice", "dream", "sky", "secret", "tower"}) {
         if (const auto path = nativeFiles.find(std::string{"worlddata/"} + name + ".wad")) {
@@ -317,7 +317,6 @@ void LegendsSceneAdapter::loadDreamcast(RenderDevice& device,
             }
             continue;
         }
-        // Trigger pads may have authored artwork; camera and sound markers do not.
         if (info.type != 1 && info.type != 2 && info.type != 3 && info.type != 5 &&
             info.type != 7 && info.type != 8 && info.type != 9 && info.type != 10 &&
             info.type != 11) {
@@ -557,6 +556,7 @@ void LegendsSceneAdapter::loadN64(RenderDevice& device, const std::filesystem::p
     const auto fixtures = formats::decodeLegendsN64Fixtures(
         placements, {powerups, decorations, generators, traps, teleports, containers, randoms},
         static_cast<u8>(m_playerCount));
+    m_transporters = LegendsN64TransporterAdapter::adapt(fixtures, collision, m_playerCount);
     const auto boss = program.empty()
                           ? std::optional<LegendsBossEncounter>{}
                           : legendsN64Boss(paths::utf8(directory.filename()), program,
