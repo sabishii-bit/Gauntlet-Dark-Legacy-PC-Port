@@ -12,7 +12,7 @@
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
-#include "expansions/dreamcast/level/LegendsDreamcastSecretIconState.h"
+#include "expansions/dreamcast/level/LegendsDreamcastSecretIconAdapter.h"
 #include "expansions/shared/formats/LegendsMap.h"
 #include "expansions/shared/scenes/LegendsSceneAdapter.h"
 
@@ -75,35 +75,35 @@ TEST_CASE("A Dreamcast secret icon names its coin room in either letter case",
           "[legends][coin-room][dreamcast]") {
     LegendsDreamcastPortalPolicy policy;
     policy.addWorld(secretWorld());
-    const auto upper = LegendsDreamcastSecretIconState::of(iconInfo(), iconAt({1, 2, 3}, 'S', '3'),
-                                                           304, 7, policy);
+    const auto upper = LegendsDreamcastSecretIconAdapter::of(
+        iconInfo(), iconAt({1, 2, 3}, 'S', '3'), 304, 7, policy);
     REQUIRE(upper);
     CHECK(upper->map() == "levels3");
     CHECK(upper->nativeIndex() == 304);
     CHECK(upper->figure() == 7);
     CHECK(upper->position() == Vec3{1, 2, 3});
     const auto lower =
-        LegendsDreamcastSecretIconState::of(iconInfo(), iconAt({}, 's', '1'), 17, 0, policy);
+        LegendsDreamcastSecretIconAdapter::of(iconInfo(), iconAt({}, 's', '1'), 17, 0, policy);
     REQUIRE(lower);
     CHECK(lower->map() == "levels1");
     CHECK_FALSE(
-        LegendsDreamcastSecretIconState::of(iconInfo(), iconAt({}, 'S', '2'), 0, 0, policy));
+        LegendsDreamcastSecretIconAdapter::of(iconInfo(), iconAt({}, 'S', '2'), 0, 0, policy));
     CHECK_FALSE(
-        LegendsDreamcastSecretIconState::of(iconInfo(), iconAt({}, 'A', '1'), 0, 0, policy));
+        LegendsDreamcastSecretIconAdapter::of(iconInfo(), iconAt({}, 'A', '1'), 0, 0, policy));
     auto exit = iconInfo();
     exit.subtype = 0;
-    CHECK_FALSE(LegendsDreamcastSecretIconState::of(exit, iconAt({}, 'S', '1'), 0, 0, policy));
+    CHECK_FALSE(LegendsDreamcastSecretIconAdapter::of(exit, iconAt({}, 'S', '1'), 0, 0, policy));
     auto scripted = iconAt({}, 'S', '1');
     scripted.params[0] = 1;
-    CHECK_FALSE(LegendsDreamcastSecretIconState::of(iconInfo(), scripted, 0, 0, policy));
+    CHECK_FALSE(LegendsDreamcastSecretIconAdapter::of(iconInfo(), scripted, 0, 0, policy));
 }
 
 TEST_CASE("The first living player touching a Dreamcast secret icon sends the party, once",
           "[legends][coin-room][dreamcast]") {
     LegendsDreamcastPortalPolicy policy;
     policy.addWorld(secretWorld());
-    auto icon = LegendsDreamcastSecretIconState::of(iconInfo(), iconAt({10, 0, 10}, 'S', '3'), 1, 0,
-                                                    policy);
+    auto icon = LegendsDreamcastSecretIconAdapter::of(iconInfo(), iconAt({10, 0, 10}, 'S', '3'), 1,
+                                                      0, policy);
     REQUIRE(icon);
     const std::array far{visitor(0, {20, 0, 20}), visitor(1, {10, 5, 10})};
     CHECK_FALSE(icon->touch(far));

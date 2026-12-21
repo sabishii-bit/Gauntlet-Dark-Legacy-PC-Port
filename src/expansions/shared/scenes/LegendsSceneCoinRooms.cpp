@@ -7,8 +7,8 @@ namespace gdl::game {
 bool LegendsSceneAdapter::bindDreamcastSecretIcon(const formats::ItemInfoRecord& info,
                                                   const formats::ItemInstanceRecord& instance,
                                                   u32 index, usize figure) {
-    auto icon =
-        LegendsDreamcastSecretIconState::of(info, instance, index, figure, m_dreamcastPortalPolicy);
+    auto icon = LegendsDreamcastSecretIconAdapter::of(info, instance, index, figure,
+                                                      m_dreamcastPortalPolicy);
     if (!icon) {
         return false;
     }

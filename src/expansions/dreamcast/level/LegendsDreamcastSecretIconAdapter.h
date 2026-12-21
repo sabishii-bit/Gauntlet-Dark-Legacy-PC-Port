@@ -21,13 +21,13 @@ struct LegendsSecretEntry {
     bool operator==(const LegendsSecretEntry&) const = default;
 };
 
-class LegendsDreamcastSecretIconState {
+class LegendsDreamcastSecretIconAdapter {
 public:
     static constexpr s32 kType = 9;
     static constexpr s32 kSubtype = 50;
     static constexpr f32 kReach = 3;
 
-    static std::optional<LegendsDreamcastSecretIconState>
+    static std::optional<LegendsDreamcastSecretIconAdapter>
     of(const formats::ItemInfoRecord& info, const formats::ItemInstanceRecord& instance,
        u32 nativeIndex, usize figure, const LegendsDreamcastPortalPolicy& policy);
 

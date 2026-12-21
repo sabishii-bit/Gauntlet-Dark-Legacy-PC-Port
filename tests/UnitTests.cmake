@@ -525,7 +525,7 @@ add_executable(tests
     expansions/dreamcast/level/LegendsDreamcastPortalsTests.cpp
     expansions/dreamcast/level/LegendsDreamcastTransporterAdapterTests.cpp
     expansions/dreamcast/level/LegendsDreamcastCoinRoomStrategyTests.cpp
-    expansions/dreamcast/level/LegendsDreamcastSecretIconStateTests.cpp
+    expansions/dreamcast/level/LegendsDreamcastSecretIconAdapterTests.cpp
     expansions/dreamcast/level/LegendsDreamcastPlacementTests.cpp
     expansions/dreamcast/level/LegendsDreamcastFallingTests.cpp
     expansions/dreamcast/level/LegendsDreamcastTowerTests.cpp

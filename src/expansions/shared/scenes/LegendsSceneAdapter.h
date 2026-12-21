@@ -19,7 +19,7 @@
 #include "expansions/dreamcast/level/LegendsDreamcastFalling.h"
 #include "expansions/dreamcast/level/LegendsDreamcastPortals.h"
 #include "expansions/dreamcast/level/LegendsDreamcastScenery.h"
-#include "expansions/dreamcast/level/LegendsDreamcastSecretIconState.h"
+#include "expansions/dreamcast/level/LegendsDreamcastSecretIconAdapter.h"
 #include "expansions/dreamcast/level/LegendsDreamcastTower.h"
 #include "expansions/dreamcast/level/LegendsDreamcastTransporterAdapter.h"
 #include "expansions/dreamcast/level/LegendsDreamcastTraps.h"
@@ -167,7 +167,7 @@ public:
     void prepareCoinRoom(const LegendsCoinRoomStrategy& room);
     std::optional<LegendsSecretEntry>
     touchSecretIcons(std::span<const LegendsPortalVisitor> visitors);
-    std::span<const LegendsDreamcastSecretIconState> secretIcons() const { return m_secretIcons; }
+    std::span<const LegendsDreamcastSecretIconAdapter> secretIcons() const { return m_secretIcons; }
     const LegendsDreamcastStage* dreamcastStage(std::string_view map) const;
     std::span<const ImportedTransporter> transporters() const { return m_transporters; }
     std::span<const ImportedGenerator> generators() const { return m_generators; }
@@ -727,7 +727,7 @@ private:
     std::vector<LegendsPickup> m_pickups;
     std::vector<usize> m_pickupFigures;
     std::vector<ImportedTransporter> m_transporters;
-    std::vector<LegendsDreamcastSecretIconState> m_secretIcons;
+    std::vector<LegendsDreamcastSecretIconAdapter> m_secretIcons;
     std::vector<std::string> m_missing;
     std::vector<std::string> m_warnings;
 };

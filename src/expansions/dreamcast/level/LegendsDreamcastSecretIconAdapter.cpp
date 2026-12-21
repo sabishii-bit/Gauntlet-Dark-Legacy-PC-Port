@@ -1,4 +1,4 @@
-#include "expansions/dreamcast/level/LegendsDreamcastSecretIconState.h"
+#include "expansions/dreamcast/level/LegendsDreamcastSecretIconAdapter.h"
 
 #include <cmath>
 
@@ -9,10 +9,10 @@ bool finite(const Vec3& point) {
 }
 } // namespace
 
-std::optional<LegendsDreamcastSecretIconState>
-LegendsDreamcastSecretIconState::of(const formats::ItemInfoRecord& info,
-                                    const formats::ItemInstanceRecord& instance, u32 nativeIndex,
-                                    usize figure, const LegendsDreamcastPortalPolicy& policy) {
+std::optional<LegendsDreamcastSecretIconAdapter>
+LegendsDreamcastSecretIconAdapter::of(const formats::ItemInfoRecord& info,
+                                      const formats::ItemInstanceRecord& instance, u32 nativeIndex,
+                                      usize figure, const LegendsDreamcastPortalPolicy& policy) {
     if (info.type != kType || info.subtype != kSubtype || instance.params[0] != 0 ||
         instance.params[1] != 0 || instance.params[2] != 0 || instance.params[3] != 0 ||
         !finite(instance.position) || !std::isfinite(info.radius) || info.radius <= 0) {
@@ -29,7 +29,7 @@ LegendsDreamcastSecretIconState::of(const formats::ItemInfoRecord& info,
     if (stage == nullptr || !stage->coinSeconds) {
         return std::nullopt;
     }
-    LegendsDreamcastSecretIconState icon;
+    LegendsDreamcastSecretIconAdapter icon;
     icon.m_map = std::move(map);
     icon.m_position = instance.position;
     icon.m_radius = info.radius;
@@ -39,7 +39,7 @@ LegendsDreamcastSecretIconState::of(const formats::ItemInfoRecord& info,
 }
 
 std::optional<u8>
-LegendsDreamcastSecretIconState::touch(std::span<const LegendsPortalVisitor> visitors) {
+LegendsDreamcastSecretIconAdapter::touch(std::span<const LegendsPortalVisitor> visitors) {
     if (m_used) {
         return std::nullopt;
     }
