@@ -92,6 +92,21 @@ TEST_CASE("starting classes are always unlocked and the rest by their bit", "[ga
     REQUIRE_FALSE(classUnlocked(-1, 0xFFFF));
 }
 
+TEST_CASE("each unlockable class has its own unlock bit and no other class has one",
+          "[game][players]") {
+    CHECK(classUnlockMask(kWarriorClass) == 0);
+    CHECK(classUnlockMask(kJesterClass) == 0);
+    CHECK(classUnlockMask(kMinotaurClass) == 0x001);
+    CHECK(classUnlockMask(kTigressClass) == 0x008);
+    CHECK(classUnlockMask(kHyenaClass) == 0x080);
+    CHECK(classUnlockMask(kSumnerClass) == 0x100);
+    CHECK(classUnlockMask(-1) == 0);
+    CHECK(classUnlockMask(kClassCount) == 0);
+    for (s32 index = 0; index < kClassCount; ++index) {
+        CHECK(classUnlocked(index, classUnlockMask(index)));
+    }
+}
+
 TEST_CASE("class stats load from their files", "[game][players]") {
     const auto dir = test::scratchDirectory("class-data");
     writeTextFile(dir / "WAR.json", R"({"code": "WAR", "fight": [600, 999], "speed": [350, 750],

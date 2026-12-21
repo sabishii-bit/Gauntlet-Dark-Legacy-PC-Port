@@ -6,6 +6,8 @@
 
 #include "engine/io/NativeStateDigest.h"
 
+#include "game/characters/ClassData.h"
+
 namespace gdl::game {
 
 void visitNativeState(NativeStateDigest& digest, const SecretChallenge& value) {
@@ -98,10 +100,7 @@ std::vector<s32> SecretChallenge::charge(f32 seconds) {
 }
 
 u16 SecretChallenge::rewardMask() const {
-    constexpr s32 kFirstSecretClass = 8;
-    return m_reward >= kFirstSecretClass
-               ? static_cast<u16>(u32{1} << (m_reward - kFirstSecretClass))
-               : 0;
+    return classUnlockMask(m_reward);
 }
 
 } // namespace gdl::game

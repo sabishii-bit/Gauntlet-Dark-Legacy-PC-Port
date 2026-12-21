@@ -11,13 +11,15 @@
 
 #include "expansions/dreamcast/level/LegendsDreamcastPortals.h"
 #include "expansions/shared/level/LegendsCoinRoomStrategy.h"
+#include "game/characters/ClassData.h"
 
 namespace gdl::game {
 
 class LegendsDreamcastCoinRoomStrategy final : public LegendsCoinRoomStrategy {
 public:
     static constexpr s32 kSecretWorld = 12;
-    static constexpr std::array<s32, 5> kRoomClasses{10, 11, 9, 8, 16};
+    static constexpr std::array<s32, 5> kRoomClasses{kJackalClass, kTigressClass, kFalconessClass,
+                                                     kMinotaurClass, kSumnerClass};
     static constexpr f32 kClockLead = 0.99f;
     static constexpr s32 kTimeWarning = 8;
     static constexpr u32 kTickEven = 0x13;

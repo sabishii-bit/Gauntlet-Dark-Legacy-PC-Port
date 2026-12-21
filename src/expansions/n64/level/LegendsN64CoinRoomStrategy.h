@@ -10,6 +10,7 @@
 #include "engine/core/Types.h"
 
 #include "expansions/shared/level/LegendsCoinRoomStrategy.h"
+#include "game/characters/ClassData.h"
 
 namespace gdl::game {
 
@@ -18,7 +19,8 @@ public:
     static constexpr u32 kFirstCoin = 0x1a1;
     static constexpr u8 kCoinKind = 0x27;
     static constexpr u32 kCoinSound = 0x5d;
-    static constexpr std::array<s32, 5> kClasses{8, 9, 10, 11, 16};
+    static constexpr std::array<s32, 5> kClasses{kMinotaurClass, kFalconessClass, kJackalClass,
+                                                 kTigressClass, kSumnerClass};
 
     LegendsN64CoinRoomStrategy(u8 coin, s32 seconds, std::string exit);
 

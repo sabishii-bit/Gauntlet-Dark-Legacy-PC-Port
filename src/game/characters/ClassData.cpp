@@ -238,6 +238,13 @@ bool classUnlocked(s32 classIndex, u16 unlockMask) {
     return (unlockMask & (1U << (classIndex - kStartingClassCount))) != 0;
 }
 
+u16 classUnlockMask(s32 classIndex) {
+    if (classIndex < kStartingClassCount || classIndex >= kClassCount) {
+        return 0;
+    }
+    return static_cast<u16>(1U << (classIndex - kStartingClassCount));
+}
+
 bool ClassDataSet::load(const std::filesystem::path& directory) {
     m_classes = {};
     m_loadedCount = 0;

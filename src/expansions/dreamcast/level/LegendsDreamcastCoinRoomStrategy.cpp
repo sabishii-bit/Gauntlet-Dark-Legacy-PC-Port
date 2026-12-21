@@ -15,9 +15,7 @@ s32 LegendsDreamcastCoinRoomStrategy::classOf(s32 room) {
 }
 
 u16 LegendsDreamcastCoinRoomStrategy::maskOf(s32 room) {
-    constexpr s32 kFirstSecretClass = 8;
-    const s32 cls = classOf(room);
-    return cls >= kFirstSecretClass ? static_cast<u16>(1U << (cls - kFirstSecretClass)) : 0;
+    return classUnlockMask(classOf(room));
 }
 
 std::optional<u32> LegendsDreamcastCoinRoomStrategy::pickupSound(s32 player, s32 value) {

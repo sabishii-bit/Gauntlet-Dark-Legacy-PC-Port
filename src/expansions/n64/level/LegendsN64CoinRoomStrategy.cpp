@@ -23,9 +23,7 @@ s32 LegendsN64CoinRoomStrategy::classOf(u8 coin) {
 }
 
 u16 LegendsN64CoinRoomStrategy::maskOf(u8 coin) {
-    constexpr s32 kFirstSecretClass = 8;
-    const s32 cls = classOf(coin);
-    return cls >= kFirstSecretClass ? static_cast<u16>(1U << (cls - kFirstSecretClass)) : 0;
+    return classUnlockMask(classOf(coin));
 }
 
 std::optional<LegendsN64CoinRoomStrategy>

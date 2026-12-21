@@ -68,6 +68,7 @@ Color boxTint(s32 color, bool active);
 
 /** Whether a class is available to a save: starting classes always, others once unlocked. */
 bool classUnlocked(s32 classIndex, u16 unlockMask);
+u16 classUnlockMask(s32 classIndex);
 
 /** An effect one of a class's moves shows. */
 struct MoveEffect {
