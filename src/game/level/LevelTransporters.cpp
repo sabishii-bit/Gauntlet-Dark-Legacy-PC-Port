@@ -132,29 +132,60 @@ LevelTransporters::contacts(const WorldLayout& layout, s32 players,
         // The skirt clears the floor, but contact and landing keep their native anchor.
         pad.transform =
             itemPlacement(pad.position + Vec3{0, ItemFigure::kFloorLift, 0}, instance.rotation);
-        const auto* supportWorld =
-            itemSupportAt(instance.position, collision, authored ? &*authored : nullptr);
-        if (supportWorld != nullptr && (info.collisionFlags & ItemInfo::kKeepsHeight) == 0) {
-            if (const auto floor = supportWorld->restingFloorAt(instance.position, 4, 10, 1)) {
-                if (const auto transform = supportWorld->objectTransform(floor->object)) {
-                    const Mat4 inverse = glm::inverse(*transform);
-                    pad.support = floor->object;
-                    pad.supportLocal = inverse * pad.transform;
-                    pad.anchorLocal = Vec3{inverse * Vec4{pad.position, 1.0f}};
-                }
-            }
+        if ((info.collisionFlags & ItemInfo::kKeepsHeight) == 0) {
+            bindSupport(
+                pad, itemSupportAt(instance.position, collision, authored ? &*authored : nullptr));
         }
         result.push_back(pad);
     }
-    for (usize i = 0; i < result.size(); ++i) {
-        for (usize j = 0; j < result.size(); ++j) {
-            if (i != j && result[j].id == result[i].destinationId) {
-                result[i].destination = j;
+    link(result);
+    return result;
+}
+
+std::vector<LevelTransporters::Contact>
+LevelTransporters::contacts(std::span<const ImportedTransporter> pads,
+                            const WorldCollision* collision) {
+    std::vector<Contact> result;
+    result.reserve(pads.size());
+    for (usize i = 0; i < pads.size(); ++i) {
+        Contact pad;
+        pad.instance = static_cast<s32>(i);
+        pad.id = pads[i].id;
+        pad.destinationId = pads[i].destinationId;
+        pad.position = pads[i].position;
+        pad.radius = pads[i].radius;
+        pad.height = pads[i].height;
+        pad.transform = glm::translate(Mat4{1.0f}, pad.position);
+        bindSupport(pad, collision);
+        result.push_back(pad);
+    }
+    link(result);
+    return result;
+}
+
+void LevelTransporters::bindSupport(Contact& pad, const WorldCollision* world) {
+    if (world == nullptr) {
+        return;
+    }
+    if (const auto floor = world->restingFloorAt(pad.position, 4, 10, 1)) {
+        if (const auto transform = world->objectTransform(floor->object)) {
+            const Mat4 inverse = glm::inverse(*transform);
+            pad.support = floor->object;
+            pad.supportLocal = inverse * pad.transform;
+            pad.anchorLocal = Vec3{inverse * Vec4{pad.position, 1.0f}};
+        }
+    }
+}
+
+void LevelTransporters::link(std::vector<Contact>& pads) {
+    for (usize i = 0; i < pads.size(); ++i) {
+        for (usize j = 0; j < pads.size(); ++j) {
+            if (i != j && pads[j].id == pads[i].destinationId) {
+                pads[i].destination = j;
                 break;
             }
         }
     }
-    return result;
 }
 
 void LevelTransporters::bind(RenderDevice& device, const WorldLayout& layout,
@@ -173,9 +204,8 @@ void LevelTransporters::bind(RenderDevice& device, const WorldLayout& layout,
         m_tree = &art->trees.tree(*tree);
         m_textures.bind(art->trees.textureAnimations(), art->textures, device);
     }
-    for (const auto& contact : contacts(layout, players, collision)) {
-        Pad pad;
-        static_cast<Contact&>(pad) = contact;
+    adopt(contacts(layout, players, collision));
+    for (auto& pad : m_pads) {
         if (m_tree != nullptr && art != nullptr &&
             pad.model.bind(*m_tree, art->models, art->textures, device)) {
             pad.pose.rest(*m_tree);
@@ -183,14 +213,28 @@ void LevelTransporters::bind(RenderDevice& device, const WorldLayout& layout,
                 pad.animation.start(m_tree->sequences[*sequence], *sequence);
             }
         }
-        m_pads.push_back(std::move(pad));
     }
-    for (const auto& pad : m_pads) {
+    animate(0.0f);
+}
+
+void LevelTransporters::bindImported(std::span<const ImportedTransporter> pads,
+                                     const WorldCollision* collision) {
+    clear();
+    m_collision = collision;
+    adopt(contacts(pads, collision));
+    animate(0.0f);
+}
+
+void LevelTransporters::adopt(const std::vector<Contact>& bound) {
+    m_pads.reserve(bound.size());
+    for (const auto& contact : bound) {
+        Pad pad;
+        static_cast<Contact&>(pad) = contact;
         if (!pad.destination) {
             log::warn("Transporter {}: missing destination {}", pad.id, pad.destinationId);
         }
+        m_pads.push_back(std::move(pad));
     }
-    animate(0.0f);
 }
 
 void LevelTransporters::syncFloors(const WorldCollision& collision) {

@@ -2,6 +2,7 @@
 
 #include <memory>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "engine/world/WorldCollision.h"
 
 #include "game/camera/TowerCamera.h"
+#include "game/level/ImportedTransporter.h"
 
 namespace gdl::game {
 
@@ -47,6 +49,8 @@ public:
     /** The same load-time support binding drives native pads and transactional
      * travel-boundary checks; sync the value at the native floor-carry phase. */
     static std::vector<Contact> contacts(const WorldLayout& layout, s32 players,
+                                         const WorldCollision* collision = nullptr);
+    static std::vector<Contact> contacts(std::span<const ImportedTransporter> pads,
                                          const WorldCollision* collision = nullptr);
     struct PadState : Contact {
         TreePose pose;
@@ -89,6 +93,8 @@ public:
      * pad on a moving floor is carried by it (AddItemSub parents it to the floor's node). */
     void bind(RenderDevice& device, const WorldLayout& layout, const AssetScope& scope, s32 players,
               const WorldCollision* collision = nullptr);
+    void bindImported(std::span<const ImportedTransporter> pads,
+                      const WorldCollision* collision = nullptr);
     void clear();
     /** Carries the pads with their moving floors: art, contact and landing point alike. */
     void syncFloors(const WorldCollision& collision);
@@ -110,6 +116,9 @@ public:
     static std::string_view soundForRealm(s32 realm);
 
 private:
+    static void bindSupport(Contact& pad, const WorldCollision* world);
+    static void link(std::vector<Contact>& pads);
+    void adopt(const std::vector<Contact>& bound);
     void appendBinding(NativeStateDigest& digest) const;
     static void appendPad(NativeStateDigest& digest, const PadState& pad);
     std::vector<Pad> m_pads;

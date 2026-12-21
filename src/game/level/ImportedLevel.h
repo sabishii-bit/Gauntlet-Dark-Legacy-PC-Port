@@ -31,6 +31,7 @@
 #include "game/level/ImportedGenerators.h"
 #include "game/level/ImportedHazards.h"
 #include "game/level/ImportedTargets.h"
+#include "game/level/ImportedTransporter.h"
 #include "game/level/ImportedWorldObject.h"
 #include "game/level/ItemFigure.h"
 #include "game/level/MissileStop.h"
@@ -324,6 +325,8 @@ public:
     virtual std::optional<MusicDuck> ambientMusicDuck() const { return {}; }
     virtual void pauseSounds() {}
     virtual void stopSounds() {}
+    virtual std::vector<ImportedTransporter> transporters() const { return {}; }
+    virtual void playTransporterSound() {}
     virtual bool travelRequested() const { return false; }
     /** Failed destination load: retain gameplay and require fresh exit admission. */
     virtual bool cancelDeparture() { return false; }

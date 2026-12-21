@@ -30,12 +30,11 @@ void PlayCameraFacade::setViewOverride(const std::optional<WorldCamera>& camera)
 }
 
 void PlayCameraFacade::watchOpponents(bool standPlaced) {
-    CameraView view = cameraView();
+    const CameraView view = worldView();
     const WorldCamera camera = simulationCamera();
     Vec3 attention = bossCameraOn() ? m_bossCamera.attention() : m_follow.attention();
     if (const auto* imported = m_world->imported()) {
         attention = imported->cameraAttention().value_or(attention);
-        view.horizontalFov = imported->horizontalFov(view.horizontalFov);
     }
     if (m_travel.switchCutscene().showing()) {
         attention = camera.position;
@@ -302,6 +301,14 @@ BossCameraSubject PlayCameraFacade::bossSubject() const {
 
 CameraView PlayCameraFacade::cameraView() {
     return {};
+}
+
+CameraView PlayCameraFacade::worldView() const {
+    CameraView view = cameraView();
+    if (const auto* imported = m_world != nullptr ? m_world->imported() : nullptr) {
+        view.horizontalFov = imported->horizontalFov(view.horizontalFov);
+    }
+    return view;
 }
 
 Vec3 PlayCameraFacade::limitStep(usize index, const Vec3& before, const Vec3& after) const {

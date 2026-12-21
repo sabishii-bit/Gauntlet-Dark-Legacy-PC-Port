@@ -153,6 +153,65 @@ TEST_CASE("transporter pads ride their moving floor with their art, contact and 
     CHECK_FALSE(contacts[0].touches(expected, 0.75f, 2.0f));
 }
 
+TEST_CASE("an imported level's pads pair, touch, land and ride as the level's own pads do",
+          "[transporters][imported-transporters]") {
+    const std::array imported{
+        ImportedTransporter{
+            .id = 1, .destinationId = 2, .position = {0, 0, 10}, .radius = 1.6f, .height = 2},
+        ImportedTransporter{
+            .id = 2, .destinationId = 1, .position = {0, 0, 20}, .radius = 1.6f, .height = 2},
+        ImportedTransporter{
+            .id = 2, .destinationId = 1, .position = {8, 0, 20}, .radius = 1.6f, .height = 2},
+        ImportedTransporter{
+            .id = 3, .destinationId = 9, .position = {40, 0, 20}, .radius = 1, .height = 1},
+        ImportedTransporter{
+            .id = 4, .destinationId = 4, .position = {12, 5, 23}, .radius = 1, .height = 1}};
+    WorldCollision collision;
+    collision.build(
+        {CollisionTriangle{.vertices = {Vec3{-60, 0, -60}, Vec3{60, 0, 60}, Vec3{60, 0, -60}},
+                           .object = 0},
+         CollisionTriangle{.vertices = {Vec3{-60, 0, -60}, Vec3{-60, 0, 60}, Vec3{60, 0, 60}},
+                           .object = 0},
+         CollisionTriangle{.vertices = {Vec3{10, 5, 20}, Vec3{14, 5, 26}, Vec3{14, 5, 20}},
+                           .object = 1},
+         CollisionTriangle{.vertices = {Vec3{10, 5, 20}, Vec3{10, 5, 26}, Vec3{14, 5, 26}},
+                           .object = 1}});
+    collision.setMovingObjects(std::array<s32, 1>{1});
+    collision.setObjectTransform(1, Mat4{1});
+    LevelTransporters pads;
+    pads.bindImported(imported, &collision);
+    REQUIRE(pads.size() == imported.size());
+    CHECK(pads.pad(0).destination == 1);
+    CHECK(pads.pad(1).destination == 0);
+    CHECK(pads.pad(2).destination == 0);
+    CHECK_FALSE(pads.pad(3).destination);
+    CHECK_FALSE(pads.pad(4).destination);
+    CHECK(pads.pad(0).support == -1);
+    CHECK(pads.pad(4).support == 1);
+    for (usize index = 0; index < pads.size(); ++index) {
+        CHECK_FALSE(pads.presentation(index));
+    }
+    CHECK(pads.contact(Vec3{0, 0.2f, 10}, 0.75f, 5) == 0);
+    CHECK(pads.contact(Vec3{41.5f, 0, 20}, 0.75f, 5) == 3);
+    CHECK_FALSE(pads.contact(Vec3{42, 0, 20}, 0.75f, 5));
+    CHECK_FALSE(pads.contact(Vec3{40, 1.5f, 20}, 0.75f, 5));
+    CHECK(pads.landing(0, 0.75f, collision, {}, {}) == Vec3{0, 0, 20});
+    CHECK_FALSE(pads.landing(3, 0.75f, collision, {}, {}));
+    const auto contacts = LevelTransporters::contacts(imported, &collision);
+    REQUIRE(contacts.size() == pads.size());
+    for (usize index = 0; index < contacts.size(); ++index) {
+        CHECK(contacts[index].position == pads.pad(index).position);
+        CHECK(contacts[index].destination == pads.pad(index).destination);
+        CHECK(contacts[index].support == pads.pad(index).support);
+    }
+    collision.setObjectTransform(1, glm::translate(Mat4{1}, Vec3{0, 3, 0}));
+    pads.syncFloors(collision);
+    CHECK(pads.pad(4).position == Vec3{12, 8, 23});
+    CHECK(pads.pad(0).position == Vec3{0, 0, 10});
+    pads.bindImported({}, &collision);
+    CHECK(pads.size() == 0);
+}
+
 TEST_CASE("a transporter destination must fit within the shared camera", "[transporters]") {
     CHECK(LevelTransporters::visible(Vec3{0, 0, 20}, 1, {}, {}));
     CHECK_FALSE(LevelTransporters::visible(Vec3{0, 0, -20}, 1, {}, {}));

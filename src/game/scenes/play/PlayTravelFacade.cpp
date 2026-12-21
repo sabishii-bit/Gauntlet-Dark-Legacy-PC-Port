@@ -167,6 +167,10 @@ void PlayTravelFacade::bindPortals(RenderDevice& device, LevelWorld& world,
 }
 
 void PlayTravelFacade::bindTransporters(RenderDevice& device, LevelWorld& world, s32 partySize) {
+    if (const auto* imported = world.imported()) {
+        m_transporters.bindImported(imported->transporters(), &world.collision());
+        return;
+    }
     m_transporters.bind(device, world.layout(), world.itemScope(), partySize, &world.collision());
 }
 
@@ -181,7 +185,9 @@ void PlayTravelFacade::updateTransporters(s32 ticks, f32 seconds, bool held,
         if (transfer == PlayPartyFacade::Transfer::Arrived) {
             hud.postHelp(HelpMessages::kTransporter, i);
         }
-        if (transfer == PlayPartyFacade::Transfer::Left) {
+        if (transfer == PlayPartyFacade::Transfer::Left && m_world->imported() != nullptr) {
+            m_world->imported()->playTransporterSound();
+        } else if (transfer == PlayPartyFacade::Transfer::Left) {
             const auto& actor = m_party.member(i).actor;
             const auto sound = LevelTransporters::soundForRealm(m_world->ref().realmId);
             if (!sound.empty()) {

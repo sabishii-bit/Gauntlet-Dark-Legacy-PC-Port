@@ -721,9 +721,8 @@ PlayPartyFacade::Transfer PlayPartyFacade::transport(usize i, s32 ticks,
         (runtime.figure != nullptr && runtime.figure->animator().entering())) {
         return Transfer::None;
     }
-    if (const auto destination =
-            gates.landing(*source, actor.radius(), m_world->collision(), cameras.cameraFor(actor),
-                          PlayCameraFacade::cameraView());
+    if (const auto destination = gates.landing(*source, actor.radius(), m_world->collision(),
+                                               cameras.cameraFor(actor), cameras.worldView());
         destination && transport.begin(*destination)) {
         return Transfer::Left;
     }

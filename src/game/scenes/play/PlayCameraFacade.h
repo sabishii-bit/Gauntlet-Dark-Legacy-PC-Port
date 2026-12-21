@@ -44,6 +44,7 @@ public:
     bool bossCameraOn() const;
     BossCameraSubject bossSubject() const;
     static CameraView cameraView();
+    CameraView worldView() const;
     Vec3 limitStep(usize index, const Vec3& before, const Vec3& after) const;
     void capture();
 
