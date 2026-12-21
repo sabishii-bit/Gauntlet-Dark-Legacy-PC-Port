@@ -47,6 +47,9 @@ bool LegendsLevel::endChallenge() {
     if (!m_destination) {
         m_destination = m_coinRoom->exit();
     }
+    if (!m_destination) {
+        m_destination = m_coinRoomReturn;
+    }
     return m_destination.has_value();
 }
 
@@ -59,8 +62,34 @@ bool LegendsLevel::mayUnlockClasses() const {
 }
 
 bool LegendsLevel::entersCoinRoom() const {
-    return m_destination && platform() == LegendsPlatform::N64 &&
-           formats::legendsN64CoinRoom(*m_destination);
+    if (!m_destination) {
+        return false;
+    }
+    return platform() == LegendsPlatform::N64 ? formats::legendsN64CoinRoom(*m_destination)
+                                              : m_secretEntry.has_value();
+}
+
+bool LegendsLevel::returnsFromCoinRoom() const {
+    return m_destination && m_coinRoomReturn && *m_destination == *m_coinRoomReturn;
+}
+
+std::optional<LegendsSecretEntry> LegendsLevel::leaveSecretEntry() {
+    return std::exchange(m_secretEntry, std::nullopt);
+}
+
+std::optional<std::string>
+LegendsLevel::touchSecretIcons(std::span<PlayerActor*> players,
+                               std::span<const LegendsPortalVisitor> visitors) {
+    m_secretEntry = m_world.adapter()->touchSecretIcons(visitors);
+    if (!m_secretEntry) {
+        return std::nullopt;
+    }
+    for (const auto* actor : players) {
+        if (actor != nullptr && actor->player() == m_secretEntry->player) {
+            m_secretEntry->yaw = actor->yaw();
+        }
+    }
+    return m_secretEntry->map;
 }
 
 void LegendsLevel::takeCoin(const LegendsPickup& pickup, ImportedPickup& receipt,

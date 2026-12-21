@@ -151,14 +151,7 @@ bool Gauntlet::openGatewayHome() {
         next->scene.setSaveSlot(member.player, member.slot);
     }
     renderDevice().waitIdle();
-    // The visit is over: its music, its books and any level the console parked for it go.
-    if (m_legendsSounds) {
-        m_legendsSounds->stopAll();
-        m_legendsSounds.reset();
-    }
-    m_legendsOrigin.reset();
-    m_legendsEntryParty.clear();
-    m_legendsTowerParty.clear();
+    endLegendsVisit();
     m_play = std::move(next);
     m_play->scene.releaseSounds();
     m_sounds->setCategoryScale(SoundCategory::Music, m_musicDuck.level());
@@ -417,6 +410,10 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
                                                          files.root(), m_options.unpackedDirectory,
                                                          n64 ? m_legendsAdvice : nullptr);
             native->initializeParty(party);
+            if (const auto* source = dynamic_cast<const LegendsLevel*>(imported);
+                opening.parksSource && source != nullptr) {
+                native->returnTo(paths::utf8(source->directory().filename()));
+            }
             if (opening.entrySpoken) {
                 native->entrySpoken();
             }
@@ -510,6 +507,10 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
             }
             if (step.parks) {
                 m_legendsOrigin = std::move(m_play);
+            } else if (opening.parksSource) {
+                m_legendsCoinRoomSource = std::move(m_play);
+            } else {
+                m_legendsCoinRoomSource.reset();
             }
             if (n64 && native->adapter().isTower()) {
                 m_legendsTowerParty = party;
@@ -653,12 +654,7 @@ bool Gauntlet::closeLegendsLevel(bool keepProgress) {
     }
     renderDevice().waitIdle();
     m_play = std::move(m_legendsOrigin);
-    m_legendsEntryParty.clear();
-    m_legendsTowerParty.clear();
-    if (m_legendsSounds) {
-        m_legendsSounds->stopAll();
-        m_legendsSounds.reset();
-    }
+    endLegendsVisit();
     m_play->scene.resumeAfterImportedLevel();
     // The level left for the map held the cheats it had then; the visit's go on.
     for (s32 seat = 0; seat < PlayScene::kPlayerCount; ++seat) {
@@ -710,6 +706,9 @@ bool Gauntlet::quitLegendsLevel() {
 
 void Gauntlet::finishLegendsTravel() {
     const auto* native = dynamic_cast<const LegendsLevel*>(m_play->world.imported());
+    if (native && native->returnsFromCoinRoom() && returnFromLegendsCoinRoom()) {
+        return;
+    }
     if (native && !native->destination()) {
         // Common total-party defeat returns Travel without an admitted native
         // portal. Restore the visit into its own Tower, not the parked GDL map.
@@ -764,9 +763,12 @@ void Gauntlet::finishLegendsTravel() {
         resetPlayInput();
         return;
     }
-    if (!openLegendsMap(m_console, {.platform = native->platform(),
-                                    .directory = path,
-                                    .arrival = LegendsArrival::Departure})) {
+    if (!openLegendsMap(m_console,
+                        {.platform = native->platform(),
+                         .directory = path,
+                         .arrival = LegendsArrival::Departure,
+                         .parksSource = native->platform() == LegendsPlatform::Dreamcast &&
+                                        native->entersCoinRoom()})) {
         m_play->scene.recoverImportedDeparture();
         m_console.print("Native destination unavailable; this level and its rewards were kept. "
                         "Leave and re-enter the portal to retry, or use Quit Level for its Tower.");
@@ -778,13 +780,7 @@ void Gauntlet::closeCompletedLegendsJourney() {
     renderDevice().waitIdle();
     m_play->scene.close();
     m_play->world.clear();
-    m_legendsOrigin.reset();
-    m_legendsEntryParty.clear();
-    m_legendsTowerParty.clear();
-    if (m_legendsSounds) {
-        m_legendsSounds->stopAll();
-        m_legendsSounds.reset();
-    }
+    endLegendsVisit();
 }
 
 bool Gauntlet::saveLegendsCompletion() {

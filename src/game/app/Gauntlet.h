@@ -339,6 +339,8 @@ private:
     void resetLegendsAdvice();
     bool closeLegendsLevel(bool keepProgress = true);
     bool quitLegendsLevel();
+    void endLegendsVisit();
+    bool returnFromLegendsCoinRoom();
     void finishLegendsTravel();
     /** Closes the parked native scene once the selector leaves a completed Legends journey.
      * The shop or the selector saved its party; the parked actors still hold pre-shop values,
@@ -509,6 +511,7 @@ private:
     std::unique_ptr<PlaySession> m_parent; ///< stage retained during a secret challenge
     std::unique_ptr<PlaySession>
         m_legendsOrigin; ///< paused GDL scene during an offline native visit
+    std::unique_ptr<PlaySession> m_legendsCoinRoomSource;
     std::vector<PartyMember> m_legendsEntryParty;
     std::vector<PartyMember> m_legendsTowerParty;        ///< last installed native Tower collection
     std::shared_ptr<LegendsAdviceState> m_legendsAdvice; ///< native new-party advice scope

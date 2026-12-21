@@ -733,7 +733,9 @@ void LegendsLevel::updateParty(std::span<PlayerActor*> players, f32 seconds,
     if (!readScroll && !(m_dreamcastBoss && m_bossDefeated)) {
         m_world.adapter()->touchTraps(visitors);
         m_world.adapter()->touchSwitches(visitors);
-        m_destination = m_world.adapter()->tickPortals(visitors, seconds);
+        m_destination = touchSecretIcons(players, visitors).or_else([&] {
+            return m_world.adapter()->tickPortals(visitors, seconds);
+        });
     }
 }
 

@@ -122,6 +122,9 @@ public:
     std::vector<Obstacle> obstacles() const override;
     bool travelRequested() const override { return m_destination.has_value(); }
     bool entersCoinRoom() const;
+    bool returnsFromCoinRoom() const;
+    void returnTo(std::string map) { m_coinRoomReturn = std::move(map); }
+    std::optional<LegendsSecretEntry> leaveSecretEntry();
     std::optional<ImportedDeparture> departure(f32 alpha = -1) const override;
     std::vector<PointLight> pointLights() const override;
     std::span<const ImportedGenerator> importedGenerators() const override;
@@ -259,11 +262,15 @@ private:
     bool continueDreamcastSpeechFrom(LegendsLevel& previous);
     void updateExitReminder(std::span<const CharacterSave* const> party);
     void openCoinRoom(std::span<const u8> program);
+    std::optional<std::string> touchSecretIcons(std::span<PlayerActor*> players,
+                                                std::span<const LegendsPortalVisitor> visitors);
     void takeCoin(const LegendsPickup& pickup, ImportedPickup& receipt, const PlayerActor& taker,
                   std::span<PlayerActor* const> party);
     LegendsPreview m_world;
     std::unique_ptr<LegendsCoinRoomStrategy> m_coinRoom;
     std::vector<ImportedClassUnlock> m_classUnlocks;
+    std::optional<std::string> m_coinRoomReturn;
+    std::optional<LegendsSecretEntry> m_secretEntry;
     std::unique_ptr<DialoguePresentation> m_messageStyle;
     const StringTable* m_strings = nullptr; ///< borrowed from the hosting scene's services
     f64 m_entranceSeconds = 0;

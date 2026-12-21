@@ -19,6 +19,7 @@
 #include "expansions/dreamcast/level/LegendsDreamcastFalling.h"
 #include "expansions/dreamcast/level/LegendsDreamcastPortals.h"
 #include "expansions/dreamcast/level/LegendsDreamcastScenery.h"
+#include "expansions/dreamcast/level/LegendsDreamcastSecretIconState.h"
 #include "expansions/dreamcast/level/LegendsDreamcastTower.h"
 #include "expansions/dreamcast/level/LegendsDreamcastTransporterAdapter.h"
 #include "expansions/dreamcast/level/LegendsDreamcastTraps.h"
@@ -164,6 +165,9 @@ public:
     }
     std::span<const LegendsPickup> pickups() const { return m_pickups; }
     void prepareCoinRoom(const LegendsCoinRoomStrategy& room);
+    std::optional<LegendsSecretEntry>
+    touchSecretIcons(std::span<const LegendsPortalVisitor> visitors);
+    std::span<const LegendsDreamcastSecretIconState> secretIcons() const { return m_secretIcons; }
     const LegendsDreamcastStage* dreamcastStage(std::string_view map) const;
     std::span<const ImportedTransporter> transporters() const { return m_transporters; }
     std::span<const ImportedGenerator> generators() const { return m_generators; }
@@ -340,6 +344,9 @@ private:
                              const formats::ItemInstanceRecord& instance, u32 index, usize figure,
                              bool tower);
     void selectDreamcastPortal(usize index);
+    bool bindDreamcastSecretIcon(const formats::ItemInfoRecord& info,
+                                 const formats::ItemInstanceRecord& instance, u32 index,
+                                 usize figure);
     void bindDreamcastTrap(const formats::ItemInfoRecord& info,
                            const formats::ItemInstanceRecord& instance, u32 nativeIndex,
                            usize figure);
@@ -720,6 +727,7 @@ private:
     std::vector<LegendsPickup> m_pickups;
     std::vector<usize> m_pickupFigures;
     std::vector<ImportedTransporter> m_transporters;
+    std::vector<LegendsDreamcastSecretIconState> m_secretIcons;
     std::vector<std::string> m_missing;
     std::vector<std::string> m_warnings;
 };

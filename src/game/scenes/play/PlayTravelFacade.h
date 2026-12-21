@@ -181,6 +181,10 @@ public:
     void returnParty(std::span<const PartyMember> party) {
         m_party.restoreChallengeParty(party, m_secretReturnPosition);
     }
+    void returnParty(std::span<const PartyMember> party, const Vec3& position) {
+        m_departure.clear();
+        m_party.restoreChallengeParty(party, position);
+    }
     const SecretChallenge& challenge() const { return m_challenge; }
     bool beginChallenge(s32 index, s32 seconds, std::span<const usize> coins) {
         return m_challenge.begin(index, seconds, coins);

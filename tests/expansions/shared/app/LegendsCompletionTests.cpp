@@ -8,6 +8,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "engine/io/File.h"
 
@@ -67,6 +68,7 @@ struct CompletionFixture {
                                         : mapName == "levelh2" ? "levelh5"
                                         : mapName == "levelh3" ? "levelh6"
                                         : mapName == "town1"   ? "secret2"
+                                        : mapName == "levelc3" ? "levels1"
                                         : n64                  ? (tower ? "mount1" : "tower2")
                                                                : (tower ? "levelb1" : "levelt1");
         if (n64) {
@@ -76,7 +78,10 @@ struct CompletionFixture {
                 REQUIRE(found != adapter->portals().end());
                 exitPosition = found->position;
             }
-        } else if (mapName != "levele2" && mapName != "levelf2") {
+        } else if (destination.starts_with("levels")) {
+            REQUIRE(adapter->secretIcons().size() == 1);
+            exitPosition = adapter->secretIcons().front().position();
+        } else if (mapName != "levele2" && mapName != "levelf2" && !mapName.starts_with("levels")) {
             const auto found = std::ranges::find(adapter->dreamcastPortals(), destination,
                                                  &LegendsDreamcastPortal::map);
             REQUIRE(found != adapter->dreamcastPortals().end());
@@ -566,6 +571,44 @@ TEST_CASE("An N64 secret entrance takes its party into the coin room with no tal
     CHECK(fixture.native->destination() == "secret2");
     CHECK(fixture.native->entersCoinRoom());
     CHECK_FALSE(completedLegendsTravel(fixture.scene));
+}
+
+TEST_CASE("A Dreamcast secret icon takes its party into the coin room with no tally",
+          "[legends][legends-completion][coin-room][assets]") {
+    CompletionFixture fixture{LegendsPlatform::Dreamcast, false, "levelc3"};
+    fixture.leave();
+    CHECK(fixture.native->destination() == "levels1");
+    CHECK(fixture.native->entersCoinRoom());
+    CHECK_FALSE(completedLegendsTravel(fixture.scene));
+    const auto entry = fixture.native->leaveSecretEntry();
+    REQUIRE(entry);
+    CHECK(entry->map == "levels1");
+    CHECK(entry->player == 0);
+}
+
+TEST_CASE("A Dreamcast coin room's clock takes its party back to the level it left",
+          "[legends][legends-completion][coin-room][assets]") {
+    const bool parked = GENERATE(true, false);
+    CompletionFixture fixture{LegendsPlatform::Dreamcast, false, "levels1"};
+    if (parked) {
+        fixture.native->returnTo("levelc3");
+    }
+    auto& scene = fixture.scene;
+    REQUIRE(scene.challenge().state() == SecretChallenge::State::Collecting);
+    CHECK(scene.challenge().duration() == 45.99f);
+    PlayOutcome outcome = PlayOutcome::Running;
+    for (s32 tick = 0; tick < 60 * 60 && outcome == PlayOutcome::Running; ++tick) {
+        outcome = scene.update(1.0 / 60, {});
+    }
+    REQUIRE(outcome == PlayOutcome::Travel);
+    CHECK_FALSE(completedLegendsTravel(scene));
+    if (parked) {
+        CHECK(fixture.native->destination() == "levelc3");
+        CHECK(fixture.native->returnsFromCoinRoom());
+    } else {
+        CHECK_FALSE(fixture.native->destination());
+        CHECK(scene.destination().isTower());
+    }
 }
 
 TEST_CASE("Native tower departures do not open completion menus",

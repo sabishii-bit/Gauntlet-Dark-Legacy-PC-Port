@@ -31,6 +31,7 @@ struct LegendsOpening {
     /** The party that comes, else the one in the scene it leaves. */
     std::optional<std::vector<PartyMember>> party = std::nullopt;
     bool completionRecorded = false; ///< a completed journey has recorded the map it left
+    bool parksSource = false;
     /** The stage a party opening a tower comes back from, by its map's name; else the Legends
      * level of the same game it leaves, if it leaves one. */
     std::optional<std::string> left = std::nullopt;

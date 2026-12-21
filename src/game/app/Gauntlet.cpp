@@ -627,15 +627,7 @@ void Gauntlet::updateSelect(f64 deltaSeconds) {
 bool Gauntlet::startLevel(const LevelRef& level, std::span<const PartyMember> party,
                           const PlayOptions& options) {
     if ((m_legendsOrigin || !m_legendsEntryParty.empty()) && level.realmId >= 0) {
-        // An explicit ordinary-level console command ends the visit, parked level or not. Its
-        // supplied party is authoritative; do not leave a stale parked scene or soundtrack.
-        m_legendsOrigin.reset();
-        m_legendsEntryParty.clear();
-        m_legendsTowerParty.clear();
-        if (m_legendsSounds) {
-            m_legendsSounds->stopAll();
-            m_legendsSounds.reset();
-        }
+        endLegendsVisit();
         m_play->scene.close();
     }
     if (!level.isSecret()) {
@@ -895,13 +887,7 @@ void Gauntlet::updateTower(f64 deltaSeconds, const SceneInput& sceneInput) {
         if (keepVisitProgress(party)) {
             autoSave(party);
         }
-        m_legendsOrigin.reset();
-        m_legendsEntryParty.clear();
-        m_legendsTowerParty.clear();
-        if (m_legendsSounds) {
-            m_legendsSounds->stopAll();
-            m_legendsSounds.reset();
-        }
+        endLegendsVisit();
         m_parent.reset();
         // Normal GDL failure still does not overwrite manual saves.
         m_play->scene.close();
@@ -913,12 +899,7 @@ void Gauntlet::updateTower(f64 deltaSeconds, const SceneInput& sceneInput) {
         return;
     }
     if (outcome == PlayOutcome::Leave) {
-        m_legendsOrigin.reset();
-        m_legendsEntryParty.clear();
-        if (m_legendsSounds) {
-            m_legendsSounds->stopAll();
-            m_legendsSounds.reset();
-        }
+        endLegendsVisit();
         m_play->scene.close();
         log::info("Leaving the tower for the title screen");
         if (!startTitleScreen()) {
@@ -1065,15 +1046,7 @@ void Gauntlet::updatePause(f64 deltaSeconds, const SceneInput& sceneInput) {
         return;
     }
     if (outcome == PauseOutcome::Title) {
-        // Return to Main Menu leaves for the title screen at once. A level left is given up
-        // as Quit Level gives it up; the party's autosave keeps what it brought out.
-        m_legendsOrigin.reset();
-        m_legendsEntryParty.clear();
-        m_legendsTowerParty.clear();
-        if (m_legendsSounds) {
-            m_legendsSounds->stopAll();
-            m_legendsSounds.reset();
-        }
+        endLegendsVisit();
         if (!m_play->world.isTower() && !m_play->world.isImportedTower()) {
             party = m_play->scene.abandonedParty(party);
             keepVisitProgress(party);
@@ -1644,9 +1617,7 @@ void Gauntlet::onShutdown() {
     m_idleScreen.close();
     m_demo.close();
     m_parent.reset();
-    m_legendsOrigin.reset();
-    m_legendsEntryParty.clear();
-    m_legendsTowerParty.clear();
+    endLegendsVisit();
     m_pause.releaseArt(); // an online game's art stays loaded after the menu closes
     m_movie.close();
     m_title.close();

@@ -14,6 +14,7 @@
 #include "game/config/GameConfig.h"
 #include "game/level/LevelWorld.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayTravelFacade.h"
 
 namespace {
 using namespace gdl;
@@ -89,6 +90,72 @@ TEST_CASE("An imported room's clock end leaves the departure to a level that own
         CHECK(outcome == PlayOutcome::Travel);
         CHECK(scene.destination().isTower());
     }
+    scene.close();
+}
+
+class SourceLevel final : public ImportedLevel {
+public:
+    bool travel = false;
+    void capturePresentation() override {}
+    void update(f32 /*seconds*/, bool /*timeStopped*/) override {}
+    void draw(RenderDevice& /*device*/, const Mat4& /*clip*/, const WorldCamera& /*camera*/,
+              TreeModel::Pass /*pass*/, f32 /*presentationAlpha*/) const override {}
+    bool travelRequested() const override { return travel; }
+    bool cancelDeparture() override { return std::exchange(travel, false); }
+};
+
+TEST_CASE("A party back from an imported room stands where it left with the room's earnings",
+          "[challenge][imported-play][assets]") {
+    const auto root = test::assetOrSkip("PDATA/WAR.WAD").parent_path().parent_path();
+    const AssetLocator assets(root);
+    const GameConfig config;
+    StringTable strings;
+    REQUIRE(strings.load(test::dataDirectory() / "text", config.text.language));
+    test::FakeRenderDevice device;
+    LevelWorld world;
+    auto source = std::make_shared<SourceLevel>();
+    LevelRef ref;
+    ref.realm = "Legends";
+    ref.name = "dreamcast:levelc3";
+    WorldCollision collision;
+    collision.build(
+        {{{0, 1, 0}, {Vec3{-100, 0, -100}, Vec3{-100, 0, 100}, Vec3{100, 0, -100}}, 0, 4},
+         {{0, 1, 0}, {Vec3{100, 0, -100}, Vec3{-100, 0, 100}, Vec3{100, 0, 100}}, 0, 4}});
+    auto layout = WorldLayout::fromDecoded(
+        {}, {{.kind = LocatorKind::Start, .position = {0, 0, 0}}}, {-100, 0, -100}, {100, 40, 100});
+    REQUIRE(world.loadImported(device, root, ref, std::move(layout), std::move(collision), source));
+    GameServices context;
+    context.config = &config;
+    context.strings = &strings;
+    context.assets = &assets;
+    context.unpackedRoot = root;
+    const std::array party{PartyMember{0, CharacterSave{}}};
+    PlayOptions options;
+    options.welcome = false;
+    options.position = Vec3{0};
+    PlayScene scene;
+    REQUIRE(scene.open(device, context, world, party, options));
+    for (s32 tick = 0; tick < 180; ++tick) {
+        REQUIRE(scene.update(1.0 / 30, {}) == PlayOutcome::Running);
+    }
+    source->travel = true;
+    PlayOutcome outcome = PlayOutcome::Running;
+    for (s32 tick = 0; tick < 600 && outcome == PlayOutcome::Running; ++tick) {
+        outcome = scene.update(1.0 / 30, {});
+    }
+    REQUIRE(outcome == PlayOutcome::Travel);
+    REQUIRE(scene.travel().departure().started());
+    auto earned = scene.party();
+    earned[0].save.gold += 1234;
+    REQUIRE(scene.recoverImportedDeparture());
+    scene.returnFromImportedChallenge(earned, Vec3{5, 0, 7});
+    CHECK_FALSE(scene.leaving());
+    CHECK_FALSE(scene.travel().departure().started());
+    REQUIRE(scene.actor(0));
+    CHECK(scene.actor(0)->position().x == 5);
+    CHECK(scene.actor(0)->position().z == 7);
+    CHECK(scene.actor(0)->save().gold == earned[0].save.gold);
+    REQUIRE(scene.update(1.0 / 30, {}) == PlayOutcome::Running);
     scene.close();
 }
 } // namespace

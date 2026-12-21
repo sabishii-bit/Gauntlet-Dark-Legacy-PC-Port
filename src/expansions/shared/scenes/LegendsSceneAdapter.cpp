@@ -322,8 +322,6 @@ void LegendsSceneAdapter::loadDreamcast(RenderDevice& device,
             info.type != 11) {
             continue;
         }
-        // AddItemSub grounds ordinary fixtures against the world pose already
-        // initialized by ProcessItemWobjs, then binds the moving parent offset.
         if (m_dreamcastMovement) {
             instance.position = m_dreamcastMovement->itemPosition(info, instance.position);
         }
@@ -333,8 +331,6 @@ void LegendsSceneAdapter::loadDreamcast(RenderDevice& device,
         ItemInstance placement;
         placement.position = instance.position;
         placement.rotation = instance.rotation;
-        // DC 8c0f29a0/8c0f6a00 use the same facing, additive and depth bits.
-        // Other native flags may have simulation meanings; do not copy them.
         constexpr u32 kPresentationFlags = 0x0f8008c0U;
         auto presentation = instance;
         if (tower && info.type == 9) {
@@ -460,6 +456,9 @@ void LegendsSceneAdapter::bindDreamcastPortal(RenderDevice& device,
                                               const formats::ItemInfoRecord& info,
                                               const formats::ItemInstanceRecord& instance,
                                               u32 index, usize figure, bool tower) {
+    if (bindDreamcastSecretIcon(info, instance, index, figure)) {
+        return;
+    }
     auto portal = dreamcastLegendsPortal(info, instance, index, m_dreamcastPortalPolicy);
     if (!portal) {
         m_warnings.emplace_back("Native Dreamcast exit destination is unavailable.");

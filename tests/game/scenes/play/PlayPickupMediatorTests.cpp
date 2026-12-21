@@ -1,10 +1,12 @@
 #include <array>
+#include <filesystem>
 #include <memory>
 #include <optional>
 #include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "engine/core/Types.h"
 
@@ -50,11 +52,13 @@ class TimedRoom final : public ImportedLevel {
 public:
     std::optional<ImportedChallenge> room;
     std::vector<s32> cues;
+    bool unlocking = false;
     void capturePresentation() override {}
     void update(f32 /*seconds*/, bool /*held*/) override {}
     void draw(RenderDevice& /*device*/, const Mat4& /*clip*/, const WorldCamera& /*camera*/,
               TreeModel::Pass /*pass*/, f32 /*blend*/) const override {}
     std::optional<ImportedChallenge> challenge() const override { return room; }
+    bool mayUnlockClasses() const override { return unlocking; }
     bool playChallengeCue(s32 second) override {
         cues.push_back(second);
         return true;
@@ -69,9 +73,11 @@ struct TimedStage {
     PlayPickupMediator subject{stage.audio,    stage.session, stage.party,    stage.combat,
                                stage.dialogue, stage.output,  stage.hudLayer, stage.travel};
 
-    explicit TimedStage(std::optional<ImportedChallenge> challenge) {
+    explicit TimedStage(std::optional<ImportedChallenge> challenge, bool unlocking = false,
+                        std::filesystem::path root = test::scratchDirectory("imported-challenge")) {
         room->room = challenge;
-        services.unpackedRoot = test::scratchDirectory("imported-challenge");
+        room->unlocking = unlocking;
+        services.unpackedRoot = std::move(root);
         stage.session.bindServices(services);
         stage.hudLayer.connectLevel(&stage.world, &device);
         LevelRef level;
@@ -126,5 +132,16 @@ TEST_CASE("An imported level without a challenge starts no clock", "[play-parts]
     timed.subject.beginChallenge();
     CHECK(timed.stage.travel.challenge().state() == SecretChallenge::State::Inactive);
     CHECK_FALSE(timed.subject.updateChallenge(1, timed.room.get()));
+}
+
+TEST_CASE("An imported level that may unlock a class borrows Dark Legacy's secret voice",
+          "[play-parts][challenge][assets]") {
+    const auto root = test::assetOrSkip("PDATA/WAR.WAD").parent_path().parent_path();
+    const bool unlocking = GENERATE(true, false);
+    TimedStage timed{ImportedChallenge{.rewardClass = 8, .duration = 54}, unlocking, root};
+    CHECK_FALSE(timed.stage.audio.hasNamed("S_SECRETCHAR"));
+    timed.subject.beginChallenge();
+    CHECK(timed.stage.audio.hasNamed("S_SECRETCHAR") == unlocking);
+    CHECK(timed.stage.audio.hasNamed("S_TIMEISRUNNING"));
 }
 }

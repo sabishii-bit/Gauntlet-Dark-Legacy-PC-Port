@@ -24,7 +24,7 @@ std::optional<LegendsCompletedTravel> completedLegendsTravel(const PlayScene& sc
     if ((level->platform() == LegendsPlatform::Dreamcast &&
          dreamcastContinuesRun(paths::utf8(level->directory().filename()),
                                *level->destination())) ||
-        level->entersCoinRoom()) {
+        level->entersCoinRoom() || level->returnsFromCoinRoom()) {
         return std::nullopt;
     }
     // The N64's final victory goes straight to its Tower's ending.
