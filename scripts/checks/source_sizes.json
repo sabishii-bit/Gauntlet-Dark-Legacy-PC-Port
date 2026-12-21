@@ -6,7 +6,7 @@
   "src/expansions/n64/formats/LegendsN64Scene.cpp": 1495,
   "src/expansions/n64/hud/LegendsN64HudPainter.cpp": 1517,
   "src/expansions/n64/level/LegendsTowerCeremony.cpp": 1179,
-  "src/expansions/shared/scenes/LegendsSceneAdapter.cpp": 1589,
+  "src/expansions/shared/scenes/LegendsSceneAdapter.cpp": 1588,
   "src/game/app/Gauntlet.cpp": 1713,
   "src/game/app/OnlineRun.cpp": 1038,
   "src/game/audio/LevelSoundscape.cpp": 1401,

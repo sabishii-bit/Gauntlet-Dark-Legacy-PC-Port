@@ -43,7 +43,7 @@ LegendsSceneAdapter::bindDreamcastDeath(RenderDevice& device,
         return {};
     }
     m_hiddenFixtures[figure] = true;
-    m_deaths.push_back({LegendsDeath::contained(nativeIndex, position), figure,
+    m_deaths.push_back({LegendsDeath::statue(nativeIndex, position), figure,
                         m_fixtures[figure].transform(), -1, false});
     return m_deaths.size() - 1;
 }

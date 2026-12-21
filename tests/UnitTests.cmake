@@ -30,7 +30,7 @@ add_executable(tests
     expansions/n64/bosses/LegendsPlagueTests.cpp
     expansions/n64/formats/LegendsPlagueMaterialTests.cpp
     expansions/n64/bosses/LegendsLegendTests.cpp
-    expansions/n64/enemies/LegendsDeathTests.cpp
+    expansions/n64/enemies/LegendsN64DeathAdapterTests.cpp
     expansions/n64/scenes/LegendsDeathIntegrationTests.cpp
     expansions/n64/bosses/LegendsBossMeleeTests.cpp
     expansions/n64/bosses/LegendsBossBreathTests.cpp
@@ -41,6 +41,7 @@ add_executable(tests
     expansions/n64/critters/LegendsCrittersTests.cpp
     expansions/n64/critters/LegendsBossKindsTests.cpp
     expansions/shared/enemies/LegendsActorsTests.cpp
+    expansions/shared/enemies/LegendsDeathTests.cpp
     expansions/n64/enemies/LevelOpponentsLegendsTests.cpp
     expansions/n64/scenes/LegendsLevelProgressTests.cpp
     expansions/n64/scenes/LegendsSceneArenaTests.cpp

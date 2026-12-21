@@ -4,6 +4,7 @@
 
 #include "engine/core/Error.h"
 
+#include "expansions/n64/enemies/LegendsN64DeathAdapter.h"
 #include "expansions/shared/scenes/LegendsSceneAdapter.h"
 
 namespace gdl::game {
@@ -254,7 +255,7 @@ void LegendsSceneAdapter::bindN64Container(RenderDevice& device, LegendsN64Conta
         const bool goldFigure = (outcome.key >> 8U) == 3 && goldOpening != binding.openingFigure;
         outcome.openingFigure = goldFigure ? goldOpening : binding.openingFigure;
         std::string diagnostic;
-        if (LegendsDeath::decode(choice, m_playerCount)) {
+        if (LegendsN64DeathAdapter::adapt(choice, m_playerCount)) {
             const usize figure = m_fixtures.size();
             ItemInstance placement;
             placement.position = definition.position;

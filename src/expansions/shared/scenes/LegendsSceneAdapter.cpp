@@ -30,6 +30,7 @@
 #include "expansions/n64/assets/LegendsN64Archive.h"
 #include "expansions/n64/critters/LegendsCritters.h"
 #include "expansions/n64/enemies/LegendsGenerators.h"
+#include "expansions/n64/enemies/LegendsN64DeathAdapter.h"
 #include "expansions/n64/formats/LegendsN64Scene.h"
 #include "expansions/n64/formats/LegendsN64Texture.h"
 #include "expansions/n64/formats/LegendsN64Tower.h"
@@ -670,8 +671,6 @@ void LegendsSceneAdapter::loadN64(RenderDevice& device, const std::filesystem::p
         if (m_fixtures.size() != before) {
             auto& figure = m_fixtures.back();
             if (const auto* initial = figure.sequenceInfo(0)) {
-                // N64 sequence headers decide whether an idle/effect repeats or
-                // holds its end; do not loop every authored one-shot by default.
                 figure.play(0, initial->repeats ? ItemFigure::Playback::Loop
                                                 : ItemFigure::Playback::Once);
             }
@@ -685,7 +684,7 @@ void LegendsSceneAdapter::loadN64(RenderDevice& device, const std::filesystem::p
                 m_pickups.push_back(std::move(*pickup));
                 m_pickupFigures.push_back(before);
             }
-            if (!LegendsDeath::decode(fixture, m_playerCount) && !diagnostic.empty() &&
+            if (!LegendsN64DeathAdapter::adapt(fixture, m_playerCount) && !diagnostic.empty() &&
                 std::ranges::find(m_warnings, diagnostic) == m_warnings.end()) {
                 m_warnings.push_back(std::move(diagnostic));
             }
