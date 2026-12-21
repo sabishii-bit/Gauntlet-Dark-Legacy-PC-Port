@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -18,19 +19,19 @@ inline constexpr usize kLegendsPlatformCount = 2;
 
 enum class LegendsRelic : u8 { Runestone, Shard, Obelisk, LegendItem };
 
-/** A native Legends campaign's collection and completion history. Indices are
- * zero-based native identities, not GDL tower realm/rune indices. */
 struct LegendsProgress {
-    // Storage bounds, not claims about either game's retail collectible count.
     static constexpr s32 kMaxRelics = 64;
     static constexpr usize kMaxCompletedMaps = 128;
     static constexpr usize kMaxMapName = 32;
+    static constexpr usize kCoinKinds = 5;
+    static constexpr u8 kCoinLimit = 50;
 
     u64 runestones = 0;
     u64 shards = 0;
     u64 obelisks = 0;
     u64 legendItems = 0;
     std::vector<std::string> completedMaps; ///< sorted, unique, canonical native map IDs
+    std::array<u8, kCoinKinds> coins{};
 
     bool operator==(const LegendsProgress&) const = default;
     bool valid() const;
@@ -40,6 +41,8 @@ struct LegendsProgress {
     bool hasCompleted(std::string_view map) const;
     /** False for an invalid ID, an existing completion, or a full record. */
     bool recordCompleted(std::string_view map);
+    bool addCoin(usize coin);
+    static u8 clampCoins(s64 count);
 
     /** Case-normalizes an ASCII asset ID. Paths and punctuation other than '_'
      * and '-' are rejected; these values are never filesystem paths. */

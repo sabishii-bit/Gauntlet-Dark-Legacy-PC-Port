@@ -149,11 +149,15 @@ Json legendsJson(const LegendsProgress& progress) {
     if (!progress.valid()) {
         throw FormatError("character save: invalid Legends progress");
     }
-    return Json{{"runestones", progress.runestones},
+    Json result{{"runestones", progress.runestones},
                 {"shards", progress.shards},
                 {"obelisks", progress.obelisks},
                 {"legendItems", progress.legendItems},
                 {"completedMaps", progress.completedMaps}};
+    if (std::ranges::any_of(progress.coins, [](u8 count) { return count != 0; })) {
+        result["coins"] = progress.coins;
+    }
+    return result;
 }
 
 LegendsProgress legendsFromJson(const Json& object) {
@@ -188,6 +192,18 @@ LegendsProgress legendsFromJson(const Json& object) {
                 throw FormatError("character save: invalid Legends map identity");
             }
             progress.completedMaps.push_back(name.get<std::string>());
+        }
+    }
+    if (const auto found = object.find("coins"); found != object.end()) {
+        if (!found->is_array() || found->size() > progress.coins.size()) {
+            throw FormatError("character save: invalid Legends coin counts");
+        }
+        for (usize i = 0; i < found->size(); ++i) {
+            const auto& count = (*found)[i];
+            if (!count.is_number_integer()) {
+                throw FormatError("character save: invalid Legends coin count");
+            }
+            progress.coins[i] = LegendsProgress::clampCoins(count.get<s64>());
         }
     }
     if (!progress.valid()) {

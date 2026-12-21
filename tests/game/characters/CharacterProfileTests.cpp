@@ -52,7 +52,7 @@ CharacterSave character() {
     p.levels.bossDeaths = {123, 64};
     p.lifetime = {10000, 200, 123456, 36000.125, 57};
     p.legendsProgress(LegendsPlatform::N64) = {
-        0x8000000000000001ULL, 2, 4, 8, {"castle6", "mount1", "town4"}};
+        0x8000000000000001ULL, 2, 4, 8, {"castle6", "mount1", "town4"}, {50, 0, 7, 0, 1}};
     p.legendsProgress(LegendsPlatform::Dreamcast) = {
         16, 32, 64, 0xfedcba9876543210ULL, {"levela1", "levels6"}};
     return save;
@@ -89,7 +89,7 @@ TEST_CASE("network character profiles keep their byte layout", "[netplay][charac
     REQUIRE(bytes);
     constexpr std::string_view kProfile =
         "47444350"                         // magic
-        "02000000"                         // version
+        "03000000"                         // version
         "4b4e494748540000"                 // name
         "03000000020000009f8601009b000000" // class, colour, gold, levels
         "184205009f860100500000000f270000" // experience, gold, promotion, health
@@ -132,13 +132,15 @@ TEST_CASE("network character profiles keep their byte layout", "[netplay][charac
         "0007636173746c6536"                       // "castle6"
         "00066d6f756e7431"                         // "mount1"
         "0005746f776e34"                           // "town4"
+        "3200070001"                               // coins
         "1000000000000000"                         // Dreamcast runestones
         "2000000000000000"                         // shards
         "4000000000000000"                         // obelisks
         "1032547698badcfe"                         // legend items
         "02000000"                                 // maps completed
         "00076c6576656c6131"                       // "levela1"
-        "05027336";                                // "levels6" after "level"
+        "05027336"                                 // "levels6" after "level"
+        "0000000000";                              // coins
     CHECK(test::hexBytes(*bytes) == kProfile);
 }
 TEST_CASE("character profile decoding is exact bounded and rejects malformed values",
@@ -248,6 +250,8 @@ TEST_CASE("full native Legends completion rosters fit a reliable travel profile 
     for (const char* const map : kDreamcast) {
         REQUIRE(profile.progress.legends[1].recordCompleted(map));
     }
+    profile.progress.legends[0].coins.fill(LegendsProgress::kCoinLimit);
+    profile.progress.legends[1].coins.fill(LegendsProgress::kCoinLimit);
     const auto packet = CharacterProfilePacket::encode(profile);
     REQUIRE(packet);
     CHECK(packet->size() <= CharacterProfilePacket::kMaxBytes);
@@ -282,6 +286,9 @@ TEST_CASE("Legends profile compression rejects malformed and noncanonical map li
     SECTION("old protocol version") {
         bad[4] = 1;
     }
+    SECTION("the version before coin counts") {
+        bad[4] = 2;
+    }
     SECTION("oversized completion count") {
         bad[kCount] = 129;
     }
@@ -315,6 +322,21 @@ TEST_CASE("Legends profile compression rejects malformed and noncanonical map li
         bad.resize(CharacterProfilePacket::kMaxBytes + 1);
     }
     CHECK_FALSE(CharacterProfilePacket::decode(bad));
+}
+
+TEST_CASE("Legends coin counts read past fifty arrive clamped",
+          "[netplay][character-profile][legends]") {
+    auto profile = *CharacterProfile::capture(character());
+    profile.progress.legends = {};
+    const auto packet = CharacterProfilePacket::encode(profile);
+    REQUIRE(packet);
+    REQUIRE(packet->size() == CharacterProfilePacket::kMinBytes);
+    auto bytes = *packet;
+    bytes[CharacterProfilePacket::kBaseBytes + 36] = 0xff;
+    bytes[CharacterProfilePacket::kBaseBytes + 40] = 49;
+    const auto decoded = CharacterProfilePacket::decode(bytes);
+    REQUIRE(decoded);
+    CHECK(decoded->progress.legends[0].coins == std::array<u8, 5>{50, 0, 0, 0, 49});
 }
 
 TEST_CASE("oversized custom Legends histories fail transport without losing saved progress",

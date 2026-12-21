@@ -27,9 +27,10 @@ struct CharacterProfile {
 
 class CharacterProfilePacket {
 public:
-    static constexpr u32 kVersion = 2;
+    static constexpr u32 kVersion = 3;
     static constexpr usize kBaseBytes = 512;
-    static constexpr usize kMinBytes = kBaseBytes + kLegendsPlatformCount * 36;
+    static constexpr usize kLegendsCampaignBytes = 36 + LegendsProgress::kCoinKinds;
+    static constexpr usize kMinBytes = kBaseBytes + kLegendsPlatformCount * kLegendsCampaignBytes;
     // Leave room for the largest enclosing reliable-control header (16 bytes).
     static constexpr usize kMaxBytes = 1184;
     static std::optional<std::vector<u8>> encode(const CharacterProfile& profile);

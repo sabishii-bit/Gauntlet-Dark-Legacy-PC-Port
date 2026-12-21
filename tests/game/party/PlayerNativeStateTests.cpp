@@ -472,7 +472,7 @@ TEST_CASE("native player digest bytes stay pinned for a pending gesture and reac
     // SHA-256 of the native digest of the player above, which netplay peers must hash alike: a
     // literal moves only when what is visited, or the number a deed is stored as, changes.
     constexpr std::string_view kDigest =
-        "a0dcf6650934b7a51d0b16a452a7ae5f3544123e447e102f498587ab5dd1b7bd";
+        "e632c827e28d21e42b55d129576ed6cd1264560251352861bb11cddc62ad7878";
     CHECK(test::hexBytes(nativeDigest(player)) == kDigest);
 }
 } // namespace

@@ -95,8 +95,20 @@ bool LegendsProgress::recordCompleted(std::string_view map) {
     return true;
 }
 
+bool LegendsProgress::addCoin(usize coin) {
+    if (coin >= coins.size() || coins[coin] >= kCoinLimit) {
+        return false;
+    }
+    ++coins[coin];
+    return true;
+}
+
+u8 LegendsProgress::clampCoins(s64 count) {
+    return static_cast<u8>(std::clamp<s64>(count, 0, kCoinLimit));
+}
+
 void visitNativeState(NativeStateDigest& digest, const LegendsProgress& value) {
-    digest.fields<5>(value);
+    digest.fields<6>(value);
 }
 
 } // namespace gdl::game

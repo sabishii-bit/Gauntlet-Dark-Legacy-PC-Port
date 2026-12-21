@@ -1,3 +1,4 @@
+#include <array>
 #include <format>
 #include <limits>
 
@@ -9,6 +10,7 @@
 
 #include "TestSupport.h"
 #include "expansions/shared/characters/LegendsProgress.h"
+#include "expansions/shared/characters/LegendsVisit.h"
 #include "game/characters/CharacterSave.h"
 
 namespace {
@@ -192,8 +194,72 @@ TEST_CASE("Every Legends campaign field participates in full native character di
             CHECK(digestOf(changed) != first);
             changed = base;
             CHECK(digestOf(changed) == before);
+            for (usize coin = 0; coin < LegendsProgress::kCoinKinds; ++coin) {
+                changed = base;
+                REQUIRE(changed.classes[character].legendsProgress(platform).addCoin(coin));
+                CHECK(digestOf(changed) != before);
+            }
         }
     }
+}
+
+TEST_CASE("Legends coin counts stop at fifty of each kind and clamp whatever is read",
+          "[legends][legends-progress]") {
+    LegendsProgress progress;
+    for (u8 count = 0; count < LegendsProgress::kCoinLimit; ++count) {
+        REQUIRE(progress.addCoin(3));
+    }
+    CHECK(progress.coins[3] == 50);
+    CHECK_FALSE(progress.addCoin(3));
+    CHECK(progress.coins[3] == 50);
+    CHECK_FALSE(progress.addCoin(LegendsProgress::kCoinKinds));
+    CHECK(progress.coins == std::array<u8, 5>{0, 0, 0, 50, 0});
+    CHECK(progress.valid());
+    CHECK(LegendsProgress::clampCoins(-4) == 0);
+    CHECK(LegendsProgress::clampCoins(17) == 17);
+    CHECK(LegendsProgress::clampCoins(255) == 50);
+    CHECK(LegendsProgress::clampCoins(std::numeric_limits<s64>::max()) == 50);
+}
+
+TEST_CASE("Legends coin counts round-trip through saves, older saves start at nought, and "
+          "out-of-range counts are clamped",
+          "[legends][legends-progress][save]") {
+    CharacterSave source;
+    source.name = "COINS";
+    const auto plain = Json::parse(source.toJson());
+    CHECK_FALSE(plain["classes"]["WAR"]["legends"]["n64"].contains("coins"));
+    CHECK(CharacterSave::fromJson(plain.dump())
+              .progress()
+              .legendsProgress(LegendsPlatform::N64)
+              .coins == std::array<u8, 5>{});
+    source.progress().legendsProgress(LegendsPlatform::N64).coins = {50, 0, 7, 0, 1};
+    const auto saved = Json::parse(source.toJson());
+    CHECK(saved["classes"]["WAR"]["legends"]["n64"]["coins"] == Json::array({50, 0, 7, 0, 1}));
+    CHECK(CharacterSave::fromJson(saved.dump()).progress().legends == source.progress().legends);
+    auto document = saved;
+    document["classes"]["WAR"]["legends"]["n64"]["coins"] = Json::array({900, -3, 12});
+    CHECK(CharacterSave::fromJson(document.dump())
+              .progress()
+              .legendsProgress(LegendsPlatform::N64)
+              .coins == std::array<u8, 5>{50, 0, 12, 0, 0});
+    for (const Json& invalid :
+         {Json(3), Json::array({1, 2, 3, 4, 5, 6}), Json::array({"a"}), Json::array({1.5})}) {
+        document = saved;
+        document["classes"]["WAR"]["legends"]["n64"]["coins"] = invalid;
+        CHECK_THROWS_AS(CharacterSave::fromJson(document.dump()), FormatError);
+    }
+}
+
+TEST_CASE("Legends coin counts are kept when a party gives up a level's earnings",
+          "[legends][legends-progress][save]") {
+    CharacterSave before;
+    before.name = "KEEP";
+    CharacterSave current = before;
+    current.progress().gold = 900;
+    current.progress().legendsProgress(LegendsPlatform::N64).coins = {0, 0, 0, 23, 0};
+    REQUIRE(retainLegendsProgress(before, current, LegendsPlatform::N64));
+    CHECK(before.progress().gold == 0);
+    CHECK(before.progress().legendsProgress(LegendsPlatform::N64).coins[3] == 23);
 }
 
 TEST_CASE("Saving Legends progress reuses the character slot and refuses invalid replacement",

@@ -43,10 +43,13 @@ void legends(ByteWriter& out, const LegendsProgress& progress) {
         out.writeString(std::string_view{map}.substr(prefix));
         previous = map;
     }
+    for (const u8 count : progress.coins) {
+        out.writeU8(count);
+    }
 }
 
 bool legends(ByteReader& reader, LegendsProgress& progress) {
-    if (reader.remaining() < 36) {
+    if (reader.remaining() < CharacterProfilePacket::kLegendsCampaignBytes) {
         return false;
     }
     for (auto* mask :
@@ -75,6 +78,12 @@ bool legends(ByteReader& reader, LegendsProgress& progress) {
         }
         progress.completedMaps.push_back(map);
         previous = std::move(map);
+    }
+    if (reader.remaining() < progress.coins.size()) {
+        return false;
+    }
+    for (u8& coin : progress.coins) {
+        coin = LegendsProgress::clampCoins(reader.readU8());
     }
     return progress.valid();
 }
