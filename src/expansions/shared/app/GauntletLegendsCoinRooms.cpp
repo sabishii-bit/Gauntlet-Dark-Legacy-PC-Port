@@ -11,7 +11,7 @@ namespace gdl::game {
 
 void Gauntlet::endLegendsVisit() {
     m_legendsOrigin.reset();
-    m_legendsCoinRoomSource.reset();
+    m_legendsCoinRoomSource.drop();
     m_legendsEntryParty.clear();
     m_legendsTowerParty.clear();
     if (m_legendsSounds) {
@@ -22,13 +22,13 @@ void Gauntlet::endLegendsVisit() {
 
 bool Gauntlet::returnFromLegendsCoinRoom() {
     const auto* room = dynamic_cast<const LegendsLevel*>(m_play->world.imported());
-    if (!m_legendsCoinRoomSource || room == nullptr || !room->returnsFromCoinRoom()) {
+    if (!m_legendsCoinRoomSource.holds() || room == nullptr || !room->returnsFromCoinRoom()) {
         return false;
     }
     const auto party = m_play->scene.party();
     renderDevice().waitIdle();
     m_play->scene.suspendForImportedLevel();
-    m_play = std::move(m_legendsCoinRoomSource);
+    m_legendsCoinRoomSource.resume(m_play);
     auto* source = dynamic_cast<LegendsLevel*>(m_play->world.imported());
     const auto entry = source != nullptr ? source->leaveSecretEntry() : std::nullopt;
     m_play->scene.recoverImportedDeparture();

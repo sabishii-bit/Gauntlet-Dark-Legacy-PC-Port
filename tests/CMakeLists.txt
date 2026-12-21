@@ -385,6 +385,7 @@ target_link_libraries(tests PRIVATE gdl::expansion_formats gdl::expansion_audio)
 target_sources(tests PRIVATE
     expansions/ExpansionIsolationTests.cpp
     expansions/shared/app/LegendsConsoleWordsTests.cpp
+    expansions/shared/app/LegendsCoinRoomMementoTests.cpp
     expansions/shared/app/LegendsCompletionTests.cpp
     expansions/shared/app/LegendsGatewaysTests.cpp
     expansions/shared/app/LegendsHudStylesTests.cpp

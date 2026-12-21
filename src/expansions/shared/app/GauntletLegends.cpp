@@ -507,10 +507,8 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
             }
             if (step.parks) {
                 m_legendsOrigin = std::move(m_play);
-            } else if (opening.parksSource) {
-                m_legendsCoinRoomSource = std::move(m_play);
             } else {
-                m_legendsCoinRoomSource.reset();
+                m_legendsCoinRoomSource.leave(m_play, opening.parksSource);
             }
             if (n64 && native->adapter().isTower()) {
                 m_legendsTowerParty = party;

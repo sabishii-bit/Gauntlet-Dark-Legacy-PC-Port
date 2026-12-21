@@ -21,6 +21,7 @@
 #include "engine/render/RenderTypes.h"
 #include "engine/ui/Canvas.h"
 
+#include "expansions/shared/app/LegendsCoinRoomMemento.h"
 #include "expansions/shared/app/LegendsWorldMusic.h"
 #include "expansions/shared/scenes/LegendsLoadingScreen.h"
 #include "expansions/shared/scenes/LegendsMapCatalog.h"
@@ -511,7 +512,7 @@ private:
     std::unique_ptr<PlaySession> m_parent; ///< stage retained during a secret challenge
     std::unique_ptr<PlaySession>
         m_legendsOrigin; ///< paused GDL scene during an offline native visit
-    std::unique_ptr<PlaySession> m_legendsCoinRoomSource;
+    LegendsCoinRoomMemento<PlaySession> m_legendsCoinRoomSource;
     std::vector<PartyMember> m_legendsEntryParty;
     std::vector<PartyMember> m_legendsTowerParty;        ///< last installed native Tower collection
     std::shared_ptr<LegendsAdviceState> m_legendsAdvice; ///< native new-party advice scope
