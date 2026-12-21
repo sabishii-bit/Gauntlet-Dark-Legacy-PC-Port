@@ -324,6 +324,7 @@ void LegendsSceneAdapter::bindN64Container(RenderDevice& device, LegendsN64Conta
         binding.brokenFigure = binding.openingFigure;
     }
     m_containers.push_back(std::move(binding));
+    stockContainer(m_containers.size() - 1);
 }
 
 } // namespace gdl::game

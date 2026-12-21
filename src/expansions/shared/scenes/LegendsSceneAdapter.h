@@ -194,6 +194,16 @@ public:
     std::vector<LegendsContainerTarget> containerTargets() const;
     std::vector<Obstacle> containerObstacles() const;
     bool strikeContainer(s32 localId, f32 power, u32 flags, s32 byPlayer);
+    struct ChestContents {
+        u32 nativeIndex = 0;
+        bool interactive = false;
+        bool shown = false;
+        LegendsContainer::State state = LegendsContainer::State::Closed;
+        std::vector<usize> pickups;
+        usize deaths = 0;
+        usize unfilled = 0;
+    };
+    std::vector<ChestContents> chestContents() const;
     std::vector<ImportedTarget> deathTargets() const;
     std::vector<Obstacle> deathObstacles() const;
     bool strikeDeath(s32 localId, f32 power);
@@ -398,6 +408,7 @@ private:
     void updateContainerSelectors(f32 seconds);
     void prepareSelectorPickup(usize pickup);
     void selectFloorOutcome(usize index);
+    void stockContainer(usize index);
     void openContainer(usize index);
     void updateContainers();
     void touchContainers(PlayerActor& actor);

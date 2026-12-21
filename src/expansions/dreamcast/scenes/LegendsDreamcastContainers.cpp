@@ -162,6 +162,7 @@ void LegendsSceneAdapter::bindDreamcastContainer(RenderDevice& device,
     }
     binding.state = LegendsContainer{*definition};
     m_containers.push_back(std::move(binding));
+    stockContainer(m_containers.size() - 1);
 }
 
 void LegendsSceneAdapter::selectDreamcastContainer(usize index) {

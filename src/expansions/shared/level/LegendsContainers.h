@@ -68,6 +68,7 @@ public:
     bool touch(const Vec3& feet, f32 radius, f32 height, s32& keys);
     bool finishOpening();
     void collected();
+    void stock(usize outcomes, usize given);
     /** Carry the complete container with a native floor owner. */
     void placeAt(const Vec3& feet);
     /** Open containers do not trap a player whose inventory refuses their loot. */

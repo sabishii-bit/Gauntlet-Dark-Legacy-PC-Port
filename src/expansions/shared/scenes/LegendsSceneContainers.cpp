@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cmath>
+#include <string>
 
 #include "expansions/shared/scenes/LegendsSceneAdapter.h"
 
@@ -89,6 +90,53 @@ bool LegendsSceneAdapter::strikeContainer(s32 localId, f32 power, u32 flags, s32
         m_fixtureEvents.push_back(event);
     }
     return true;
+}
+
+std::vector<LegendsSceneAdapter::ChestContents> LegendsSceneAdapter::chestContents() const {
+    std::vector<ChestContents> result;
+    for (const auto& container : m_containers) {
+        const auto& definition = container.state.definition();
+        if (definition.kind != LegendsContainerDefinition::Kind::Chest) {
+            continue;
+        }
+        ChestContents chest;
+        chest.nativeIndex = definition.nativeIndex;
+        chest.interactive = definition.interactive;
+        chest.state = container.state.state();
+        chest.shown = fixtureVisible(container.closedFigure) ||
+                      fixtureVisible(container.openingFigure) ||
+                      fixtureVisible(container.brokenFigure);
+        for (const auto& outcome : container.outcomes) {
+            if (outcome.pickup) {
+                chest.pickups.push_back(*outcome.pickup);
+            }
+            if (outcome.death) {
+                ++chest.deaths;
+            }
+            if (!outcome.pickup && !outcome.death) {
+                ++chest.unfilled;
+            }
+        }
+        result.push_back(std::move(chest));
+    }
+    return result;
+}
+
+void LegendsSceneAdapter::stockContainer(usize index) {
+    auto& container = m_containers[index];
+    const bool interactive = container.state.definition().interactive;
+    const auto given = std::ranges::count_if(container.outcomes, [](const auto& outcome) {
+        return outcome.pickup.has_value() || outcome.death.has_value();
+    });
+    container.state.stock(container.outcomes.size(), static_cast<usize>(given));
+    if (interactive && !container.state.definition().interactive) {
+        const std::string warning =
+            "Native chest stays shut: not all of its contents can be given: " +
+            container.state.definition().closed;
+        if (std::ranges::find(m_warnings, warning) == m_warnings.end()) {
+            m_warnings.push_back(warning);
+        }
+    }
 }
 
 void LegendsSceneAdapter::openContainer(usize index) {

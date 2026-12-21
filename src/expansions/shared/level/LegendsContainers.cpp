@@ -76,6 +76,13 @@ void LegendsContainer::collected() {
     }
 }
 
+void LegendsContainer::stock(usize outcomes, usize given) {
+    if (m_definition.kind == LegendsContainerDefinition::Kind::Chest &&
+        (outcomes == 0 || given < outcomes)) {
+        m_definition.interactive = false;
+    }
+}
+
 void LegendsContainer::placeAt(const Vec3& feet) {
     if (!finite(feet)) {
         throw std::invalid_argument("Native container requires a finite placement");

@@ -367,3 +367,55 @@ TEST_CASE("Native contained Death waits for opening and never becomes an invento
     scene->releaseDeaths(release);
     CHECK(births == 1);
 }
+
+TEST_CASE("A native chest holding Death spends a key, lets Death out and goes",
+          "[legends][native-death][containers][assets]") {
+    const auto directory =
+        test::dataDirectory().parent_path() / "assets/n64/extracted/levels/castle3";
+    if (!std::filesystem::is_regular_file(directory / "worlds.wad")) {
+        SKIP("N64 Legends extraction unavailable");
+    }
+    test::FakeRenderDevice device;
+    auto map = formats::LegendsMap::parseN64(readFile(directory / "worlds.wad"),
+                                             readFile(directory / "objects.wad"),
+                                             readFile(directory / "ipr.rom"));
+    auto scene = LegendsSceneAdapter::load(device, LegendsPlatform::N64, directory, map);
+    const auto chestOf = [&] {
+        const auto chests = scene->chestContents();
+        const auto chest =
+            std::ranges::find(chests, 15u, &LegendsSceneAdapter::ChestContents::nativeIndex);
+        REQUIRE(chest != chests.end());
+        return *chest;
+    };
+    const auto shut = chestOf();
+    CHECK(shut.interactive);
+    CHECK(shut.shown);
+    CHECK(shut.deaths == 1);
+    CHECK(shut.pickups.empty());
+    CHECK(shut.unfilled == 0);
+    const auto targets = scene->containerTargets();
+    const auto found = std::ranges::find(targets, 15u, &LegendsContainerTarget::nativeIndex);
+    REQUIRE(found != targets.end());
+    CHECK_FALSE(found->breakable);
+    usize births = 0;
+    const auto release = [&](const EnemySpawn& spawn) {
+        ++births;
+        CHECK(spawn.kind == kDeathKind);
+        return true;
+    };
+    CharacterSave save;
+    save.progress().inventory.keys = 1;
+    PlayerActor player;
+    player.spawn(0, save, nullptr, found->base, 0);
+    scene->collect(player, 1, false);
+    CHECK(player.save().progress().inventory.keys == 0);
+    CHECK(chestOf().state == LegendsContainer::State::Opening);
+    for (s32 tick = 0; tick < 360; ++tick) {
+        scene->update(1.f / 60);
+        scene->releaseDeaths(release);
+    }
+    CHECK(births == 1);
+    const auto spent = chestOf();
+    CHECK(spent.state == LegendsContainer::State::Empty);
+    CHECK_FALSE(spent.shown);
+}
