@@ -62,6 +62,13 @@ ItemTaking takeLegendsPickup(LegendsPickup& pickup, LegendsPlatform platform, Ch
         }
         result.outcome = ItemTaking::Outcome::Shown;
         result.count = pickup.offer.amount - 1;
+    } else if (pickup.coin) {
+        if (!save.progress().legendsProgress(platform).addCoin(*pickup.coin)) {
+            result.outcome = ItemTaking::Outcome::AlreadyHeld;
+            return result;
+        }
+        result.outcome = ItemTaking::Outcome::Taken;
+        result.count = 1;
     } else {
         // Only inventory goods cross this boundary. Passing native campaign IDs
         // to takeItem would accidentally modify the GameCube tower progression.
@@ -86,6 +93,11 @@ ItemTaking takeLegendsPickup(LegendsPickup& pickup, LegendsPlatform platform, Ch
             offer.amount = -50;
         }
         result = takeItem(save, offer, powerupTime, activatePowerups);
+        if (pickup.takenWhenFull && result.outcome == ItemTaking::Outcome::GoldFull) {
+            result.outcome = ItemTaking::Outcome::Taken;
+            result.left = 0;
+            result.count = offer.amount;
+        }
     }
     if (result.outcome == ItemTaking::Outcome::PartTaken) {
         pickup.offer.amount = result.left;

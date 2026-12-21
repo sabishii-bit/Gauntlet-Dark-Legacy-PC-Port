@@ -104,6 +104,7 @@ LegendsLevel::LegendsLevel(RenderDevice& device, const formats::LegendsMap& map,
         if (m_world.adapter()->isTower()) {
             m_dreamcastSumner.emplace();
         }
+        openCoinRoom({});
     }
     if (platform() == LegendsPlatform::N64) {
         const auto nativeRoot = m_directory.parent_path().parent_path();
@@ -130,6 +131,7 @@ LegendsLevel::LegendsLevel(RenderDevice& device, const formats::LegendsMap& map,
             m_trapDamageScale =
                 formats::legendsN64TrapScale(bytes, paths::utf8(m_directory.filename()))
                     .value_or(1);
+            openCoinRoom(bytes);
             if (const auto overlay = AssetLocator{nativeRoot}.find("_program/Boss.bin")) {
                 m_boss =
                     legendsN64Boss(paths::utf8(m_directory.filename()), bytes, readFile(*overlay));
@@ -693,6 +695,7 @@ void LegendsLevel::updateParty(std::span<PlayerActor*> players, f32 seconds,
                     }
                     m_pickups.push_back({actor->player(), pickup.award ? ItemOffer{} : pickup.offer,
                                          pickup.name, presentation, pickup.scrollPages});
+                    takeCoin(pickup, m_pickups.back(), *actor, players);
                 },
                 recipients);
         }

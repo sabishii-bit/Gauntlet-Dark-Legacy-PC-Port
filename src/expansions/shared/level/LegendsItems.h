@@ -47,6 +47,8 @@ struct LegendsPickup {
     bool harmsPojo = false;               ///< native chicken food becomes -50 while Pojo is active
     bool active = true;                   ///< contained items wait for their opening animation
     std::vector<std::string> scrollPages; ///< verified native text, loaded before play
+    std::optional<u8> coin;
+    bool takenWhenFull = false;
 };
 
 /** Unknown, hidden, or externally activated placements return no offer. Native

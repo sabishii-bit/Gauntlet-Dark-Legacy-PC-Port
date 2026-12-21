@@ -154,6 +154,41 @@ std::optional<std::string> legendsN64ExitDestination(std::span<const u8> program
     return bossChain || keepTarget ? targetName : tower;
 }
 
+std::optional<s32> legendsN64CoinRoomSeconds(std::span<const u8> program, std::string_view map) {
+    constexpr u32 kSecretRealm = 14;
+    std::optional<std::string> stem;
+    for (usize at = kRealms; at < kLevels; at += 24) {
+        range(program, at, 24);
+        const u32 realm = readU32BE(program, at);
+        if (realm == 16) {
+            break;
+        }
+        if (realm == kSecretRealm) {
+            stem = pathComponent(program, readU32BE(program, at + 8));
+        }
+    }
+    if (!stem) {
+        return std::nullopt;
+    }
+    const auto wanted = toLowerAscii(map);
+    for (usize i = 0; i < 128; ++i) {
+        const usize at = kLevels + i * 40;
+        range(program, at, 40);
+        const u32 realm = readU32BE(program, at);
+        if (realm == 16) {
+            break;
+        }
+        if (realm != kSecretRealm ||
+            toLowerAscii(*stem + pathComponent(program, readU32BE(program, at + 12))) != wanted) {
+            continue;
+        }
+        const u32 seconds = readU32BE(program, at + 24);
+        return seconds > 0 && seconds <= 3600 ? std::optional{static_cast<s32>(seconds)}
+                                              : std::nullopt;
+    }
+    return std::nullopt;
+}
+
 std::vector<LegendsN64Portal> decodeLegendsN64Portals(std::span<const u8> placements,
                                                       std::span<const u8> templates,
                                                       std::span<const u8> program,

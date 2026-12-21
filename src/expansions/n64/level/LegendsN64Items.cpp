@@ -4,6 +4,7 @@
 
 #include "expansions/n64/formats/LegendsN64Progress.h"
 #include "expansions/n64/formats/LegendsN64Scene.h"
+#include "expansions/n64/level/LegendsN64CoinRoomStrategy.h"
 #include "expansions/shared/level/LegendsItems.h"
 #include "game/combat/ArmorFlags.h"
 #include "game/combat/DamageTypes.h"
@@ -132,6 +133,10 @@ std::optional<LegendsPickup> legendsN64Pickup(const formats::LegendsN64Fixture& 
         pickup.award = LegendsAward{LegendsRelic::LegendItem, subtype - 1};
         return pickup;
     }
+    if (kind == LegendsN64CoinRoomStrategy::kCoinKind) {
+        pickup.coin = LegendsN64CoinRoomStrategy::coinOf(identity);
+        return pickup.coin ? std::optional{pickup} : reject("N64 coin has an unknown identity");
+    }
     if (amount == 0 || (amount < 0 && kind != 4)) {
         return reject("N64 pickup has no positive grant");
     }
@@ -176,8 +181,6 @@ std::optional<LegendsPickup> legendsN64Pickup(const formats::LegendsN64Fixture& 
         }
         return reject("N64 powerup has no verified GDL mechanics mapping");
     } else {
-        // Death, character coins, combined key/potion bundles,
-        // and trigger/script awards need their own native gameplay consumers.
         return reject("N64 pickup requires an unsupported native gameplay consumer");
     }
     return pickup;

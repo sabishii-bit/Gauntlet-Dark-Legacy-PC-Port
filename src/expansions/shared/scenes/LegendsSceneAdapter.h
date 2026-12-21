@@ -43,6 +43,7 @@
 #include "expansions/n64/level/LegendsUnlocks.h"
 #include "expansions/n64/level/LegendsWorldMotion.h"
 #include "expansions/shared/formats/LegendsMap.h"
+#include "expansions/shared/level/LegendsCoinRoomStrategy.h"
 #include "expansions/shared/level/LegendsContainers.h"
 #include "expansions/shared/level/LegendsFixtureEvents.h"
 #include "expansions/shared/level/LegendsGates.h"
@@ -162,6 +163,8 @@ public:
         return m_dreamcastCameraMarkers;
     }
     std::span<const LegendsPickup> pickups() const { return m_pickups; }
+    void prepareCoinRoom(const LegendsCoinRoomStrategy& room);
+    const LegendsDreamcastStage* dreamcastStage(std::string_view map) const;
     std::span<const ImportedTransporter> transporters() const { return m_transporters; }
     std::span<const ImportedGenerator> generators() const { return m_generators; }
     std::span<const ImportedActor> actors() const { return m_actors; }

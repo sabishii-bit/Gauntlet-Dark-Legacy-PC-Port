@@ -18,6 +18,7 @@
 #include "expansions/n64/level/LegendsAdvice.h"
 #include "expansions/n64/level/LegendsBlast.h"
 #include "expansions/n64/level/LegendsSumner.h"
+#include "expansions/shared/level/LegendsCoinRoomStrategy.h"
 #include "expansions/shared/level/LegendsTowerSections.h"
 #include "expansions/shared/scenes/LegendsPreview.h"
 #include "game/bosses/LegendProfile.h"
@@ -202,6 +203,11 @@ public:
         return {pads.begin(), pads.end()};
     }
     void playTransporterSound() override;
+    std::optional<ImportedChallenge> challenge() const override;
+    bool playChallengeCue(s32 second) override;
+    bool endChallenge() override;
+    std::vector<ImportedClassUnlock> takeClassUnlocks() override;
+    bool mayUnlockClasses() const override;
     /** Stops the level's ambience and every sound of its scenery still playing, and leaves
      * its announcer speaking: the screen shown while the next level loads has the rest of
      * the stage to itself, as the original's scene reset leaves it. The sounds start again
@@ -251,7 +257,12 @@ private:
     /** Takes over a Dreamcast phrase still playing from the previous level, if any. */
     bool continueDreamcastSpeechFrom(LegendsLevel& previous);
     void updateExitReminder(std::span<const CharacterSave* const> party);
+    void openCoinRoom(std::span<const u8> program);
+    void takeCoin(const LegendsPickup& pickup, ImportedPickup& receipt, const PlayerActor& taker,
+                  std::span<PlayerActor* const> party);
     LegendsPreview m_world;
+    std::unique_ptr<LegendsCoinRoomStrategy> m_coinRoom;
+    std::vector<ImportedClassUnlock> m_classUnlocks;
     std::unique_ptr<DialoguePresentation> m_messageStyle;
     const StringTable* m_strings = nullptr; ///< borrowed from the hosting scene's services
     f64 m_entranceSeconds = 0;

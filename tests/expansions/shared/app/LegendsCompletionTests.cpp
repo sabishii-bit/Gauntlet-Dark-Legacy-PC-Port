@@ -66,13 +66,16 @@ struct CompletionFixture {
                                         : mapName == "levelh1" ? "levelh4"
                                         : mapName == "levelh2" ? "levelh5"
                                         : mapName == "levelh3" ? "levelh6"
+                                        : mapName == "town1"   ? "secret2"
                                         : n64                  ? (tower ? "mount1" : "tower2")
                                                                : (tower ? "levelb1" : "levelt1");
         if (n64) {
-            const auto found =
-                std::ranges::find(adapter->portals(), destination, &formats::LegendsN64Portal::map);
-            REQUIRE(found != adapter->portals().end());
-            exitPosition = found->position;
+            if (!mapName.starts_with("secret")) {
+                const auto found = std::ranges::find(adapter->portals(), destination,
+                                                     &formats::LegendsN64Portal::map);
+                REQUIRE(found != adapter->portals().end());
+                exitPosition = found->position;
+            }
         } else if (mapName != "levele2" && mapName != "levelf2") {
             const auto found = std::ranges::find(adapter->dreamcastPortals(), destination,
                                                  &LegendsDreamcastPortal::map);
@@ -529,6 +532,31 @@ TEST_CASE("Native completion Done and recovery menus preserve the admitted depar
             }
         }
     }
+}
+
+TEST_CASE("An N64 coin room's clock sends its party through the tally to the Tower",
+          "[legends][legends-completion][coin-room][assets]") {
+    CompletionFixture fixture{LegendsPlatform::N64, false, "secret4"};
+    auto& scene = fixture.scene;
+    REQUIRE(scene.challenge().state() == SecretChallenge::State::Collecting);
+    CHECK(scene.challenge().duration() == 54);
+    REQUIRE(scene.update(1.0 / 60, {}) == PlayOutcome::Running);
+    CHECK(scene.challenge().remaining() < 53.5f);
+    PlayOutcome outcome = PlayOutcome::Running;
+    for (s32 tick = 0; tick < 60 * 70 && outcome == PlayOutcome::Running; ++tick) {
+        outcome = scene.update(1.0 / 60, {});
+    }
+    REQUIRE(outcome == PlayOutcome::Travel);
+    REQUIRE(fixture.native->destination() == "tower2");
+    const auto completion = completedLegendsTravel(scene);
+    REQUIRE(completion);
+    CHECK(completion->destination.filename() == "tower2");
+    CHECK(completion->party[0]
+              .save.progress()
+              .legendsProgress(LegendsPlatform::N64)
+              .hasCompleted("secret4"));
+    REQUIRE(completion->results.size() == 1);
+    CHECK(completion->results[0].totals[0] == 650);
 }
 
 TEST_CASE("Native tower departures do not open completion menus",

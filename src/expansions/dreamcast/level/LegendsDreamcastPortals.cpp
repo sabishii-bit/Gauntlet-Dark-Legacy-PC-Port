@@ -132,7 +132,12 @@ void LegendsDreamcastPortalPolicy::addWorld(std::span<const u8> bytes) {
             // SetItem's exit parser (8c0a2000) uses the numeric suffix, not
             // the row's ordinal within LEVL. The table still admits the code.
             const s32 stage = number - '1';
-            additions.push_back({std::move(name), world, stage, stageOrder(world, stage)});
+            constexpr s32 kCoinRoom = 4;
+            const s32 flags = readS32LE(bytes, at - 8);
+            const s32 seconds = static_cast<s16>(readU16LE(bytes, at + 4));
+            additions.push_back(
+                {std::move(name), world, stage, stageOrder(world, stage),
+                 (flags & kCoinRoom) != 0 && seconds > 0 ? std::optional{seconds} : std::nullopt});
         }
     }
     m_stages.insert(m_stages.end(), additions.begin(), additions.end());

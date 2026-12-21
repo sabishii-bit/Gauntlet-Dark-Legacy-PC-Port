@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/core/Types.h"
 #include "engine/math/Math.h"
 
 namespace gdl::formats {
@@ -39,6 +40,8 @@ std::optional<std::string> legendsN64Destination(std::span<const u8> program, u3
  * A source map absent from the native tables is not assigned a guessed route. */
 std::optional<std::string> legendsN64ExitDestination(std::span<const u8> program, u32 destination,
                                                      std::string_view sourceMap);
+
+std::optional<s32> legendsN64CoinRoomSeconds(std::span<const u8> program, std::string_view map);
 
 /** Native subtype5 level exits only. Subtype6 secret-level returns need their
  * separate campaign-return context and are deliberately not admitted here. */

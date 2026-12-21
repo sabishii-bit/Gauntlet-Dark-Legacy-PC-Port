@@ -292,11 +292,27 @@ TEST_CASE("N64 item adapter refuses inactive malformed and unsupported native co
     CHECK_FALSE(legendsN64Pickup(fixture));
     for (const auto& unsupported :
          {nativePickup(0x2101, 1, 0x10000), nativePickup(0x281d, 1, 0x190),
-          nativePickup(0x2707, 1, 0x1a4), nativePickup(0x2f01, 1, 0x10000280),
+          nativePickup(0x2706, 1, 0x1a6), nativePickup(0x2f01, 1, 0x10000280),
           nativePickup(0x2201, 1, 8)}) {
         CHECK_FALSE(legendsN64Pickup(unsupported, &reason));
         CHECK_FALSE(reason.empty());
     }
+}
+
+TEST_CASE("N64 character coins are counted coins, not wallet gold", "[legends][n64][items]") {
+    const auto tigress = legendsN64Pickup(nativePickup(0x2707, 1, 0x1a4));
+    REQUIRE(tigress);
+    CHECK(tigress->coin == u8{3});
+    CHECK(tigress->offer.kind == 0);
+    CHECK_FALSE(tigress->award);
+    const auto minotaur = legendsN64Pickup(nativePickup(0x2704, 1, 0x1a1));
+    REQUIRE(minotaur);
+    CHECK(minotaur->coin == u8{0});
+    CharacterSave save;
+    auto taken = *minotaur;
+    CHECK(takeLegendsPickup(taken, LegendsPlatform::N64, save).took());
+    CHECK(save.gold == 0);
+    CHECK(save.progress().legendsProgress(LegendsPlatform::N64).coins[0] == 1);
 }
 
 TEST_CASE("N64 item grants preserve GDL capacity refusals and partial key stacks",
@@ -389,6 +405,6 @@ TEST_CASE("Native N64 map placements retain exact pickup indices and known grant
     for (const u16 key : unsupported) {
         INFO(key);
         const u16 kind = key >> 8U;
-        CHECK((kind == 0x21 || kind == 0x27 || kind == 0x28 || kind == 0x2f));
+        CHECK((kind == 0x21 || kind == 0x28 || kind == 0x2f));
     }
 }

@@ -1,0 +1,35 @@
+#pragma once
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "engine/core/Types.h"
+
+#include "expansions/shared/level/LegendsItems.h"
+#include "game/characters/CharacterSave.h"
+#include "game/level/ImportedChallenge.h"
+
+namespace gdl::game {
+
+struct LegendsCoinTaking {
+    std::optional<ImportedCoinCount> count;
+    u16 unlock = 0;
+    bool partyUnlock = false;
+    std::optional<u32> sound;
+    bool operator==(const LegendsCoinTaking&) const = default;
+};
+
+class LegendsCoinRoomStrategy {
+public:
+    virtual ~LegendsCoinRoomStrategy() = default;
+    virtual ImportedChallenge challenge() const = 0;
+    virtual u16 unlockable() const = 0;
+    virtual void prepare(LegendsPickup& pickup) const = 0;
+    virtual LegendsCoinTaking take(const LegendsPickup& pickup, s32 player,
+                                   const CharacterSave& taker) = 0;
+    virtual std::vector<u32> cue(s32 second) const = 0;
+    virtual std::optional<std::string> exit() const = 0;
+};
+
+} // namespace gdl::game
