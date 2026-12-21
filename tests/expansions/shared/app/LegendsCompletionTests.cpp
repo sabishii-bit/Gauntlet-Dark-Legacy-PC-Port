@@ -571,6 +571,9 @@ TEST_CASE("An N64 secret entrance takes its party into the coin room with no tal
     CHECK(fixture.native->destination() == "secret2");
     CHECK(fixture.native->entersCoinRoom());
     CHECK_FALSE(completedLegendsTravel(fixture.scene));
+    auto party = fixture.scene.party();
+    fixture.native->completeTravel(party);
+    CHECK(party[0].save.progress().legendsProgress(LegendsPlatform::N64).hasCompleted("town1"));
 }
 
 TEST_CASE("A Dreamcast secret icon takes its party into the coin room with no tally",
@@ -580,6 +583,12 @@ TEST_CASE("A Dreamcast secret icon takes its party into the coin room with no ta
     CHECK(fixture.native->destination() == "levels1");
     CHECK(fixture.native->entersCoinRoom());
     CHECK_FALSE(completedLegendsTravel(fixture.scene));
+    auto party = fixture.scene.party();
+    fixture.native->completeTravel(party);
+    CHECK(party[0]
+              .save.progress()
+              .legendsProgress(LegendsPlatform::Dreamcast)
+              .hasCompleted("levelc3"));
     const auto entry = fixture.native->leaveSecretEntry();
     REQUIRE(entry);
     CHECK(entry->map == "levels1");
