@@ -127,6 +127,23 @@ TEST_CASE("Fifty Minotaur coins in one character's count unlock the Minotaur onc
     CHECK(room.level->takeClassUnlocks().empty());
 }
 
+TEST_CASE("A character who already holds fifty coins unlocks their class on entering a coin room",
+          "[legends][coin-room][n64][assets]") {
+    const Room room(LegendsPlatform::N64, "secret4");
+    CharacterSave save;
+    save.progress().legendsProgress(LegendsPlatform::N64).coins[3] = 50;
+    PlayerActor actor;
+    actor.spawn(1, save, nullptr, Vec3{0, 0, 0}, 0);
+    std::array<PlayerActor*, 1> party{&actor};
+    room.level->updateParty(party, 1.0f / 30, true);
+    CHECK(room.level->takeClassUnlocks() == std::vector<ImportedClassUnlock>{{1, 0x008}});
+    room.level->updateParty(party, 1.0f / 30, true);
+    CHECK(room.level->takeClassUnlocks().empty());
+    const Room castle(LegendsPlatform::N64, "castle1");
+    castle.level->updateParty(party, 1.0f / 30, true);
+    CHECK(castle.level->takeClassUnlocks().empty());
+}
+
 TEST_CASE("Each Dreamcast coin room counts the gold placed for the party's size",
           "[legends][coin-room][dreamcast][assets]") {
     struct Expected {

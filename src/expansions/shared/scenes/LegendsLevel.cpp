@@ -650,6 +650,7 @@ void LegendsLevel::updateParty(std::span<PlayerActor*> players, f32 seconds,
         updateSumner(players, seconds, false);
         return;
     }
+    unlockHeldClasses(players);
     bool readScroll = false;
     m_trapArmor.fill(0);
     for (auto* actor : players) {

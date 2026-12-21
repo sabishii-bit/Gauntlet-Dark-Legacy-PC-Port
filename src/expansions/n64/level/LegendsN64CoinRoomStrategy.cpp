@@ -48,6 +48,20 @@ ImportedChallenge LegendsN64CoinRoomStrategy::challenge() const {
             .countsLevelStart = true};
 }
 
+u16 LegendsN64CoinRoomStrategy::held(const CharacterSave& member) const {
+    if (member.character < 0 || member.character >= kClassCount) {
+        return 0;
+    }
+    const auto& coins = member.progress().legendsProgress(LegendsPlatform::N64).coins;
+    u16 mask = 0;
+    for (usize coin = 0; coin < coins.size() && coin < kClasses.size(); ++coin) {
+        if (coins[coin] >= LegendsProgress::kCoinLimit) {
+            mask |= maskOf(static_cast<u8>(coin));
+        }
+    }
+    return mask;
+}
+
 LegendsCoinTaking LegendsN64CoinRoomStrategy::take(const LegendsPickup& pickup, s32 /*player*/,
                                                    const CharacterSave& taker) {
     if (!pickup.coin || *pickup.coin >= kClasses.size() || taker.character < 0 ||

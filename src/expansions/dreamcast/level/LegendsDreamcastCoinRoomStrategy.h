@@ -39,6 +39,7 @@ public:
 
     ImportedChallenge challenge() const override;
     u16 unlockable() const override { return maskOf(m_room); }
+    u16 held(const CharacterSave& /*member*/) const override { return 0; }
     void prepare(LegendsPickup& pickup) const override;
     LegendsCoinTaking take(const LegendsPickup& pickup, s32 player,
                            const CharacterSave& taker) override;

@@ -25,6 +25,7 @@ public:
     virtual ~LegendsCoinRoomStrategy() = default;
     virtual ImportedChallenge challenge() const = 0;
     virtual u16 unlockable() const = 0;
+    virtual u16 held(const CharacterSave& member) const = 0;
     virtual void prepare(LegendsPickup& pickup) const = 0;
     virtual LegendsCoinTaking take(const LegendsPickup& pickup, s32 player,
                                    const CharacterSave& taker) = 0;

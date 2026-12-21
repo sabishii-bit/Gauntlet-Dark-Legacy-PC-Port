@@ -75,6 +75,25 @@ TEST_CASE("An N64 coin goes to its taker below fifty and unlocks the character a
     CHECK(save.progress().legendsProgress(LegendsPlatform::Dreamcast).coins[3] == 0);
 }
 
+TEST_CASE("A character already holding fifty of a coin unlocks its class in any N64 coin room",
+          "[legends][coin-room]") {
+    const LegendsN64CoinRoomStrategy room{0, 54, "tower2"};
+    CharacterSave save;
+    auto& coins = save.progress().legendsProgress(LegendsPlatform::N64).coins;
+    CHECK(room.held(save) == 0);
+    coins[3] = 49;
+    CHECK(room.held(save) == 0);
+    coins[3] = 50;
+    CHECK(room.held(save) == 0x008);
+    coins[4] = 50;
+    coins[0] = 50;
+    CHECK(room.held(save) == 0x109);
+    save.character = -1;
+    CHECK(room.held(save) == 0);
+    save.character = kClassCount;
+    CHECK(room.held(save) == 0);
+}
+
 TEST_CASE("N64 coin rooms hold one character's coins and their level table's seconds",
           "[legends][coin-room][assets]") {
     const auto root = test::dataDirectory().parent_path() / "assets/n64/extracted";

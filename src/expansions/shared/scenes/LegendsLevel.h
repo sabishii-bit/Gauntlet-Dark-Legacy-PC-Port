@@ -266,9 +266,11 @@ private:
                                                 std::span<const LegendsPortalVisitor> visitors);
     void takeCoin(const LegendsPickup& pickup, ImportedPickup& receipt, const PlayerActor& taker,
                   std::span<PlayerActor* const> party);
+    void unlockHeldClasses(std::span<PlayerActor* const> party);
     LegendsPreview m_world;
     std::unique_ptr<LegendsCoinRoomStrategy> m_coinRoom;
     std::vector<ImportedClassUnlock> m_classUnlocks;
+    u8 m_heldClassesGranted = 0;
     std::optional<std::string> m_coinRoomReturn;
     std::optional<LegendsSecretEntry> m_secretEntry;
     std::unique_ptr<DialoguePresentation> m_messageStyle;
