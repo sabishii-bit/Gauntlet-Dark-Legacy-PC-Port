@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <span>
+#include <utility>
 
 #include "engine/core/Types.h"
 #include "engine/io/NativeStateDigest.h"
@@ -140,6 +141,14 @@ bool PartyHud::postHelp(s32 id, usize index, std::span<PlayerRuntime> players,
                 AnnouncementSubject{save.character, save.color, PickupVoices::carriesPojo(save)});
         }
     }
+    return true;
+}
+
+bool PartyHud::postLines(std::vector<std::string> lines, s32 player) {
+    if (!m_sim.help.postLines(std::move(lines), player)) {
+        return false;
+    }
+    m_sim.helpPosition.reset();
     return true;
 }
 

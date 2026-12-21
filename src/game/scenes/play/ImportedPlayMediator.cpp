@@ -5,6 +5,8 @@
 
 #include "engine/core/Types.h"
 
+#include "game/widgets/ScrollBox.h"
+
 namespace gdl::game {
 void ImportedPlayMediator::suspendForImportedLevel(bool preserveImportedSpeech) {
     if (!preserveImportedSpeech && m_world && m_world->imported()) {
@@ -121,6 +123,10 @@ void ImportedPlayMediator::presentImportedPickups(ImportedLevel& imported) {
             }
 
             const auto index = static_cast<usize>(recipient - m_party.members().begin());
+            if (!receipt.helpText.empty() && m_level.services().strings) {
+                m_loot.postLines(index, ScrollBox::splitLines(
+                                            m_level.services().strings->get(receipt.helpText)));
+            }
             m_loot.presentTaken(receipt.offer, receipt.taking, receipt.name, index);
             if (receipt.coinCount) {
                 m_loot.showChallengeCount(index, *receipt.coinCount);

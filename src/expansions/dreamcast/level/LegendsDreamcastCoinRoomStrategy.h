@@ -23,6 +23,7 @@ public:
     static constexpr u32 kTickEnd = 0x15;
     static constexpr u32 kTimeRunningOut = 0x10023;
     static constexpr u32 kPickupSounds = 0x2f0000;
+    static constexpr std::string_view kAllGoldText = "legends.dreamcast.help.allGold";
 
     LegendsDreamcastCoinRoomStrategy(s32 seconds, s32 coins);
 

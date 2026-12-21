@@ -2,6 +2,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "engine/core/Types.h"
@@ -16,6 +17,7 @@ struct LegendsCoinTaking {
     std::optional<ImportedCoinCount> count;
     u16 unlock = 0;
     std::optional<u32> sound;
+    std::string_view help;
     bool operator==(const LegendsCoinTaking&) const = default;
 };
 

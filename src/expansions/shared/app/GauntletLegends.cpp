@@ -18,7 +18,6 @@
 #include "expansions/dreamcast/formats/LegendsDreamcastTexture.h"
 #include "expansions/dreamcast/scenes/LegendsDreamcastMovies.h"
 #include "expansions/n64/formats/LegendsN64Texture.h"
-#include "expansions/n64/level/LegendsAdvice.h"
 #include "expansions/n64/level/LegendsUnlocks.h"
 #include "expansions/n64/scenes/LegendsN64Music.h"
 #include "expansions/shared/app/LegendsCompletion.h"
@@ -27,6 +26,7 @@
 #include "expansions/shared/app/LegendsTravel.h"
 #include "expansions/shared/characters/LegendsVisit.h"
 #include "expansions/shared/formats/LegendsMap.h"
+#include "expansions/shared/level/LegendsAdvice.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
 #include "expansions/shared/scenes/LegendsMapCatalog.h"
 #include "game/app/Gauntlet.h"
@@ -403,12 +403,12 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
             }
             ClassDataSet classes;
             classes.load(m_options.unpackedDirectory / "pdata");
-            if (n64 && !m_legendsAdvice) {
+            if (!m_legendsAdvice) {
                 m_legendsAdvice = std::make_shared<LegendsAdviceState>();
             }
             auto native = std::make_shared<LegendsLevel>(renderDevice(), map, std::move(adapter),
                                                          files.root(), m_options.unpackedDirectory,
-                                                         n64 ? m_legendsAdvice : nullptr);
+                                                         m_legendsAdvice);
             native->initializeParty(party, m_unlocks.unlockedClasses());
             if (const auto* source = dynamic_cast<const LegendsLevel*>(imported);
                 opening.parksSource && source != nullptr) {

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <format>
+#include <utility>
 
 #include "engine/core/Types.h"
 #include "engine/io/NativeStateDigest.h"
@@ -332,6 +333,21 @@ const HelpMessageSpec* HelpMessages::post(s32 id, s32 player, std::span<const He
     m_speaker = speaker;
     m_ticksLeft = static_cast<s32>(m_lines.size()) * kTicksPerLine + kTicksOver;
     return spec;
+}
+
+bool HelpMessages::postLines(std::vector<std::string> lines, s32 player) {
+    constexpr s32 kPriority = HelpMessageSpec{}.priority;
+    if (lines.empty() || (showing() && m_priority >= kPriority)) {
+        return false;
+    }
+    m_lines = std::move(lines);
+    m_id = -1;
+    m_priority = kPriority;
+    m_player = player;
+    m_number = -1;
+    m_speaker = {};
+    m_ticksLeft = static_cast<s32>(m_lines.size()) * kTicksPerLine + kTicksOver;
+    return true;
 }
 
 std::optional<HelpMessages::Look> HelpMessages::look() const {

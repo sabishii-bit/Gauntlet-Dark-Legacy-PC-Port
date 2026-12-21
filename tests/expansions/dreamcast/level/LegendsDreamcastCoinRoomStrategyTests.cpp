@@ -1,12 +1,14 @@
 #include <array>
 #include <filesystem>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/assets/StringTable.h"
 #include "engine/io/File.h"
 
 #include "TestSupport.h"
@@ -98,13 +100,46 @@ TEST_CASE("A Dreamcast room counts down the gold placed for the party and unlock
     CHECK(first.count == ImportedCoinCount{-1, 1, 3});
     CHECK(first.unlock == 0);
     CHECK(first.sound == 0x2f0003U);
-    CHECK(room.take(gold(100), 0, taker).count == ImportedCoinCount{-1, 2, 3});
+    CHECK(first.help.empty());
+    const auto second = room.take(gold(100), 0, taker);
+    CHECK(second.count == ImportedCoinCount{-1, 2, 3});
+    CHECK(second.help.empty());
     const auto last = room.take(gold(500), 3, taker);
     CHECK(last.count == ImportedCoinCount{-1, 3, 3});
     CHECK(last.unlock == 0);
     CHECK(last.sound == 0x2f000bU);
+    CHECK(last.help == LegendsDreamcastCoinRoomStrategy::kAllGoldText);
     CHECK(room.coinsLeft() == 0);
     CHECK(room.take(gold(50), 0, taker) == LegendsCoinTaking{});
+}
+
+TEST_CASE("Finding all of a Dreamcast room's gold says so in the Dreamcast's words",
+          "[legends][coin-room][dreamcast][help-lines]") {
+    StringTable text;
+    REQUIRE(text.load(test::dataDirectory() / "text", "en"));
+    REQUIRE(text.has(LegendsDreamcastCoinRoomStrategy::kAllGoldText));
+    CHECK(text.get(LegendsDreamcastCoinRoomStrategy::kAllGoldText) ==
+          "YOU HAVE FOUND ALL THE GOLD");
+    CHECK(LegendsDreamcastCoinRoomStrategy::kAllGoldText.starts_with("legends.dreamcast."));
+}
+
+TEST_CASE("The all-the-gold line matches 1ST_READ.BIN's help 0x70",
+          "[legends][coin-room][dreamcast][help-lines][assets]") {
+    const auto path =
+        test::dataDirectory().parent_path() / "assets/dreamcast/extracted/disc/1ST_READ.BIN";
+    if (!std::filesystem::exists(path)) {
+        SKIP("optional Dreamcast executable is not installed");
+    }
+    const std::vector<u8> image = readFile(path);
+    constexpr u32 kBase = 0x8c010000;
+    constexpr u32 kAllGold = 0x8c128ab8;
+    std::string found;
+    for (usize at = kAllGold - kBase; at < image.size() && image[at] != 0; ++at) {
+        found.push_back(static_cast<char>(image[at]));
+    }
+    StringTable text;
+    REQUIRE(text.load(test::dataDirectory() / "text", "en"));
+    CHECK(text.get(LegendsDreamcastCoinRoomStrategy::kAllGoldText) == found);
 }
 
 TEST_CASE("A Dreamcast room takes its coins even with a full wallet",

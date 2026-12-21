@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <utility>
 
 #include "engine/core/Types.h"
 
@@ -40,6 +41,11 @@ bool PlayHudFacade::postHelp(s32 id, usize index, s32 number) {
         return false;
     }
     return m_party.postHelp(m_hud, m_audio, id, index, number);
+}
+
+bool PlayHudFacade::postLines(usize index, std::vector<std::string> lines) {
+    return index < m_party.size() &&
+           m_hud.postLines(std::move(lines), m_party.member(index).actor.player());
 }
 
 void PlayHudFacade::advanceRuneMeter() {

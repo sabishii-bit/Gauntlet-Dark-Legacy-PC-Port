@@ -138,6 +138,9 @@ void LegendsLevel::takeCoin(const LegendsPickup& pickup, ImportedPickup& receipt
     if (coin.unlock != 0) {
         m_classUnlocks.push_back({taker.player(), coin.unlock});
     }
+    if (!coin.help.empty() && m_advice->admitGoldFound(paths::utf8(m_directory.filename()))) {
+        receipt.helpText = coin.help;
+    }
 }
 
 } // namespace gdl::game

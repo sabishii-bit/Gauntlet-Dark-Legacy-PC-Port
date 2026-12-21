@@ -1,10 +1,12 @@
 #include <memory>
 #include <span>
+#include <string>
 #include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/assets/StringTable.h"
 #include "engine/core/Types.h"
 
 #include "FakeRenderDevice.h"
@@ -139,6 +141,44 @@ TEST_CASE("An imported level's class unlocks reach the taker's save and the prof
     CHECK(counts[0].count == 12);
     CHECK(counts[0].total == 50);
     CHECK(stage.hudLayer.hud().pickups().counts(1)[0].count == 0);
+}
+
+TEST_CASE("An imported pickup's help line goes up silent over its taker",
+          "[play-parts][challenge][help-lines]") {
+    test::FakeRenderDevice device;
+    test::PlayFixture stage;
+    StringTable strings;
+    REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
+    GameServices services;
+    services.unpackedRoot = test::scratchDirectory("imported-help-lines");
+    services.strings = &strings;
+    stage.session.bindServices(services);
+    ImportedPlayMediator subject{stage.session, stage.party,     stage.dialogue, stage.travel,
+                                 stage.output,  stage.encounter, stage.loot};
+    subject.connectLevel(&stage.world);
+    auto imported = std::make_shared<UnlockingRoom>();
+    LevelRef level;
+    level.realm = "Imported";
+    level.name = "room";
+    WorldCollision collision;
+    collision.build({{{0, 1, 0}, {Vec3{-20, 0, -20}, Vec3{-20, 0, 20}, Vec3{20, 0, -20}}, 0, 4}});
+    auto layout = WorldLayout::fromDecoded(
+        {}, {{.kind = LocatorKind::Start, .position = {0, 0, 0}}}, {-20, 0, -20}, {20, 10, 20});
+    REQUIRE(stage.world.loadImported(device, services.unpackedRoot, level, std::move(layout),
+                                     std::move(collision), imported));
+    stage.add(1);
+    stage.add(3);
+    ImportedPickup coin;
+    coin.player = 3;
+    coin.helpText = "legends.dreamcast.help.allGold";
+    imported->pickups.push_back(coin);
+    auto subjects = stage.cameras.partySubjects(Vec3(0));
+    subject.advanceImportedLevel(1.0f / 60, subjects, SessionInputs::Frame{});
+    const auto& help = stage.hudLayer.hud().help();
+    REQUIRE(help.showing());
+    CHECK(help.player() == 3);
+    CHECK(help.lines() == std::vector<std::string>{"YOU HAVE FOUND ALL THE GOLD"});
+    CHECK_FALSE(stage.dialogue.messageActive());
 }
 
 TEST_CASE("Only a class new to the profile is announced, once", "[play-parts][challenge]") {

@@ -496,6 +496,7 @@ add_executable(tests
     expansions/shared/hud/LegendsHudArtTests.cpp
     expansions/shared/hud/LegendsHudClockTests.cpp
     expansions/shared/hud/LegendsHudStyleIdsTests.cpp
+    expansions/shared/level/LegendsAdviceTests.cpp
     expansions/shared/level/LegendsContainersTests.cpp
     expansions/shared/level/LegendsGatesTests.cpp
     expansions/shared/level/LegendsItemsTests.cpp

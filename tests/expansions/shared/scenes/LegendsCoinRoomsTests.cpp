@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -52,7 +53,8 @@ struct Room {
     formats::LegendsMap map;
     std::unique_ptr<LegendsLevel> level;
 
-    Room(LegendsPlatform platform, std::string_view name, s32 players = 1) {
+    Room(LegendsPlatform platform, std::string_view name, s32 players = 1,
+         std::shared_ptr<LegendsAdviceState> advice = {}) {
         const auto directory = roomDirectory(platform, name);
         const auto characters = test::assetOrSkip("PLAYERS").parent_path();
         if (!std::filesystem::is_directory(directory)) {
@@ -60,8 +62,8 @@ struct Room {
         }
         map = parseRoom(platform, directory);
         auto adapter = LegendsSceneAdapter::load(device, platform, directory, map, players);
-        level =
-            std::make_unique<LegendsLevel>(device, map, std::move(adapter), directory, characters);
+        level = std::make_unique<LegendsLevel>(device, map, std::move(adapter), directory,
+                                               characters, std::move(advice));
     }
 };
 
@@ -179,6 +181,44 @@ TEST_CASE("Each Dreamcast coin room counts the gold placed for the party and unl
             CHECK(placed == expected.coins[static_cast<usize>(players - 1)]);
         }
     }
+}
+
+TEST_CASE("A Dreamcast room's last coin says all the gold is found, once a room for a party",
+          "[legends][coin-room][dreamcast][help-lines][assets]") {
+    auto advice = std::make_shared<LegendsAdviceState>();
+    const auto collectAll = [&](std::string_view map) {
+        const Room room(LegendsPlatform::Dreamcast, map, 1, advice);
+        CharacterSave save;
+        PlayerActor actor;
+        actor.spawn(0, save, nullptr, Vec3{0}, 0);
+        std::array<PlayerActor*, 1> party{&actor};
+        std::vector<std::string> lines;
+        const auto& pickups = room.level->adapter().pickups();
+        for (usize i = 0; i < pickups.size(); ++i) {
+            if (!pickups[i].takenWhenFull || pickups[i].collected) {
+                continue;
+            }
+            actor.place(pickups[i].position);
+            room.level->updateParty(party, 1.0f / 60, true);
+            for (const auto& receipt : room.level->takePickups()) {
+                CHECK((receipt.helpText.empty() || receipt.player == 0));
+                if (!receipt.helpText.empty()) {
+                    lines.push_back(receipt.helpText);
+                }
+            }
+        }
+        CHECK(std::ranges::all_of(pickups, [](const LegendsPickup& pickup) {
+            return !pickup.takenWhenFull || pickup.collected;
+        }));
+        return lines;
+    };
+    const std::vector<std::string> said{"legends.dreamcast.help.allGold"};
+    CHECK(collectAll("levels1") == said);
+    CHECK(collectAll("levels1").empty());
+    CHECK(collectAll("levels2") == said);
+    CHECK(collectAll("levels1") == said);
+    *advice = {};
+    CHECK(collectAll("levels1") == said);
 }
 
 TEST_CASE("An N64 level never unlocks a class by the Dreamcast's level 25",

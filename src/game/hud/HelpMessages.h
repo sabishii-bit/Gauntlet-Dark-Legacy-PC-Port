@@ -166,6 +166,7 @@ public:
      * `number` fills a "%d"; `speaker` the colour and class a message names. */
     const HelpMessageSpec* post(s32 id, s32 player, std::span<const HelpReader> party,
                                 s32 number = -1, HelpSpeaker speaker = {});
+    bool postLines(std::vector<std::string> lines, s32 player);
     void update(s32 ticks);
 
     bool showing() const { return m_ticksLeft > 0; }

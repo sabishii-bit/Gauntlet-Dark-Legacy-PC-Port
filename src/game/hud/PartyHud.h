@@ -5,6 +5,8 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
+#include <vector>
 
 #include "engine/assets/MessageTable.h"
 #include "engine/core/Types.h"
@@ -72,6 +74,7 @@ public:
     void focusPickup(const PlayerActor& actor, s32 kind, u32 flags);
     bool postHelp(s32 id, usize index, std::span<PlayerRuntime> players, LevelSoundscape& audio,
                   s32 number = -1, std::optional<Vec3> position = std::nullopt);
+    bool postLines(std::vector<std::string> lines, s32 player);
     static StatusBoxView status(s32 player, std::span<const PlayerRuntime> players,
                                 const PowerupSelector* selector = nullptr);
     /** Shows the bosses' keys in the boxes a while (a level opening, a runestone found). */

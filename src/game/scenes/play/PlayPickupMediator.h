@@ -1,5 +1,8 @@
 #pragma once
 #include <span>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "engine/core/SpecialMembers.h"
 #include "engine/core/Types.h"
@@ -34,6 +37,9 @@ public:
         m_combat.presentTaken(*this, m_hudLayer, offer, taking, name, index);
     }
     bool postHelp(s32 id, usize index) { return m_hudLayer.postHelp(id, index); }
+    bool postLines(usize index, std::vector<std::string> lines) {
+        return m_hudLayer.postLines(index, std::move(lines));
+    }
     bool openMessage(std::string_view name, usize page) {
         return m_dialogue.openMessage(name, page);
     }

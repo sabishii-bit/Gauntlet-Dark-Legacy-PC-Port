@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -48,6 +49,7 @@ public:
           m_dialogue(dialogueRef), m_travel(travelRef), m_cameras(camerasRef) {}
 
     bool postHelp(s32 id, usize index, s32 number = -1);
+    bool postLines(usize index, std::vector<std::string> lines);
     void advanceRuneMeter();
     std::optional<ChallengeHud::Look> hourglassLook() const;
     HudView hudView(const Mat4& clip, const Mat4& canvasProjection, f32 width, f32 height,

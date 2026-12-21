@@ -58,6 +58,9 @@ LegendsCoinTaking LegendsDreamcastCoinRoomStrategy::take(const LegendsPickup& pi
     LegendsCoinTaking taking;
     taking.count = ImportedCoinCount{-1, m_placed - m_left, m_placed};
     taking.sound = pickupSound(player, pickup.offer.amount);
+    if (m_left == 0) {
+        taking.help = kAllGoldText;
+    }
     return taking;
 }
 

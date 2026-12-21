@@ -316,6 +316,32 @@ TEST_CASE("a help message goes up once for the party, a second a line and a half
     REQUIRE_FALSE(help.showing());
 }
 
+TEST_CASE("lines of their own go up silent for one player and give way to what outranks them",
+          "[game][help][help-lines]") {
+    MessageTable strings;
+    loadStrings("help-lines", strings);
+    HelpMessages help;
+    CHECK_FALSE(help.postLines({}, 2));
+    REQUIRE(help.postLines({"YOU HAVE FOUND ALL THE GOLD"}, 2));
+    CHECK(help.showing());
+    CHECK(help.player() == 2);
+    CHECK(help.lines() == std::vector<std::string>{"YOU HAVE FOUND ALL THE GOLD"});
+    CHECK_FALSE(help.postLines({"AGAIN"}, 1));
+    help.setTexts(&strings);
+    std::vector<s32> seen;
+    const std::array<HelpReader, 1> party{HelpReader{2, &seen}};
+    CHECK(help.post(HelpMessages::kDoorNeedsKey, 2, party) == nullptr);
+    CHECK(help.post(HelpMessages::kFirstTurboName, 2, party) != nullptr);
+    CHECK(help.lines() == std::vector<std::string>{"FIRE ARC"});
+    help.clear();
+    REQUIRE(help.postLines({"YOU HAVE FOUND ALL THE GOLD"}, 0));
+    CHECK(seen == std::vector<s32>{HelpMessages::kFirstTurboName});
+    help.update(HelpMessages::kTicksPerLine + HelpMessages::kTicksOver - 1);
+    CHECK(help.showing());
+    help.update(1);
+    CHECK_FALSE(help.showing());
+}
+
 TEST_CASE("the legend items are named by the realm they are for, and a rune held is news",
           "[game][help]") {
     const HelpMessageSpec* axe = HelpMessages::specOf(HelpMessages::kFirstLegendName + 2);
