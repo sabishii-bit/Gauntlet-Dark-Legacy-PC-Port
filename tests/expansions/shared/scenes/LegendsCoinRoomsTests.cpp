@@ -82,7 +82,7 @@ TEST_CASE("Each N64 coin room holds one character's coins against its own clock"
                                               {"secret6", 2, 125, 106, 10}}};
     for (const auto& expected : kRooms) {
         CAPTURE(expected.map);
-        Room room(LegendsPlatform::N64, expected.map);
+        const Room room(LegendsPlatform::N64, expected.map);
         CHECK(coinsOf(room.level->adapter()) == expected.coins);
         CHECK(coinsOf(room.level->adapter(), expected.coin) == expected.coins);
         CHECK(room.level->challenge() ==
@@ -91,7 +91,7 @@ TEST_CASE("Each N64 coin room holds one character's coins against its own clock"
                                 .countsLevelStart = true});
         CHECK(room.level->mayUnlockClasses());
     }
-    Room castle(LegendsPlatform::N64, "castle1");
+    const Room castle(LegendsPlatform::N64, "castle1");
     CHECK_FALSE(castle.level->challenge());
     CHECK_FALSE(castle.level->mayUnlockClasses());
     CHECK(coinsOf(castle.level->adapter()) == 0);
@@ -99,7 +99,7 @@ TEST_CASE("Each N64 coin room holds one character's coins against its own clock"
 
 TEST_CASE("Fifty Minotaur coins in one character's count unlock the Minotaur once",
           "[legends][coin-room][n64][assets]") {
-    Room room(LegendsPlatform::N64, "secret4");
+    const Room room(LegendsPlatform::N64, "secret4");
     CharacterSave save;
     save.progress().legendsProgress(LegendsPlatform::N64).coins[0] = 49;
     PlayerActor actor;
@@ -143,7 +143,7 @@ TEST_CASE("Each Dreamcast coin room counts the gold placed for the party's size"
     for (const auto& expected : kRooms) {
         for (s32 players = 1; players <= 4; ++players) {
             CAPTURE(expected.map, players);
-            Room room(LegendsPlatform::Dreamcast, expected.map, players);
+            const Room room(LegendsPlatform::Dreamcast, expected.map, players);
             const auto challenge = room.level->challenge();
             REQUIRE(challenge);
             CHECK(challenge->rewardClass == expected.rewardClass);

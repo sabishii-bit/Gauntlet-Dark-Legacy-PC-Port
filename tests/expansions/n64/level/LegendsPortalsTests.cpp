@@ -40,7 +40,7 @@ TEST_CASE("An N64 secret entrance waits one second for the whole living party",
     }
     CHECK(ticks == 30);
     CHECK(motion.phase() == LegendsPortalMotion::Phase::Departed);
-    formats::LegendsN64Portal exit;
+    const formats::LegendsN64Portal exit{};
     auto ordinary = legendsN64PortalMotion(exit, 0, false, false);
     CHECK_FALSE(ordinary.advance(kTick, 0b01, 0b01));
     ticks = 0;
