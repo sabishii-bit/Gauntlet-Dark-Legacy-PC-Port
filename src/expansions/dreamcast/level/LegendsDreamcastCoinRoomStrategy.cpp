@@ -6,8 +6,10 @@
 
 namespace gdl::game {
 
-LegendsDreamcastCoinRoomStrategy::LegendsDreamcastCoinRoomStrategy(s32 seconds, s32 coins)
-    : m_seconds(std::max(seconds, 0)), m_placed(std::max(coins, 0)), m_left(m_placed) {}
+LegendsDreamcastCoinRoomStrategy::LegendsDreamcastCoinRoomStrategy(s32 seconds, s32 coins,
+                                                                   bool stuns)
+    : m_seconds(std::max(seconds, 0)), m_placed(std::max(coins, 0)), m_left(m_placed),
+      m_stuns(stuns) {}
 
 std::optional<u32> LegendsDreamcastCoinRoomStrategy::pickupSound(s32 player, s32 value) {
     if (player < 0 || player >= LegendsPortalVisitor::kSeats) {
@@ -34,7 +36,8 @@ LegendsDreamcastCoinRoomStrategy::of(const LegendsDreamcastStage& stage,
         return std::nullopt;
     }
     const auto coins = std::ranges::count_if(pickups, &LegendsDreamcastCoinRoomStrategy::counts);
-    return LegendsDreamcastCoinRoomStrategy{*stage.coinSeconds, static_cast<s32>(coins)};
+    return LegendsDreamcastCoinRoomStrategy{*stage.coinSeconds, static_cast<s32>(coins),
+                                            stage.stuns};
 }
 
 ImportedChallenge LegendsDreamcastCoinRoomStrategy::challenge() const {

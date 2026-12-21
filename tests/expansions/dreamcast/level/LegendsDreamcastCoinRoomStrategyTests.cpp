@@ -86,6 +86,24 @@ TEST_CASE("A Dreamcast room's clock runs its seconds and ticks as the Dreamcast'
     CHECK_FALSE(room.exit());
 }
 
+TEST_CASE("A Dreamcast room opens with its banner's voice, the Stun room's its own",
+          "[legends][coin-room][dreamcast][opening-voice]") {
+    CHECK(LegendsDreamcastCoinRoomStrategy{45, 23}.openingVoice() == "S_GRABGOLD");
+    CHECK(LegendsDreamcastCoinRoomStrategy{35, 23, true}.openingVoice() == "S_SHOTSSTUN");
+    LegendsDreamcastPortalPolicy policy;
+    const std::array<Row, 2> secret{{{"S1", 4, 45}, {"S2", 5, 35}}};
+    policy.addWorld(world(12, secret));
+    REQUIRE(policy.find("levels1"));
+    REQUIRE(policy.find("levels2"));
+    CHECK_FALSE(policy.find("levels1")->stuns);
+    CHECK(policy.find("levels2")->stuns);
+    const std::array pickups{gold(50)};
+    CHECK(LegendsDreamcastCoinRoomStrategy::of(*policy.find("levels1"), pickups)->openingVoice() ==
+          LegendsDreamcastCoinRoomStrategy::kGrabGoldVoice);
+    CHECK(LegendsDreamcastCoinRoomStrategy::of(*policy.find("levels2"), pickups)->openingVoice() ==
+          LegendsDreamcastCoinRoomStrategy::kShotsStunVoice);
+}
+
 TEST_CASE("A Dreamcast room counts down the gold placed for the party and unlocks no class",
           "[legends][coin-room][dreamcast]") {
     LegendsDreamcastCoinRoomStrategy room{45, 3};
@@ -206,6 +224,7 @@ TEST_CASE("The Dreamcast's five coin rooms keep their own seconds",
         REQUIRE(stage);
         CHECK(stage->world == 12);
         CHECK(stage->coinSeconds == seconds);
+        CHECK(stage->stuns == (map == "levels2"));
     }
 }
 } // namespace

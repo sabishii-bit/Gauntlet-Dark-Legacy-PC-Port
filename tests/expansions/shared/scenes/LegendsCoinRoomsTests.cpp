@@ -10,6 +10,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/audio/AudioMixer.h"
+#include "engine/audio/SoundPlayer.h"
 #include "engine/io/AssetLocator.h"
 #include "engine/io/File.h"
 
@@ -219,6 +221,49 @@ TEST_CASE("A Dreamcast room's last coin says all the gold is found, once a room 
     CHECK(collectAll("levels1") == said);
     *advice = {};
     CHECK(collectAll("levels1") == said);
+}
+
+TEST_CASE("A Dreamcast room's banner voice speaks once, as its level start ends",
+          "[legends][coin-room][dreamcast][opening-voice][assets]") {
+    const auto opening = [](std::string_view map, u32 call) {
+        CAPTURE(map);
+        const Room room(LegendsPlatform::Dreamcast, map);
+        AudioMixer mixer{48000};
+        SoundPlayer output{mixer};
+        std::vector<SoundPlayer::Event> events;
+        const SoundPlayer::Capture observe{&output,
+                                           [&](const auto& event) { events.push_back(event); }};
+        const auto spoken = [&] {
+            return std::ranges::count_if(events, [&](const SoundPlayer::Event& event) {
+                return event.bank == "dreamcast/announce" && event.call == call;
+            });
+        };
+        CHECK(room.level->openingVoice().empty());
+        room.level->playSounds(output, Vec3{0});
+        CHECK(spoken() == 0);
+        CharacterSave save;
+        PlayerActor actor;
+        actor.spawn(0, save, nullptr, Vec3{0}, 0);
+        std::array<PlayerActor*, 1> party{&actor};
+        room.level->updateParty(party, 1.0f / 60, true);
+        CHECK_FALSE(room.level->openingVoice().empty());
+        room.level->playSounds(output, Vec3{0});
+        CHECK(spoken() == 1);
+        CHECK(room.level->openingVoice().empty());
+        room.level->updateParty(party, 1.0f / 60, true);
+        room.level->playSounds(output, Vec3{0});
+        CHECK(spoken() == 1);
+        room.level->stopSounds();
+    };
+    opening("levels1", 0x60);
+    opening("levels2", 0x4d);
+    const Room castle(LegendsPlatform::Dreamcast, "levela1");
+    CharacterSave save;
+    PlayerActor actor;
+    actor.spawn(0, save, nullptr, Vec3{0}, 0);
+    std::array<PlayerActor*, 1> party{&actor};
+    castle.level->updateParty(party, 1.0f / 60, true);
+    CHECK(castle.level->openingVoice().empty());
 }
 
 TEST_CASE("An N64 level never unlocks a class by the Dreamcast's level 25",

@@ -38,6 +38,7 @@ public:
                            const CharacterSave& taker) override;
     std::vector<u32> cue(s32 /*second*/) const override { return {}; }
     std::optional<std::string> exit() const override { return m_exit; }
+    std::string_view openingVoice() const override { return {}; }
 
 private:
     u8 m_coin = 0;

@@ -23,6 +23,7 @@ struct LegendsDreamcastStage {
     s32 stage = -1;
     s32 order = -1;
     std::optional<s32> coinSeconds;
+    bool stuns = false;
 };
 
 /** The Dreamcast's WRLD/LEVL roster and TowerInit admission policy. Its level

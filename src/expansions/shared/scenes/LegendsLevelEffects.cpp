@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <utility>
 
 #include "engine/platform/Paths.h"
@@ -118,6 +119,10 @@ void LegendsLevel::playSounds(SoundPlayer& output, const Vec3& listener) {
         }
         for (const u32 count : std::exchange(m_dreamcastRuneAnnouncements, {})) {
             m_dreamcastSpeech.enqueue(output, LegendsDreamcastSpeech::runestoneCue(count));
+        }
+        if (const auto voice =
+                m_dreamcastAnnouncements.bannerVoice(std::exchange(m_openingVoice, {}))) {
+            m_dreamcastSpeech.enqueue(output, std::array{*voice});
         }
     }
     if (platform() == LegendsPlatform::N64 && m_entrySpeechPending && m_cameraReady &&

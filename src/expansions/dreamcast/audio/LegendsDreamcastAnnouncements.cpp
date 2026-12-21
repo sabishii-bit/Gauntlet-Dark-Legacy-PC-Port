@@ -51,6 +51,8 @@ constexpr std::array<DreamcastHelpVoice, 65> kHelpVoices{{
  * FUN_8c0ddc20, S_SHRINKVOX and S_GAINEDLEVEL to FUN_8c0ddc40, whatever the party. */
 constexpr std::array<u32, 4> kNameLed{0x10028, 0x10045, 0x10063, 0x1007c};
 
+constexpr std::array<std::string_view, 2> kBannerVoices{"S_GRABGOLD", "S_SHOTSSTUN"};
+
 /** Whether FUN_8c0e0fa0 hands `token` to FUN_8c0ddc40: 0x10045 and 0x1007c alone, and with
  * more than one player (0x8c287bb0 over 1) 0x1002a..0x10041 and 0x10044..0x1004a as well. */
 bool composes(u32 token) {
@@ -120,6 +122,7 @@ bool LegendsDreamcastAnnouncements::load(const std::filesystem::path& nativeRoot
         keep(voice.name);
     }
     keep(kHasSound);
+    std::ranges::for_each(kBannerVoices, keep);
     for (s32 character = 0; character < kClassCount; ++character) {
         for (s32 color = 0; color < kColorCount; ++color) {
             keepNames(dreamcastSpeakerNames(character, color, false));
@@ -191,6 +194,14 @@ LegendsDreamcastAnnouncements::resolve(std::span<const std::string_view> lines,
         result.call |= index << shift;
     }
     return result;
+}
+
+std::optional<u32> LegendsDreamcastAnnouncements::bannerVoice(std::string_view name) const {
+    if (!m_cache || !std::ranges::contains(kBannerVoices, name)) {
+        return std::nullopt;
+    }
+    const auto found = m_cache->words.find(name);
+    return found == m_cache->words.end() ? std::nullopt : std::optional{found->second.token};
 }
 
 } // namespace gdl::game

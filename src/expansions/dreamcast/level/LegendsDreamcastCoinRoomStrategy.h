@@ -24,8 +24,10 @@ public:
     static constexpr u32 kTimeRunningOut = 0x10023;
     static constexpr u32 kPickupSounds = 0x2f0000;
     static constexpr std::string_view kAllGoldText = "legends.dreamcast.help.allGold";
+    static constexpr std::string_view kGrabGoldVoice = "S_GRABGOLD";
+    static constexpr std::string_view kShotsStunVoice = "S_SHOTSSTUN";
 
-    LegendsDreamcastCoinRoomStrategy(s32 seconds, s32 coins);
+    LegendsDreamcastCoinRoomStrategy(s32 seconds, s32 coins, bool stuns = false);
 
     static std::optional<u32> pickupSound(s32 player, s32 value);
     static bool counts(const LegendsPickup& pickup);
@@ -40,12 +42,16 @@ public:
                            const CharacterSave& taker) override;
     std::vector<u32> cue(s32 second) const override;
     std::optional<std::string> exit() const override { return std::nullopt; }
+    std::string_view openingVoice() const override {
+        return m_stuns ? kShotsStunVoice : kGrabGoldVoice;
+    }
     s32 coinsLeft() const { return m_left; }
 
 private:
     s32 m_seconds = 0;
     s32 m_placed = 0;
     s32 m_left = 0;
+    bool m_stuns = false;
 };
 
 } // namespace gdl::game

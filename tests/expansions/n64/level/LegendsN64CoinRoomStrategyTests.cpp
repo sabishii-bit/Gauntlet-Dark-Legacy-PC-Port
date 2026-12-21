@@ -41,6 +41,7 @@ TEST_CASE("An N64 coin room's silent clock has no lead and counts its level star
         CHECK(room.cue(second).empty());
     }
     CHECK(room.exit() == "tower2");
+    CHECK(room.openingVoice().empty());
 }
 
 TEST_CASE("An N64 coin goes to its taker below fifty and unlocks the character at fifty",

@@ -630,6 +630,7 @@ void LegendsLevel::updateParty(std::span<PlayerActor*> players, f32 seconds,
     if (m_destination) {
         return;
     }
+    startCoinRoom();
     if (m_dreamcastBoss && m_bossDefeated) {
         std::vector<Vec3> positions;
         for (const auto* actor : players) {

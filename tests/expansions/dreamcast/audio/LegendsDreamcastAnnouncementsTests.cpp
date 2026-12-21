@@ -39,15 +39,16 @@ using Lines = std::vector<std::string_view>;
  * (0x1f) and S_XMAGIC (0x2d) are left out. */
 using Word = std::pair<u32, std::string_view>;
 constexpr std::array kWords{
-    Word{0x10, "S_RED2"},      Word{0x11, "S_YEL2"},        Word{0x12, "S_BLU2"},
-    Word{0x13, "S_GRE2"},      Word{0x14, "S_ARC2"},        Word{0x15, "S_DWF2"},
-    Word{0x16, "S_JES2"},      Word{0x17, "S_KNI2"},        Word{0x18, "S_SOR2"},
-    Word{0x19, "S_VAL2"},      Word{0x1a, "S_WAR2"},        Word{0x1b, "S_WIZ2"},
-    Word{0x1c, "S_TIG2"},      Word{0x1d, "S_FAL2"},        Word{0x1e, "S_MIN2"},
-    Word{0x22, "S_LIFEFORCE"}, Word{0x28, "S_NOWIT"},       Word{0x29, "S_HAS"},
-    Word{0x2a, "S_XSTRENGTH"}, Word{0x2c, "S_XSPEED"},      Word{0x42, "S_FIREWALLSHVOX"},
-    Word{0x45, "S_SHRINKVOX"}, Word{0x5c, "S_COLLECTGOLD"}, Word{0x60, "S_GRABGOLD"},
-    Word{0x62, "S_POJO2"},     Word{0x63, "S_POJOVOX"},     Word{0x7c, "S_GAINEDLEVEL"},
+    Word{0x10, "S_RED2"},        Word{0x11, "S_YEL2"},      Word{0x12, "S_BLU2"},
+    Word{0x13, "S_GRE2"},        Word{0x14, "S_ARC2"},      Word{0x15, "S_DWF2"},
+    Word{0x16, "S_JES2"},        Word{0x17, "S_KNI2"},      Word{0x18, "S_SOR2"},
+    Word{0x19, "S_VAL2"},        Word{0x1a, "S_WAR2"},      Word{0x1b, "S_WIZ2"},
+    Word{0x1c, "S_TIG2"},        Word{0x1d, "S_FAL2"},      Word{0x1e, "S_MIN2"},
+    Word{0x22, "S_LIFEFORCE"},   Word{0x28, "S_NOWIT"},     Word{0x29, "S_HAS"},
+    Word{0x2a, "S_XSTRENGTH"},   Word{0x2c, "S_XSPEED"},    Word{0x42, "S_FIREWALLSHVOX"},
+    Word{0x45, "S_SHRINKVOX"},   Word{0x4d, "S_SHOTSSTUN"}, Word{0x5c, "S_COLLECTGOLD"},
+    Word{0x60, "S_GRABGOLD"},    Word{0x62, "S_POJO2"},     Word{0x63, "S_POJOVOX"},
+    Word{0x7c, "S_GAINEDLEVEL"},
 };
 constexpr u32 kEnglishCount = 0x7d;
 
@@ -184,6 +185,20 @@ TEST_CASE("the Dreamcast announcer says a help record's line plain, at 224 of 25
     }
     CHECK_FALSE(announcer.resolve(Lines{}));
     CHECK_FALSE(announcer.resolve(Lines{"S_COLLECTGOLD", "S_COLLECTGOLD"}));
+}
+
+TEST_CASE("the Dreamcast announcer knows a coin room's banner voice by its word",
+          "[legends][audio][dreamcast-announcements][opening-voice]") {
+    Announcements announcer;
+    REQUIRE(announcer.load(syntheticNativeRoot("dreamcast-announcements-banner")));
+    CHECK(announcer.bannerVoice("S_GRABGOLD") == 0x10060U);
+    CHECK(announcer.bannerVoice("S_SHOTSSTUN") == 0x1004dU);
+    for (const std::string_view line : {"S_COLLECTGOLD", "S_HAS", "S_FILL0", ""}) {
+        CAPTURE(line);
+        CHECK_FALSE(announcer.bannerVoice(line));
+    }
+    CHECK_FALSE(announcer.resolve(Lines{"S_GRABGOLD"}));
+    CHECK_FALSE(Announcements{}.bannerVoice("S_GRABGOLD"));
 }
 
 TEST_CASE("the Dreamcast announcer names the player before a line FUN_8c0ddc40 composes",
@@ -407,8 +422,12 @@ TEST_CASE("the Dreamcast announcer's lines are 1ST_READ.BIN's help records the E
     CHECK(sounds.namedToken("S_SHRINKVOX") == 0x10045U);
     CHECK(sounds.namedToken("S_POJOVOX") == 0x10063U);
     CHECK(sounds.namedToken("S_GAINEDLEVEL") == 0x1007cU);
+    CHECK(sounds.namedToken("S_GRABGOLD") == 0x10060U);
+    CHECK(sounds.namedToken("S_SHOTSSTUN") == 0x1004dU);
     Announcements announcer;
     REQUIRE(announcer.load(root));
+    CHECK(announcer.bannerVoice("S_GRABGOLD") == 0x10060U);
+    CHECK(announcer.bannerVoice("S_SHOTSSTUN") == 0x1004dU);
     const auto gold = announcer.resolve(Lines{"S_COLLECTGOLD"});
     REQUIRE(gold);
     REQUIRE(gold->steps.size() == 1);

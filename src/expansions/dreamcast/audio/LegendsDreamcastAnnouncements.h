@@ -53,6 +53,7 @@ public:
      */
     std::optional<SoundSequence> resolve(std::span<const std::string_view> lines,
                                          std::optional<AnnouncementSubject> subject = {}) const;
+    std::optional<u32> bannerVoice(std::string_view name) const;
 
 private:
     struct Cache;

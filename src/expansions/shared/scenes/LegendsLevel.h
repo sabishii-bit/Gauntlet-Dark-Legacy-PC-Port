@@ -224,6 +224,7 @@ public:
     const std::optional<std::string>& destination() const { return m_destination; }
     bool cancelDeparture() override;
     std::optional<u32> exitReminder() const { return m_exitReminder; }
+    std::string_view openingVoice() const { return m_openingVoice; }
     /** A committed native transition keeps the shared mixer's phrase alive. */
     void continueSpeechFrom(LegendsLevel& previous);
     /** Whether the announcer is still saying something this level queued. */
@@ -270,12 +271,15 @@ private:
                                                 std::span<const LegendsPortalVisitor> visitors);
     void takeCoin(const LegendsPickup& pickup, ImportedPickup& receipt, const PlayerActor& taker);
     void unlockHeldClasses(std::span<PlayerActor* const> party);
+    void startCoinRoom();
     LegendsPreview m_world;
     std::unique_ptr<LegendsCoinRoomStrategy> m_coinRoom;
     std::vector<ImportedClassUnlock> m_classUnlocks;
     std::bitset<LegendsPortalVisitor::kSeats> m_heldClassesGranted;
     std::optional<LegendsDreamcastSecretClassStrategy> m_secretClasses;
     std::optional<std::string> m_coinRoomReturn;
+    std::string_view m_openingVoice;
+    bool m_coinRoomStarted = false;
     std::optional<LegendsSecretEntry> m_secretEntry;
     std::unique_ptr<DialoguePresentation> m_messageStyle;
     const StringTable* m_strings = nullptr; ///< borrowed from the hosting scene's services

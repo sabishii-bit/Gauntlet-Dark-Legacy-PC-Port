@@ -32,6 +32,7 @@ public:
                                    const CharacterSave& taker) = 0;
     virtual std::vector<u32> cue(s32 second) const = 0;
     virtual std::optional<std::string> exit() const = 0;
+    virtual std::string_view openingVoice() const = 0;
 };
 
 } // namespace gdl::game

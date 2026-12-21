@@ -120,6 +120,12 @@ void LegendsLevel::unlockHeldClasses(std::span<PlayerActor* const> party) {
     }
 }
 
+void LegendsLevel::startCoinRoom() {
+    if (m_coinRoom && !std::exchange(m_coinRoomStarted, true)) {
+        m_openingVoice = m_coinRoom->openingVoice();
+    }
+}
+
 void LegendsLevel::takeCoin(const LegendsPickup& pickup, ImportedPickup& receipt,
                             const PlayerActor& taker) {
     if (!m_coinRoom) {
