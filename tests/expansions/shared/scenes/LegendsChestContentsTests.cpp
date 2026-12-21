@@ -2,6 +2,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -25,8 +26,8 @@ using ChestKey = std::pair<std::string, u32>;
 struct ChestSurvey {
     usize levels = 0;
     usize chests = 0;
-    std::set<ChestKey> shut;
-    std::set<ChestKey> speedBoots;
+    std::vector<ChestKey> shut;
+    std::vector<ChestKey> speedBoots;
 };
 
 ChestSurvey surveyChests(LegendsPlatform platform) {
@@ -57,7 +58,7 @@ ChestSurvey surveyChests(LegendsPlatform platform) {
             ++survey.chests;
             CHECK(chest.state == LegendsContainer::State::Closed);
             if (!chest.interactive) {
-                survey.shut.insert({entry.name, chest.nativeIndex});
+                survey.shut.emplace_back(entry.name, chest.nativeIndex);
                 continue;
             }
             CHECK(chest.unfilled == 0);
@@ -67,7 +68,7 @@ ChestSurvey surveyChests(LegendsPlatform platform) {
                 const auto& offered = scene->pickups()[pickup];
                 CHECK((offered.offer.kind != 0 || offered.award.has_value()));
                 if (offered.offer.kind == powerup::kSpeed) {
-                    survey.speedBoots.insert({entry.name, chest.nativeIndex});
+                    survey.speedBoots.emplace_back(entry.name, chest.nativeIndex);
                 }
             }
         }
@@ -87,8 +88,9 @@ TEST_CASE("Every chest of the N64 Legends levels opens to an item or Death",
     CHECK(survey.levels == 34);
     CHECK(survey.chests == 411);
     CHECK(survey.shut.empty());
-    CHECK(survey.speedBoots.contains({"mount3", 41}));
-    CHECK(survey.speedBoots.contains({"town3", 23}));
+    const std::set<ChestKey> speedBoots{survey.speedBoots.begin(), survey.speedBoots.end()};
+    CHECK(speedBoots.contains({"mount3", 41}));
+    CHECK(speedBoots.contains({"town3", 23}));
 }
 
 TEST_CASE("Every chest of the Dreamcast Legends levels opens to an item or stays shut for Death",
@@ -111,5 +113,6 @@ TEST_CASE("Every chest of the Dreamcast Legends levels opens to an item or stays
     };
     CHECK(holdingDeath.size() == 44);
     CHECK(survey.chests == 495);
-    CHECK(survey.shut == holdingDeath);
+    CHECK(std::set<ChestKey>{survey.shut.begin(), survey.shut.end()} == holdingDeath);
+    CHECK(survey.shut.size() == holdingDeath.size());
 }

@@ -14,10 +14,10 @@ namespace gdl::game {
 namespace {
 
 struct PowerupTranslation {
-    u16 identity;
-    s32 kind;
-    u32 flags;
-    bool charged;
+    u16 identity = 0;
+    s32 kind = 0;
+    u32 flags = 0;
+    bool charged = false;
     s32 boost = 0;
 };
 
