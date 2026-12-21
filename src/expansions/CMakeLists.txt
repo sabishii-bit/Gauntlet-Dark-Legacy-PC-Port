@@ -143,6 +143,7 @@ function(gdl_add_expansion_game_sources target)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/hud/LegendsDreamcastPlayerBox.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/scenes/LegendsDreamcastSumner.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/scenes/LegendsDreamcastContainers.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/scenes/LegendsDreamcastDeath.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/scenes/LegendsDreamcastGates.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/scenes/LegendsInitialPose.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/scenes/LegendsInitialPose.h"

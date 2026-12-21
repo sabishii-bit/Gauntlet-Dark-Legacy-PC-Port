@@ -10,13 +10,18 @@
 
 #include "expansions/dreamcast/audio/LegendsDreamcastSounds.h"
 #include "expansions/shared/scenes/LegendsSceneAdapter.h"
+#include "game/enemies/EnemyKinds.h"
 
 namespace gdl::game {
+namespace {
+constexpr s32 kDreamcastActorRow = 4;
+} // namespace
 
 void LegendsSceneAdapter::bindDreamcastContainer(RenderDevice& device,
                                                  const formats::ItemInfoRecord& info,
                                                  const formats::ItemInstanceRecord& instance,
-                                                 u32 nativeIndex, usize idleFigure, s32 realmType) {
+                                                 u32 nativeIndex, usize idleFigure, s32 realmType,
+                                                 const std::filesystem::path& nativeRoot) {
     if (idleFigure >= m_fixtures.size()) {
         return;
     }
@@ -91,9 +96,17 @@ void LegendsSceneAdapter::bindDreamcastContainer(RenderDevice& device,
         outcome.openingFigure = outcome.brokenFigure = idleFigure;
         outcome.openingSequence = opening;
         outcome.brokenSequence = broken;
-        // Death and scripted contents need their native actor adapter. Keep
-        // the container solid/unspent until every possible outcome is safe,
-        // rather than replacing an unavailable outcome with empty loot.
+        if (row.type == kDreamcastActorRow && enemyKindOf(row.name) == kDeathKind) {
+            outcome.death =
+                bindDreamcastDeath(device, nativeRoot, nativeIndex, definition->position);
+            if (!outcome.death) {
+                definition->interactive = false;
+                warn("Dreamcast container Death is unavailable: " + row.name);
+                continue;
+            }
+            binding.outcomes.push_back(outcome);
+            continue;
+        }
         formats::ItemInstanceRecord placement;
         placement.info = key;
         placement.position = definition->position;
@@ -185,6 +198,7 @@ void LegendsSceneAdapter::selectDreamcastContainer(usize index) {
     binding.openingSequence = outcome->openingSequence;
     binding.brokenSequence = outcome->brokenSequence;
     binding.pickup = outcome->pickup;
+    binding.death = outcome->death;
 }
 
 } // namespace gdl::game

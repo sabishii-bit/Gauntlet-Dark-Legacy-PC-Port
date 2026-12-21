@@ -28,6 +28,7 @@ struct ChestSurvey {
     usize chests = 0;
     std::vector<ChestKey> shut;
     std::vector<ChestKey> speedBoots;
+    std::vector<ChestKey> deaths;
 };
 
 ChestSurvey surveyChests(LegendsPlatform platform) {
@@ -63,6 +64,9 @@ ChestSurvey surveyChests(LegendsPlatform platform) {
             }
             CHECK(chest.unfilled == 0);
             CHECK(chest.pickups.size() + chest.deaths > 0);
+            if (chest.deaths > 0) {
+                survey.deaths.emplace_back(entry.name, chest.nativeIndex);
+            }
             for (const usize pickup : chest.pickups) {
                 REQUIRE(pickup < scene->pickups().size());
                 const auto& offered = scene->pickups()[pickup];
@@ -93,7 +97,7 @@ TEST_CASE("Every chest of the N64 Legends levels opens to an item or Death",
     CHECK(speedBoots.contains({"town3", 23}));
 }
 
-TEST_CASE("Every chest of the Dreamcast Legends levels opens to an item or stays shut for Death",
+TEST_CASE("Every chest of the Dreamcast Legends levels opens to an item or Death",
           "[legends][dreamcast][containers][assets]") {
     if (!std::filesystem::is_directory(test::dataDirectory().parent_path() /
                                        "assets/dreamcast/extracted/native/levels")) {
@@ -113,6 +117,7 @@ TEST_CASE("Every chest of the Dreamcast Legends levels opens to an item or stays
     };
     CHECK(holdingDeath.size() == 44);
     CHECK(survey.chests == 495);
-    CHECK(std::set<ChestKey>{survey.shut.begin(), survey.shut.end()} == holdingDeath);
-    CHECK(survey.shut.size() == holdingDeath.size());
+    CHECK(survey.shut.empty());
+    CHECK(std::set<ChestKey>{survey.deaths.begin(), survey.deaths.end()} == holdingDeath);
+    CHECK(survey.deaths.size() == holdingDeath.size());
 }

@@ -100,7 +100,7 @@ std::unique_ptr<ItemArchive>
 loadLegendsDreamcastEnemyAssets(const std::filesystem::path& nativeRoot, s32 kind,
                                 std::vector<std::string>& warnings,
                                 std::span<const LevelEnemy> roster) {
-    if (kind < 0 || kind > 19) {
+    if ((kind < 0 || kind > 19) && kind != kDeathKind) {
         return {};
     }
     // DC archives already use the common READY/WALK/START/ATTACK/HIT names

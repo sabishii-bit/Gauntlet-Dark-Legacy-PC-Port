@@ -384,7 +384,7 @@ void LegendsSceneAdapter::loadDreamcast(RenderDevice& device,
             }
             if (info.type == 2 || (info.type == 10 && info.subtype >= 43 && info.subtype <= 45)) {
                 bindDreamcastContainer(device, info, instance, static_cast<u32>(index), before,
-                                       scope->realmType);
+                                       scope->realmType, root);
                 bindRider();
                 continue;
             }

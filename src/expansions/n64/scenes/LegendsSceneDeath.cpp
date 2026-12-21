@@ -122,8 +122,10 @@ void LegendsSceneAdapter::releaseDeaths(const std::function<bool(const EnemySpaw
                 }
             }
         }
-        m_soundEvents.push_back({0x6e, death.state.position()});
-        m_deathAdvicePending = true;
+        if (m_platform == LegendsPlatform::N64) {
+            m_soundEvents.push_back({0x6e, death.state.position()});
+            m_deathAdvicePending = true;
+        }
     }
 }
 

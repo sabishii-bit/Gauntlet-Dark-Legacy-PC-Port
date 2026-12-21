@@ -309,6 +309,9 @@ private:
     std::optional<usize>
     bindN64Death(const formats::LegendsN64Fixture& fixture, usize figure,
                  std::span<const formats::LegendsMapCollisionTriangle> collision);
+    std::optional<usize> bindDreamcastDeath(RenderDevice& device,
+                                            const std::filesystem::path& nativeRoot,
+                                            u32 nativeIndex, const Vec3& position);
     void updateDeaths();
     struct DeathPresentation {
         LegendsDeath state;
@@ -318,6 +321,8 @@ private:
         bool active = true;
     };
     std::vector<DeathPresentation> m_deaths;
+    ItemArchive* m_dreamcastDeathArchive = nullptr;
+    bool m_dreamcastDeathArchiveTried = false;
     bool fixtureVisible(usize index) const;
     usize fixtureIdentity(usize index) const;
     void drawFixture(usize index, RenderDevice& device, const Mat4& clip, const CameraFrame& camera,
@@ -405,7 +410,8 @@ private:
     void bindN64Container(RenderDevice& device, LegendsN64Container native, usize idleFigure);
     void bindDreamcastContainer(RenderDevice& device, const formats::ItemInfoRecord& info,
                                 const formats::ItemInstanceRecord& instance, u32 nativeIndex,
-                                usize idleFigure, s32 realmType);
+                                usize idleFigure, s32 realmType,
+                                const std::filesystem::path& nativeRoot);
     void selectDreamcastContainer(usize index);
     void bindDreamcastGenerator(RenderDevice& device, const formats::ItemInfoRecord& info,
                                 const formats::ItemInstanceRecord& instance, u32 nativeIndex,

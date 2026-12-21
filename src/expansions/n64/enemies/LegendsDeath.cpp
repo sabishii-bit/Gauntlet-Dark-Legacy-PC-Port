@@ -20,6 +20,13 @@ std::optional<LegendsDeath> LegendsDeath::decode(const formats::LegendsN64Fixtur
     return result;
 }
 
+LegendsDeath LegendsDeath::contained(u32 nativeIndex, const Vec3& position) {
+    LegendsDeath result;
+    result.m_nativeIndex = nativeIndex;
+    result.m_position = position;
+    return result;
+}
+
 bool LegendsDeath::touch(const Vec3& feet, f32 radius, f32 height) {
     if (m_released || !std::isfinite(glm::dot(feet, feet)) || !std::isfinite(radius) ||
         !std::isfinite(height) || radius < 0 || height < 0 || feet.y > m_position.y + m_height ||

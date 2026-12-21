@@ -19,6 +19,7 @@
 #include "game/combat/ArmorFlags.h"
 #include "game/combat/DamageTypes.h"
 #include "game/combat/PowerupFlags.h"
+#include "game/enemies/EnemyKinds.h"
 #include "game/party/PlayerHealth.h"
 
 namespace {
@@ -397,5 +398,71 @@ TEST_CASE("Dreamcast barrel blasts stay where they went off while the barrel rid
         CHECK(glm::distance(scene->fixtureObject(*body)->position,
                             Vec3{now * Vec4{target->base, 1}}) < .001f);
     }
+}
+
+TEST_CASE("A Dreamcast chest holding Death spends a key, lets Death out and goes",
+          "[legends][dreamcast-containers][native-death][assets]") {
+    const auto directory =
+        test::dataDirectory().parent_path() / "assets/dreamcast/extracted/native/levels/levelb3";
+    if (!std::filesystem::is_regular_file(directory / "worlds.rom")) {
+        SKIP("Dreamcast extraction is not installed");
+    }
+    const auto bytes = readFile(directory / "worlds.rom");
+    const auto objects = readFile(directory / "objects.rom");
+    auto map = LegendsMap::parseDreamcast(bytes, objects);
+    map.textures = decodeLegendsDreamcastTextures(objects, readFile(directory / "textures.rom"));
+    test::FakeRenderDevice device;
+    auto scene = LegendsSceneAdapter::load(device, LegendsPlatform::Dreamcast, directory, map, 4);
+    const auto chestOf = [&](u32 nativeIndex) {
+        const auto chests = scene->chestContents();
+        const auto chest = std::ranges::find(chests, nativeIndex,
+                                             &LegendsSceneAdapter::ChestContents::nativeIndex);
+        REQUIRE(chest != chests.end());
+        return *chest;
+    };
+    const auto chests = scene->chestContents();
+    const auto holding = std::ranges::find_if(
+        chests, [](const auto& chest) { return chest.deaths == 1 && chest.pickups.empty(); });
+    REQUIRE(holding != chests.end());
+    const u32 nativeIndex = holding->nativeIndex;
+    CAPTURE(nativeIndex);
+    CHECK(holding->interactive);
+    CHECK(holding->shown);
+    CHECK(holding->unfilled == 0);
+    const auto targets = scene->containerTargets();
+    const auto found =
+        std::ranges::find(targets, nativeIndex, &LegendsContainerTarget::nativeIndex);
+    REQUIRE(found != targets.end());
+    const auto deathsBefore = scene->deathTargets().size();
+    usize births = 0;
+    const auto release = [&](const EnemySpawn& spawn) {
+        ++births;
+        CHECK(spawn.kind == kDeathKind);
+        CHECK(spawn.position.x == found->base.x);
+        CHECK(spawn.position.z == found->base.z);
+        return true;
+    };
+    scene->releaseDeaths(release);
+    CHECK(births == 0);
+    if (found->breakable) {
+        REQUIRE(scene->strikeContainer(found->id, 10000, 0, 0));
+    } else {
+        CharacterSave save;
+        save.progress().inventory.keys = 1;
+        PlayerActor player;
+        player.spawn(0, save, nullptr, found->base, 0);
+        scene->collect(player, 1, false);
+        CHECK(player.save().progress().inventory.keys == 0);
+    }
+    for (s32 tick = 0; tick < 360; ++tick) {
+        scene->update(1.f / 60);
+        scene->releaseDeaths(release);
+    }
+    CHECK(births == 1);
+    CHECK(scene->deathTargets().size() == deathsBefore);
+    const auto spent = chestOf(nativeIndex);
+    CHECK(spent.state == LegendsContainer::State::Empty);
+    CHECK_FALSE(spent.shown);
+    CHECK_FALSE(scene->takeDeathAdvice());
 }
 } // namespace

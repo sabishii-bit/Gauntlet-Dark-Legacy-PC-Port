@@ -16,6 +16,7 @@ public:
     static constexpr usize kMost = 4096;
     static std::optional<LegendsDeath> decode(const formats::LegendsN64Fixture& fixture,
                                               s32 players);
+    static LegendsDeath contained(u32 nativeIndex, const Vec3& position);
     bool touch(const Vec3& feet, f32 radius, f32 height);
     bool strike(f32 power);
     void placeAt(Vec3 position) { m_position = position; }

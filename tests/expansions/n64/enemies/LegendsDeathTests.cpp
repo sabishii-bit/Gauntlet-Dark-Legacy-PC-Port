@@ -51,6 +51,23 @@ TEST_CASE("Native Death statue requires contact or a real blow and releases only
     CHECK_FALSE(death->target(0).damageable);
 }
 
+TEST_CASE("A Death let out of a container is the shared Death, waiting to be struck",
+          "[legends][native-death]") {
+    auto death = LegendsDeath::contained(234, Vec3{-7, 1, 12});
+    CHECK(death.nativeIndex() == 234);
+    CHECK(death.position() == Vec3{-7, 1, 12});
+    CHECK_FALSE(death.pending());
+    CHECK(death.target(2).id == LegendsDeath::kTargetBase + 2);
+    CHECK(death.target(2).damageable);
+    REQUIRE(death.strike(1));
+    CHECK(death.pending());
+    const auto spawn = death.spawn();
+    CHECK(spawn.kind == kDeathKind);
+    CHECK(spawn.tier == 1);
+    CHECK(spawn.position == Vec3{-7, 1, 12});
+    CHECK(spawn.placed);
+}
+
 TEST_CASE("Death admission rejects other pickups and party-gated placements",
           "[legends][native-death]") {
     auto fixture = statue();

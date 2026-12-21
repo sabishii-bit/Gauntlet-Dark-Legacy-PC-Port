@@ -93,6 +93,29 @@ TEST_CASE("Dreamcast generators preserve native template HP and placed strategie
     CHECK_FALSE(legendsDreamcastGenerator(info, item, 42, scope));
 }
 
+TEST_CASE("Dreamcast Death comes with its own body from the disc",
+          "[legends][dreamcast-enemies][native-death][assets]") {
+    const auto root = nativeRoot();
+    test::FakeRenderDevice device;
+    Enemies enemies;
+    enemies.open(device, root, nullptr, 4, {}, 1);
+    std::vector<std::string> warnings;
+    REQUIRE(enemies.setArchiveLoader(
+        [&](s32 kind) { return loadLegendsDreamcastEnemyAssets(root, kind, warnings); }));
+    REQUIRE(enemies.loadKind(kDeathKind));
+    const auto* archive = enemies.archiveOf(kDeathKind);
+    REQUIRE(archive);
+    const auto body = archive->trees.find("DEATH1");
+    REQUIRE(body);
+    CHECK(archive->trees.tree(*body).findSequence("READY"));
+    CHECK(archive->trees.find("DEATH_STATUE"));
+    const std::array players{EnemyView{.player = 0, .position = {0, 0, 10}}};
+    REQUIRE(enemies.spawn({.kind = kDeathKind, .tier = 1, .position = {0, 0, 0}, .placed = true},
+                          players));
+    CHECK(warnings.empty());
+    CHECK_FALSE(loadLegendsDreamcastEnemyAssets(root, kItKind, warnings));
+}
+
 TEST_CASE("Dreamcast native enemy archive renders brood and all ranged bodies",
           "[legends][dreamcast-enemies][assets]") {
     const auto root = nativeRoot();
