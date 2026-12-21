@@ -144,26 +144,26 @@ TEST_CASE("A character who already holds fifty coins unlocks their class on ente
     CHECK(castle.level->takeClassUnlocks().empty());
 }
 
-TEST_CASE("Each Dreamcast coin room counts the gold placed for the party's size",
+TEST_CASE("Each Dreamcast coin room counts the gold placed for the party and unlocks no class",
           "[legends][coin-room][dreamcast][assets]") {
     struct Expected {
         std::string_view map;
         std::array<s32, 4> coins;
         s32 seconds;
-        s32 rewardClass;
     };
-    constexpr std::array<Expected, 5> kRooms{{{"levels1", {23, 49, 74, 97}, 45, 10},
-                                              {"levels2", {23, 49, 74, 97}, 35, 11},
-                                              {"levels3", {23, 49, 74, 97}, 40, 9},
-                                              {"levels4", {23, 49, 74, 97}, 40, 8},
-                                              {"levels5", {23, 49, 75, 98}, 45, 16}}};
+    constexpr std::array<Expected, 5> kRooms{{{"levels1", {23, 49, 74, 97}, 45},
+                                              {"levels2", {23, 49, 74, 97}, 35},
+                                              {"levels3", {23, 49, 74, 97}, 40},
+                                              {"levels4", {23, 49, 74, 97}, 40},
+                                              {"levels5", {23, 49, 75, 98}, 45}}};
     for (const auto& expected : kRooms) {
         for (s32 players = 1; players <= 4; ++players) {
             CAPTURE(expected.map, players);
             const Room room(LegendsPlatform::Dreamcast, expected.map, players);
             const auto challenge = room.level->challenge();
             REQUIRE(challenge);
-            CHECK(challenge->rewardClass == expected.rewardClass);
+            CHECK(challenge->rewardClass == -1);
+            CHECK_FALSE(room.level->mayUnlockClasses());
             CHECK(challenge->duration == static_cast<f32>(expected.seconds) + .99f);
             CHECK_FALSE(challenge->countsLevelStart);
             const auto placed = std::ranges::count_if(

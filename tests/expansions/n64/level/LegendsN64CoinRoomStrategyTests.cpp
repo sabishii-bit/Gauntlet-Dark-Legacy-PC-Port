@@ -63,7 +63,6 @@ TEST_CASE("An N64 coin goes to its taker below fifty and unlocks the character a
     const auto unlocked = room.take(second, 2, save);
     CHECK(unlocked.count == ImportedCoinCount{11, 50, 50});
     CHECK(unlocked.unlock == 0x008);
-    CHECK_FALSE(unlocked.partyUnlock);
     auto third = coin;
     CHECK(takeLegendsPickup(third, LegendsPlatform::N64, save).outcome ==
           ItemTaking::Outcome::AlreadyHeld);

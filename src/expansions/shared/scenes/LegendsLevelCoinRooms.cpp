@@ -113,7 +113,7 @@ void LegendsLevel::unlockHeldClasses(std::span<PlayerActor* const> party) {
 }
 
 void LegendsLevel::takeCoin(const LegendsPickup& pickup, ImportedPickup& receipt,
-                            const PlayerActor& taker, std::span<PlayerActor* const> party) {
+                            const PlayerActor& taker) {
     if (!m_coinRoom) {
         return;
     }
@@ -127,17 +127,8 @@ void LegendsLevel::takeCoin(const LegendsPickup& pickup, ImportedPickup& receipt
     if (coin.sound) {
         m_opponentSounds.push_back(*coin.sound);
     }
-    if (coin.unlock == 0) {
-        return;
-    }
-    if (!coin.partyUnlock) {
+    if (coin.unlock != 0) {
         m_classUnlocks.push_back({taker.player(), coin.unlock});
-        return;
-    }
-    for (const auto* member : party) {
-        if (member != nullptr) {
-            m_classUnlocks.push_back({member->player(), coin.unlock});
-        }
     }
 }
 

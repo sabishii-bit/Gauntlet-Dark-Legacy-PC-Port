@@ -15,7 +15,6 @@ namespace gdl::game {
 struct LegendsCoinTaking {
     std::optional<ImportedCoinCount> count;
     u16 unlock = 0;
-    bool partyUnlock = false;
     std::optional<u32> sound;
     bool operator==(const LegendsCoinTaking&) const = default;
 };

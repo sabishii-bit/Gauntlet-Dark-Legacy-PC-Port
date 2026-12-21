@@ -696,7 +696,7 @@ void LegendsLevel::updateParty(std::span<PlayerActor*> players, f32 seconds,
                     }
                     m_pickups.push_back({actor->player(), pickup.award ? ItemOffer{} : pickup.offer,
                                          pickup.name, presentation, pickup.scrollPages});
-                    takeCoin(pickup, m_pickups.back(), *actor, players);
+                    takeCoin(pickup, m_pickups.back(), *actor);
                 },
                 recipients);
         }

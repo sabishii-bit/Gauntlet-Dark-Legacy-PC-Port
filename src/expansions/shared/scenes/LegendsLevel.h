@@ -267,8 +267,7 @@ private:
     void openCoinRoom(std::span<const u8> program);
     std::optional<std::string> touchSecretIcons(std::span<PlayerActor*> players,
                                                 std::span<const LegendsPortalVisitor> visitors);
-    void takeCoin(const LegendsPickup& pickup, ImportedPickup& receipt, const PlayerActor& taker,
-                  std::span<PlayerActor* const> party);
+    void takeCoin(const LegendsPickup& pickup, ImportedPickup& receipt, const PlayerActor& taker);
     void unlockHeldClasses(std::span<PlayerActor* const> party);
     LegendsPreview m_world;
     std::unique_ptr<LegendsCoinRoomStrategy> m_coinRoom;

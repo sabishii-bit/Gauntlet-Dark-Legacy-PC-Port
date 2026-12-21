@@ -6,19 +6,8 @@
 
 namespace gdl::game {
 
-LegendsDreamcastCoinRoomStrategy::LegendsDreamcastCoinRoomStrategy(s32 room, s32 seconds, s32 coins)
-    : m_room(room), m_seconds(std::max(seconds, 0)), m_placed(std::max(coins, 0)),
-      m_left(m_placed) {}
-
-s32 LegendsDreamcastCoinRoomStrategy::classOf(s32 room) {
-    return room >= 1 && static_cast<usize>(room) <= kRoomClasses.size()
-               ? kRoomClasses[static_cast<usize>(room - 1)]
-               : -1;
-}
-
-u16 LegendsDreamcastCoinRoomStrategy::maskOf(s32 room) {
-    return classUnlockMask(classOf(room));
-}
+LegendsDreamcastCoinRoomStrategy::LegendsDreamcastCoinRoomStrategy(s32 seconds, s32 coins)
+    : m_seconds(std::max(seconds, 0)), m_placed(std::max(coins, 0)), m_left(m_placed) {}
 
 std::optional<u32> LegendsDreamcastCoinRoomStrategy::pickupSound(s32 player, s32 value) {
     if (player < 0 || player >= LegendsPortalVisitor::kSeats) {
@@ -41,16 +30,15 @@ bool LegendsDreamcastCoinRoomStrategy::counts(const LegendsPickup& pickup) {
 std::optional<LegendsDreamcastCoinRoomStrategy>
 LegendsDreamcastCoinRoomStrategy::of(const LegendsDreamcastStage& stage,
                                      std::span<const LegendsPickup> pickups) {
-    if (stage.world != kSecretWorld || !stage.coinSeconds || classOf(stage.stage + 1) < 0) {
+    if (stage.world != kSecretWorld || !stage.coinSeconds) {
         return std::nullopt;
     }
     const auto coins = std::ranges::count_if(pickups, &LegendsDreamcastCoinRoomStrategy::counts);
-    return LegendsDreamcastCoinRoomStrategy{stage.stage + 1, *stage.coinSeconds,
-                                            static_cast<s32>(coins)};
+    return LegendsDreamcastCoinRoomStrategy{*stage.coinSeconds, static_cast<s32>(coins)};
 }
 
 ImportedChallenge LegendsDreamcastCoinRoomStrategy::challenge() const {
-    return {.rewardClass = classOf(m_room),
+    return {.rewardClass = -1,
             .duration = static_cast<f32>(m_seconds) + kClockLead,
             .countsLevelStart = false};
 }
@@ -68,12 +56,8 @@ LegendsCoinTaking LegendsDreamcastCoinRoomStrategy::take(const LegendsPickup& pi
     }
     --m_left;
     LegendsCoinTaking taking;
-    taking.count = ImportedCoinCount{classOf(m_room), m_placed - m_left, m_placed};
+    taking.count = ImportedCoinCount{-1, m_placed - m_left, m_placed};
     taking.sound = pickupSound(player, pickup.offer.amount);
-    if (m_left == 0) {
-        taking.unlock = maskOf(m_room);
-        taking.partyUnlock = true;
-    }
     return taking;
 }
 

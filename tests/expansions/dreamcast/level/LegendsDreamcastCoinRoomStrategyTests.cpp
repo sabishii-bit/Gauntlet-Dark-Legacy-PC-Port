@@ -12,6 +12,7 @@
 #include "TestSupport.h"
 #include "expansions/dreamcast/level/LegendsDreamcastCoinRoomStrategy.h"
 #include "expansions/shared/level/LegendsPortalVisitor.h"
+#include "game/characters/Progression.h"
 #include "game/players/ItemPickup.h"
 
 namespace {
@@ -59,22 +60,6 @@ LegendsPickup gold(s32 amount) {
     return pickup;
 }
 
-TEST_CASE("Each Dreamcast coin room unlocks one Dark Legacy character from one table",
-          "[legends][coin-room][dreamcast]") {
-    constexpr std::array<s32, 5> kClasses{10, 11, 9, 8, 16};
-    constexpr std::array<u16, 5> kMasks{0x004, 0x008, 0x002, 0x001, 0x100};
-    for (s32 room = 1; room <= 5; ++room) {
-        CHECK(LegendsDreamcastCoinRoomStrategy::classOf(room) ==
-              kClasses[static_cast<usize>(room - 1)]);
-        CHECK(LegendsDreamcastCoinRoomStrategy::maskOf(room) ==
-              kMasks[static_cast<usize>(room - 1)]);
-    }
-    for (const s32 room : {0, 6, -1}) {
-        CHECK(LegendsDreamcastCoinRoomStrategy::classOf(room) == -1);
-        CHECK(LegendsDreamcastCoinRoomStrategy::maskOf(room) == 0);
-    }
-}
-
 TEST_CASE("Dreamcast room coins sound by player and value", "[legends][coin-room][dreamcast]") {
     CHECK(LegendsDreamcastCoinRoomStrategy::pickupSound(0, 50) == 0x2f0000U);
     CHECK(LegendsDreamcastCoinRoomStrategy::pickupSound(0, 100) == 0x2f0001U);
@@ -88,9 +73,9 @@ TEST_CASE("Dreamcast room coins sound by player and value", "[legends][coin-room
 
 TEST_CASE("A Dreamcast room's clock runs its seconds and ticks as the Dreamcast's does",
           "[legends][coin-room][dreamcast]") {
-    const LegendsDreamcastCoinRoomStrategy room{1, 45, 23};
+    const LegendsDreamcastCoinRoomStrategy room{45, 23};
     CHECK(room.challenge() ==
-          ImportedChallenge{.rewardClass = 10, .duration = 45.99f, .countsLevelStart = false});
+          ImportedChallenge{.rewardClass = -1, .duration = 45.99f, .countsLevelStart = false});
     CHECK(room.cue(9) == std::vector<u32>{0x14});
     CHECK(room.cue(10) == std::vector<u32>{0x13});
     CHECK(room.cue(8) == std::vector<u32>{0x13, 0x10023});
@@ -99,30 +84,32 @@ TEST_CASE("A Dreamcast room's clock runs its seconds and ticks as the Dreamcast'
     CHECK_FALSE(room.exit());
 }
 
-TEST_CASE("Taking every coin placed for the party unlocks the room's character for everyone",
+TEST_CASE("A Dreamcast room counts down the gold placed for the party and unlocks no class",
           "[legends][coin-room][dreamcast]") {
-    LegendsDreamcastCoinRoomStrategy room{5, 45, 3};
-    CHECK(room.unlockable() == 0x100);
-    const CharacterSave taker;
+    LegendsDreamcastCoinRoomStrategy room{45, 3};
+    CHECK(room.unlockable() == 0);
+    CharacterSave taker;
+    taker.progress().experience = levelExperience(kMaxLevel);
+    CHECK(room.held(taker) == 0);
     LegendsPickup key;
     key.offer = {static_cast<s32>(ItemKind::Keys), 1};
     CHECK(room.take(key, 0, taker) == LegendsCoinTaking{});
     const auto first = room.take(gold(50), 1, taker);
-    CHECK(first.count == ImportedCoinCount{16, 1, 3});
+    CHECK(first.count == ImportedCoinCount{-1, 1, 3});
     CHECK(first.unlock == 0);
     CHECK(first.sound == 0x2f0003U);
-    CHECK(room.take(gold(100), 0, taker).count == ImportedCoinCount{16, 2, 3});
+    CHECK(room.take(gold(100), 0, taker).count == ImportedCoinCount{-1, 2, 3});
     const auto last = room.take(gold(500), 3, taker);
-    CHECK(last.count == ImportedCoinCount{16, 3, 3});
-    CHECK(last.unlock == 0x100);
-    CHECK(last.partyUnlock);
+    CHECK(last.count == ImportedCoinCount{-1, 3, 3});
+    CHECK(last.unlock == 0);
+    CHECK(last.sound == 0x2f000bU);
     CHECK(room.coinsLeft() == 0);
     CHECK(room.take(gold(50), 0, taker) == LegendsCoinTaking{});
 }
 
 TEST_CASE("A Dreamcast room takes its coins even with a full wallet",
           "[legends][coin-room][dreamcast]") {
-    const LegendsDreamcastCoinRoomStrategy room{2, 35, 2};
+    const LegendsDreamcastCoinRoomStrategy room{35, 2};
     auto coin = gold(500);
     LegendsPickup key;
     key.offer = {static_cast<s32>(ItemKind::Keys), 1};
@@ -144,7 +131,7 @@ TEST_CASE("A Dreamcast room takes its coins even with a full wallet",
     CHECK(save.gold == 99999);
 }
 
-TEST_CASE("A Dreamcast coin room comes from a secret-world stage with a timed record",
+TEST_CASE("A Dreamcast coin room comes from any secret-world stage with a timed record",
           "[legends][coin-room][dreamcast]") {
     LegendsDreamcastPortalPolicy policy;
     const std::array<Row, 3> secret{{{"S1", 4, 45}, {"S2", 5, 35}, {"S6", 4, 45}}};
@@ -158,10 +145,13 @@ TEST_CASE("A Dreamcast coin room comes from a secret-world stage with a timed re
     const std::array pickups{gold(50), gold(100), LegendsPickup{}};
     const auto room = LegendsDreamcastCoinRoomStrategy::of(*policy.find("levels2"), pickups);
     REQUIRE(room);
-    CHECK(room->challenge().rewardClass == 11);
+    CHECK(room->challenge().rewardClass == -1);
     CHECK(room->challenge().duration == 35.99f);
+    CHECK(room->unlockable() == 0);
     CHECK(room->coinsLeft() == 2);
-    CHECK_FALSE(LegendsDreamcastCoinRoomStrategy::of(*policy.find("levels6"), pickups));
+    const auto docks = LegendsDreamcastCoinRoomStrategy::of(*policy.find("levels6"), pickups);
+    REQUIRE(docks);
+    CHECK(docks->challenge().duration == 45.99f);
     CHECK_FALSE(LegendsDreamcastCoinRoomStrategy::of(*policy.find("levela1"), pickups));
 }
 
