@@ -58,7 +58,8 @@ std::vector<ImportedClassUnlock> LegendsLevel::takeClassUnlocks() {
 }
 
 bool LegendsLevel::mayUnlockClasses() const {
-    return m_coinRoom != nullptr && m_coinRoom->unlockable() != 0;
+    return (m_coinRoom != nullptr && m_coinRoom->unlockable() != 0) ||
+           (m_secretClasses && m_secretClasses->mayUnlock());
 }
 
 bool LegendsLevel::entersCoinRoom() const {
@@ -93,6 +94,13 @@ LegendsLevel::touchSecretIcons(std::span<PlayerActor*> players,
 }
 
 void LegendsLevel::unlockHeldClasses(std::span<PlayerActor* const> party) {
+    for (const auto* member : party) {
+        if (m_secretClasses && member != nullptr) {
+            if (const auto unlock = m_secretClasses->observe(member->player(), member->save())) {
+                m_classUnlocks.push_back(*unlock);
+            }
+        }
+    }
     if (!m_coinRoom) {
         return;
     }

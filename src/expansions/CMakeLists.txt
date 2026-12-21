@@ -116,6 +116,8 @@ function(gdl_add_expansion_game_sources target)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/level/LegendsDreamcastPortals.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/level/LegendsDreamcastSecretIconAdapter.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/level/LegendsDreamcastSecretIconAdapter.h"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/level/LegendsDreamcastSecretClassStrategy.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/level/LegendsDreamcastSecretClassStrategy.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/level/LegendsDreamcastPlacement.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/level/LegendsDreamcastTower.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/dreamcast/level/LegendsDreamcastTraps.cpp"

@@ -50,6 +50,7 @@ LegendsLevel::LegendsLevel(RenderDevice& device, const formats::LegendsMap& map,
     m_towerSections = m_world.adapter()->towerSections(map.starts);
     m_classes.load(characterRoot / "pdata");
     if (platform() == LegendsPlatform::Dreamcast) {
+        m_secretClasses.emplace();
         const auto nativeRoot = m_directory.parent_path().parent_path();
         m_dreamcastSounds.open(nativeRoot);
         m_dreamcastSpeech.open(nativeRoot);
@@ -567,7 +568,7 @@ Vec3 LegendsLevel::resolveMovement(const Vec3& from, const Vec3& to, f32 radius,
     return m_world.adapter()->resolveMovement(from, admitted, radius, height);
 }
 
-void LegendsLevel::initializeParty(std::span<const PartyMember> party) {
+void LegendsLevel::initializeParty(std::span<const PartyMember> party, u16 unlockedClasses) {
     std::vector<const CharacterSave*> saves;
     for (const auto& member : party) {
         if (!member.fallen) {
@@ -576,6 +577,9 @@ void LegendsLevel::initializeParty(std::span<const PartyMember> party) {
     }
     m_world.adapter()->synchronizeProgress(saves);
     updateExitReminder(saves);
+    if (m_secretClasses) {
+        m_secretClasses->open(saves, unlockedClasses);
+    }
 }
 
 std::optional<formats::LegendsMapStart>

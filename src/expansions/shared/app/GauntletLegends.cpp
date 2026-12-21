@@ -409,7 +409,7 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
             auto native = std::make_shared<LegendsLevel>(renderDevice(), map, std::move(adapter),
                                                          files.root(), m_options.unpackedDirectory,
                                                          n64 ? m_legendsAdvice : nullptr);
-            native->initializeParty(party);
+            native->initializeParty(party, m_unlocks.unlockedClasses());
             if (const auto* source = dynamic_cast<const LegendsLevel*>(imported);
                 opening.parksSource && source != nullptr) {
                 native->returnTo(paths::utf8(source->directory().filename()));

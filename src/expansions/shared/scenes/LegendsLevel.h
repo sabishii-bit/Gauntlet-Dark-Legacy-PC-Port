@@ -11,6 +11,7 @@
 #include "expansions/dreamcast/bosses/LegendsDreamcastBosses.h"
 #include "expansions/dreamcast/camera/LegendsDreamcastArenaCamera.h"
 #include "expansions/dreamcast/camera/LegendsDreamcastCamera.h"
+#include "expansions/dreamcast/level/LegendsDreamcastSecretClassStrategy.h"
 #include "expansions/n64/audio/LegendsAmbient.h"
 #include "expansions/n64/audio/LegendsAnnouncements.h"
 #include "expansions/n64/audio/LegendsSounds.h"
@@ -110,7 +111,7 @@ public:
     bool placeOpeningParty(std::span<PlayerActor*> party) override;
     void holdParty(std::span<PlayerActor* const> party) override;
     void updateParty(std::span<PlayerActor*> players, f32 seconds, bool activatePowerups) override;
-    void initializeParty(std::span<const PartyMember> party);
+    void initializeParty(std::span<const PartyMember> party, u16 unlockedClasses = 0);
     [[nodiscard]] bool announceProgress(std::span<const PartyMember> before,
                                         std::span<const PartyMember> after, bool ending = false);
     std::optional<formats::LegendsMapStart>
@@ -273,6 +274,7 @@ private:
     std::unique_ptr<LegendsCoinRoomStrategy> m_coinRoom;
     std::vector<ImportedClassUnlock> m_classUnlocks;
     std::bitset<LegendsPortalVisitor::kSeats> m_heldClassesGranted;
+    std::optional<LegendsDreamcastSecretClassStrategy> m_secretClasses;
     std::optional<std::string> m_coinRoomReturn;
     std::optional<LegendsSecretEntry> m_secretEntry;
     std::unique_ptr<DialoguePresentation> m_messageStyle;

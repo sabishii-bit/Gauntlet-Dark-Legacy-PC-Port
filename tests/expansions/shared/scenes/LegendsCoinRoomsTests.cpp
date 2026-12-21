@@ -4,6 +4,7 @@
 #include <memory>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -16,6 +17,10 @@
 #include "expansions/shared/formats/LegendsMap.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
 #include "expansions/shared/scenes/LegendsSceneAdapter.h"
+#include "game/characters/CharacterSave.h"
+#include "game/characters/ClassData.h"
+#include "game/characters/Party.h"
+#include "game/characters/Progression.h"
 
 namespace {
 using namespace gdl;
@@ -174,5 +179,80 @@ TEST_CASE("Each Dreamcast coin room counts the gold placed for the party and unl
             CHECK(placed == expected.coins[static_cast<usize>(players - 1)]);
         }
     }
+}
+
+TEST_CASE("An N64 level never unlocks a class by the Dreamcast's level 25",
+          "[legends][coin-room][n64][secret-classes]") {
+    const auto missing = test::scratchDirectory("legends-n64-secret-classes");
+    test::FakeRenderDevice device;
+    formats::LegendsMap map;
+    formats::LegendsMapObject object;
+    object.mesh.vertices = {{{0, 0, 0}}, {{1, 0, 0}}, {{0, 0, 1}}};
+    object.mesh.parts.push_back({0, 0, {0, 1, 2}});
+    map.objects.push_back(std::move(object));
+    LegendsLevel level(device, map, std::make_unique<LegendsSceneAdapter>(),
+                       missing / "levels/castle1", missing);
+    REQUIRE(level.platform() == LegendsPlatform::N64);
+    CharacterSave warrior;
+    warrior.character = kWarriorClass;
+    warrior.progress().experience = levelExperience(kMaxLevel);
+    const std::array members{PartyMember{0, warrior}};
+    level.initializeParty(members, 0);
+    CHECK_FALSE(level.mayUnlockClasses());
+    PlayerActor actor;
+    actor.spawn(0, warrior, nullptr, Vec3{0}, 0);
+    std::array<PlayerActor*, 1> party{&actor};
+    level.updateParty(party, 1.0f / 60, false);
+    CHECK(level.takeClassUnlocks().empty());
+}
+
+TEST_CASE(
+    "A Dreamcast level unlocks a starting class's partner once its character reaches level 25",
+    "[legends][coin-room][dreamcast][secret-classes][assets]") {
+    const Room room(LegendsPlatform::Dreamcast, "levela1", 2);
+    CharacterSave warrior;
+    warrior.character = kWarriorClass;
+    warrior.progress().experience = levelExperience(25);
+    CharacterSave valkyrie;
+    valkyrie.character = kValkyrieClass;
+    valkyrie.progress().experience = levelExperience(25) - 1;
+    const std::array members{PartyMember{0, warrior}, PartyMember{1, valkyrie}};
+    room.level->initializeParty(members, 0x001);
+    CHECK(room.level->mayUnlockClasses());
+    const Vec3 start = room.map.starts.empty() ? Vec3{0} : room.map.starts.front().position;
+    PlayerActor first;
+    PlayerActor second;
+    first.spawn(0, warrior, nullptr, start, 0);
+    second.spawn(1, valkyrie, nullptr, start, 0);
+    std::array<PlayerActor*, 2> party{&first, &second};
+    room.level->updateParty(party, 1.0f / 60, false);
+    CHECK(room.level->takeClassUnlocks() ==
+          std::vector<ImportedClassUnlock>{{.player = 0, .mask = 0x001}});
+    room.level->updateParty(party, 1.0f / 60, false);
+    CHECK(room.level->takeClassUnlocks().empty());
+    second.save().progress().experience += 1;
+    room.level->updateParty(party, 1.0f / 60, false);
+    CHECK(room.level->takeClassUnlocks() ==
+          std::vector<ImportedClassUnlock>{{.player = 1, .mask = 0x002}});
+    CHECK_FALSE(room.level->mayUnlockClasses());
+}
+
+TEST_CASE("A Dreamcast coin room unlocks a class only by a member's level 25",
+          "[legends][coin-room][dreamcast][secret-classes][assets]") {
+    const Room room(LegendsPlatform::Dreamcast, "levels1");
+    CharacterSave archer;
+    archer.character = kArcherClass;
+    archer.progress().experience = levelExperience(40);
+    const std::array members{PartyMember{0, archer}};
+    room.level->initializeParty(members, 0x008);
+    CHECK_FALSE(room.level->mayUnlockClasses());
+    room.level->initializeParty(members, 0);
+    CHECK(room.level->mayUnlockClasses());
+    PlayerActor actor;
+    actor.spawn(0, archer, nullptr, Vec3{0}, 0);
+    std::array<PlayerActor*, 1> party{&actor};
+    room.level->updateParty(party, 1.0f / 60, false);
+    CHECK(room.level->takeClassUnlocks() ==
+          std::vector<ImportedClassUnlock>{{.player = 0, .mask = 0x008}});
 }
 } // namespace
