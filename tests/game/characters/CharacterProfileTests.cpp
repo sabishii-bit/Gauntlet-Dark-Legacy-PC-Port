@@ -88,8 +88,8 @@ TEST_CASE("network character profiles keep their byte layout", "[netplay][charac
     const auto bytes = CharacterProfilePacket::encode(*profile);
     REQUIRE(bytes);
     constexpr std::string_view kProfile =
-        "47444350"                         // magic
-        "03000000"                         // version
+        "47444350" // magic
+        "03000000"
         "4b4e494748540000"                 // name
         "03000000020000009f8601009b000000" // class, colour, gold, levels
         "184205009f860100500000000f270000" // experience, gold, promotion, health
@@ -132,15 +132,15 @@ TEST_CASE("network character profiles keep their byte layout", "[netplay][charac
         "0007636173746c6536"                       // "castle6"
         "00066d6f756e7431"                         // "mount1"
         "0005746f776e34"                           // "town4"
-        "3200070001"                               // coins
-        "1000000000000000"                         // Dreamcast runestones
-        "2000000000000000"                         // shards
-        "4000000000000000"                         // obelisks
-        "1032547698badcfe"                         // legend items
-        "02000000"                                 // maps completed
-        "00076c6576656c6131"                       // "levela1"
-        "05027336"                                 // "levels6" after "level"
-        "0000000000";                              // coins
+        "3200070001"
+        "1000000000000000"   // Dreamcast runestones
+        "2000000000000000"   // shards
+        "4000000000000000"   // obelisks
+        "1032547698badcfe"   // legend items
+        "02000000"           // maps completed
+        "00076c6576656c6131" // "levela1"
+        "05027336"
+        "0000000000";
     CHECK(test::hexBytes(*bytes) == kProfile);
 }
 TEST_CASE("character profile decoding is exact bounded and rejects malformed values",
