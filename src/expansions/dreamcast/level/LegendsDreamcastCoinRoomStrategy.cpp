@@ -2,6 +2,8 @@
 
 #include <algorithm>
 
+#include "expansions/shared/level/LegendsPortalVisitor.h"
+
 namespace gdl::game {
 
 LegendsDreamcastCoinRoomStrategy::LegendsDreamcastCoinRoomStrategy(s32 room, s32 seconds, s32 coins)
@@ -19,7 +21,7 @@ u16 LegendsDreamcastCoinRoomStrategy::maskOf(s32 room) {
 }
 
 std::optional<u32> LegendsDreamcastCoinRoomStrategy::pickupSound(s32 player, s32 value) {
-    if (player < 0 || player >= 4) {
+    if (player < 0 || player >= LegendsPortalVisitor::kSeats) {
         return std::nullopt;
     }
     s32 denomination = -1;

@@ -97,14 +97,15 @@ void LegendsLevel::unlockHeldClasses(std::span<PlayerActor* const> party) {
         return;
     }
     for (const auto* member : party) {
-        if (member == nullptr || member->player() < 0 || member->player() >= 4) {
+        if (member == nullptr || member->player() < 0 ||
+            member->player() >= LegendsPortalVisitor::kSeats) {
             continue;
         }
-        const auto seat = static_cast<u8>(1U << static_cast<u32>(member->player()));
-        if ((m_heldClassesGranted & seat) != 0) {
+        const auto seat = static_cast<usize>(member->player());
+        if (m_heldClassesGranted.test(seat)) {
             continue;
         }
-        m_heldClassesGranted |= seat;
+        m_heldClassesGranted.set(seat);
         if (const u16 mask = m_coinRoom->held(member->save()); mask != 0) {
             m_classUnlocks.push_back({member->player(), mask});
         }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <bitset>
+
 #include "expansions/dreamcast/audio/LegendsDreamcastAmbient.h"
 #include "expansions/dreamcast/audio/LegendsDreamcastAnnouncements.h"
 #include "expansions/dreamcast/audio/LegendsDreamcastSounds.h"
@@ -19,6 +21,7 @@
 #include "expansions/n64/level/LegendsBlast.h"
 #include "expansions/n64/level/LegendsSumner.h"
 #include "expansions/shared/level/LegendsCoinRoomStrategy.h"
+#include "expansions/shared/level/LegendsPortalVisitor.h"
 #include "expansions/shared/level/LegendsTowerSections.h"
 #include "expansions/shared/scenes/LegendsPreview.h"
 #include "game/bosses/LegendProfile.h"
@@ -270,7 +273,7 @@ private:
     LegendsPreview m_world;
     std::unique_ptr<LegendsCoinRoomStrategy> m_coinRoom;
     std::vector<ImportedClassUnlock> m_classUnlocks;
-    u8 m_heldClassesGranted = 0;
+    std::bitset<LegendsPortalVisitor::kSeats> m_heldClassesGranted;
     std::optional<std::string> m_coinRoomReturn;
     std::optional<LegendsSecretEntry> m_secretEntry;
     std::unique_ptr<DialoguePresentation> m_messageStyle;

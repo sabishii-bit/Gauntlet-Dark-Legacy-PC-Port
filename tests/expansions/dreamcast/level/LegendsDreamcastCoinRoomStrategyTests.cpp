@@ -11,6 +11,7 @@
 
 #include "TestSupport.h"
 #include "expansions/dreamcast/level/LegendsDreamcastCoinRoomStrategy.h"
+#include "expansions/shared/level/LegendsPortalVisitor.h"
 #include "game/players/ItemPickup.h"
 
 namespace {
@@ -80,7 +81,7 @@ TEST_CASE("Dreamcast room coins sound by player and value", "[legends][coin-room
     CHECK(LegendsDreamcastCoinRoomStrategy::pickupSound(0, 500) == 0x2f0002U);
     CHECK(LegendsDreamcastCoinRoomStrategy::pickupSound(2, 100) == 0x2f0007U);
     CHECK(LegendsDreamcastCoinRoomStrategy::pickupSound(3, 500) == 0x2f000bU);
-    CHECK_FALSE(LegendsDreamcastCoinRoomStrategy::pickupSound(4, 50));
+    CHECK_FALSE(LegendsDreamcastCoinRoomStrategy::pickupSound(LegendsPortalVisitor::kSeats, 50));
     CHECK_FALSE(LegendsDreamcastCoinRoomStrategy::pickupSound(-1, 50));
     CHECK_FALSE(LegendsDreamcastCoinRoomStrategy::pickupSound(1, 30));
 }

@@ -14,6 +14,7 @@
 #include "TestSupport.h"
 #include "expansions/dreamcast/level/LegendsDreamcastSecretIconAdapter.h"
 #include "expansions/shared/formats/LegendsMap.h"
+#include "expansions/shared/level/LegendsPortalVisitor.h"
 #include "expansions/shared/scenes/LegendsSceneAdapter.h"
 
 namespace {
@@ -110,6 +111,9 @@ TEST_CASE("The first living player touching a Dreamcast secret icon sends the pa
     CHECK_FALSE(icon->used());
     const std::array ghost{visitor(2, {10, 0, 10}, false)};
     CHECK_FALSE(icon->touch(ghost));
+    const std::array unseated{visitor(LegendsPortalVisitor::kSeats, {10, 0, 10})};
+    CHECK_FALSE(icon->touch(unseated));
+    CHECK_FALSE(icon->used());
     const std::array touching{visitor(3, {10.5f, 0, 10}), visitor(1, {11, 1, 10}),
                               visitor(0, {30, 0, 30})};
     CHECK(icon->touch(touching) == u8{1});

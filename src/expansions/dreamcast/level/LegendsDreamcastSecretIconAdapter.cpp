@@ -45,8 +45,8 @@ LegendsDreamcastSecretIconAdapter::touch(std::span<const LegendsPortalVisitor> v
     }
     std::optional<u8> toucher;
     for (const auto& visitor : visitors) {
-        if (!visitor.alive || visitor.player >= 4 || !finite(visitor.position) ||
-            !std::isfinite(visitor.radius) || visitor.radius < 0) {
+        if (!visitor.alive || visitor.player >= LegendsPortalVisitor::kSeats ||
+            !finite(visitor.position) || !std::isfinite(visitor.radius) || visitor.radius < 0) {
             continue;
         }
         const Vec3 away = visitor.position - m_position;
