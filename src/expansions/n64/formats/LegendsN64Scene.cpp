@@ -469,8 +469,6 @@ std::vector<LegendsN64Fixture> decodeLegendsN64Fixtures(std::span<const u8> byte
                 item.archive = powerupArchive(item.resolvedTemplateKey,
                                               readU32BE(family.templates, visual + 4));
                 item.quantity = static_cast<s8>(bytes[at + 9]);
-                // e0065618 reads amount/cap/cue at +2/+20/+24. Timed grants
-                // multiply by150 in e0054fdc and tick by dt*150 in e00496d4.
                 item.templateAmount = signed16(family.templates, visual + 2);
                 item.pickupLimit = readU32BE(family.templates, visual + 20);
                 item.pickupSound = readU32BE(family.templates, visual + 24);
@@ -494,8 +492,10 @@ std::vector<LegendsN64Fixture> decodeLegendsN64Fixtures(std::span<const u8> byte
                 item.containedPowerup = readU16BE(bytes, at + 12);
                 item.quantity = static_cast<s8>(bytes[at + 14]);
                 break;
-            case LegendsN64FixtureKind::Decoration:
-            case LegendsN64FixtureKind::Teleport: break;
+            case LegendsN64FixtureKind::Teleport:
+                item.teleport = {signed16(bytes, at + 12), signed16(bytes, at + 14)};
+                break;
+            case LegendsN64FixtureKind::Decoration: break;
             }
             result.push_back(std::move(item));
         }

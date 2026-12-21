@@ -497,6 +497,7 @@ add_executable(tests
     expansions/shared/level/LegendsItemsTests.cpp
     expansions/shared/level/LegendsTowerSectionsTests.cpp
     expansions/n64/level/LegendsN64ItemsTests.cpp
+    expansions/n64/level/LegendsN64TransporterAdapterTests.cpp
     expansions/n64/level/LegendsContainersTests.cpp
     expansions/n64/level/LegendsBlastTests.cpp
     expansions/n64/level/LegendsTrapsTests.cpp
@@ -518,6 +519,7 @@ add_executable(tests
     expansions/dreamcast/camera/LegendsDreamcastArenaCameraTests.cpp
     expansions/dreamcast/camera/LegendsDreamcastCameraBoundsTests.cpp
     expansions/dreamcast/level/LegendsDreamcastPortalsTests.cpp
+    expansions/dreamcast/level/LegendsDreamcastTransporterAdapterTests.cpp
     expansions/dreamcast/level/LegendsDreamcastPlacementTests.cpp
     expansions/dreamcast/level/LegendsDreamcastFallingTests.cpp
     expansions/dreamcast/level/LegendsDreamcastTowerTests.cpp

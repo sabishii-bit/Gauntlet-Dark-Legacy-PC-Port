@@ -256,4 +256,13 @@ u32 dreamcastCollapseSound(s32 realm, bool boss) {
     return realm == 6 && boss ? 0x2e0000 : kSounds[static_cast<usize>(realm)];
 }
 
+std::optional<u32> dreamcastTransporterSound(s32 realm) {
+    constexpr std::array<s32, 9> kSounds{-1, 0x23000e, -1, 0x240028, -1, -1, -1, 0x22001d, -1};
+    if (realm < 0 || static_cast<usize>(realm) >= kSounds.size() ||
+        kSounds[static_cast<usize>(realm)] < 0) {
+        return {};
+    }
+    return static_cast<u32>(kSounds[static_cast<usize>(realm)]);
+}
+
 } // namespace gdl::game

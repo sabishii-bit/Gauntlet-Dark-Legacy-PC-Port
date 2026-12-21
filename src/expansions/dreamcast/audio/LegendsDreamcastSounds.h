@@ -66,5 +66,6 @@ u32 dreamcastContainerSound(s32 realm, s32 subtype);
 std::optional<u32> dreamcastGeneratorSound(s32 realm, bool destroyed);
 /** AudioCollapse 8c0e0100, including the final boss's realm-six override. */
 u32 dreamcastCollapseSound(s32 realm, bool boss = false);
+std::optional<u32> dreamcastTransporterSound(s32 realm);
 
 } // namespace gdl::game

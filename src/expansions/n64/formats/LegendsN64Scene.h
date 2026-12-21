@@ -17,6 +17,11 @@ struct LegendsMapCollisionTriangle;
 
 enum class LegendsN64FixtureKind { Powerup, Decoration, Generator, Trap, Teleport, Container };
 
+struct LegendsN64TeleportLink {
+    s16 id = 0;
+    s16 destination = 0;
+};
+
 struct LegendsN64Fixture {
     LegendsN64FixtureKind kind = LegendsN64FixtureKind::Powerup;
     u32 nativeIndex = 0;
@@ -44,6 +49,7 @@ struct LegendsN64Fixture {
     u8 generatorTier = 0;
     u16 containedPowerup = 0;
     s8 quantity = 0;
+    LegendsN64TeleportLink teleport;
 };
 
 /** Generic placement template ROMs, not renderer object archives. */

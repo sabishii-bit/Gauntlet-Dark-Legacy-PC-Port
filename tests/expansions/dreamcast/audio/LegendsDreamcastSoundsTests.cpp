@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -122,6 +123,7 @@ TEST_CASE("Dreamcast native bank routing plays transporter and realm gate effect
     REQUIRE(sounds.open(root));
     CHECK(sounds.namedToken("S_EXITFLAME") == 10);
     CHECK(sounds.namedToken("S_GATEB1") == game::dreamcastGateSound(2, 0));
+    CHECK(sounds.namedToken("S_TRANSPORTA") == game::dreamcastTransporterSound(1));
     CHECK(sounds.namedToken("S_TROLL2HIT1CLOSE") == 0x21000f);
     CHECK(sounds.namedToken("S_TROLL2HIT2CLOSE") == 0x210010);
     CHECK(sounds.namedToken("S_TROLL2DIECLOSE") == 0x210011);
@@ -322,6 +324,18 @@ TEST_CASE("Dreamcast collapsing scenery retains its native realm sound table",
     }
     CHECK(dreamcastCollapseSound(-1) == 0);
     CHECK(dreamcastCollapseSound(9) == 0);
+}
+
+TEST_CASE("Dreamcast transporters sound their realm's native cue",
+          "[dreamcast-sounds][transporters]") {
+    constexpr std::array<std::optional<u32>, 9> kExpected{std::nullopt, 0x23000eU,    std::nullopt,
+                                                          0x240028U,    std::nullopt, std::nullopt,
+                                                          std::nullopt, 0x22001dU,    std::nullopt};
+    for (usize realm = 0; realm < kExpected.size(); ++realm) {
+        CHECK(dreamcastTransporterSound(static_cast<s32>(realm)) == kExpected[realm]);
+    }
+    CHECK_FALSE(dreamcastTransporterSound(-1));
+    CHECK_FALSE(dreamcastTransporterSound(9));
 }
 
 TEST_CASE("Dreamcast barrel, chest and gate cues follow their native realm tables",
