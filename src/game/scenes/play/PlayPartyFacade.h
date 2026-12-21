@@ -18,6 +18,7 @@
 #include "game/hud/PartyHud.h"
 #include "game/level/CombatCover.h"
 #include "game/level/ExitPortals.h"
+#include "game/level/ImportedChallenge.h"
 #include "game/level/LevelFixtures.h"
 #include "game/level/LevelTransporters.h"
 #include "game/level/NativeStateResources.h"
@@ -123,6 +124,7 @@ public:
     void onFallen(usize index);
     bool animateDeparture(s32 ticks, f32 seconds, bool nativeDeparture, PartyMotion::Level& level);
     void restoreChallengeParty(std::span<const PartyMember> party, const Vec3& returnPosition);
+    void restoreImportedParty(std::span<const PartyMember> party, const ImportedReturn& place);
     void holdSurfaceDamage(usize index) { m_players[index].surfaceGap = 1.0f; }
     void awardChallenge(usize index, u16 mask) {
         m_players[index].actor.save().classUnlock |= mask;

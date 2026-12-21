@@ -307,7 +307,8 @@ public:
     void suspendForChallenge();
 
     void resumeFromChallenge(std::span<const PartyMember> party);
-    void returnFromImportedChallenge(std::span<const PartyMember> party, const Vec3& position);
+    void returnFromImportedChallenge(std::span<const PartyMember> party,
+                                     const ImportedReturn& place);
 
     std::vector<PartyMember> party() const;
 

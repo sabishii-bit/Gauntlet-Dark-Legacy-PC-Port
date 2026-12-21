@@ -1,6 +1,9 @@
 #pragma once
 
+#include <optional>
+
 #include "engine/core/Types.h"
+#include "engine/math/Math.h"
 
 namespace gdl::game {
 
@@ -16,6 +19,12 @@ struct ImportedCoinCount {
     s32 count = 0;
     s32 total = 0;
     bool operator==(const ImportedCoinCount&) const = default;
+};
+
+struct ImportedReturn {
+    Vec3 position{0};
+    std::optional<s32> leader = std::nullopt;
+    f32 yaw = 0;
 };
 
 struct ImportedClassUnlock {

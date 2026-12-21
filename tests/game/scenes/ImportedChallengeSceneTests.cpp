@@ -152,7 +152,7 @@ TEST_CASE("A party back from an imported room stands where it left with the room
     auto earned = scene.party();
     earned[0].save.gold += 1234;
     REQUIRE(scene.recoverImportedDeparture());
-    scene.returnFromImportedChallenge(earned, Vec3{5, 0, 7});
+    scene.returnFromImportedChallenge(earned, {.position = Vec3{5, 0, 7}});
     CHECK_FALSE(scene.leaving());
     CHECK_FALSE(scene.travel().departure().started());
     REQUIRE(scene.actor(0));

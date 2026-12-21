@@ -33,9 +33,11 @@ bool Gauntlet::returnFromLegendsCoinRoom() {
     const auto entry = source != nullptr ? source->leaveSecretEntry() : std::nullopt;
     m_play->scene.recoverImportedDeparture();
     const auto* anchor = !party.empty() ? m_play->scene.actor(party.front().player) : nullptr;
-    if (entry || anchor != nullptr) {
-        m_play->scene.returnFromImportedChallenge(party,
-                                                  entry ? entry->position : anchor->position());
+    if (entry) {
+        m_play->scene.returnFromImportedChallenge(
+            party, {.position = entry->position, .leader = entry->player, .yaw = entry->yaw});
+    } else if (anchor != nullptr) {
+        m_play->scene.returnFromImportedChallenge(party, {.position = anchor->position()});
     }
     if (m_legendsSounds) {
         m_legendsSounds->stopAll();

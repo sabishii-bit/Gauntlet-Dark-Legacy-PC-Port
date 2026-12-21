@@ -51,6 +51,31 @@ TEST_CASE("A gateway waits for the sparkle and can be cancelled before the level
     CHECK_FALSE(stage.travel.cancelGatewayDeparture());
 }
 
+TEST_CASE("A party back from an imported room stands beside the one who led it there",
+          "[play-parts][challenge]") {
+    test::PlayFixture stage;
+    stage.add(0, Vec3{40, 0, 40});
+    stage.add(1, Vec3{-40, 0, -40});
+    stage.add(2, Vec3{0, 0, 60});
+    auto party = stage.party.party();
+    party[1].save.gold = 321;
+    stage.travel.returnParty(party, {.position = Vec3{5, 0, 7}, .leader = 2, .yaw = 1.25f});
+    const auto& leader = stage.party.member(2).actor;
+    CHECK(leader.position().x == Catch::Approx(5));
+    CHECK(leader.position().z == Catch::Approx(7));
+    CHECK(leader.yaw() == Catch::Approx(1.25f));
+    CHECK(stage.party.member(0).actor.position().x ==
+          Catch::Approx(5 + PartyMotion::kStartSpacing));
+    CHECK(stage.party.member(1).actor.position().x ==
+          Catch::Approx(5 + 2 * PartyMotion::kStartSpacing));
+    CHECK(stage.party.member(1).actor.save().gold == 321);
+    stage.travel.returnParty(party, {.position = Vec3{-3, 0, 2}, .leader = 3, .yaw = 2});
+    CHECK(stage.party.member(0).actor.position().x == Catch::Approx(-3));
+    CHECK(stage.party.member(2).actor.position().x ==
+          Catch::Approx(-3 + 2 * PartyMotion::kStartSpacing));
+    CHECK(stage.party.member(2).actor.yaw() == Catch::Approx(1.25f));
+}
+
 TEST_CASE("An empty portal list never holds the party or produces a destination", "[play-parts]") {
     test::PlayFixture stage;
     stage.add(0);

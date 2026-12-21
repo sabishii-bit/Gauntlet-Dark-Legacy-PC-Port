@@ -454,7 +454,18 @@ bool PlayPartyFacade::animateDeparture(s32 ticks, f32 seconds, bool nativeDepart
 
 void PlayPartyFacade::restoreChallengeParty(std::span<const PartyMember> party,
                                             const Vec3& returnPosition) {
-    usize standing = 0;
+    restoreImportedParty(party, {.position = returnPosition});
+}
+
+void PlayPartyFacade::restoreImportedParty(std::span<const PartyMember> party,
+                                           const ImportedReturn& place) {
+    const bool leaderStands =
+        place.leader && std::ranges::any_of(m_players, [&](const auto& runtime) {
+            return runtime.actor.player() == *place.leader &&
+                   runtime.life == PlayerLife::Standing &&
+                   std::ranges::find(party, *place.leader, &PartyMember::player) != party.end();
+        });
+    usize standing = leaderStands ? 1 : 0;
     for (auto& runtime : m_players) {
         const auto member = std::ranges::find(party, runtime.actor.player(), &PartyMember::player);
         if (member == party.end()) {
@@ -468,9 +479,13 @@ void PlayPartyFacade::restoreChallengeParty(std::span<const PartyMember> party,
             runtime.levelKills = 0;
         }
         if (runtime.life == PlayerLife::Standing) {
-            runtime.actor.place(
-                returnPosition +
-                Vec3{static_cast<f32>(standing++) * PartyMotion::kStartSpacing, 0, 0});
+            const bool leads = leaderStands && runtime.actor.player() == *place.leader;
+            const usize slot = leads ? 0 : standing++;
+            runtime.actor.place(place.position +
+                                Vec3{static_cast<f32>(slot) * PartyMotion::kStartSpacing, 0, 0});
+            if (leads) {
+                runtime.actor.turnTo(place.yaw);
+            }
             runtime.actor.settle(m_world->collision());
         }
     }

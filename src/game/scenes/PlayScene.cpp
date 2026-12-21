@@ -783,9 +783,9 @@ void PlayScene::resumeFromChallenge(std::span<const PartyMember> party) {
 }
 
 void PlayScene::returnFromImportedChallenge(std::span<const PartyMember> party,
-                                            const Vec3& position) {
+                                            const ImportedReturn& place) {
     m_travel->clearRequest();
-    m_travel->returnParty(party, position);
+    m_travel->returnParty(party, place);
 }
 
 std::vector<PartyMember> PlayScene::party() const {
