@@ -75,11 +75,22 @@ bool touchesLegendsPortal(const formats::LegendsN64Portal& portal,
     return x * x + z * z < radius * radius;
 }
 
-LegendsPortalMotion::LegendsPortalMotion(u32 startingFrames, bool hasStarting, bool hasClosing)
-    : m_startingFrames(startingFrames), m_hasStarting(hasStarting), m_hasClosing(hasClosing) {
-    if (startingFrames > 65535) {
+LegendsPortalMotion::LegendsPortalMotion(u32 startingFrames, bool hasStarting, bool hasClosing,
+                                         s32 hold, s32 changeHold)
+    : m_startingFrames(startingFrames), m_hold(hold), m_changeHold(changeHold),
+      m_hasStarting(hasStarting), m_hasClosing(hasClosing) {
+    if (startingFrames > 65535 || hold < 0 || hold > 65535 || changeHold < 0 ||
+        changeHold > 65535) {
         throw std::invalid_argument("Legends portal startup exceeds the native sequence range");
     }
+}
+
+LegendsPortalMotion legendsN64PortalMotion(const formats::LegendsN64Portal& portal,
+                                           u32 startingFrames, bool hasStarting, bool hasClosing) {
+    if (portal.secretEntry) {
+        return LegendsPortalMotion{0, false, false, portal.holdTicks, portal.holdTicks};
+    }
+    return LegendsPortalMotion{startingFrames, hasStarting, hasClosing};
 }
 
 void LegendsPortalMotion::reset() {
@@ -122,13 +133,13 @@ bool LegendsPortalMotion::tick(u8 occupied, u8 living) {
         if (occupied != 0) {
             m_phase = m_hasStarting ? Phase::Starting : Phase::Active;
             ++m_generation;
-            m_waiting = static_cast<s32>(m_startingFrames) + 30;
+            m_waiting = static_cast<s32>(m_startingFrames) + m_hold;
             m_previousOccupants = 0;
         }
         return false;
     }
     if (occupied != m_previousOccupants) {
-        m_waiting = std::max(m_waiting, 60);
+        m_waiting = std::max(m_waiting, m_changeHold);
     }
     m_previousOccupants = occupied;
     if (m_waiting > 0) {

@@ -21,6 +21,36 @@ using namespace gdl;
 using namespace gdl::game;
 using Phase = LegendsPortalMotion::Phase;
 
+TEST_CASE("An N64 secret entrance waits one second for the whole living party",
+          "[legends][portal][coin-room]") {
+    formats::LegendsN64Portal entrance;
+    entrance.secretEntry = true;
+    entrance.holdTicks = 30;
+    auto motion = legendsN64PortalMotion(entrance, 99, true, true);
+    constexpr f32 kTick = 1.0f / 30;
+    CHECK_FALSE(motion.advance(kTick, 0b01, 0b11));
+    CHECK(motion.phase() == LegendsPortalMotion::Phase::Active);
+    for (s32 tick = 0; tick < 40; ++tick) {
+        CHECK_FALSE(motion.advance(kTick, 0b01, 0b11));
+    }
+    s32 ticks = 0;
+    while (!motion.advance(kTick, 0b11, 0b11)) {
+        ++ticks;
+        REQUIRE(ticks < 100);
+    }
+    CHECK(ticks == 30);
+    CHECK(motion.phase() == LegendsPortalMotion::Phase::Departed);
+    formats::LegendsN64Portal exit;
+    auto ordinary = legendsN64PortalMotion(exit, 0, false, false);
+    CHECK_FALSE(ordinary.advance(kTick, 0b01, 0b01));
+    ticks = 0;
+    while (!ordinary.advance(kTick, 0b01, 0b01)) {
+        ++ticks;
+        REQUIRE(ticks < 100);
+    }
+    CHECK(ticks == 60);
+}
+
 TEST_CASE("Legends departure spins and shrinks in place for the native two seconds",
           "[legends][portal]") {
     const auto start = legendsPortalDeparture(0);

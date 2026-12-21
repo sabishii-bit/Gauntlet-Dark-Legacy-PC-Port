@@ -559,6 +559,15 @@ TEST_CASE("An N64 coin room's clock sends its party through the tally to the Tow
     CHECK(completion->results[0].totals[0] == 650);
 }
 
+TEST_CASE("An N64 secret entrance takes its party into the coin room with no tally",
+          "[legends][legends-completion][coin-room][assets]") {
+    CompletionFixture fixture{LegendsPlatform::N64, false, "town1"};
+    fixture.leave();
+    CHECK(fixture.native->destination() == "secret2");
+    CHECK(fixture.native->entersCoinRoom());
+    CHECK_FALSE(completedLegendsTravel(fixture.scene));
+}
+
 TEST_CASE("Native tower departures do not open completion menus",
           "[legends][legends-completion][assets]") {
     for (const auto platform : {LegendsPlatform::N64, LegendsPlatform::Dreamcast}) {

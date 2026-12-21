@@ -11,10 +11,6 @@
 
 namespace gdl::formats {
 
-/** PTRAP exit, not the paired PTEL teleport pads. Positions are authored feet
- * coordinates; the scene adapter applies the same native floor projection as
- * its corresponding visible fixture. Destination names come from game.bin's
- * realm/level tables, never from an assumed sequential map roster. */
 struct LegendsN64Portal {
     u32 nativeIndex = 0;
     u32 destination = 0;
@@ -26,6 +22,8 @@ struct LegendsN64Portal {
     f32 height = 0;
     u8 minimumPlayers = 1;
     u8 placementFlags = 0;
+    bool secretEntry = false;
+    u8 holdTicks = 0;
     std::string idle;
     std::string active;
     std::string starting;
@@ -43,8 +41,8 @@ std::optional<std::string> legendsN64ExitDestination(std::span<const u8> program
 
 std::optional<s32> legendsN64CoinRoomSeconds(std::span<const u8> program, std::string_view map);
 
-/** Native subtype5 level exits only. Subtype6 secret-level returns need their
- * separate campaign-return context and are deliberately not admitted here. */
+bool legendsN64CoinRoom(std::string_view map);
+
 std::vector<LegendsN64Portal> decodeLegendsN64Portals(std::span<const u8> placements,
                                                       std::span<const u8> templates,
                                                       std::span<const u8> program,

@@ -121,6 +121,7 @@ public:
     bool strikeWorldObject(s32 object, f32 power, u32 flags, s32 player) override;
     std::vector<Obstacle> obstacles() const override;
     bool travelRequested() const override { return m_destination.has_value(); }
+    bool entersCoinRoom() const;
     std::optional<ImportedDeparture> departure(f32 alpha = -1) const override;
     std::vector<PointLight> pointLights() const override;
     std::span<const ImportedGenerator> importedGenerators() const override;

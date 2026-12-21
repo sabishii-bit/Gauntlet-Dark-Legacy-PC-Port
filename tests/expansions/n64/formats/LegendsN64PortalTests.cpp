@@ -171,10 +171,29 @@ TEST_CASE("N64 exit decoder rejects malformed contact data", "[legends][portal][
     CHECK_THROWS_AS(decodeLegendsN64Portals(instances, types, program()), FormatError);
 }
 
-TEST_CASE("N64 paired transport and secret return are not level exit aliases",
-          "[legends][portal][formats]") {
+TEST_CASE("N64 secret entrances hold their party for the template's own time",
+          "[legends][portal][formats][coin-room]") {
     auto types = templates();
     put16(types, 6, 6);
+    types[15] = 0x1e;
+    const auto entrances = decodeLegendsN64Portals(placements(), types, program());
+    REQUIRE(entrances.size() == 1);
+    CHECK(entrances.front().secretEntry);
+    CHECK(entrances.front().holdTicks == 30);
+    put16(types, 6, 5);
+    const auto exits = decodeLegendsN64Portals(placements(), types, program());
+    REQUIRE(exits.size() == 1);
+    CHECK_FALSE(exits.front().secretEntry);
+    CHECK(exits.front().holdTicks == 0);
+    CHECK(legendsN64CoinRoom("secret2"));
+    CHECK(legendsN64CoinRoom("SECRET6"));
+    CHECK_FALSE(legendsN64CoinRoom("tower2"));
+    CHECK_FALSE(legendsN64CoinRoom("castle1"));
+}
+
+TEST_CASE("N64 paired transport is not a level exit alias", "[legends][portal][formats]") {
+    auto types = templates();
+    put16(types, 6, 7);
     CHECK(decodeLegendsN64Portals(placements(), types, {}).empty());
     CHECK(decodeLegendsN64Portals({}, {}, {}).empty());
     auto instances = placements();
@@ -245,6 +264,53 @@ TEST_CASE("Native N64 Tower has24 authored exits resolved to installed maps",
         ++maps;
     }
     CHECK(maps == 34);
-    CHECK(exits == 46);
+    CHECK(exits == 51);
+}
+
+TEST_CASE("Five N64 levels hold a secret entrance to their coin room",
+          "[legends][portal][formats][coin-room][assets]") {
+    const auto root = test::dataDirectory().parent_path() / "assets/n64/extracted";
+    if (!std::filesystem::is_regular_file(root / "_program/game.bin")) {
+        SKIP("N64 Legends extraction is not installed");
+    }
+    const auto types = readFile(root / "items/generic/ptrap.rom");
+    const auto code = readFile(root / "_program/game.bin");
+    struct Entrance {
+        std::string_view source;
+        u32 nativeIndex;
+        u32 destination;
+        std::string_view room;
+    };
+    constexpr std::array<Entrance, 5> kEntrances{{{"town1", 6, 0x1302, "secret2"},
+                                                  {"castle4", 36, 0x1303, "secret3"},
+                                                  {"mount3", 26, 0x1304, "secret4"},
+                                                  {"battle1", 14, 0x1305, "secret5"},
+                                                  {"ice2", 55, 0x1306, "secret6"}}};
+    usize entrances = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(root / "levels")) {
+        if (!std::filesystem::is_regular_file(entry.path() / "worlds.wad")) {
+            continue;
+        }
+        const auto source = entry.path().filename().string();
+        for (const auto& portal :
+             decodeLegendsN64Portals(readFile(entry.path() / "ipr.rom"), types, code, source)) {
+            if (!portal.secretEntry) {
+                continue;
+            }
+            CAPTURE(source, portal.nativeIndex);
+            ++entrances;
+            const auto expected = std::ranges::find(kEntrances, source, &Entrance::source);
+            REQUIRE(expected != kEntrances.end());
+            CHECK(portal.nativeIndex == expected->nativeIndex);
+            CHECK(portal.destination == expected->destination);
+            CHECK(portal.map == expected->room);
+            CHECK(portal.holdTicks == 30);
+            CHECK(portal.idle == portal.active);
+            CHECK(portal.placementFlags == 0);
+            CHECK(portal.radius == Approx(2.0f * portal.scale));
+            CHECK(portal.height == Approx(4.0f * portal.scale));
+        }
+    }
+    CHECK(entrances == kEntrances.size());
 }
 } // namespace

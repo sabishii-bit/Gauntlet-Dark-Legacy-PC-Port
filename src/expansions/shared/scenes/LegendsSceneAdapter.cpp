@@ -812,8 +812,8 @@ void LegendsSceneAdapter::bindPortal(RenderDevice& device, formats::LegendsN64Po
     const bool starting = binding.figures[1] != idleFigure;
     const bool closing = binding.figures[3] != idleFigure;
     const auto* initial = m_fixtures[binding.figures[starting ? 1 : 2]].sequenceInfo(0);
-    binding.motion =
-        LegendsPortalMotion(initial ? static_cast<u32>(initial->frames) : 0, starting, closing);
+    binding.motion = legendsN64PortalMotion(portal, initial ? static_cast<u32>(initial->frames) : 0,
+                                            starting, closing);
     m_portals.push_back(std::move(portal));
     m_portalPresentation.push_back(std::move(binding));
 }

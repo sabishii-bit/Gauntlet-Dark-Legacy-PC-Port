@@ -4,6 +4,7 @@
 #include "engine/platform/Paths.h"
 
 #include "expansions/dreamcast/level/LegendsDreamcastCoinRoomStrategy.h"
+#include "expansions/n64/formats/LegendsN64Portal.h"
 #include "expansions/n64/level/LegendsN64CoinRoomStrategy.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
 
@@ -55,6 +56,11 @@ std::vector<ImportedClassUnlock> LegendsLevel::takeClassUnlocks() {
 
 bool LegendsLevel::mayUnlockClasses() const {
     return m_coinRoom != nullptr && m_coinRoom->unlockable() != 0;
+}
+
+bool LegendsLevel::entersCoinRoom() const {
+    return m_destination && platform() == LegendsPlatform::N64 &&
+           formats::legendsN64CoinRoom(*m_destination);
 }
 
 void LegendsLevel::takeCoin(const LegendsPickup& pickup, ImportedPickup& receipt,

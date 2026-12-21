@@ -189,6 +189,10 @@ std::optional<s32> legendsN64CoinRoomSeconds(std::span<const u8> program, std::s
     return std::nullopt;
 }
 
+bool legendsN64CoinRoom(std::string_view map) {
+    return toLowerAscii(map).starts_with("secret");
+}
+
 std::vector<LegendsN64Portal> decodeLegendsN64Portals(std::span<const u8> placements,
                                                       std::span<const u8> templates,
                                                       std::span<const u8> program,
@@ -219,7 +223,8 @@ std::vector<LegendsN64Portal> decodeLegendsN64Portals(std::span<const u8> placem
         const auto source = keys.find(readU16BE(placements, at + 8));
         require(source != keys.end(), "unknown trap template");
         const usize native = source->second;
-        if ((readU16BE(templates, native + 2) & 15U) != 5) {
+        const u32 subtype = readU16BE(templates, native + 2) & 15U;
+        if (subtype != 5 && subtype != 6) {
             continue;
         }
         require(readU32BE(templates, native + 32) == 1, "unsupported exit contact shape");
@@ -248,6 +253,8 @@ std::vector<LegendsN64Portal> decodeLegendsN64Portals(std::span<const u8> placem
                 "invalid exit contact size");
         portal.minimumPlayers = placements[at + 11];
         portal.placementFlags = placements[at + 10];
+        portal.secretEntry = subtype == 6;
+        portal.holdTicks = portal.secretEntry ? templates[native + 11] : 0;
         portal.idle = sequence(templates, native + 12);
         portal.active = sequence(templates, native + 16);
         if (portal.active.back() == 'A' && portal.idle != portal.active) {

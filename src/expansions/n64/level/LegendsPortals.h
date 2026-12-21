@@ -37,15 +37,14 @@ struct LegendsPortalDeparture {
  * no vertical displacement, unlike Dark Legacy's sinking departure. */
 LegendsPortalDeparture legendsPortalDeparture(f32 seconds);
 
-/** Native subtype5's 30Hz readiness clock. All living players must share an
- * exit; a changed occupancy mask restores at least two seconds of waiting.
- * This only emits a one-shot departure request. The caller owns the common
- * player departure animation, loading transition and eventual scene switch. */
 class LegendsPortalMotion {
 public:
     enum class Phase { Idle, Starting, Active, Closing, Departed };
+    static constexpr s32 kHold = 30;
+    static constexpr s32 kChangeHold = 60;
     explicit LegendsPortalMotion(u32 startingFrames = 0, bool hasStarting = false,
-                                 bool hasClosing = false);
+                                 bool hasClosing = false, s32 hold = kHold,
+                                 s32 changeHold = kChangeHold);
     bool advance(f32 seconds, u8 occupied, u8 living, bool enabled = true);
     /** Losing permission discards all readiness, including partial 30Hz time. */
     void reset();
@@ -58,6 +57,8 @@ private:
     bool tick(u8 occupied, u8 living);
     Phase m_phase = Phase::Idle;
     u32 m_startingFrames = 0;
+    s32 m_hold = kHold;
+    s32 m_changeHold = kChangeHold;
     u32 m_generation = 0;
     s32 m_waiting = 0;
     u8 m_previousOccupants = 0;
@@ -65,5 +66,8 @@ private:
     bool m_hasClosing = false;
     f64 m_accumulator = 0;
 };
+
+LegendsPortalMotion legendsN64PortalMotion(const formats::LegendsN64Portal& portal,
+                                           u32 startingFrames, bool hasStarting, bool hasClosing);
 
 } // namespace gdl::game
