@@ -1,7 +1,9 @@
 #include "game/scenes/play/PlayPickupMediator.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
+#include <utility>
 
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
@@ -10,6 +12,13 @@
 
 namespace gdl::game {
 void PlayPickupMediator::beginChallenge() {
+    m_countsLevelStart = false;
+    m_controlled = false;
+    m_openingSeconds = 0;
+    if (const auto* imported = m_level.world()->imported()) {
+        beginImportedChallenge(*imported);
+        return;
+    }
     if (!m_level.world()->ref().isSecret()) {
         return;
     }
@@ -46,6 +55,45 @@ void PlayPickupMediator::beginChallenge() {
     m_hudLayer.bindChallenge();
 }
 
+void PlayPickupMediator::beginImportedChallenge(const ImportedLevel& imported) {
+    if (imported.mayUnlockClasses()) {
+        m_audio.borrowBank(m_level.services().unpackedRoot / "audio/SECRET");
+    }
+    const auto challenge = imported.challenge();
+    if (!challenge || !m_travel.beginChallengeClock(challenge->rewardClass, challenge->duration)) {
+        return;
+    }
+    m_countsLevelStart = challenge->countsLevelStart;
+    m_audio.borrowBank(m_level.services().unpackedRoot / "audio/SELECT");
+    m_hudLayer.bindChallenge();
+}
+
+void PlayPickupMediator::holdChallenge(f32 seconds) {
+    if (m_countsLevelStart && !m_controlled && std::isfinite(seconds) && seconds > 0) {
+        m_openingSeconds += seconds;
+    }
+}
+
+void PlayPickupMediator::showChallengeCount(usize index, const ImportedCoinCount& count) {
+    if (index < m_party.size() && count.rewardClass >= 0) {
+        m_hudLayer.showCount(m_party.member(index).actor.player(),
+                             PickupHud::challengeCoinIcon(count.rewardClass), count.count,
+                             count.total);
+    }
+}
+
+void PlayPickupMediator::unlockClasses(usize index, u16 mask, bool announce) {
+    if (index >= m_party.size() || mask == 0) {
+        return;
+    }
+    m_party.awardChallenge(index, mask);
+    m_output.emitOutput(PlayOutputFacade::UnlockClassesCommand{mask});
+    if (announce) {
+        m_dialogue.openMessage("ALLCOINS", 0);
+        m_audio.speakOverScroll("S_SECRETCHAR");
+    }
+}
+
 void PlayPickupMediator::collectChallengeCoin(usize item) {
     const usize before = m_travel.challenge().coinsLeft();
     const bool won = m_travel.collectChallengeCoin(item);
@@ -73,12 +121,19 @@ void PlayPickupMediator::collectChallengeCoin(usize item) {
     m_audio.speakOverScroll("S_SECRETCHAR");
 }
 
-bool PlayPickupMediator::updateChallenge(f32 seconds) {
+bool PlayPickupMediator::updateChallenge(f32 seconds, ImportedLevel* imported) {
     if (m_level.world()->ref().isSecret()) {
         m_party.restrictToChallenge();
     }
-    const auto countdown = m_travel.stepChallenge(seconds);
+    auto countdown = std::exchange(m_controlled, true) || !m_countsLevelStart
+                         ? std::vector<s32>{}
+                         : m_travel.chargeChallenge(m_openingSeconds);
+    const auto stepped = m_travel.stepChallenge(seconds);
+    countdown.insert(countdown.end(), stepped.begin(), stepped.end());
     for (const s32 second : countdown) {
+        if (imported != nullptr && imported->playChallengeCue(second)) {
+            continue;
+        }
         if (second == 0) {
             m_audio.playNamed("S_SECRETCLOCKEN");
         } else {

@@ -29,7 +29,8 @@ public:
     bool recoverImportedDeparture();
     void advanceImportedLevel(f32 seconds, std::vector<CameraSubject>& subjects,
                               const SessionInputs::Frame& inputs);
-    void holdImportedParty();
+    void holdImportedParty(f32 seconds);
+    bool endChallenge();
 
 private:
     LevelWorld* m_world = nullptr;
@@ -43,5 +44,6 @@ private:
 
     void applyImportedHazards(ImportedLevel& imported);
     void presentImportedPickups(ImportedLevel& imported);
+    void awardImportedClasses(ImportedLevel& imported);
 };
 }

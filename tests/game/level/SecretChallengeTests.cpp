@@ -67,4 +67,41 @@ TEST_CASE("challenge clock pauses and expires without granting an unlock", "[sec
     CHECK_FALSE(challenge.collect(0)); // empty/missing coins cannot auto-award a class
     CHECK_FALSE(challenge.won());
 }
+
+TEST_CASE("a clock-only challenge runs its exact duration with no coin goal", "[secret]") {
+    SecretChallenge challenge;
+    CHECK_FALSE(challenge.beginClock(8, 0));
+    CHECK_FALSE(challenge.beginClock(8, std::numeric_limits<f32>::quiet_NaN()));
+    CHECK(challenge.state() == SecretChallenge::State::Inactive);
+    REQUIRE(challenge.beginClock(8, 4.5f));
+    CHECK(challenge.state() == SecretChallenge::State::Collecting);
+    CHECK(challenge.duration() == 4.5f);
+    CHECK(challenge.remaining() == 4.5f);
+    CHECK(challenge.totalCoins() == 0);
+    CHECK(challenge.rewardClass() == 8);
+    CHECK(challenge.rewardMask() == 0x001);
+    CHECK_FALSE(challenge.collect(0));
+    CHECK_FALSE(challenge.won());
+    CHECK(challenge.step(1) == std::vector<s32>{3});
+    CHECK(challenge.step(4) == std::vector<s32>{2, 1, 0});
+    CHECK(challenge.state() == SecretChallenge::State::Returning);
+    CHECK_FALSE(challenge.won());
+    REQUIRE(challenge.beginClock(-1, 3));
+    CHECK(challenge.rewardMask() == 0);
+}
+
+TEST_CASE("charging a challenge clock reports its seconds without ending it", "[secret]") {
+    SecretChallenge challenge;
+    REQUIRE(challenge.beginClock(9, 5));
+    CHECK(challenge.charge(2.5f) == std::vector<s32>{4, 3, 2});
+    CHECK(challenge.remaining() == Approx(2.5f));
+    CHECK(challenge.charge(-1).empty());
+    CHECK(challenge.charge(10) == std::vector<s32>{1, 0});
+    CHECK(challenge.remaining() == 0);
+    CHECK(challenge.state() == SecretChallenge::State::Collecting);
+    CHECK(challenge.step(1.0f / 60).empty());
+    CHECK(challenge.state() == SecretChallenge::State::Returning);
+    challenge.clear();
+    CHECK(challenge.charge(1).empty());
+}
 } // namespace

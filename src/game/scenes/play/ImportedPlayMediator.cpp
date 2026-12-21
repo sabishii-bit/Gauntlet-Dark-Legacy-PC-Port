@@ -49,6 +49,7 @@ void ImportedPlayMediator::advanceImportedLevel(f32 seconds, std::vector<CameraS
         });
     applyImportedHazards(*imported);
     presentImportedPickups(*imported);
+    awardImportedClasses(*imported);
 
     for (usize i = 0; i < m_party.size(); ++i) {
         const auto& actor = m_party.members()[i].actor;
@@ -57,12 +58,32 @@ void ImportedPlayMediator::advanceImportedLevel(f32 seconds, std::vector<CameraS
     m_travel.followImportedExit(*imported);
 }
 
-void ImportedPlayMediator::holdImportedParty() {
+void ImportedPlayMediator::holdImportedParty(f32 seconds) {
     auto* imported = m_world->imported();
     if (imported == nullptr) {
         return;
     }
+    m_loot.holdChallenge(seconds);
     m_party.holdImportedParty(*imported);
+}
+
+bool ImportedPlayMediator::endChallenge() {
+    auto* imported = m_world != nullptr ? m_world->imported() : nullptr;
+    return imported != nullptr && imported->endChallenge();
+}
+
+void ImportedPlayMediator::awardImportedClasses(ImportedLevel& imported) {
+    u16 announced = m_output.unlockedClasses();
+    for (const auto& unlock : imported.takeClassUnlocks()) {
+        const auto recipient = std::ranges::find_if(m_party.members(), [&](const auto& player) {
+            return player.actor.player() == unlock.player;
+        });
+        if (recipient == m_party.members().end() || unlock.mask == 0) {
+            continue;
+        }
+        m_loot.unlockClasses(static_cast<usize>(recipient - m_party.members().begin()), unlock.mask,
+                             unlock.announcedTo(announced));
+    }
 }
 
 void ImportedPlayMediator::applyImportedHazards(ImportedLevel& imported) {
@@ -99,8 +120,11 @@ void ImportedPlayMediator::presentImportedPickups(ImportedLevel& imported) {
                 }
             }
 
-            m_loot.presentTaken(receipt.offer, receipt.taking, receipt.name,
-                                static_cast<usize>(recipient - m_party.members().begin()));
+            const auto index = static_cast<usize>(recipient - m_party.members().begin());
+            m_loot.presentTaken(receipt.offer, receipt.taking, receipt.name, index);
+            if (receipt.coinCount) {
+                m_loot.showChallengeCount(index, *receipt.coinCount);
+            }
         }
     }
 }

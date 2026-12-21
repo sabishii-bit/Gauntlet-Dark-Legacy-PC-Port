@@ -72,6 +72,7 @@ public:
         return result;
     }
 
+    u16 unlockedClasses() const { return m_unlocks != nullptr ? m_unlocks->unlockedClasses() : 0; }
     void bindReceivers(Haptics* haptics, ClassUnlocks* unlocks, LevelSoundtracks* soundtracks) {
         m_haptics = haptics;
         m_unlocks = unlocks;

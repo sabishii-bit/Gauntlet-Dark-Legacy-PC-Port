@@ -463,6 +463,7 @@ add_executable(tests
     expansions/n64/scenes/LegendsTowerCeremonySightTests.cpp
     game/level/ImportedLevelWorldTests.cpp
     game/scenes/ImportedPlaySceneTests.cpp
+    game/scenes/ImportedChallengeSceneTests.cpp
     game/scenes/PlaySceneGatewaysTests.cpp
     expansions/n64/scenes/LegendsGameplayTests.cpp
     expansions/n64/scenes/LegendsTowerGameplayTests.cpp

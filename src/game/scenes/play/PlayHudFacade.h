@@ -2,6 +2,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/assets/TextureSet.h"
 #include "engine/core/SpecialMembers.h"
 #include "engine/core/Types.h"
 #include "engine/io/NativeStateDigest.h"
@@ -132,7 +133,9 @@ private:
     bool m_menuOver = false;
     Canvas m_canvas;
     ChallengeHud m_challengeHud;
+    TextureSet m_challengeIcons;
     CompassHud m_compass;
+    static constexpr std::string_view kChallengeIcons = "ITEMS/LEVELS";
 
     LevelSoundscape& m_audio;
     const PlayLevelContext& m_level;

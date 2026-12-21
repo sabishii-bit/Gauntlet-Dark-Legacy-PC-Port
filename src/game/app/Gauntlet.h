@@ -107,11 +107,13 @@ private:
     private:
         Gauntlet& m_game;
     };
-    /** Grants a won challenge's classes into the saves' shared unlock profile. */
     class UnlockRouting final : public ClassUnlocks {
     public:
         explicit UnlockRouting(Gauntlet& game) : m_game(game) {}
         void unlockClasses(u16 mask) override;
+        u16 unlockedClasses() const override {
+            return m_game.m_saves.opened() ? m_game.m_saves.classUnlocks() : 0;
+        }
 
     private:
         Gauntlet& m_game;

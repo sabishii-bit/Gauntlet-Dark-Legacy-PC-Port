@@ -5,6 +5,7 @@
 #include "engine/core/Types.h"
 
 #include "game/audio/LevelSoundscape.h"
+#include "game/level/ImportedLevel.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/scenes/play/PlayHudFacade.h"
@@ -38,10 +39,17 @@ public:
     }
 
     void beginChallenge();
-    bool updateChallenge(f32 seconds);
+    bool updateChallenge(f32 seconds, ImportedLevel* imported = nullptr);
+    void holdChallenge(f32 seconds);
+    void showChallengeCount(usize index, const ImportedCoinCount& count);
+    void unlockClasses(usize index, u16 mask, bool announce);
     void resumeFromChallenge(std::span<const PartyMember> party);
 
 private:
+    void beginImportedChallenge(const ImportedLevel& imported);
+    bool m_countsLevelStart = false;
+    bool m_controlled = false;
+    f32 m_openingSeconds = 0;
     LevelSoundscape& m_audio;
     const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;

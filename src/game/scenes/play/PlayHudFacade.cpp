@@ -290,7 +290,14 @@ void PlayHudFacade::showRelics() {
 
 void PlayHudFacade::bindChallenge() {
     m_challengeHud.bind(*m_device, m_world->powerups());
-    m_darkLegacyHud.setCountTextures(&m_world->items().textures);
+    if (m_world->imported() == nullptr) {
+        m_darkLegacyHud.setCountTextures(&m_world->items().textures);
+        return;
+    }
+    if (!m_challengeIcons.loaded()) {
+        m_challengeIcons.load(m_level.services().unpackedRoot / kChallengeIcons);
+    }
+    m_darkLegacyHud.setCountTextures(&m_challengeIcons);
 }
 
 void PlayHudFacade::settleStyle() {
@@ -334,6 +341,7 @@ void PlayHudFacade::openStyle(HudStyles* styles) {
 void PlayHudFacade::close() {
     m_hudStyle.close();
     m_darkLegacyHud.clear();
+    m_challengeIcons = TextureSet{};
     m_hud.clear();
     m_names.clear();
     m_glowSheet = nullptr;

@@ -28,6 +28,7 @@
 #include "game/critters/CombatantAssets.h"
 #include "game/level/ImportedActors.h"
 #include "game/level/ImportedBoss.h"
+#include "game/level/ImportedChallenge.h"
 #include "game/level/ImportedGenerators.h"
 #include "game/level/ImportedHazards.h"
 #include "game/level/ImportedTargets.h"
@@ -58,6 +59,7 @@ struct ImportedPickup {
     ItemTaking taking;
     std::vector<std::string> scrollPages;
     bool scrollKeys = false; ///< explicit localization keys rather than authored document text
+    std::optional<ImportedCoinCount> coinCount;
 };
 
 /** Presentation about each departing player's existing feet/orientation.
@@ -327,6 +329,11 @@ public:
     virtual void stopSounds() {}
     virtual std::vector<ImportedTransporter> transporters() const { return {}; }
     virtual void playTransporterSound() {}
+    virtual std::optional<ImportedChallenge> challenge() const { return std::nullopt; }
+    virtual bool playChallengeCue(s32 /*second*/) { return false; }
+    virtual bool endChallenge() { return false; }
+    virtual std::vector<ImportedClassUnlock> takeClassUnlocks() { return {}; }
+    virtual bool mayUnlockClasses() const { return false; }
     virtual bool travelRequested() const { return false; }
     /** Failed destination load: retain gameplay and require fresh exit admission. */
     virtual bool cancelDeparture() { return false; }

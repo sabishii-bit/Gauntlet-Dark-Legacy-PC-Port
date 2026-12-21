@@ -15,8 +15,6 @@ void visitNativeState(NativeStateDigest& digest, const SecretChallenge& value) {
 }
 
 s32 SecretChallenge::classFor(s32 levelIndex) {
-    // GC towerAwardWorldRunes, table at 0x80124DA0: SECRET realm order, not class order.
-    // Jackal, Tiger, Falconess, Minotaur, Sumner, Ogre, Hyena, Medusa, Unicorn.
     constexpr std::array<s32, 9> kRewards{10, 11, 9, 8, 16, 12, 15, 14, 13};
     return levelIndex >= 0 && static_cast<usize>(levelIndex) < kRewards.size()
                ? kRewards[static_cast<usize>(levelIndex)]
@@ -55,9 +53,21 @@ bool SecretChallenge::collect(usize coin) {
     return true;
 }
 
-std::vector<s32> SecretChallenge::step(f32 seconds, bool paused) {
+bool SecretChallenge::beginClock(s32 rewardClass, f32 duration) {
+    clear();
+    if (!std::isfinite(duration) || duration <= 0) {
+        return false;
+    }
+    m_reward = rewardClass;
+    m_duration = duration;
+    m_remaining = duration;
+    m_state = State::Collecting;
+    return true;
+}
+
+std::vector<s32> SecretChallenge::lower(f32 seconds) {
     std::vector<s32> cues;
-    if (paused || !std::isfinite(seconds) || seconds <= 0 ||
+    if (!std::isfinite(seconds) || seconds <= 0 ||
         (m_state != State::Collecting && m_state != State::Won)) {
         return cues;
     }
@@ -69,10 +79,22 @@ std::vector<s32> SecretChallenge::step(f32 seconds, bool paused) {
             cues.push_back(second);
         }
     }
-    if (m_remaining <= 0) {
+    return cues;
+}
+
+std::vector<s32> SecretChallenge::step(f32 seconds, bool paused) {
+    if (paused) {
+        return {};
+    }
+    auto cues = lower(seconds);
+    if ((m_state == State::Collecting || m_state == State::Won) && m_remaining <= 0) {
         m_state = State::Returning;
     }
     return cues;
+}
+
+std::vector<s32> SecretChallenge::charge(f32 seconds) {
+    return lower(seconds);
 }
 
 u16 SecretChallenge::rewardMask() const {

@@ -247,7 +247,7 @@ PlayOutcome PlayTickContext::SpawningHandler::advance(PlayTickContext& context, 
         const auto subjects = context.m_cameras.partySubjects(Vec3{0});
         imported->followCamera(subjects, seconds);
     }
-    m_imported.holdImportedParty();
+    m_imported.holdImportedParty(seconds);
     context.m_output.updateAmbience();
     const bool cameraHandoff = context.m_travel.arrival().camera().active();
 
@@ -333,7 +333,8 @@ PlayOutcome PlayTickContext::PlayingHandler::advance(PlayTickContext& context, T
             return PlayOutcome::Running;
         }
     }
-    if (!held && m_loot.updateChallenge(seconds)) {
+    if (!held && m_loot.updateChallenge(seconds, context.m_world->imported()) &&
+        !m_imported.endChallenge()) {
         context.m_travel.finishChallenge();
         return PlayOutcome::Travel;
     }
@@ -346,7 +347,7 @@ PlayOutcome PlayTickContext::PlayingHandler::advance(PlayTickContext& context, T
     if (!held) {
         m_imported.advanceImportedLevel(seconds, subjects, inputs);
     } else {
-        m_imported.holdImportedParty();
+        m_imported.holdImportedParty(seconds);
     }
     m_triggers.advanceTriggers(seconds);
     if (context.m_travel.switchCutscene().active()) {
