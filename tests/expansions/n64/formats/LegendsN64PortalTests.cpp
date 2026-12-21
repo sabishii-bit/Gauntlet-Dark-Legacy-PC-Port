@@ -299,6 +299,7 @@ TEST_CASE("Five N64 levels hold a secret entrance to their coin room",
             }
             CAPTURE(source, portal.nativeIndex);
             ++entrances;
+            // NOLINTNEXTLINE(readability-qualified-auto)
             const auto expected = std::ranges::find(kEntrances, source, &Entrance::source);
             REQUIRE(expected != kEntrances.end());
             CHECK(portal.nativeIndex == expected->nativeIndex);

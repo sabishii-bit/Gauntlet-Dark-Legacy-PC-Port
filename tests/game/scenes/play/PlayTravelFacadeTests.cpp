@@ -70,9 +70,10 @@ TEST_CASE("An imported level's pads carry a player to the partner pad its own le
          CollisionTriangle{.vertices = {Vec3{-60, 0, -60}, Vec3{-60, 0, 60}, Vec3{60, 0, 60}}}});
     LevelRef ref;
     ref.name = "imported-transporters";
-    REQUIRE(stage.world.loadImported(device, test::scratchDirectory("imported-transporters"), ref,
-                                     WorldLayout::fromDecoded({}, {}, {-60, 0, -60}, {60, 20, 60}),
-                                     std::move(collision), level));
+    const bool loaded = stage.world.loadImported(
+        device, test::scratchDirectory("imported-transporters"), ref,
+        WorldLayout::fromDecoded({}, {}, {-60, 0, -60}, {60, 20, 60}), std::move(collision), level);
+    REQUIRE(loaded);
     stage.add(0, Vec3{0, 0, 10});
     stage.travel.bindTransporters(device, stage.world, 1);
     const auto& pads = stage.travel.transporters();

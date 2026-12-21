@@ -62,7 +62,9 @@ TEST_CASE("An imported room's clock end leaves the departure to a level that own
          {{0, 1, 0}, {Vec3{100, 0, -100}, Vec3{-100, 0, 100}, Vec3{100, 0, 100}}, 0, 4}});
     auto layout = WorldLayout::fromDecoded(
         {}, {{.kind = LocatorKind::Start, .position = {0, 0, 0}}}, {-100, 0, -100}, {100, 40, 100});
-    REQUIRE(world.loadImported(device, root, ref, std::move(layout), std::move(collision), room));
+    const bool loaded =
+        world.loadImported(device, root, ref, std::move(layout), std::move(collision), room);
+    REQUIRE(loaded);
     GameServices context;
     context.config = &config;
     context.strings = &strings;
@@ -123,7 +125,9 @@ TEST_CASE("A party back from an imported room stands where it left with the room
          {{0, 1, 0}, {Vec3{100, 0, -100}, Vec3{-100, 0, 100}, Vec3{100, 0, 100}}, 0, 4}});
     auto layout = WorldLayout::fromDecoded(
         {}, {{.kind = LocatorKind::Start, .position = {0, 0, 0}}}, {-100, 0, -100}, {100, 40, 100});
-    REQUIRE(world.loadImported(device, root, ref, std::move(layout), std::move(collision), source));
+    const bool loaded =
+        world.loadImported(device, root, ref, std::move(layout), std::move(collision), source);
+    REQUIRE(loaded);
     GameServices context;
     context.config = &config;
     context.strings = &strings;
