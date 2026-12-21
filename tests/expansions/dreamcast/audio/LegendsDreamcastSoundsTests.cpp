@@ -2,6 +2,7 @@
 #include <array>
 #include <cctype>
 #include <filesystem>
+#include <format>
 #include <initializer_list>
 #include <memory>
 #include <optional>
@@ -20,6 +21,8 @@
 #include "SyntheticBytes.h"
 #include "TestSupport.h"
 #include "expansions/dreamcast/audio/LegendsDreamcastSounds.h"
+#include "expansions/dreamcast/level/LegendsDreamcastCoinRoomStrategy.h"
+#include "expansions/shared/level/LegendsPortalVisitor.h"
 
 namespace {
 using namespace gdl;
@@ -324,6 +327,29 @@ TEST_CASE("Dreamcast collapsing scenery retains its native realm sound table",
     }
     CHECK(dreamcastCollapseSound(-1) == 0);
     CHECK(dreamcastCollapseSound(9) == 0);
+}
+
+TEST_CASE("Dreamcast coin room coins sound their taker's own bronze, silver and gold pickups",
+          "[dreamcast-sounds][coin-room][assets]") {
+    const auto root = test::dataDirectory().parent_path() / "assets/dreamcast/extracted/native";
+    if (!std::filesystem::is_regular_file(root.parent_path() / "disc/AUDIO/AUD_DATA.ROM")) {
+        SKIP("Dreamcast extraction is not installed");
+    }
+    game::LegendsDreamcastSounds sounds;
+    REQUIRE(sounds.open(root));
+    struct Coin {
+        std::string_view metal;
+        s32 value;
+    };
+    constexpr std::array<Coin, 3> kCoins{{{"BRONZE", 50}, {"SILVER", 100}, {"GOLD", 500}}};
+    for (s32 player = 0; player < LegendsPortalVisitor::kSeats; ++player) {
+        for (const auto& coin : kCoins) {
+            CAPTURE(player, coin.metal);
+            const auto token = LegendsDreamcastCoinRoomStrategy::pickupSound(player, coin.value);
+            REQUIRE(token);
+            CHECK(sounds.namedToken(std::format("S_PKUP{}{}", coin.metal, player + 1)) == token);
+        }
+    }
 }
 
 TEST_CASE("Dreamcast transporters sound their realm's native cue",
