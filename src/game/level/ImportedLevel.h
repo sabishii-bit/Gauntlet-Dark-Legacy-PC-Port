@@ -59,7 +59,7 @@ struct ImportedPickup {
     ItemTaking taking;
     std::vector<std::string> scrollPages;
     bool scrollKeys = false; ///< explicit localization keys rather than authored document text
-    std::optional<ImportedCoinCount> coinCount;
+    std::optional<ImportedCoinCount> coinCount = std::nullopt;
 };
 
 /** Presentation about each departing player's existing feet/orientation.
