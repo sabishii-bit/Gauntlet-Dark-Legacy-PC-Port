@@ -286,15 +286,7 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
         case NativeOnlinePlay::Phase::Playing:
         case NativeOnlinePlay::Phase::Shopping:
         case NativeOnlinePlay::Phase::Paused:
-            if (notice != nullptr) {
-                status(*run.device, *notice);
-            } else if (!run.menuLine.empty()) {
-                status(*run.device, run.menuLine);
-            } else {
-                status(*run.device, phase == NativeOnlinePlay::Phase::Paused
-                                        ? words("netplay.menuOpen")
-                                        : std::string{});
-            }
+            status(*run.device, notice ? *notice : run.menuLine);
             break;
         case NativeOnlinePlay::Phase::Resyncing:
             status(*run.device, words("netplay.hostResync"));

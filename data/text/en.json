@@ -368,7 +368,6 @@
   "netplay.playerTimeout": "Another player stopped responding. Online session ended. Escape exits.",
   "netplay.playerLeft": "A player left. Online session ended. Escape exits.",
   "netplay.finished": "Online game finished. Escape exits.",
-  "netplay.menuOpen": "Local menu open - the game continues for everyone.",
   "netplay.invitationCopied": "Invitation copied. Share it privately with your friends.",
   "netplay.badInvitation": "Clipboard does not contain a valid invitation code.",
   "netplay.limitTooLow": "The player limit cannot be lower than the joined party.",

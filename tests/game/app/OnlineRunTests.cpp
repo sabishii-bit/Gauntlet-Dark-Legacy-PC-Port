@@ -125,9 +125,8 @@ void exerciseLobby(RenderDevice& hostDevice, RenderDevice& guestDevice,
         host.update({}, {});
         guest.update({}, {});
     }
-    CHECK(host.status() == "Local menu open - the game continues for everyone.");
+    CHECK(host.status().empty());
     CHECK(guest.status().empty());
-    // A menu's own line takes the bar in its place, as the host's does while it asks to leave.
     host.menuOver(true, "Leaving closes the room for everyone.");
     host.update({}, {});
     CHECK(host.status() == "Leaving closes the room for everyone.");
@@ -138,7 +137,7 @@ void exerciseLobby(RenderDevice& hostDevice, RenderDevice& guestDevice,
     CHECK(host.status().empty());
     REQUIRE(guest.pause(2));
     guest.update({}, {});
-    CHECK(guest.status() == "Local menu open - the game continues for everyone.");
+    CHECK(guest.status().empty());
     guest.notify("HOST has disconnected from the session.");
     guest.update({}, {});
     CHECK(guest.status() == "HOST has disconnected from the session.");
@@ -448,7 +447,7 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
         }
         return true;
     });
-    CHECK(runs[0]->status() == "Local menu open - the game continues for everyone.");
+    CHECK(runs[0]->status().empty());
     CHECK(runs[1]->status().empty());
     CHECK(runs[2]->status().empty());
     runs[0]->resume();
