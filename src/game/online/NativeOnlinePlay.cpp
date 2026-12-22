@@ -106,66 +106,67 @@ NativeOnlinePlay::Data::Level::~Level() {
     scene.close();
 }
 
-bool NativeOnlinePlay::Data::Level::bind(MatchSession& session) {
+bool NativeOnlinePlay::Data::Level::bind(MatchSession& matchSession) {
     chain.active = {};
-    chain.active.context = session.context();
-    chain.active.consoleRevision = session.consoleRevision();
-    chain.active.consolePermissions = session.consolePermissions();
-    return bindDriver(session) && attach(session);
+    chain.active.context = matchSession.context();
+    chain.active.consoleRevision = matchSession.consoleRevision();
+    chain.active.consolePermissions = matchSession.consolePermissions();
+    return bindDriver(matchSession) && attach(matchSession);
 }
 
-bool NativeOnlinePlay::Data::Level::bindDriver(MatchSession& session) {
-    const auto& agreed = session.context();
+bool NativeOnlinePlay::Data::Level::bindDriver(MatchSession& matchSession) {
+    const auto& agreed = matchSession.context();
     return scene.beginRecordedAudio(agreed.epoch) &&
-           driver.bind(scene, agreed, session.localPeer(),
+           driver.bind(scene, agreed, matchSession.localPeer(),
                        NativeRollbackDriver::AudioMode::Required);
 }
 
-bool NativeOnlinePlay::Data::Level::rebindDriver(MatchSession& session) {
-    const auto& agreed = session.context();
+bool NativeOnlinePlay::Data::Level::rebindDriver(MatchSession& matchSession) {
+    const auto& agreed = matchSession.context();
     return scene.restartRecordedAudio(agreed.epoch) &&
-           driver.rebind(scene, agreed, session.localPeer(),
+           driver.rebind(scene, agreed, matchSession.localPeer(),
                          NativeRollbackDriver::AudioMode::Required);
 }
 
-bool NativeOnlinePlay::Data::Level::attach(MatchSession& session) {
-    session.setRetainedTicks(chain.retained);
-    const auto& agreed = session.context();
-    if (!session.attachNativeInputs(agreed.epoch, [this](const RollbackExchange::Message& message,
-                                                         std::optional<u8> transit) {
-            const auto admitted = [](RollbackInputs::Admission result) {
-                return result == RollbackInputs::Admission::Accepted ||
-                       result == RollbackInputs::Admission::Duplicate ||
-                       result == RollbackInputs::Admission::Stale;
-            };
-            if (!message.commands.empty()) {
-                const auto result = driver.submit(message.origin, message.commands);
-                if (!admitted(result)) {
-                    log::error("Native input refused: reason={} epoch={} origin={} "
-                               "next={} confirmed={} sender_next={} commands={}",
-                               inputAdmissionDescription(result), message.epoch, message.origin,
-                               driver.nextTick(), driver.confirmedTick(), message.nextTick,
-                               message.commands.size());
-                    return false;
+bool NativeOnlinePlay::Data::Level::attach(MatchSession& matchSession) {
+    matchSession.setRetainedTicks(chain.retained);
+    const auto& agreed = matchSession.context();
+    if (!matchSession.attachNativeInputs(
+            agreed.epoch,
+            [this](const RollbackExchange::Message& message, std::optional<u8> transit) {
+                const auto admitted = [](RollbackInputs::Admission result) {
+                    return result == RollbackInputs::Admission::Accepted ||
+                           result == RollbackInputs::Admission::Duplicate ||
+                           result == RollbackInputs::Admission::Stale;
+                };
+                if (!message.commands.empty()) {
+                    const auto result = driver.submit(message.origin, message.commands);
+                    if (!admitted(result)) {
+                        log::error("Native input refused: reason={} epoch={} origin={} "
+                                   "next={} confirmed={} sender_next={} commands={}",
+                                   inputAdmissionDescription(result), message.epoch, message.origin,
+                                   driver.nextTick(), driver.confirmedTick(), message.nextTick,
+                                   message.commands.size());
+                        return false;
+                    }
                 }
-            }
-            if (transit) {
-                const auto result = driver.observePeerTick(message.origin, message.epoch,
-                                                           message.nextTick, *transit);
-                if (!admitted(result)) {
-                    log::error("Native progress refused: reason={} epoch={} origin={} "
-                               "next={} confirmed={} sender_next={} transit_ticks={}",
-                               inputAdmissionDescription(result), message.epoch, message.origin,
-                               driver.nextTick(), driver.confirmedTick(), message.nextTick,
-                               *transit);
-                    return false;
+                if (transit) {
+                    const auto result = driver.observePeerTick(message.origin, message.epoch,
+                                                               message.nextTick, *transit);
+                    if (!admitted(result)) {
+                        log::error("Native progress refused: reason={} epoch={} origin={} "
+                                   "next={} confirmed={} sender_next={} transit_ticks={}",
+                                   inputAdmissionDescription(result), message.epoch, message.origin,
+                                   driver.nextTick(), driver.confirmedTick(), message.nextTick,
+                                   *transit);
+                        return false;
+                    }
                 }
-            }
-            return true;
-        })) {
+                return true;
+            })) {
         return false;
     }
-    match = &session;
+    match = &matchSession;
     boundEpoch = agreed.epoch;
     return true;
 }

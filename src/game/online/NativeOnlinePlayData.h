@@ -64,10 +64,10 @@ struct NativeOnlinePlay::Data {
         bool changeParty(const MatchContext& context, std::span<const PartyMember> arrivals);
         void detach();
         void unbind();
-        bool bind(MatchSession& session);
-        bool bindDriver(MatchSession& session);
-        bool rebindDriver(MatchSession& session);
-        bool attach(MatchSession& session);
+        bool bind(MatchSession& matchSession);
+        bool bindDriver(MatchSession& matchSession);
+        bool rebindDriver(MatchSession& matchSession);
+        bool attach(MatchSession& matchSession);
     };
     struct CatchUpState {
         using Clock = std::chrono::steady_clock;

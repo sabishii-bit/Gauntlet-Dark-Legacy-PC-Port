@@ -2,7 +2,6 @@
 #include <utility>
 
 #include "engine/core/Log.h"
-#include "engine/io/ByteReader.h"
 #include "engine/io/ByteWriter.h"
 
 #include "game/netplay/OnlineSession.h"
@@ -34,8 +33,9 @@ bool NativeOnlinePlay::Data::Feed::fill(const Level& source, const MatchSession&
         dropped = {};
         sent = acknowledged = 0;
         terminal = verified = false;
-        auto begin =
-            MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, context});
+        MatchControl prepare{};
+        prepare.context = context;
+        auto begin = MatchControlPacket::encode(prepare);
         if (!begin) {
             return false;
         }

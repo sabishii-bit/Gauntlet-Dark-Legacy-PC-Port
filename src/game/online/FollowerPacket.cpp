@@ -1,8 +1,8 @@
 #include "game/online/FollowerPacket.h"
 
-#include <algorithm>
 #include <array>
 #include <bit>
+#include <utility>
 
 #include <lz4.h>
 
