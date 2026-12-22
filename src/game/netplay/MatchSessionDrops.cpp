@@ -237,10 +237,12 @@ f64 MatchSession::quietSeconds(Time now) const {
 }
 bool MatchSession::disconnected(PacketTransport::Connection connection) {
     const auto peer = peerOf(connection);
-    const decltype(m_admissions)::iterator pending = std::ranges::find(m_admissions, connection);
-    if (connection != 0 && pending != m_admissions.end()) {
-        m_openings[static_cast<usize>(pending - m_admissions.begin())].clear();
-        *pending = 0;
+    for (usize pending = 0; pending < m_admissions.size(); ++pending) {
+        if (connection == 0 || m_admissions[pending] != connection) {
+            continue;
+        }
+        m_openings[pending].clear();
+        m_admissions[pending] = 0;
         retireLink(connection);
         abandonLink(connection);
         return true;

@@ -6,8 +6,6 @@
 
 #include "engine/core/Log.h"
 #include "engine/io/ByteReader.h"
-#include "engine/io/ByteWriter.h"
-#include "engine/io/Sha256.h"
 
 #include "game/netplay/RollbackExchange.h"
 #include "game/netplay/SessionWire.h"
