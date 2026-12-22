@@ -37,14 +37,15 @@ TEST_CASE("Death events retain their birth through slot reuse and eight tick nat
     REQUIRE(enemies.saveLocal(*saved));
     const auto advance = [&](s32 tick, bool wrong) {
         if (tick == 0) {
-            enemies.hurt(0, EnemyHit{.damage = 1, .player = 0});
+            enemies.hurt(0, EnemyHit{.damage = 1, .player = 0, .where = {}});
         } else if (tick == 1) {
-            enemies.hurt(0, EnemyHit{.damage = 1, .player = 0, .antiDeath = !wrong});
+            enemies.hurt(0, EnemyHit{.damage = 1, .player = 0, .where = {}, .antiDeath = !wrong});
         } else if (tick == 2) {
-            enemies.hurt(0, EnemyHit{.flags = EnemyHit::kMagic, .player = 0, .level = 99});
+            enemies.hurt(
+                0, EnemyHit{.flags = EnemyHit::kMagic, .player = 0, .level = 99, .where = {}});
         } else if (tick == 3) {
             REQUIRE(enemies.spawn(spawn, {}) == 0);
-            enemies.hurt(0, EnemyHit{.damage = 1, .player = 0});
+            enemies.hurt(0, EnemyHit{.damage = 1, .player = 0, .where = {}});
         } else if (tick == 4) {
             enemies.finishDeath(0, 0);
         }

@@ -67,9 +67,9 @@ struct MatchControl {
     MatchControlKind kind = MatchControlKind::Prepare;
     MatchStop stop = MatchStop::None;
     MatchContext context;
-    SeatSet movieSkipVotes;
+    SeatSet movieSkipVotes{};
     u64 resyncTick = 0;
-    PeerSet resyncPeers;
+    PeerSet resyncPeers{};
     bool valid() const;
 };
 class MatchControlPacket {

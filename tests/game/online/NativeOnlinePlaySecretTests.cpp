@@ -17,7 +17,6 @@
 #include "game/enemies/EnemyMind.h"
 #include "game/enemies/Generators.h"
 #include "game/enemies/LevelOpponents.h"
-#include "game/level/ExitPortals.h"
 #include "game/level/LevelCatalog.h"
 #include "game/level/SecretChallenge.h"
 #include "game/netplay/MatchSession.h"

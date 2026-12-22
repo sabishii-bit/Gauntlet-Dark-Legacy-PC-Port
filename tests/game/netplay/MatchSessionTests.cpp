@@ -1,13 +1,10 @@
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstddef>
-#include <limits>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -16,14 +13,12 @@
 #include "engine/platform/Input.h"
 
 #include "TestSupport.h"
-#include "fixtures/PacketStar.h"
 #include "fixtures/RecordingPacketTransport.h"
 #include "game/camera/CameraMovementLimit.h"
 #include "game/netplay/RollbackExchange.h"
 #include "game/netplay/SessionRoom.h"
 #include "game/party/PartyMotion.h"
 #include "game/party/ScriptedMotion.h"
-#include "game/rollback/RollbackSessionHarness.h"
 #include "game/rollback/SessionInputs.h"
 
 namespace {
