@@ -47,7 +47,7 @@ NativeOnlinePlay::Phase NativeOnlinePlay::Data::startRepair(MatchSession& match,
         return fail(Failure::Scene);
     }
     towerShop.visits().forgetUnsettled();
-    auto& repair = catchUp.emplace();
+    auto& repair = catchUp.emplace(CatchUpState{});
     repair.target = through;
     repair.orders = level->driver.takeQueuedShopOrders();
     log::info("Native resync state: epoch={} peer={} prior_next={} prior_confirmed={} "

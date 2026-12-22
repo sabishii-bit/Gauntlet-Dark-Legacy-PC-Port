@@ -274,7 +274,7 @@ bool NativeOnlinePlay::follow(RenderDevice& device, const GameServices& services
         data.session = &session;
         data.shown = config;
         data.followLinks = links;
-        data.follower.emplace();
+        data.follower.emplace(Data::Follower{});
     }
     auto& follower = *data.follower;
     try {
