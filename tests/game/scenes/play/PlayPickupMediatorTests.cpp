@@ -8,10 +8,13 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include "engine/audio/AudioMixer.h"
+#include "engine/audio/SoundPlayer.h"
 #include "engine/core/Types.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
+#include "fixtures/NativeSoundBank.h"
 #include "game/level/ImportedLevel.h"
 #include "game/scenes/play/PlayFixture.h"
 #include "game/scenes/play/PlayPickupMediator.h"
@@ -144,5 +147,57 @@ TEST_CASE("An imported level that may unlock a class borrows Dark Legacy's secre
     timed.subject.beginChallenge();
     CHECK(timed.stage.audio.hasNamed("S_SECRETCHAR") == unlocking);
     CHECK(timed.stage.audio.hasNamed("S_TIMEISRUNNING"));
+}
+
+class SeeingRoom final : public ImportedLevel {
+public:
+    usize reveals = 0;
+    bool ownCue = false;
+    usize cues = 0;
+    void capturePresentation() override {}
+    void update(f32 /*seconds*/, bool /*held*/) override {}
+    void draw(RenderDevice& /*device*/, const Mat4& /*clip*/, const WorldCamera& /*camera*/,
+              TreeModel::Pass /*pass*/, f32 /*blend*/) const override {}
+    usize takeXrayReveals() override { return std::exchange(reveals, 0); }
+    bool playXrayCue() override {
+        ++cues;
+        return ownCue;
+    }
+};
+
+TEST_CASE("Each chest an imported level's X-Ray newly shows sounds S_XRAY unless the level "
+          "sounds its own",
+          "[play-parts][xray]") {
+    const auto root = test::scratchDirectory("imported-xray-cue");
+    const std::array<test::NativeSoundSample, 1> samples{{{48000, std::vector<s16>(4800, 4096)}}};
+    test::writeNativeSoundBank(root / "audio" / "COMMON",
+                               R"({"sounds":[{"index":0,"name":"S_XRAY","id":0,"duration":1,
+                                   "volume":127,"duck":0,"priority":0,
+                                   "sequence":[{"sample":0,"loopStart":false,"loopBack":false}]}]})",
+                               samples);
+    AudioMixer mixer(48000);
+    SoundPlayer output(mixer);
+    test::PlayFixture stage;
+    stage.audio.open(root, &output, nullptr);
+    PlayPickupMediator subject{stage.audio,    stage.session, stage.party,    stage.combat,
+                               stage.dialogue, stage.output,  stage.hudLayer, stage.travel};
+    usize played = 0;
+    const SoundPlayer::Capture capture(&output, [&](const SoundPlayer::Event& event) {
+        played += event.kind == SoundPlayer::Event::Kind::Play ? 1 : 0;
+    });
+    SeeingRoom room;
+    room.reveals = 2;
+    subject.soundXrayReveals(room);
+    CHECK(played == 2);
+    CHECK(room.cues == 2);
+    CHECK(room.reveals == 0);
+    subject.soundXrayReveals(room);
+    CHECK(played == 2);
+    CHECK(room.cues == 2);
+    room.reveals = 3;
+    room.ownCue = true;
+    subject.soundXrayReveals(room);
+    CHECK(played == 2);
+    CHECK(room.cues == 5);
 }
 }

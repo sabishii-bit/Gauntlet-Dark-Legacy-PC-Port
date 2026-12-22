@@ -235,6 +235,8 @@ public:
      * Native pressure bridges may remain solid until these occupants leave. */
     virtual void supportOpponents(std::span<const s32> /*floorOwners*/) {}
     virtual std::vector<ImportedPickup> takePickups() { return {}; }
+    virtual usize takeXrayReveals() { return 0; }
+    virtual bool playXrayCue() { return false; }
     /** Ordinary melee, missiles and area effects share these native fixtures.
      * Inert bodies remain physical targets but never acquire an attack. */
     virtual std::vector<ImportedTarget> targets() const { return {}; }

@@ -51,6 +51,7 @@ void ImportedPlayMediator::advanceImportedLevel(f32 seconds, std::vector<CameraS
         });
     applyImportedHazards(*imported);
     presentImportedPickups(*imported);
+    m_loot.soundXrayReveals(*imported);
     awardImportedClasses(*imported);
 
     for (usize i = 0; i < m_party.size(); ++i) {

@@ -8,6 +8,7 @@
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
 
+#include "game/level/Chests.h"
 #include "game/players/ItemPickup.h"
 
 namespace gdl::game {
@@ -160,4 +161,11 @@ void PlayPickupMediator::resumeFromChallenge(std::span<const PartyMember> party)
     m_travel.resumeLevel();
 }
 
+void PlayPickupMediator::soundXrayReveals(ImportedLevel& imported) {
+    for (usize reveal = imported.takeXrayReveals(); reveal > 0; --reveal) {
+        if (!imported.playXrayCue()) {
+            m_audio.playNamed(Chests::kXraySound);
+        }
+    }
+}
 }

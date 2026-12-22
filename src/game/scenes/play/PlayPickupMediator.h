@@ -50,6 +50,7 @@ public:
     void showChallengeCount(usize index, const ImportedCoinCount& count);
     void unlockClasses(usize index, u16 mask, bool announce);
     void resumeFromChallenge(std::span<const PartyMember> party);
+    void soundXrayReveals(ImportedLevel& imported);
 
 private:
     void beginImportedChallenge(const ImportedLevel& imported);

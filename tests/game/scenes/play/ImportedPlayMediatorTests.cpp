@@ -79,6 +79,8 @@ class UnlockingRoom final : public ImportedLevel {
 public:
     std::vector<ImportedClassUnlock> unlocks;
     std::vector<ImportedPickup> pickups;
+    usize reveals = 0;
+    usize cues = 0;
     void capturePresentation() override {}
     void update(f32 /*seconds*/, bool /*held*/) override {}
     void draw(RenderDevice& /*device*/, const Mat4& /*clip*/, const WorldCamera& /*camera*/,
@@ -86,6 +88,11 @@ public:
     std::vector<ImportedPickup> takePickups() override { return std::exchange(pickups, {}); }
     std::vector<ImportedClassUnlock> takeClassUnlocks() override {
         return std::exchange(unlocks, {});
+    }
+    usize takeXrayReveals() override { return std::exchange(reveals, 0); }
+    bool playXrayCue() override {
+        ++cues;
+        return true;
     }
 };
 
@@ -172,8 +179,11 @@ TEST_CASE("An imported pickup's help line goes up silent over its taker",
     coin.player = 3;
     coin.helpText = "legends.dreamcast.help.allGold";
     imported->pickups.push_back(coin);
+    imported->reveals = 2;
     auto subjects = stage.cameras.partySubjects(Vec3(0));
     subject.advanceImportedLevel(1.0f / 60, subjects, SessionInputs::Frame{});
+    CHECK(imported->reveals == 0);
+    CHECK(imported->cues == 2);
     const auto& help = stage.hudLayer.hud().help();
     REQUIRE(help.showing());
     CHECK(help.player() == 3);
