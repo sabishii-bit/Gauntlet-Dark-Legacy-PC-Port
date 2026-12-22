@@ -87,6 +87,12 @@ struct StageProbeState {
     game::PlayScene scene;
     Driver driver;
 
+    StageProbeState() = default;
+    StageProbeState(const StageProbeState&) = delete;
+    StageProbeState& operator=(const StageProbeState&) = delete;
+    StageProbeState(StageProbeState&&) = delete;
+    StageProbeState& operator=(StageProbeState&&) = delete;
+
     void open(game::StageOpeningBuilder& stages, const Opening& opening,
               const game::MatchContext& context, bool follower) {
         game::StageOpeningBuilder::Seating seating;

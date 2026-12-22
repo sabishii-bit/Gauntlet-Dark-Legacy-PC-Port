@@ -660,7 +660,8 @@ TEST_CASE("a congested repair cannot stall another journal or take precedence ov
     }
     SECTION("another peer dropping cannot rotate the blocked journal") {
         struct JournalDisconnect final : Wire {
-            void inspect(Connection connection, std::span<const u8> bytes, Delivery) override {
+            void inspect(Connection connection, std::span<const u8> bytes,
+                         Delivery /*delivery*/) override {
                 if (JournalPacket::recognizes(bytes)) {
                     result = connection == 102 ? SendResult::Congested : SendResult::Disconnected;
                 } else {

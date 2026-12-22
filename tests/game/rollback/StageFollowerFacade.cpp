@@ -197,7 +197,7 @@ void StageFollowerFacade::advance(Driver& driver, const EpochInputJournal& journ
 void StageFollowerFacade::replay(RenderDevice& device, const GameServices& services,
                                  const Opening& opening, const EpochInputJournal& journal,
                                  const Observer& observe) {
-    ensure(services.levels && journal.through() > 0, "Missing replay stage or journal");
+    ensure(services.levels != nullptr && journal.through() > 0, "Missing replay stage or journal");
     auto context = matchFor(*services.levels, opening, journal.epoch());
     ensure(context.owners == journal.owners(), "Replay needs a lone host");
     const auto first = *journal.frame(1);
@@ -222,8 +222,8 @@ Json StageFollowerFacade::follow(RenderDevice& device, const GameServices& servi
                                  const ProbeOptions& options, const Json& identity) {
     const auto& dir = options.follow;
     const auto record = Json::parse(readTextFile(dir / "record.json"));
-    ensure(record.at("schema") == 1 && record.at("identity") == identity && services.levels &&
-               options.verifyEvery > 0 && options.window > 0,
+    ensure(record.at("schema") == 1 && record.at("identity") == identity &&
+               services.levels != nullptr && options.verifyEvery > 0 && options.window > 0,
            "Incompatible stage record");
     const auto ticks = record.at("ticks").get<u64>();
     ensure(ticks != 0 && ticks <= EpochInputJournal::kMaxFrames, "Invalid stage duration");

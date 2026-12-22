@@ -202,7 +202,7 @@ void runLeader(StageProbeState& state, RenderDevice& device, const ProbeOptions&
 Json StageChainProbeBuilder::record(RenderDevice& device, const GameServices& services,
                                     const ProbeOptions& options, const Json& identity,
                                     const Compressor& compressedBytes) {
-    ensure(services.levels && !options.record.empty() && options.ticks > 0 &&
+    ensure(services.levels != nullptr && !options.record.empty() && options.ticks > 0 &&
                options.ticks <= EpochInputJournal::kMaxFrames,
            "Invalid stage record parameters");
     const auto& catalog = *services.levels;
