@@ -55,6 +55,7 @@ f32 PlayerHealth::guarded(const PlayerRuntime& runtime, f32 damage, HurtSource s
 
 bool PlayerHealth::canBeDamaged(const PlayerRuntime& runtime) {
     return runtime.life == PlayerLife::Standing && !runtime.combo.active() &&
+           !runtime.arrival.active() &&
            (runtime.figure == nullptr || !runtime.figure->animator().damageProtected());
 }
 

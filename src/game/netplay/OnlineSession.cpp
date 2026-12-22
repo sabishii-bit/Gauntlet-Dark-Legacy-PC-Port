@@ -10,15 +10,11 @@
 #include "engine/io/Sha256.h"
 
 #include "game/netplay/RollbackExchange.h"
+#include "game/netplay/SessionWire.h"
 
 namespace gdl::game {
 namespace {
-/** The native contract's rule byte, a bit each. */
-constexpr u8 kRuleAutoMelee = 0x1;
-constexpr u8 kRuleAutoActivateItems = 0x2;
-constexpr u8 kRuleExpandedShop = 0x4;
-constexpr u8 kRuleAutoAim = 0x8;
-constexpr u8 kRuleMask = kRuleAutoMelee | kRuleAutoActivateItems | kRuleExpandedShop | kRuleAutoAim;
+using namespace session_wire;
 
 bool identity(const std::string& peer) {
     return peer.size() == 32 && std::ranges::all_of(peer, [](char c) {
@@ -36,7 +32,10 @@ bool roster(RoomSnapshot& room) {
     std::array<bool, 4> used{};
     for (auto& member : room.members) {
         if (!identity(member.endpointId) || !peers.insert(member.endpointId).second ||
-            member.seats.empty() || member.seats.size() > 4) {
+            member.seats.empty() || member.seats.size() > 4 ||
+            (member.state != RoomRosterState::Playing &&
+             (member.state != RoomRosterState::Joining || member.ready ||
+              member.endpointId == room.hostEndpointId))) {
             return false;
         }
         for (const auto seat : member.seats) {
@@ -58,171 +57,10 @@ const RoomMember* member(const RoomSnapshot& room, const std::string& peer) {
 }
 bool sameRoster(const RoomSnapshot& a, const RoomSnapshot& b) {
     return std::ranges::equal(a.members, b.members, [](const auto& x, const auto& y) {
-        return x.endpointId == y.endpointId && x.seats == y.seats;
+        return x.endpointId == y.endpointId && x.seats == y.seats && x.state == y.state;
     });
 }
-constexpr u32 kNativeMagic = fourcc("GDNB");
-constexpr u8 kNativeVersion = 2;
-constexpr u8 kNativeInitialization = 1; // canonical NativePlaySetup initialization
-constexpr u8 kNativeInputMode = 2;      // native rollback with redundant authenticated inputs
-constexpr usize kNativeQueue = 12;      // offer, seal and commit for at most three guests
-enum class NativeKind : u8 { Offer, Seal, Acknowledge, Commit };
-bool digest(const std::string& value) {
-    return value.size() == 64 && std::ranges::all_of(value, [](char c) {
-               return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
-           });
-}
-bool text(const std::string& value, usize limit) {
-    return !value.empty() && value.size() <= limit &&
-           std::ranges::all_of(value, [](unsigned char c) { return c >= 32 && c <= 126; });
-}
-/** A bootstrap string: its length as a u32, then its characters. */
-void string(ByteWriter& out, std::string_view value) {
-    out.writeU32(static_cast<u32>(value.size()));
-    out.writeString(value);
-}
-std::string string(ByteReader& reader, usize limit) {
-    const usize size = reader.readU32();
-    if (size == 0 || size > limit) {
-        throw FormatError("invalid native bootstrap string length");
-    }
-    return reader.readString(size);
-}
-std::string roomDigest(const RoomSnapshot& room) {
-    // Canonical admitted roster order, not JSON ordering or local socket IDs.
-    // Readiness is intentionally excluded: it changes without a new revision.
-    std::vector<u8> bytes;
-    ByteWriter out(bytes);
-    string(out, "gdl-native-room-v2");
-    string(out, room.code);
-    string(out, room.hostEndpointId);
-    out.writeU64(room.revision);
-    out.writeU8(room.settings.maxPlayers);
-    out.writeU8(room.settings.difficulty);
-    out.writeU8(room.settings.friendlyFire);
-    out.writeU8(room.settings.camera);
-    out.writeU8(room.settings.mechanics);
-    out.writeU8(static_cast<u8>(room.members.size()));
-    for (const auto& row : room.members) {
-        string(out, row.endpointId);
-        out.writeU8(static_cast<u8>(row.seats.size()));
-        out.writeBytes(row.seats);
-    }
-    Sha256 hash;
-    hash.update(bytes);
-    return hash.hex();
-}
-struct NativeMessage {
-    NativeKind kind;
-    std::string scope;
-    std::optional<OnlineSession::NativeContract> contract;
-    std::string setup;
-};
-bool nativePacket(std::span<const u8> bytes) {
-    return bytes.size() >= 4 && readU32LE(bytes, 0) == kNativeMagic;
-}
-std::optional<NativeMessage> decodeNative(std::span<const u8> bytes) {
-    if (bytes.size() < 72 || bytes.size() > OnlineSession::kNativePacketBytes) {
-        return std::nullopt;
-    }
-    try {
-        ByteReader reader(bytes);
-        if (reader.readU32() != kNativeMagic || reader.readU8() != kNativeVersion) {
-            return std::nullopt;
-        }
-        const auto kind = reader.readU8();
-        if (kind > static_cast<u8>(NativeKind::Commit) || reader.readU8() != kNativeInputMode ||
-            reader.readU8() != 0) {
-            return std::nullopt;
-        }
-        NativeMessage result{static_cast<NativeKind>(kind), reader.readString(64), {}, {}};
-        if (!digest(result.scope)) {
-            return std::nullopt;
-        }
-        if (result.kind == NativeKind::Offer) {
-            OnlineSession::NativeContract contract;
-            contract.rules.scene = reader.readU32();
-            const u8 flags = reader.readU8();
-            contract.rules.startupDelay = reader.readU8();
-            if ((flags & ~kRuleMask) != 0 || reader.readU8() != kNativeInitialization ||
-                reader.readU8() != 0) {
-                return std::nullopt;
-            }
-            contract.rules.autoMelee = (flags & kRuleAutoMelee) != 0;
-            contract.rules.autoActivateItems = (flags & kRuleAutoActivateItems) != 0;
-            contract.rules.expandedShop = (flags & kRuleExpandedShop) != 0;
-            contract.rules.autoAim = (flags & kRuleAutoAim) != 0;
-            contract.identity.build = string(reader, 256);
-            contract.identity.runtime = string(reader, 256);
-            contract.identity.content = string(reader, 64);
-            contract.identity.data = string(reader, 64);
-            contract.identity.language = string(reader, 32);
-            if (!contract.identity.valid() || !contract.rules.valid()) {
-                return std::nullopt;
-            }
-            result.contract = std::move(contract);
-        } else {
-            result.setup = reader.readString(64);
-            if (!digest(result.setup)) {
-                return std::nullopt;
-            }
-        }
-        return reader.atEnd() ? std::optional{std::move(result)} : std::nullopt;
-    } catch (const FormatError&) {
-        return std::nullopt;
-    }
-}
-std::vector<u8> nativeBytes(NativeKind kind, const std::string& scope,
-                            const OnlineSession::NativeContract& contract,
-                            const std::string& setup = {}) {
-    std::vector<u8> bytes;
-    ByteWriter out(bytes);
-    out.writeU32(kNativeMagic);
-    out.writeU8(kNativeVersion);
-    out.writeU8(static_cast<u8>(kind));
-    out.writeU8(kNativeInputMode);
-    out.writeU8(0);
-    out.writeString(scope);
-    if (kind == NativeKind::Offer) {
-        const auto& rules = contract.rules;
-        out.writeU32(rules.scene);
-        const auto flags = static_cast<u8>((rules.autoMelee ? kRuleAutoMelee : 0U) |
-                                           (rules.autoActivateItems ? kRuleAutoActivateItems : 0U) |
-                                           (rules.expandedShop ? kRuleExpandedShop : 0U) |
-                                           (rules.autoAim ? kRuleAutoAim : 0U));
-        out.writeU8(flags);
-        out.writeU8(rules.startupDelay);
-        out.writeU8(kNativeInitialization);
-        out.writeU8(0);
-        string(out, contract.identity.build);
-        string(out, contract.identity.runtime);
-        string(out, contract.identity.content);
-        string(out, contract.identity.data);
-        string(out, contract.identity.language);
-    } else {
-        out.writeString(setup);
-    }
-    return bytes;
-}
 } // namespace
-
-struct OnlineSession::NativeBootstrap {
-    NativeIdentity local;
-    std::optional<NativeRules> hostRules;
-    std::optional<NativeContract> contract;
-    std::string scope;
-    std::string localSetup;
-    std::string sealedSetup;
-    std::set<Connection> acknowledged;
-    bool acknowledgmentQueued = false;
-    bool committed = false;
-    std::vector<PacketTransport::Event> early;
-    struct Delivery {
-        Connection connection;
-        std::vector<u8> bytes;
-    };
-    std::deque<Delivery> outgoing;
-};
 
 bool OnlineSession::NativeIdentity::valid() const {
     return text(build, 256) && text(runtime, 256) && digest(content) && digest(data) &&
@@ -246,8 +84,8 @@ OnlineSession::~OnlineSession() {
 
 bool OnlineSession::configureNative(const NativeIdentity& local,
                                     std::optional<NativeRules> hostRules) {
-    if ((m_phase != Phase::Joining && m_phase != Phase::Lobby) || m_native || m_ready ||
-        (m_room && member(*m_room, m_endpointId)->ready) || !local.valid() ||
+    if ((m_phase != Phase::Joining && m_phase != Phase::Lobby && m_phase != Phase::Waiting) ||
+        m_native || m_ready || (m_room && member(*m_room, m_endpointId)->ready) || !local.valid() ||
         m_host != hostRules.has_value() || (hostRules && !hostRules->valid())) {
         return false;
     }
@@ -264,7 +102,7 @@ const OnlineSession::NativeContract* OnlineSession::nativeContract() const {
     return m_native && m_native->contract ? &*m_native->contract : nullptr;
 }
 bool OnlineSession::nativeSetupPending() const {
-    return m_phase == Phase::Starting && m_party.complete() && nativeContract() != nullptr &&
+    return m_phase == Phase::Starting && party() && nativeContract() != nullptr &&
            m_native->localSetup.empty();
 }
 std::string_view OnlineSession::confirmedNativeSetup() const {
@@ -273,7 +111,7 @@ std::string_view OnlineSession::confirmedNativeSetup() const {
                : std::string_view{};
 }
 bool OnlineSession::confirmNativeSetup(const std::string& setup) {
-    if (m_phase != Phase::Starting || !m_party.complete() || !nativeContract() || !digest(setup)) {
+    if (m_phase != Phase::Starting || !party() || !nativeContract() || !digest(setup)) {
         return false;
     }
     if ((!m_native->localSetup.empty() && m_native->localSetup != setup) ||
@@ -283,12 +121,17 @@ bool OnlineSession::confirmNativeSetup(const std::string& setup) {
         return false;
     }
     m_native->localSetup = setup;
+    if (joiningStage()) {
+        m_native->committed = true;
+        m_phase = Phase::Active;
+        m_wait = 0;
+    }
     return true;
 }
 
 bool OnlineSession::nativeMessage(Connection connection, std::span<const u8> bytes) {
     const auto message = decodeNative(bytes);
-    if (!m_native || !message) {
+    if (!m_native || !message || message->kind == NativeKind::JoinOffer) {
         m_failureDetail = "Native simulation mode or bootstrap packet differs";
         return false;
     }
@@ -378,14 +221,21 @@ bool OnlineSession::advanceNativeBootstrap() {
         const auto bytes =
             nativeBytes(kind, m_native->scope, *m_native->contract, m_native->localSetup);
         for (const auto& [peer, connection] : m_links) {
-            if (broadcast || peer == m_room->hostEndpointId) {
+            if ((broadcast && !joiningLink(peer)) || peer == m_room->hostEndpointId) {
                 m_native->outgoing.push_back({connection, bytes});
             }
         }
         return true;
     };
     if (m_native->scope.empty()) {
-        m_native->scope = roomDigest(*m_room);
+        auto initial = *m_room;
+        std::erase_if(initial.members,
+                      [](const auto& row) { return row.state == RoomRosterState::Joining; });
+        if (!m_native->startRevision) {
+            m_native->startRevision = initial.revision;
+        }
+        initial.revision = m_native->startRevision;
+        m_native->scope = roomDigest(initial);
         if (m_host) {
             m_native->contract = NativeContract{m_native->local, *m_native->hostRules};
             if (!queue(NativeKind::Offer, true)) {
@@ -410,7 +260,7 @@ bool OnlineSession::advanceNativeBootstrap() {
             }
             m_native->sealedSetup = m_native->localSetup;
         }
-        if (!m_native->committed && m_native->acknowledged.size() == m_links.size()) {
+        if (!m_native->committed && m_native->acknowledged.size() == required().size()) {
             if (!queue(NativeKind::Commit, true)) {
                 return false;
             }
@@ -444,14 +294,22 @@ bool OnlineSession::flushNativeBootstrap() {
     return true;
 }
 
-bool OnlineSession::departed(const RoomSnapshot& next) {
-    if (!next.started || next.settings != m_room->settings ||
-        next.members.size() >= m_room->members.size()) {
+bool OnlineSession::reviseRoster(const RoomSnapshot& next) {
+    if (!next.started || next.settings != m_room->settings || next.revision <= m_room->revision) {
         return false;
+    }
+    const bool batched = next.revision - m_room->revision > 1;
+    if (sameRoster(*m_room, next)) {
+        return batched;
     }
     const bool unchanged = std::ranges::all_of(next.members, [&](const RoomMember& row) {
         const auto* before = member(*m_room, row.endpointId);
-        return before != nullptr && before->seats == row.seats;
+        if (!before) {
+            return row.state == RoomRosterState::Joining || (!m_host && batched);
+        }
+        return before->seats == row.seats &&
+               (before->state == row.state || (before->state == RoomRosterState::Joining &&
+                                               row.state == RoomRosterState::Playing));
     });
     if (!unchanged) {
         return false;
@@ -468,98 +326,21 @@ bool OnlineSession::departed(const RoomSnapshot& next) {
         if (link == m_links.end()) {
             return true; // its link closed first and was handled then
         }
-        if (m_host) {
+        if (joiningLink(row.endpointId)) {
+            if (m_native) {
+                m_native->joins.erase(link->second);
+            }
+        } else if (m_host) {
             if (!m_match.disconnected(link->second)) {
                 return false;
             }
         } else {
             m_match.directLost(link->second);
         }
+        m_transport.close(link->second);
         m_links.erase(link);
         return true;
     });
-}
-std::vector<std::string> OnlineSession::allowed() const {
-    std::vector<std::string> result;
-    if (m_room) {
-        for (const auto& row : m_room->members) {
-            if (row.endpointId != m_endpointId) {
-                result.push_back(row.endpointId);
-            }
-        }
-    }
-    return result;
-}
-std::vector<std::string> OnlineSession::required() const {
-    std::vector<std::string> result;
-    if (m_room) {
-        for (const auto& row : m_room->members) {
-            if (row.endpointId != m_endpointId &&
-                (m_host || row.endpointId == m_room->hostEndpointId)) {
-                result.push_back(row.endpointId);
-            }
-        }
-    }
-    return result;
-}
-usize OnlineSession::directLinks() const {
-    if (m_host || !m_room) {
-        return 0;
-    }
-    return static_cast<usize>(std::ranges::count_if(
-        m_links, [&](const auto& row) { return row.first != m_room->hostEndpointId; }));
-}
-std::optional<PacketTransport::Statistics> OnlineSession::linkStatistics() const {
-    std::optional<PacketTransport::Statistics> worst;
-    for (const auto& [peer, connection] : m_links) {
-        const auto link = m_transport.statistics(connection);
-        if (!link) {
-            continue;
-        }
-        if (!worst) {
-            worst = *link;
-            continue;
-        }
-        worst->pingMs = std::max(worst->pingMs, link->pingMs);
-        worst->pendingBytes += link->pendingBytes;
-        worst->queueMicroseconds = std::max(worst->queueMicroseconds, link->queueMicroseconds);
-        worst->relayed = worst->relayed || link->relayed;
-    }
-    return worst;
-}
-std::vector<OnlineSession::MemberLink> OnlineSession::memberLinks() const {
-    std::vector<MemberLink> result;
-    if (m_match.phase() == MatchSession::Phase::Offline) {
-        return result;
-    }
-    const auto& owners = m_match.context().owners;
-    for (u8 peer = 1; peer <= 4; ++peer) {
-        if (peer == m_match.localPeer()) {
-            continue;
-        }
-        MemberLink member{peer, {}, std::nullopt};
-        for (usize seat = 0; seat < owners.size(); ++seat) {
-            if (owners[seat] == peer) {
-                member.seats.push_back(static_cast<u8>(seat));
-            }
-        }
-        if (member.seats.empty()) {
-            continue;
-        }
-        if (const auto carrier = m_match.directCarrier(peer)) {
-            member.link = m_transport.statistics(*carrier).value_or(PacketTransport::Statistics{});
-        }
-        result.push_back(std::move(member));
-    }
-    return result;
-}
-
-bool OnlineSession::connected() const {
-    if (!m_room) {
-        return false;
-    }
-    const auto peers = required();
-    return std::ranges::all_of(peers, [&](const auto& peer) { return m_links.contains(peer); });
 }
 void OnlineSession::closeLinks() {
     for (const auto& [peer, connection] : m_links) {
@@ -579,6 +360,7 @@ void OnlineSession::closeLinks() {
     if (m_native) {
         m_native->early.clear();
         m_native->outgoing.clear();
+        m_native->joins.clear();
     }
 }
 void OnlineSession::fail(Failure reason) {
@@ -651,7 +433,7 @@ bool OnlineSession::admit(RoomSnapshot room, const std::string& endpointId) {
         if ((changed && room.revision == m_room->revision) ||
             (m_room->started && (changed || room.revision != m_room->revision))) {
             // The room may report a member's departure before its link closes, or after.
-            if (!m_room->started || !departed(room)) {
+            if (!m_room->started || !reviseRoster(room)) {
                 fail(Failure::RosterChanged);
                 return false;
             }
@@ -677,14 +459,37 @@ bool OnlineSession::admit(RoomSnapshot room, const std::string& endpointId) {
         m_ready.reset();
     }
     if (m_phase == Phase::Starting && !room.started &&
-        !std::ranges::all_of(room.members, [](const auto& row) { return row.ready; })) {
+        !std::ranges::all_of(room.members, [](const auto& row) {
+            return row.ready || row.state == RoomRosterState::Joining;
+        })) {
         // Ready/unready does not change membership revision. A guest can unready
         // just before the host's start request reaches the room authority.
         m_phase = Phase::Lobby;
         m_wait = 0;
     }
     const bool starting = room.started && (!m_room || !m_room->started);
+    if ((starting || !room.started) && local->state == RoomRosterState::Joining) {
+        m_phase = Phase::Waiting;
+    } else if (starting && m_native && m_room && !m_native->startRevision) {
+        auto active = room;
+        std::erase_if(active.members,
+                      [](const auto& row) { return row.state == RoomRosterState::Joining; });
+        if (active.members.size() != room.members.size() && sameRoster(active, *m_room)) {
+            m_native->startRevision = m_room->revision;
+        }
+    }
     m_room = std::move(room);
+    if (m_native) {
+        std::erase_if(m_native->admitted, [&](const auto connection) {
+            const auto link = std::ranges::find_if(
+                m_links, [&](const auto& entry) { return entry.second == connection; });
+            if (link == m_links.end()) {
+                return true;
+            }
+            const auto* owner = member(*m_room, link->first);
+            return !owner || owner->state != RoomRosterState::Joining;
+        });
+    }
     const auto peers = allowed();
     // Remove state before the transport emits disconnect events for departed peers.
     std::erase_if(m_links, [&](const auto& row) {
@@ -705,10 +510,15 @@ bool OnlineSession::admit(RoomSnapshot room, const std::string& endpointId) {
         // Direct links are a bonus: each pair links once, the member with the greater
         // id dialling, and a dial that fails leaves that peer on the host's relay.
         std::erase_if(m_dialing, [&](const auto& row) {
-            return std::ranges::find(peers, row.first) == peers.end();
+            if (std::ranges::find(peers, row.first) != peers.end()) {
+                return false;
+            }
+            m_transport.close(row.second);
+            return true;
         });
         for (const auto& row : m_room->members) {
-            if (row.endpointId == m_endpointId || row.endpointId == m_room->hostEndpointId ||
+            if (std::ranges::find(peers, row.endpointId) == peers.end() ||
+                row.endpointId == m_endpointId || row.endpointId == m_room->hostEndpointId ||
                 row.endpointId < m_endpointId || m_links.contains(row.endpointId) ||
                 m_dialing.contains(row.endpointId)) {
                 continue;
@@ -718,7 +528,7 @@ bool OnlineSession::admit(RoomSnapshot room, const std::string& endpointId) {
             }
         }
     }
-    if (starting) {
+    if (starting && m_phase != Phase::Waiting) {
         m_phase = Phase::Starting;
         m_wait = 0;
     }
@@ -774,6 +584,10 @@ void OnlineSession::event(const PacketTransport::Event& event) {
             return;
         }
         if (link != m_links.end() || m_connecting == event.connection) {
+            if (m_host && link != m_links.end() && joiningLink(link->first)) {
+                abandonJoin(link->first);
+                return;
+            }
             if (m_host && m_phase == Phase::Lobby && link != m_links.end()) {
                 m_links.erase(link);
                 m_ready.reset();
@@ -788,6 +602,9 @@ void OnlineSession::event(const PacketTransport::Event& event) {
             if (m_match.disconnected(event.connection)) {
                 // The match dropped that guest and carries on without it.
                 if (link != m_links.end()) {
+                    if (m_host) {
+                        m_service.remove(link->first);
+                    }
                     m_links.erase(link);
                 }
                 return;
@@ -796,7 +613,7 @@ void OnlineSession::event(const PacketTransport::Event& event) {
         } // An already removed lobby member is no longer part of this lifetime.
         return;
     }
-    if (link == m_links.end()) {
+    if (link == m_links.end() || m_match.linkDropped(event.connection)) {
         return;
     }
     if (direct) {
@@ -809,6 +626,49 @@ void OnlineSession::event(const PacketTransport::Event& event) {
                             statistics ? statistics->pingMs : -1);
         }
         return;
+    }
+    if (event.bytes.size() >= 4 && readU32LE(event.bytes, 0) == kFollow) {
+        if (m_native &&
+            (m_host ? joiningLink(link->first) : (m_phase == Phase::Waiting && !m_joinEpoch))) {
+            const auto join = m_native->joins.find(event.connection);
+            if (join != m_native->joins.end() && join->second.committed && event.bytes.size() > 4 &&
+                event.bytes.size() <= PacketTransport::kMaxPacketBytes) {
+                if (m_host) {
+                    std::erase_if(m_feed, [&](const auto& pending) {
+                        return pending.connection == event.connection;
+                    });
+                } else if (m_feed.size() >= PacketTransport::kReceiveBudget * 2) {
+                    fail(Failure::Protocol);
+                    return;
+                }
+                m_feed.push_back(event);
+                m_feed.back().bytes.erase(m_feed.back().bytes.begin(),
+                                          m_feed.back().bytes.begin() + 4);
+            }
+        }
+        return;
+    }
+    if (m_host && joiningLink(link->first)) {
+        if (!joinMessage(event.connection, link->first, event.bytes)) {
+            abandonJoin(link->first);
+        }
+        return;
+    }
+    if (!m_host && m_phase == Phase::Waiting && !m_joinEpoch) {
+        if (!m_native && m_earlyParty.size() < 2 && nativePacket(event.bytes)) {
+            m_earlyParty.push_back(event);
+        } else if (!joinMessage(event.connection, link->first, event.bytes)) {
+            fail(Failure::Protocol);
+        }
+        return;
+    }
+    if (m_phase == Phase::Active && event.bytes.size() >= 4) {
+        const auto magic = readU32LE(event.bytes, 0);
+        if (magic == kJoinRequest || magic == kJoinOpening ||
+            (magic == kNativeMagic && m_match.context().epoch != 0 &&
+             m_match.context().transition != MatchTransition::Start)) {
+            return;
+        }
     }
     if (nativePacket(event.bytes)) {
         if (!nativeMessage(event.connection, event.bytes)) {
@@ -871,7 +731,7 @@ void OnlineSession::event(const PacketTransport::Event& event) {
 }
 
 void OnlineSession::openMatch() {
-    if (!m_room || !m_room->started || !connected() ||
+    if (!m_room || !m_room->started || m_phase == Phase::Waiting || !connected() ||
         m_match.phase() != MatchSession::Phase::Offline) {
         return;
     }
@@ -886,6 +746,9 @@ void OnlineSession::openMatch() {
     u8 next = 2;
     u8 local = 0;
     for (const auto& row : m_room->members) {
+        if (row.state == RoomRosterState::Joining) {
+            continue;
+        }
         const u8 peer = row.endpointId == m_room->hostEndpointId ? 1 : next++;
         for (const auto seat : row.seats) {
             owners[seat] = peer;
@@ -966,6 +829,10 @@ void OnlineSession::update(f64 seconds) {
     if (m_phase == Phase::Failed) {
         return;
     }
+    if (!advanceJoins(seconds)) {
+        fail(Failure::Protocol);
+        return;
+    }
     if (!m_party.flush(m_transport)) {
         fail(Failure::Transport);
         return;
@@ -1005,6 +872,7 @@ bool OnlineSession::flush() {
             return false;
         }
         m_match.flush(m_transport);
+        pruneLinks();
         if (m_match.phase() == MatchSession::Phase::Stopped) {
             fail(Failure::Match);
             return false;
@@ -1014,8 +882,8 @@ bool OnlineSession::flush() {
 }
 
 bool OnlineSession::select(std::span<const CharacterProfile> selections) {
-    if ((m_phase != Phase::Joining && m_phase != Phase::Lobby) ||
-        selections.size() != m_localPlayers ||
+    if ((m_phase != Phase::Joining && m_phase != Phase::Lobby && m_phase != Phase::Waiting) ||
+        (m_native && m_native->sentProfiles) || selections.size() != m_localPlayers ||
         !std::ranges::all_of(selections, &CharacterProfile::valid) || m_ready ||
         (m_room && member(*m_room, m_endpointId)->ready)) {
         return false;
@@ -1052,10 +920,13 @@ bool OnlineSession::adoptStartupDelay(u8 delay) {
 bool OnlineSession::start() {
     if (m_phase != Phase::Lobby || !m_host || !connected() || !m_room || !m_native || m_ready ||
         m_selections.size() != m_localPlayers ||
-        !std::ranges::all_of(m_room->members, [](const auto& row) { return row.ready; }) ||
+        !std::ranges::all_of(
+            m_room->members,
+            [](const auto& row) { return row.ready || row.state == RoomRosterState::Joining; }) ||
         !m_service.start(m_room->revision)) {
         return false;
     }
+    m_native->startRevision = m_room->revision;
     m_phase = Phase::Starting;
     m_wait = 0;
     return true;

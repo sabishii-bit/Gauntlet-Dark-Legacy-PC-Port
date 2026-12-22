@@ -119,6 +119,23 @@ public:
         explicit operator bool() const { return error == Error::None; }
     };
 
+    bool continueLoops(u64 epoch) {
+        if (m_epoch == 0 || epoch <= m_epoch || m_head != m_confirmed) {
+            return false;
+        }
+        for (auto& [key, event] : m_active) {
+            event.id.epoch = epoch;
+            event.id.tick = 1;
+        }
+        m_baseLoops = m_active;
+        m_history.clear();
+        m_firstTick = 1;
+        m_epoch = epoch;
+        m_head.reset();
+        m_confirmed.reset();
+        return true;
+    }
+
     Result reset(u64 epoch, u64 firstTick = 1) {
         if (epoch == 0) {
             return failure(Error::WrongEpoch);

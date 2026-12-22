@@ -28,7 +28,7 @@ TEST_CASE("every network action maps independently to the existing gameplay inpu
         command.pressedButtons = bit;
         const auto play = SessionInputs::playInput(command);
         const auto result = SessionInputs::command(play, 1, 0, 1, 0);
-        CHECK(result.pressedButtons == bit);
+        CHECK(result.pressedButtons == (bit == static_cast<u32>(CommandPress::Regroup) ? 0U : bit));
         CHECK(result.heldButtons == 0);
         CHECK(result.direction == command.direction);
         CHECK(result.magnitude == command.magnitude);

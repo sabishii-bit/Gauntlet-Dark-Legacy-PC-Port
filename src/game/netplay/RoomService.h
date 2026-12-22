@@ -19,10 +19,12 @@ struct RoomSettings {
     }
     bool operator==(const RoomSettings&) const = default;
 };
+enum class RoomRosterState : u8 { Playing, Joining };
 struct RoomMember {
     std::string endpointId;
     std::vector<u8> seats;
     bool ready = false;
+    RoomRosterState state = RoomRosterState::Playing;
     bool operator==(const RoomMember&) const = default;
 };
 struct RoomSnapshot {
@@ -48,6 +50,8 @@ public:
     virtual Update poll() = 0;
     virtual bool ready(u64 revision, bool value = true) = 0;
     virtual bool start(u64 revision) = 0;
+    virtual bool remove(const std::string&) { return false; }
+    virtual bool enter(const std::string&) { return false; }
     virtual void leave() = 0;
 };
 } // namespace gdl::game

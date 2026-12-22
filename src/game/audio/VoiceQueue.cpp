@@ -40,6 +40,7 @@ bool VoiceQueue::restoreLocal(const LocalSnapshot& saved) {
         return false;
     }
     m_sim = saved.m_values;
+    m_cancellations.clear();
     return true;
 }
 bool VoiceQueue::equalLocal(const LocalSnapshot& left, const LocalSnapshot& right) const {
@@ -51,7 +52,7 @@ void VoiceQueue::bind(SoundPlayer* output) {
 }
 void VoiceQueue::recordTo(SceneSoundEvents* events) {
     const bool changedEpoch =
-        events != nullptr && m_sim.tail && m_sim.tail.event.epoch != events->epoch();
+        events != nullptr && m_sim.tail && !events->retains(m_sim.tail.event.epoch);
     if (events == m_events && !changedEpoch) {
         return;
     }
@@ -72,6 +73,11 @@ void VoiceQueue::recordTo(SceneSoundEvents* events) {
     ++m_localEpoch;
     m_events = events;
     m_sim.tail = {};
+    m_cancellations.clear();
+    for (auto& line : m_sim.subjects) {
+        line.cue = {};
+        line.previous = {};
+    }
     m_tail = kNoSound;
 }
 
@@ -101,7 +107,7 @@ f64 VoiceQueue::lengthOf(const SoundSequence& sequence) {
     return SpeechTiming::of(sequence).remainingSeconds;
 }
 
-SoundHandle VoiceQueue::queue(const SoundSequence& sequence, f32 volume, f32 pan) {
+SoundHandle VoiceQueue::queue(const SoundSequence& sequence, f32 volume, f32 pan, s32 seat) {
     if (m_sim.held || m_sim.lines.size() >= kMost) {
         return kNoSound;
     }
@@ -109,13 +115,15 @@ SoundHandle VoiceQueue::queue(const SoundSequence& sequence, f32 volume, f32 pan
     if (!timing.playing()) {
         return kNoSound;
     }
-    if (m_events != nullptr) {
-        const auto cue = m_events->emit(sequence, volume, pan, m_sim.tail);
-        m_sim.lines.push_back(timing);
-        m_sim.tail = cue;
-        return kNoSound; // A logical token is never masqueraded as a mixer handle.
+    const auto cue = m_events ? m_events->emit(sequence, volume, pan, m_sim.tail) : SoundCueToken{};
+    if (seat >= 0) {
+        m_sim.subjects.push_back({m_sim.lines.size(), seat, cue, m_sim.tail});
     }
     m_sim.lines.push_back(timing);
+    if (m_events != nullptr) {
+        m_sim.tail = cue;
+        return kNoSound;
+    }
     SoundHandle handle = kNoSound;
     if (m_output != nullptr) {
         try {
@@ -133,6 +141,39 @@ SoundHandle VoiceQueue::queue(const SoundSequence& sequence, f32 volume, f32 pan
         m_tail = handle;
     }
     return handle;
+}
+
+void VoiceQueue::forgetAnnouncements(s32 seat) {
+    for (usize i = m_sim.subjects.size(); i != 0; --i) {
+        const auto removed = m_sim.subjects[i - 1];
+        if (removed.seat != seat) {
+            continue;
+        }
+        if (removed.cue) {
+            m_cancellations.push_back(removed.cue);
+            if (m_sim.tail == removed.cue) {
+                m_sim.tail = removed.previous;
+            }
+        }
+        for (usize j = i; j < m_sim.subjects.size(); ++j) {
+            auto& later = m_sim.subjects[j];
+            --later.index;
+            if (later.previous == removed.cue) {
+                later.previous = removed.previous;
+            }
+        }
+        m_sim.lines.erase(m_sim.lines.begin() + static_cast<std::ptrdiff_t>(removed.index));
+        m_sim.subjects.erase(m_sim.subjects.begin() + static_cast<std::ptrdiff_t>(i - 1));
+    }
+}
+
+void VoiceQueue::serviceCancellations() {
+    if (m_events) {
+        for (const auto& cue : m_cancellations) {
+            m_events->cancelQueued(cue);
+        }
+    }
+    m_cancellations.clear();
 }
 
 void VoiceQueue::update(f32 seconds) {
@@ -155,11 +196,20 @@ void VoiceQueue::update(f32 seconds) {
     }
     m_sim.lines.erase(m_sim.lines.begin(),
                       m_sim.lines.begin() + static_cast<std::ptrdiff_t>(finished));
+    if (finished != 0) {
+        std::erase_if(m_sim.subjects,
+                      [finished](const auto& line) { return line.index < finished; });
+        for (auto& line : m_sim.subjects) {
+            line.index -= finished;
+        }
+    }
 }
 
 void VoiceQueue::clear() {
     ++m_localEpoch;
     m_sim.lines.clear();
+    m_sim.subjects.clear();
+    m_cancellations.clear();
     m_sim.tail = {};
     m_tail = kNoSound;
     m_sim.held = false;

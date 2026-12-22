@@ -121,6 +121,7 @@ public:
     LocalStep step(f64 deltaSeconds, const Inputs& inputs, std::span<const ConsoleAction> actions);
 
     bool beginRecordedAudio(u64 epoch);
+    bool continueRecordedAudio(u64 epoch);
 
     void endRecordedAudio();
 
@@ -262,6 +263,10 @@ public:
     bool kill(s32 player);
 
     bool waitInTower(s32 player);
+    bool cull(s32 seat);
+    bool canRegroup(u32 hostSeats) const;
+    bool preloadArrivals(std::span<const PartyMember> arrivals);
+    bool admit(std::span<const PartyMember> arrivals, u32 hostSeats);
 
     bool noclipMove(s32 player, const Vec3& offset, std::optional<f32> yaw);
 

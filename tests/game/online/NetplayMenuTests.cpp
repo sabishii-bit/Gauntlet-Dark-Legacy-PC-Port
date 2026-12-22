@@ -38,7 +38,7 @@ std::set<f32> barEdges(const test::FakeRenderDevice& device) {
     return edges;
 }
 } // namespace
-TEST_CASE("netplay menu drills into host join and readiness without starting from a settings click",
+TEST_CASE("netplay host can start alone after selecting characters, without a Ready step",
           "[netplay][netplay-menu]") {
     test::FakeRenderDevice device;
     const StringTable strings;
@@ -70,6 +70,14 @@ TEST_CASE("netplay menu drills into host join and readiness without starting fro
     CHECK(menu.update(confirm).action == NetplayMenu::Action::SelectCharacters);
     menu.update(down);
     CHECK(menu.update(confirm).action == NetplayMenu::Action::Leave);
+    view.players = 1;
+    view.selected = true;
+    view.canStart = true;
+    menu.show(device, strings, view);
+    MenuInput up;
+    up.up = true;
+    menu.update(up);
+    CHECK(menu.update(confirm).action == NetplayMenu::Action::Start);
     CHECK(menu.view().invitation == view.invitation);
     menu.render(device, makeScreenProjection(1280, 720), 1280, 720);
     CHECK_FALSE(device.draws.empty());
@@ -202,15 +210,14 @@ TEST_CASE("the online pages read the shipped text table, naming difficulties as 
     CHECK(labels(menu) == std::vector<std::string>{"Copy invitation code",
                                                    "Player limit    < 4 >    (3 joined)",
                                                    "Game Settings", "Select 2 local character(s)",
-                                                   "Ready", "Start Game", "Leave Room"});
+                                                   "Start Game", "Leave Room"});
     view.page = NetplayMenu::Page::Guest;
-    view.ready = true;
+    view.selected = true;
     menu.show(device, strings, view);
     CHECK(menu.title() == "Joined Game");
-    CHECK(labels(menu) == std::vector<std::string>{"Connected to host",
-                                                   "Player limit    < 4 >    (3 joined)",
-                                                   "Game Settings", "Select 2 local character(s)",
-                                                   "Not Ready", "Leave Room"});
+    CHECK(labels(menu) ==
+          std::vector<std::string>{"Connected to host", "Player limit    < 4 >    (3 joined)",
+                                   "Game Settings", "Select 2 local character(s)", "Leave Room"});
     // The difficulties are the Difficulty page's, the original's words (GC OPTMENU 0x8011EC94:
     // Easy 0x80347550, Medium 0x80347558, Hard 0x80347560); a room rule is a switch's Off or On.
     view.page = NetplayMenu::Page::Settings;
@@ -247,6 +254,45 @@ TEST_CASE("the online pages read the shipped text table, naming difficulties as 
     menu.show(device, strings, view);
     CHECK(menu.title() == "Leave the online game?");
     CHECK(labels(menu) == std::vector<std::string>{"Cancel", "Leave Game"});
+}
+
+TEST_CASE("guests can read settings while catching up and leave after choosing their characters",
+          "[netplay][netplay-menu][invitation]") {
+    test::FakeRenderDevice device;
+    StringTable strings;
+    REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
+    NetplayMenu menu;
+    NetplayMenu::View view;
+    view.page = NetplayMenu::Page::Guest;
+    menu.show(device, strings, view);
+    MenuInput select;
+    select.select = true;
+    MenuInput down;
+    down.down = true;
+    CHECK(menu.update(select).action == NetplayMenu::Action::Leave);
+    view.connected = true;
+    menu.show(device, strings, view);
+    CHECK(menu.update(select).action == NetplayMenu::Action::SelectCharacters);
+    menu.progress(device, strings, std::nullopt, 0, 0.0f);
+    CHECK(menu.progressShare() == 0.0f);
+    view.selected = true;
+    view.status = strings.get("netplay.waitingToJoin");
+    menu.show(device, strings, view);
+    CHECK(menu.view().status == "Waiting to join the session.");
+    CHECK(menu.update(select).action == NetplayMenu::Action::GameSettings);
+    menu.update(down);
+    CHECK(menu.update(select).action == NetplayMenu::Action::Leave);
+    menu.progress(device, strings, std::nullopt, 0, 0.5f);
+    CHECK(menu.progressShare() == 0.5f);
+    CHECK(menu.progressCount().empty());
+    CHECK(menu.progressFile().empty());
+    menu.render(device, makeScreenProjection(1280, 720), 1280, 720);
+    const auto& bar = NetplayMenu::kProgressBarArea;
+    CHECK(barEdges(device).contains(bar.x + bar.width * 0.5f));
+    menu.progress(device, strings, std::nullopt, 0, 1.5f);
+    CHECK(menu.progressShare() == 1.0f);
+    menu.progress(device, strings, std::nullopt, 0);
+    CHECK_FALSE(menu.progressShare());
 }
 
 TEST_CASE("the online pages take a translation's words and show an entry that does not format",

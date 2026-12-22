@@ -211,6 +211,8 @@ class PlayableSceneTests(unittest.TestCase):
             self.assertEqual(run.call_args.args[-1], 2)
             self.assertEqual(netplay_scene.main(arguments), 0)
             self.assertEqual(run.call_args.args[-1], 1)
+            self.assertEqual(netplay_scene.main(arguments + ["--join-after", "2.5", "--guests", "3"]), 0)
+            self.assertEqual(run.call_args.kwargs, {"join_after": 2.5, "guests": 3})
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 netplay_scene.main(arguments + ["--host-players", "3"])
 
@@ -259,7 +261,7 @@ class PlayableSceneTests(unittest.TestCase):
                     self.assertEqual([member["player"] for member in party], seated_players)
                     self.assertEqual(config["save"]["directory"], (own / "saves").as_posix())
 
-    def watch_windows(self, plan):
+    def watch_windows(self, plan, **settings):
         windows = {}
         clock = WindowClock(windows, plan)
 
@@ -280,10 +282,84 @@ class PlayableSceneTests(unittest.TestCase):
                 contextlib.redirect_stdout(printed):
             try:
                 netplay_scene.run(self.root / "gauntlet", self.root, directory, source, "digest",
-                                  60, 0, False, host_players=2)
+                                  60, 0, False, host_players=2, **settings)
             except RuntimeError as raised:
                 error = raised
         return windows, clock.now, printed.getvalue(), error
+
+    def test_delayed_launch_accepts_mid_level_regroup_only_after_new_progress(self):
+        def regroup(windows):
+            for peer, window in enumerate(windows.values(), start=1):
+                window.report(f"Native online regroup: {TOWER_STAGE} (epoch 2, peer {peer})")
+            windows["host"].report("Native online progress: epoch 2 tick 1 (host)")
+            self.assertFalse(netplay_scene.ready_group(
+                [netplay_scene.log_text(pathlib.Path(window.stdout.name))
+                 for window in windows.values()], TOWER_STAGE, 1))
+
+        plan = [(3, regroup),
+                (4, lambda windows: windows["guest"].report(
+                    "Native online progress: epoch 2 tick 1 (guest)")),
+                (5, lambda windows: windows["guest"].close()),
+                (6, lambda windows: windows["host"].close())]
+        _, elapsed, output, error = self.watch_windows(plan, join_after=2)
+        self.assertIsNone(error)
+        self.assertIn("Guests are catching up", output)
+        self.assertIn("All native scenes are advancing", output)
+        self.assertGreaterEqual(elapsed, 6)
+
+    def test_delayed_launch_accepts_travel_during_admission(self):
+        def travel(windows):
+            for i, window in enumerate(windows.values(), start=1):
+                window.report(f"Native online stage loaded: G1 (epoch 2, peer {i})")
+                window.report(f"Native online progress: epoch 2 tick 1 ({window.role})")
+
+        plan = [(1.9, lambda windows: self.assertEqual(set(windows), {"host"})),
+                (2.1, lambda windows: self.assertEqual(set(windows), {"host", "guest"})),
+                (110, travel),
+                (111, lambda windows: windows["guest"].close()),
+                (112, lambda windows: windows["host"].close())]
+        windows, elapsed, output, error = self.watch_windows(plan, join_after=2)
+        self.assertIsNone(error)
+        self.assertIn("--netplay-dropin", windows["host"].command)
+        self.assertNotIn("--netplay-dropin", windows["guest"].command)
+        self.assertIn("All native scenes are advancing", output)
+        self.assertGreaterEqual(elapsed, 112)
+
+    def test_delayed_launch_cleans_up_if_the_solo_host_crashes(self):
+        plan = [(1, lambda windows: windows["host"].close(CRASHED))]
+        windows, _, _, error = self.watch_windows(plan, join_after=5)
+        self.assertEqual(set(windows), {"host"})
+        self.assertIsInstance(error, RuntimeError)
+        self.assertFalse(pathlib.Path(windows["host"].argument("--netplay-invite")).exists())
+
+    def test_drop_in_requires_every_window_in_a_new_epoch(self):
+        def active(epoch, peer):
+            role = "host" if peer == 1 else "guest"
+            return (f"Native online stage loaded: G1 (epoch {epoch}, peer {peer})\n"
+                    f"Native online progress: epoch {epoch} tick 1 ({role})")
+
+        group = [active(2, peer) for peer in range(1, 5)]
+        self.assertFalse(netplay_scene.ready_group(group, "", 2))
+        self.assertFalse(netplay_scene.ready_group(group[:3] + [active(1, 4)], "", 1))
+        self.assertFalse(netplay_scene.ready_group(group[:3] + [active(2, 2)], "", 1))
+        self.assertFalse(netplay_scene.ready_group(group, "D2", 1))
+        self.assertTrue(netplay_scene.ready_group(group, "G1", 1))
+
+    def test_delayed_guest_slots_are_bounded_and_distinct(self):
+        for late in (-1, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                netplay_scene.validate_launch(1, 1, late)
+        for hosts, guests, delay in ((1, 2, None), (2, 3, 0), (1, 0, None)):
+            with self.assertRaises(ValueError):
+                netplay_scene.validate_launch(hosts, guests, delay)
+        for hosts in (1, 2):
+            for color in netplay_scene.COLOR_CODES:
+                scenario = {"party": [{"color": color}]}
+                members = netplay_scene.test_scenario(scenario, False, hosts)["party"]
+                for number in range(1, 5 - hosts):
+                    members += netplay_scene.test_scenario(scenario, True, hosts, number)["party"]
+                self.assertEqual(len({row["color"] for row in members}), 4)
+                self.assertEqual(len({row["name"] for row in members}), 4)
 
     def test_a_window_left_by_its_player_lets_the_other_play_on_until_closed(self):
         closes = {"guest": [(1.0, lambda windows: windows["guest"].close()),

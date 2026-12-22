@@ -81,6 +81,14 @@ public:
     const PowerupSelector& selector(s32 player) const {
         return m_sim.selectors[static_cast<usize>(std::clamp(player, 0, kPlayerCount - 1))];
     }
+    void forget(s32 seat) {
+        m_sim.selectors[static_cast<usize>(seat)] = {};
+        m_sim.pickups.clearPlayer(seat);
+        if (m_sim.help.player() == seat) {
+            m_sim.help.clear();
+            m_sim.helpPosition.reset();
+        }
+    }
     PickupHud& pickups() { return m_sim.pickups; }
     const PickupHud& pickups() const { return m_sim.pickups; }
     HelpMessages& help() { return m_sim.help; }

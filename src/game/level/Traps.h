@@ -103,6 +103,11 @@ public:
     void clear();
     void syncFloors();
     usize size() const { return m_sim.traps.size(); }
+    void forgetVisitor(usize index) {
+        if (index < m_sim.gaps.size()) {
+            m_sim.gaps[index] = 0;
+        }
+    }
     const Trap& trap(usize index) const { return m_sim.traps[index]; }
     /** Traps that left their resting sequence during the latest update. */
     std::span<const usize> wakes() const { return m_sim.wakes; }

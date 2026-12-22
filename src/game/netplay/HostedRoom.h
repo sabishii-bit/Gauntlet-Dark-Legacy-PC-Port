@@ -16,20 +16,28 @@ namespace gdl::game {
 class HostedRoom final : public RoomService {
 public:
     enum class Failure : u8 { None, Connection, Version, Assets, Full, Started, Protocol };
-    HostedRoom(PacketTransport& wire, bool host, u8 players, std::string build,
-               std::string content);
+    HostedRoom(PacketTransport& wire, bool host, u8 players, std::string build, std::string content,
+               bool admitsStarted = false);
     ~HostedRoom() override;
     HostedRoom(const HostedRoom&) = delete;
     HostedRoom& operator=(const HostedRoom&) = delete;
     HostedRoom(HostedRoom&&) = delete;
     HostedRoom& operator=(HostedRoom&&) = delete;
     PeerTransport& transport() { return m_transport; }
+    void hostAlone() {
+        if (m_host && !m_room.started) {
+            m_admitsStarted = true;
+            m_hostAlone = true;
+        }
+    }
     Failure failure() const { return m_failure; }
     /** The host's: how many joins it refused for different game assets. */
     u32 assetRefusals() const { return m_assetRefusals; }
     Update poll() override;
     bool ready(u64 revision, bool value = true) override;
     bool start(u64 revision) override;
+    bool remove(const std::string& endpointId) override;
+    bool enter(const std::string& endpointId) override;
     bool settings(const RoomSettings& value);
     void leave() override;
 
@@ -73,6 +81,8 @@ private:
     void fail(Failure failure);
     PacketTransport& m_wire;
     bool m_host;
+    bool m_admitsStarted;
+    bool m_hostAlone = false;
     u8 m_players;
     std::string m_build;
     std::string m_content;

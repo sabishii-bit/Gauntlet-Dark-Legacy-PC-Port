@@ -71,6 +71,8 @@ CommandLineResult parseCommandLine(std::span<const std::string_view> args, Appli
             desc.vsync = false;
         } else if (arg == "--netplay-auto-start") {
             result.options.netplayAutoStart = true;
+        } else if (arg == "--netplay-dropin") {
+            result.options.netplayDropIn = true;
         } else if (arg == "--netplay-test" || arg == "--netplay-room" ||
                    arg == "--netplay-content" || arg == "--netplay-invite") {
             if (!hasValue || args[i + 1].empty()) {
@@ -116,10 +118,11 @@ CommandLineResult parseCommandLine(std::span<const std::string_view> args, Appli
     const auto& online = result.options;
     if (!online.netplayTest.empty() || !online.netplayRoom.empty() ||
         !online.netplayContent.empty() || !online.netplayInvite.empty() ||
-        online.netplayAutoStart) {
+        online.netplayAutoStart || online.netplayDropIn) {
         if ((online.netplayTest != "local" && online.netplayTest != "internet") ||
             online.scenario.empty() || online.startAtTitle || online.startAtDemo ||
             online.previewScreensaver || !online.playMovie.empty() ||
+            (online.netplayDropIn && !online.netplayRoom.empty()) ||
             online.netplayContent.size() != 64 ||
             !std::ranges::all_of(
                 online.netplayContent,
@@ -150,6 +153,7 @@ const char* usageText() {
            "  --netplay-invite <file> host and write a private invitation file\n"
            "  --netplay-content <sha256> asset identity supplied by the test launcher\n"
            "  --netplay-auto-start start the paired-window test once both machines are ready\n"
+           "  --netplay-dropin host the scene test immediately and admit guests mid-level\n"
            "  --no-vsync         present as fast as possible\n"
            "  --validation       force the Vulkan validation layer, or OpenGL error reporting, on\n"
            "  --no-validation    force it off (default on in Debug builds)\n"

@@ -52,4 +52,13 @@ TEST_CASE("native timing summaries reject empty and invalid measurements", "[nat
         CHECK_FALSE(test::summarizeNativeTimings(std::array{0.1, invalid}));
     }
 }
-} // namespace
+
+TEST_CASE("native replay rate includes the last partial window", "[native-timing]") {
+    constexpr std::array kSamples{1.0, 3.0, 0.5};
+    CHECK(test::summarizeWindows(kSamples, 0).empty());
+    const auto rates = test::summarizeWindows(kSamples, 2);
+    REQUIRE(rates.size() == 2);
+    CHECK(rates[0] == 500);
+    CHECK(rates[1] == 2000);
+}
+}

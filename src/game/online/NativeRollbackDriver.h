@@ -1,7 +1,9 @@
 #pragma once
 
 #include <array>
+#include <chrono>
 #include <memory>
+#include <span>
 #include <vector>
 
 #include "engine/core/Types.h"
@@ -30,7 +32,7 @@ public:
     using Ledger = PlayScene::OutputLedger;
     using Admission = RollbackInputs::Admission;
     enum class AudioMode : u8 { Disabled, Required };
-    enum class Status : u8 { Held, Advanced, Travel, GameOver, Leave, Failed };
+    enum class Status : u8 { Held, Advanced, Travel, GameOver, Leave, Failed, Regroup };
     enum class Failure : u8 { None, Binding, Input, Snapshot, Replay, Journal, Audio, Observation };
     static constexpr u64 kDigestPeriod = 30;
     static constexpr usize kShopOrders = 8; ///< orders one seat may hold queued
@@ -80,8 +82,19 @@ public:
     struct Control {
         std::array<bool, InputCommand::kSeats> arrivalVotes{};
         std::optional<Terminal> terminal;
+        bool regroupAsked = false;
         bool operator==(const Control&) const = default;
     };
+    struct CarryOver {
+        u64 epoch = 0;
+        MatchOwners owners{};
+        std::array<std::vector<ShopOrder>, InputCommand::kSeats> orders;
+        std::vector<ConsoleAction> console;
+        std::array<std::vector<InputCommand>, InputCommand::kSeats> presses;
+    };
+    CarryOver regroupCarry() const;
+    bool resumeRegroup(CarryOver carry);
+    Control control() const;
     /** Common schema for a captured native scene and its same-tick control.
      * Offline input-reference harnesses use this with their actual control. */
     static NativeStateDigest::Digest agreementDigest(const NativeStateDigest::Digest& scene,
@@ -99,6 +112,10 @@ public:
      * Clear the driver before detaching the scene recorder or closing its banks. */
     bool bind(PlayScene& scene, const MatchContext& context, u8 localPeer,
               AudioMode audio = AudioMode::Disabled);
+    bool bindFollower(PlayScene& scene, const MatchContext& context);
+    Result follow(const EpochInputJournal& journal, u64 through, u32 budget,
+                  std::span<const ConfirmedDigest> expected,
+                  std::chrono::steady_clock::duration slice = std::chrono::milliseconds{8});
     /** Release histories and borrowed resources, retaining the epoch high-water
      * mark and failed load identities. clear() does not repair a partial restore. */
     void clear();
@@ -108,7 +125,7 @@ public:
      * A seat's shop order comes only from its queue, never from `local`: each
      * capture carries the queue's front until a capture holding it is admitted. */
     bool sample(const SessionInputs::Frame& local,
-                std::optional<ConsoleAction> console = std::nullopt);
+                std::optional<ConsoleAction> console = std::nullopt, bool regroup = false);
     /** Cancel only a local seat's unsampled controls when its local menu opens.
      * Already admitted input history remains immutable, and a console line or shop
      * order the capture carries stays. A valid owned seat with no pending capture
@@ -147,6 +164,7 @@ public:
     const Statistics& statistics() const;
     /** The epoch's confirmed input record so far. */
     const EpochInputJournal& journal() const;
+    EpochInputJournal retireJournal();
     /** Actual input held beyond a tick for any seat: what a rebuilding peer needs after
      * the journal so that it never contradicts input it already sent. */
     std::vector<InputCommand> actualInputsAfter(u64 tick) const;
@@ -176,6 +194,7 @@ public:
 private:
     struct Load;
     struct Data;
+    bool bindEpoch(PlayScene& scene, const MatchContext& context, u8 localPeer, AudioMode audio);
     std::unique_ptr<Data> m_data;
     std::vector<std::shared_ptr<Load>> m_loads;
     u64 m_latestEpoch = 0;

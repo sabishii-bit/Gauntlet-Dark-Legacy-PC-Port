@@ -12,6 +12,7 @@ prove only observed-equal state for these inputs, not complete determinism.
 
 import argparse
 import contextlib
+import hashlib
 import json
 import math
 import pathlib
@@ -25,6 +26,7 @@ import devenv
 
 
 MAX_TICKS = 36_000
+MAX_JOURNAL_TICKS = 108_000
 MAX_RENDER_EVERY = 60
 MAX_LINE_BYTES = 1024 * 1024
 MAX_SUBSYSTEMS = 256
@@ -253,6 +255,7 @@ class _Reader:
     def metadata(self, expected):
         row = self.row()
         rollback = type(row.get("schema")) is int and row["schema"] == 2
+        journal = not rollback and row.get("input_delivery") == "journal"
         self.impairment = row.get("impairment") if rollback else None
         self.network_path = row.get("network_path") if rollback else None
         fields = ROLLBACK_METADATA_FIELDS if rollback else METADATA_FIELDS
@@ -268,20 +271,22 @@ class _Reader:
                  "initialization": "native-defaults-v1", "complete_state": False}
         if rollback:
             exact.update(input_delivery="iroh-rollback", agreement_schema="native-scene-and-control-v1")
+        elif journal:
+            exact.update(simulation="NativeRollbackDriver", initialization="stage-opening-v1")
         if any(type(row[key]) is not type(value) or row[key] != value
                for key, value in exact.items()):
             self.fail("Unsupported simulation, initialization, or observation scope")
         for key, low, high in (("schema", 2 if rollback else 1, 2 if rollback else 1), ("input_version", 1, 1),
-                               ("tick_rate", 60, 60), ("ticks", 1, MAX_TICKS),
+                               ("tick_rate", 60, 60), ("ticks", 1, MAX_JOURNAL_TICKS if journal else MAX_TICKS),
                                ("players", 1, 4), ("render_every", 0, MAX_RENDER_EVERY)):
             if not _integer(row[key], low, high):
                 self.fail(f"Invalid metadata {key}")
         deliveries = ("iroh-rollback",) if rollback else ("local", "iroh-lockstep")
-        if row["input_delivery"] not in deliveries:
+        if not journal and row["input_delivery"] not in deliveries:
             self.fail("Invalid native input delivery")
         if (not _integer(row["input_delay"], 0, 2 if rollback else 6) or
-                (row["input_delivery"] == "local" and row["input_delay"] != 0) or
-                (row["input_delivery"] != "local" and row["players"] < 2)):
+                (row["input_delivery"] in ("local", "journal") and row["input_delay"] != 0) or
+                (row["input_delivery"] not in ("local", "journal") and row["players"] < 2)):
             self.fail("Invalid native input delivery or delay")
         if (not _name(row["stage"]) or row["workload"] not in ("idle", "combat") or
                 not _names(row["subsystems"], nonempty=True, ordered=True) or
@@ -483,6 +488,74 @@ def run_pair(probe, output, *, ticks, players, stage, workload, render_every,
     return compare_reports(*reports, *expectations)
 
 
+def _follow_chain(chain):
+    if not isinstance(chain, str) or not re.fullmatch(
+            r"(?:tower|[a-z][1-9][0-9]?)(?:-(?:tower|[a-z][1-9][0-9]?)){1,7}", chain):
+        raise ReportError("Invalid stage chain; expected e.g. tower-g1 or g1-tower-g1")
+    return [name if name == "tower" else name.upper() for name in chain.split("-")]
+
+
+def _record_hashes(directory):
+    result = {}
+    for name in ("opening.json", "journal.bin"):
+        path = directory / name
+        if not path.is_file() or not path.stat().st_size:
+            raise ReportError(f"Missing or empty recording: {path}")
+        with path.open("rb") as stream:
+            digest = hashlib.sha256()
+            for block in iter(lambda: stream.read(65536), b""):
+                digest.update(block)
+            result[name] = digest.hexdigest()
+    return result
+
+
+def run_follow(probe, output, *, chain, ticks, players, workload, render_every, timeout,
+               assets=None, data=None, mechanics=()):
+    stages = _follow_chain(chain)
+    if (not _integer(ticks, 1, MAX_JOURNAL_TICKS) or not _integer(players, 1, 4) or
+            len(render_every) != 2 or workload not in ("idle", "combat") or
+            any(not _integer(cadence, 0, MAX_RENDER_EVERY) for cadence in render_every)):
+        raise ReportError("Invalid journal probe workload")
+    output = pathlib.Path(output).resolve()
+    record = output / "recording"
+    reports = [output / f"{role}.jsonl" for role in ("leader", "follower")]
+    logs = [path.with_suffix(".log") for path in reports]
+    if any(path.exists() for path in [record, *reports, *logs]):
+        raise ReportError(f"Refusing to reuse stage evidence: {output}")
+    args = [str(pathlib.Path(probe).resolve()), "--rows"]
+    for flag, path in (("assets", assets), ("data", data)):
+        if path is not None:
+            args.extend([f"--{flag}", str(pathlib.Path(path).resolve())])
+    for mechanic in mechanics:
+        args.extend(["--mechanic", mechanic])
+    commands = [
+        ["--record", str(record), "--stage", stages[-1], "--before", ",".join(stages[:-1]),
+         "--before-ticks", "360", "--ticks", str(ticks), "--players", str(players),
+         "--workload", workload],
+        ["--follow", str(record), "--fov-offset", "5"],
+    ]
+    for command, report, log, cadence in zip(commands, reports, logs, render_every):
+        if report.exists():
+            raise ReportError(f"Refusing existing report: {report}")
+        with log.open("x", encoding="utf-8") as stream:
+            result = subprocess.run([*args, *command, "--render-every", str(cadence),
+                                     "--report", str(report)], cwd=devenv.ROOT,
+                                    stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
+                                    timeout=timeout, check=False,
+                                    creationflags=(subprocess.CREATE_NO_WINDOW if devenv.WINDOWS else 0))
+        if result.returncode or not report.is_file() or not report.stat().st_size:
+            raise ReportError(f"{report.stem} probe failed (exit {result.returncode}); inspect {log}")
+        if report == reports[0]:
+            hashes = _record_hashes(record)
+        elif _record_hashes(record) != hashes:
+            raise ReportError("Recording changed during replay")
+    expected = {"schema": 1, "input_delivery": "journal", "stage": stages[-1],
+                "players": players, "ticks": ticks, "workload": workload}
+    result = compare_reports(*reports, *(dict(expected, render_every=k) for k in render_every))
+    result["metadata"].update(chain=chain, recorded_sha256=hashes)
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -493,7 +566,9 @@ def main(argv=None):
     parser.add_argument("--output", type=pathlib.Path, help="New directory for retained reports/logs")
     parser.add_argument("--assets", type=pathlib.Path)
     parser.add_argument("--data", type=pathlib.Path)
-    parser.add_argument("--stage")
+    travel = parser.add_mutually_exclusive_group()
+    travel.add_argument("--stage")
+    travel.add_argument("--follow", metavar="CHAIN", help="Record and replay a stage chain, e.g. tower-g1")
     parser.add_argument("--ticks", type=int)
     parser.add_argument("--players", type=int)
     parser.add_argument("--workload", choices=("idle", "combat"))
@@ -516,7 +591,10 @@ def main(argv=None):
             timeout = 300 if args.timeout is None else args.timeout
             stage = "G1" if args.stage is None else args.stage
             mechanics = args.mechanic or []
-            if (not _integer(ticks, 1, MAX_TICKS) or not _integer(players, 1, 4) or
+            if args.follow is not None:
+                _follow_chain(args.follow)
+            if (not _integer(ticks, 1, MAX_JOURNAL_TICKS if args.follow else MAX_TICKS) or
+                    not _integer(players, 1, 4) or
                     any(not _integer(value, 0, MAX_RENDER_EVERY) for value in cadence) or
                     not math.isfinite(timeout) or timeout <= 0 or not _name(stage) or
                     not all(re.fullmatch(r"[a-z0-9-]{1,32}", mechanic) for mechanic in mechanics)):
@@ -532,10 +610,13 @@ def main(argv=None):
             else:
                 output = pathlib.Path(tempfile.mkdtemp(prefix="native-determinism-", dir=directory))
             print(f"Reports: {output}", flush=True)
-            result = run_pair(probe, output, ticks=ticks, players=players, stage=stage,
-                              workload=args.workload or "idle", render_every=cadence,
-                              timeout=timeout, assets=args.assets, data=args.data,
-                              mechanics=mechanics)
+            options = dict(ticks=ticks, players=players, workload=args.workload or "idle",
+                           render_every=cadence, timeout=timeout, assets=args.assets,
+                           data=args.data, mechanics=mechanics)
+            if args.follow:
+                result = run_follow(probe, output, chain=args.follow, **options)
+            else:
+                result = run_pair(probe, output, stage=stage, **options)
         print(json.dumps(result, indent=2, allow_nan=False))
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:

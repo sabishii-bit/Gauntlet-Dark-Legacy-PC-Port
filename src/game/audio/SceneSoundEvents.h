@@ -93,6 +93,8 @@ public:
     SceneSoundEvents& operator=(const SceneSoundEvents&) = delete;
     ~SceneSoundEvents() = default;
     void open(u64 epoch, SoundPlayer* output, u64 firstTick = 1);
+    bool continueEpoch(u64 epoch);
+    bool retains(u64 epoch) const { return epoch == m_epoch || m_priorEpochs.contains(epoch); }
     void close();
     /** Closes and forgets the epoch's history, so that a scene returned to the start of that
      * epoch can record the same epoch again from its first tick. */
@@ -124,6 +126,7 @@ public:
     /** Repeated delivery within retained history is harmless. A delta older than
      * the history window is rejected, even after its original voice has ended. */
     void dispatch(const Result& result);
+    void cancelQueued(SoundCueToken cue);
     /** Local presentation service, once after replay, never once per replayed tick. */
     void servicePlayback();
     void pausePlayback();
@@ -135,6 +138,8 @@ public:
     const std::string& lastUnsupported() const { return m_lastUnsupported; }
 
 private:
+    bool validPredecessor(const SoundCueToken& after, u64 tick) const;
+    std::set<u64> m_priorEpochs;
     SceneSoundResource bindResource(const SoundSequence& sequence);
     SoundCueToken nextCue();
     void startLoop(const FrameLoopKey& key, const SceneSoundPayload& payload);

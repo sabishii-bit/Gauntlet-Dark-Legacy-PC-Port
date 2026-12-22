@@ -295,7 +295,10 @@ void PlayHudFacade::bindChallenge() {
 
 void PlayHudFacade::settleStyle() {
     const std::string_view look = configuredHudStyle();
-    if (m_hudStyle.unsettled(look)) {
+    if (m_rosterChanged) {
+        m_device->waitIdle();
+        openStyle(m_styles);
+    } else if (m_hudStyle.unsettled(look)) {
         m_device->waitIdle();
         m_hudStyle.settle(look, *m_device, m_darkLegacyHud, hudMembers());
     }
@@ -327,11 +330,15 @@ void PlayHudFacade::greetParty(bool secret) {
 }
 
 void PlayHudFacade::openStyle(HudStyles* styles) {
+    m_rosterChanged = false;
+    m_styles = styles;
     auto& device = *m_device;
     m_hudStyle.open(styles, configuredHudStyle(), device, m_darkLegacyHud, hudMembers());
 }
 
 void PlayHudFacade::close() {
+    m_styles = nullptr;
+    m_rosterChanged = false;
     m_hudStyle.close();
     m_darkLegacyHud.clear();
     m_hud.clear();

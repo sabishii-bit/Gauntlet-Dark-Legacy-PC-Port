@@ -39,6 +39,10 @@ public:
     using RecordedStep = play_records::RecordedStep;
     using LocalStep = play_records::LocalStep;
     u64 recordedAudioEpoch() const { return m_recordedAudio.epoch(); }
+    bool continueRecordedAudio(u64 epoch) {
+        return m_level.isOpen() && !m_outputFrame && m_audio.recorder() == &m_recordedAudio &&
+               m_recordedAudio.continueEpoch(epoch);
+    }
     RecordedStep record(u64 epoch, u64 tick, const SessionInputs::Frame& inputs,
                         const auto& advance) {
         if (epoch == 0 || tick == 0) {

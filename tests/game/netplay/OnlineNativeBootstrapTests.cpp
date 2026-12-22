@@ -645,7 +645,7 @@ TEST_CASE("native bootstrap packets keep their byte layout", "[online-native-boo
     const auto offer = network->packet(1, 0);
     constexpr std::string_view kOffer =
         "47444e42" // magic
-        "02000200" // version, offer, input mode, zero
+        "03000200"
         "6139346437306565643235356361376561383231323235313964333665303633" // the room digest
         "3861653334343766343262393731313163303266623137376261663762303732"
         "010e0000"                                     // scene

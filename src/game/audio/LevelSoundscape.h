@@ -230,7 +230,8 @@ public:
      * full. */
     SoundHandle queueNarration(std::string_view name, Narrator which = Narrator::Either,
                                std::optional<AnnouncementSubject> subject = {});
-    SoundHandle queueNarrationFrom(SoundSet& bank, std::string_view name);
+    SoundHandle queueNarrationFrom(SoundSet& bank, std::string_view name, s32 seat = -1);
+    void forgetAnnouncements(s32 seat);
     static constexpr std::string_view kPojoName = "S_POJO2"; ///< Pojo's name before a line
     /** An announcement by name (AudioWithName): the character's name clip from its own bank,
      * or Pojo's when it carries him, then `lines`, queued together; nothing, and false, when
@@ -351,8 +352,8 @@ private:
     SoundSet* promotionBankOf(std::string_view name, u32& sound);
     SoundSet* narrationBankOf(std::string_view name, Narrator which, u32& sound);
     Speech speech(SoundSet& bank, u32 sound, const Speech& after);
-    SoundHandle queue(SoundSet& bank, u32 sound);
-    SoundHandle queueNarrationFallback(std::string_view name, Narrator which);
+    SoundHandle queue(SoundSet& bank, u32 sound, s32 seat);
+    SoundHandle queueNarrationFallback(std::string_view name, Narrator which, s32 seat);
     /** The stream's file name for an area's part: the stem, the area's letter past one area,
      * the part's number past one part. */
     std::string streamName(s32 area, s32 part) const;

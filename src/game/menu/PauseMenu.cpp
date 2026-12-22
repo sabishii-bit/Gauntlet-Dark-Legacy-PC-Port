@@ -22,6 +22,7 @@ constexpr s32 kInventoryCode = 7;
 constexpr s32 kQuitDesktopCode = 8;
 constexpr s32 kReturnMainMenuCode = 9;
 constexpr s32 kQuitGameCode = 10; ///< Quit Game, or an online game's Leave Game
+constexpr s32 kCopyInvitationCode = 11;
 constexpr s32 kConfirmYes = 1;
 constexpr s32 kAbortNoRow = 1; ///< Abort Level? lists Yes over No and opens on No
 constexpr std::string_view kSealTexture = "LOGO_BURN1";
@@ -40,6 +41,8 @@ bool PauseMenu::open(RenderDevice& device, const GameServices& services,
     close();
     m_room.reset();
     m_shopAvailable = false;
+    m_host = false;
+    m_canInvite = false;
     m_party.assign(party.begin(), party.end());
     if (std::ranges::none_of(party,
                              [player](const auto& member) { return member.player == player; })) {
@@ -54,6 +57,8 @@ bool PauseMenu::openOnline(RenderDevice& device, const GameServices& services,
     m_room =
         SettingsMenu::Room{.controlsPlayer = online.controlsPlayer, .keyboard = online.keyboard};
     m_shopAvailable = online.canShop;
+    m_host = online.host;
+    m_canInvite = online.canInvite;
     return begin(device, services, online.seat, settings, level);
 }
 bool PauseMenu::begin(RenderDevice& device, const GameServices& services, s32 player,
@@ -292,6 +297,10 @@ MenuDefinition PauseMenu::mainPage() const {
         if (m_inTower && !m_inImportedTower) {
             menu.items.push_back({text("pause.shop"), kShopCode, 0, m_shopAvailable});
         }
+        if (m_host) {
+            menu.items.push_back(
+                {text("netplay.copyInvitation"), kCopyInvitationCode, 0, m_canInvite});
+        }
         menu.items.push_back({text("netplay.leaveGame"), kQuitGameCode});
     } else if (m_inTower) {
         menu.items.push_back({text("pause.manage"), kManageCode});
@@ -405,6 +414,8 @@ PauseOutcome PauseMenu::update(f64 seconds, const MenuInput& rawInput) {
         return PauseOutcome::Manage;
     } else if (event.code == kShopCode) {
         return PauseOutcome::Shop;
+    } else if (event.code == kCopyInvitationCode && m_host && m_canInvite) {
+        return PauseOutcome::CopyInvitation;
     } else if (event.code == kInventoryCode) {
         return PauseOutcome::Inventory;
     } else if (event.code == kQuitLevelCode) {
@@ -431,6 +442,15 @@ void PauseMenu::setShopAvailable(bool available) {
         return;
     }
     m_shopAvailable = available;
+    if (m_room && showsMain()) {
+        showMain(m_menu.selection());
+    }
+}
+void PauseMenu::setInvitationAvailable(bool available) {
+    if (!m_host || m_canInvite == available) {
+        return;
+    }
+    m_canInvite = available;
     if (m_room && showsMain()) {
         showMain(m_menu.selection());
     }

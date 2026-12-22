@@ -7,6 +7,7 @@
 #include "engine/audio/AudioMixer.h"
 
 #include "game/audio/SceneSoundEvents.h"
+#include "game/audio/VoiceQueue.h"
 
 namespace {
 using namespace gdl;
@@ -393,6 +394,69 @@ TEST_CASE("desired scene sounds distinguish repeating ambience from cancellable 
     CHECK_FALSE(player.isPlaying(played.back().handle));
     CHECK_THROWS_AS(events.dispatch(first), SceneSoundEvents::Unsupported);
     events.close();
+}
+
+TEST_CASE("Regroup preserves queued speech and desired loops at the confirmed boundary",
+          "[scene-sound-events][regroup]") {
+    const Sounds sounds;
+    AudioMixer mixer(48000);
+    SoundPlayer player(mixer);
+    SceneSoundEvents events;
+    events.open(61, &player);
+    VoiceQueue voices;
+    voices.bind(&player);
+    voices.recordTo(&events);
+    std::vector<SoundPlayer::Event> played;
+    usize stops = 0;
+    const SoundPlayer::Capture observe(&player, [&](const auto& event) {
+        if (event.kind == SoundPlayer::Event::Kind::Play) {
+            played.push_back(event);
+        }
+        stops += event.kind == SoundPlayer::Event::Kind::Stop ? 1 : 0;
+    });
+    const FrameLoopKey once{kPlayer, 1, 1};
+    const FrameLoopKey repeat{kEnemy, 1, 1};
+    events.beginTick(1);
+    SoundCueToken birth;
+    {
+        auto scope = events.scoped(kPlayer, 1);
+        voices.queue(sounds.a, 1);
+        birth = events.beginCue(sounds.a);
+    }
+    const auto speech = voices.logicalTail();
+    events.desireLoop(once, sounds.a, SceneSoundPlayback::PlayOnceUntilCancelled, 1, 0, birth);
+    events.desireLoop(repeat, sounds.b, SceneSoundPlayback::RepeatWhileDesired);
+    const auto first = events.reconcileFrames(1, std::array{events.endFrame()});
+    REQUIRE(first);
+    events.dispatch(first);
+    REQUIRE(played.size() == 3);
+    CHECK_FALSE(events.continueEpoch(62));
+    REQUIRE(events.confirm(1));
+    CHECK_FALSE(events.continueEpoch(61));
+    REQUIRE(events.continueEpoch(62));
+    voices.recordTo(&events);
+    CHECK(voices.logicalTail() == speech);
+    events.beginTick(1);
+    {
+        auto scope = events.scoped(kPlayer, 1);
+        voices.queue(sounds.b, 1);
+    }
+    events.desireLoop(once, sounds.a, SceneSoundPlayback::PlayOnceUntilCancelled, 1, 0, birth);
+    const auto next = events.reconcileFrames(1, std::array{events.endFrame()});
+    REQUIRE(next);
+    events.dispatch(next);
+    CHECK(stops == 1);
+    REQUIRE(played.size() == 4);
+    CHECK(played.back().after == played.front().handle);
+    REQUIRE(events.confirm(1));
+    REQUIRE(events.continueEpoch(63));
+    events.beginTick(1);
+    events.desireLoop(once, sounds.a, SceneSoundPlayback::PlayOnceUntilCancelled, 1, 0, birth);
+    const auto kept = events.reconcileFrames(1, std::array{events.endFrame()});
+    REQUIRE(kept);
+    CHECK(kept.actions.empty());
+    events.close();
+    CHECK_FALSE(events.retains(61));
 }
 
 TEST_CASE("corrected desired sound suffix reconciles final lifetimes without intermediate restart",

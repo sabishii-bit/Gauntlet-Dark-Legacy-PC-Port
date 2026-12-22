@@ -25,6 +25,7 @@ struct GameOptions {
     std::filesystem::path netplayInvite; ///< host writes its private invitation here
     std::string netplayContent;          ///< launcher's SHA-256 of the native asset tree
     bool netplayAutoStart = false; ///< paired-window harness: start when both machines are ready
+    bool netplayDropIn = false;
 };
 
 struct CommandLineResult {

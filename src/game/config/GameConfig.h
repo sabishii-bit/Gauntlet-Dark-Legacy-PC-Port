@@ -113,9 +113,9 @@ struct DifficultyConfig {
 struct MultiplayerConfig {
     static constexpr std::array<std::string_view, 3> kNames{"normal", "stun", "hurt"};
     MultiplayerMode mode = MultiplayerMode::Normal;
-    /** An online room's camera rule as last hosted: each player's own camera rather than
-     * the one shared by the party. Offered again when the next room is hosted. */
     bool soloCamera = false;
+    u8 hostDifficulty = 1;
+    MultiplayerMode hostFriendlyFire = MultiplayerMode::Normal;
 };
 
 struct CombatConfig {

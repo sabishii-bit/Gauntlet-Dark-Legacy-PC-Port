@@ -116,7 +116,7 @@ std::unique_ptr<NativePlaySetup> NativePlaySetup::create(const GameConfig& local
     digest.boolean(contract.expandedShop);
     digest.boolean(contract.autoAim);
     digest.string(result->m_config.text.language);
-    digest.real(result->m_stopTimeTotal); // Initial campaign value, never a live-state digest.
+    digest.real(result->stopTimeTotal());
     digest.boolean(options.position.has_value());
     if (options.position) {
         digest.vector(*options.position);

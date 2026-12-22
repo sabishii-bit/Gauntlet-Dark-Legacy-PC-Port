@@ -847,14 +847,11 @@ TEST_CASE("each machine lists the others by player number with the link their in
     REQUIRE(pair.hostSession.memberLinks()[0].link);
     CHECK(pair.hostSession.memberLinks()[0].link->pingMs == -1);
     pair.hostWire.figures = hostLink;
-    // A dropped guest keeps its places but has no link any more.
     pair.hostWire.events.push_back({EventType::Disconnected, 1, {}, {}});
     pair.hostSession.update(0);
     REQUIRE(pair.host.dropped(2));
-    const auto dropped = pair.hostSession.memberLinks();
-    REQUIRE(dropped.size() == 1);
-    CHECK(dropped[0].peer == 2);
-    CHECK_FALSE(dropped[0].link);
+    CHECK(pair.hostSession.memberLinks().empty());
+    CHECK_FALSE(pair.hostSession.linkStatistics());
 }
 
 TEST_CASE("a started member's departure reported by the room drops it as its lost link would",

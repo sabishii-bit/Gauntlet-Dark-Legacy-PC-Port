@@ -80,7 +80,16 @@ public:
     s32 familiarTier(s32 player) const;
     usize standingCount() const;
 
-    void clear() { m_players.clear(); }
+    void clear() {
+        m_players.clear();
+        m_retired.clear();
+        m_staged = {};
+    }
+    bool preloadArrivals(std::span<const PartyMember> arrivals, ItemArchive& weapons);
+    void admit(const PartyMember& member, s32 anchor);
+    void beginArrival(s32 seat, s32 anchor);
+    void advanceArrivals(s32 ticks);
+    s32 openingCount() const { return m_openingCount; }
     usize size() const { return m_players.size(); }
     bool empty() const { return m_players.empty(); }
     std::span<const PlayerRuntime> members() const { return m_players; }
@@ -120,6 +129,7 @@ public:
     bool anyButton(const SessionInputs::Frame& inputs) const;
 
     void waitInTower(usize index, PartyMotion::Level& level);
+    void cull(usize index);
     void onFallen(usize index);
     bool animateDeparture(s32 ticks, f32 seconds, bool nativeDeparture, PartyMotion::Level& level);
     void restoreChallengeParty(std::span<const PartyMember> party, const Vec3& returnPosition);
@@ -335,6 +345,13 @@ private:
     f32 m_towerNoticeSeconds = 0.0f;
 
     ClassDataSet m_classes;
+    struct StagedArrival {
+        CharacterSave save;
+        std::unique_ptr<PlayerFigure> figure;
+    };
+    std::array<StagedArrival, kPlayerCount> m_staged;
+    std::vector<std::unique_ptr<PlayerFigure>> m_retired;
+    s32 m_openingCount = 0;
     std::vector<PlayerRuntime> m_players;
 
     const PlayLevelContext& m_level;

@@ -4,6 +4,7 @@
     python scripts/netplay/netplay_scene.py
     python scripts/netplay/netplay_scene.py --scenario level-g1 --build
     python scripts/netplay/netplay_scene.py --seconds 45
+    python scripts/netplay/netplay_scene.py --join-after 10 --guests 2 --seconds 30
     python scripts/netplay/netplay_scene.py --scenario netplay-tower-shop --host-players 2
 
 Both peers run the actual gameplay scene from the same agreed inputs at 60 Hz.
@@ -28,6 +29,7 @@ import contextlib
 import copy
 import hashlib
 import json
+import math
 import os
 import pathlib
 import re
@@ -101,7 +103,16 @@ def guest_color(color: str) -> str:
     return "BLU" if color != "BLU" else "RED"
 
 
-def test_scenario(source: dict, guest: bool, host_players: int = 1) -> dict:
+def validate_launch(host_players: int, guests: int, join_after: float | None) -> None:
+    if host_players not in HOST_PLAYER_CHOICES or guests < 1 or host_players + guests > 4:
+        raise ValueError("Choose up to four characters including the host and guests")
+    if guests > 1 and join_after is None:
+        raise ValueError("--guests above 1 requires --join-after")
+    if join_after is not None and not (math.isfinite(join_after) and join_after >= 0):
+        raise ValueError("--join-after must be a nonnegative number of seconds")
+
+
+def test_scenario(source: dict, guest: bool, host_players: int = 1, guest_number: int = 1) -> dict:
     if source.get("screen", "tower") != "tower" or len(source.get("party", [])) != 1:
         raise ValueError("Choose a gameplay scenario containing exactly one local character")
     if host_players not in HOST_PLAYER_CHOICES:
@@ -114,7 +125,15 @@ def test_scenario(source: dict, guest: bool, host_players: int = 1) -> dict:
     member["name"] = "GUEST" if guest else "HOST"
     color = str(member.get("color", COLOR_CODES[0])).upper()
     if guest:
-        member["color"] = guest_color(color)
+        if guest_number < 1 or guest_number + host_players > 4:
+            raise ValueError("Guest number exceeds the remaining player slots")
+        first = guest_color(color)
+        available = [first] + [code for code in COLOR_CODES if code not in (color, first)]
+        if host_players == 2:
+            available.pop(1)
+        member["color"] = available[guest_number - 1]
+        if guest_number > 1:
+            member["name"] = f"GST{guest_number}"
     elif host_players == 2:
         second = copy.deepcopy(member)
         second["player"] = 1
@@ -218,24 +237,29 @@ def watch_until_closed(windows: list) -> None:
             raise RuntimeError(f"Game exited with {process.returncode}: {path}")
 
 
+STAGE_LOADED = re.compile(r"Native online (?:stage loaded|regroup): ([A-Z][0-9]+) "
+                          r"\(epoch ([0-9]+), peer ([1-4])\)")
+
+
+def loaded_stage(text: str) -> re.Match | None:
+    stages = list(STAGE_LOADED.finditer(text))
+    return stages[-1] if stages and int(stages[-1][2]) > 0 else None
+
+
 def stage(text: str) -> tuple[str, int] | None:
-    stages = list(re.finditer(r"Native online stage loaded: ([A-Z][0-9]+) "
-                              r"\(epoch ([0-9]+), peer [0-9]+\)", text))
-    if not stages or int(stages[-1][2]) == 0:
-        return None
-    return stages[-1][1], int(stages[-1][2])
+    loaded = loaded_stage(text)
+    return (loaded[1], int(loaded[2])) if loaded else None
 
 
 def progress(text: str) -> tuple[int, int] | None:
     """Actual completed native ticks in the latest loaded stage, not snapshots."""
-    stages = list(re.finditer(r"Native online stage loaded: [A-Z][0-9]+ "
-                              r"\(epoch ([0-9]+), peer [0-9]+\)", text))
-    if not stages:
+    loaded = loaded_stage(text)
+    if not loaded:
         return None
-    loaded = stages[-1]
     samples = list(re.finditer(r"Native online progress: epoch ([0-9]+) tick ([0-9]+) "
-                               r"\((?:host|guest)\)", text[loaded.end():]))
-    if not samples or int(loaded[1]) == 0 or int(samples[-1][1]) != int(loaded[1]):
+                               r"\((host|guest)\)", text[loaded.end():]))
+    role = "host" if loaded[3] == "1" else "guest"
+    if not samples or int(samples[-1][1]) != int(loaded[2]) or samples[-1][3] != role:
         return None
     return int(samples[-1][1]), int(samples[-1][2])
 
@@ -247,8 +271,7 @@ def playing(text: str, expected_level: str = "") -> bool:
 
 
 def ready_pair(texts: list[str], expected_level: str = "") -> bool:
-    return (len(texts) == 2 and all(playing(text, expected_level) for text in texts) and
-            stage(texts[0]) == stage(texts[1]))
+    return len(texts) == 2 and ready_group(texts, expected_level, 0)
 
 
 def advancing(first: tuple[int, int] | None, latest: tuple[int, int] | None) -> bool:
@@ -257,18 +280,56 @@ def advancing(first: tuple[int, int] | None, latest: tuple[int, int] | None) -> 
     return first is not None and latest is not None and latest[1] > 0 and latest > first
 
 
+def wait_solo(host: tuple, delay: float) -> int:
+    deadline = time.monotonic() + 90
+    launch_at = None
+    while True:
+        text = healthy(*host)
+        now = time.monotonic()
+        loaded = loaded_stage(text)
+        if loaded and loaded[3] == "1" and playing(text):
+            if launch_at is None:
+                launch_at = now + delay
+                print(f"Host is playing solo. Guests launch in {delay:g}s.", flush=True)
+            if now >= launch_at:
+                return int(loaded[2])
+        if now >= (launch_at + 90 if launch_at is not None else deadline):
+            raise RuntimeError(f"Host did not start playing solo: {host[1]}")
+        time.sleep(POLL_SECONDS)
+
+
+def ready_group(texts: list[str], expected_level: str, after_epoch: int) -> bool:
+    if len(texts) < 2:
+        return False
+    target = stage(texts[0])
+    if not target or target[1] <= after_epoch:
+        return False
+    peers = set()
+    for index, text in enumerate(texts):
+        loaded = loaded_stage(text)
+        if (not loaded or (index == 0) != (loaded[3] == "1") or loaded[3] in peers or
+                not playing(text, expected_level) or stage(text) != target):
+            return False
+        peers.add(loaded[3])
+    return True
+
+
 def run(executable: pathlib.Path, assets: pathlib.Path, directory: pathlib.Path,
         source: dict, content: str, fps: int, seconds: int, validation: bool,
         expected_level: str = "", mixed_video: bool = False, internet: bool = False,
-        host_players: int = 1) -> None:
+        host_players: int = 1, *, join_after: float | None = None, guests: int = 1) -> None:
+    validate_launch(host_players, guests, join_after)
     defaults = json.loads((ROOT / "data/config.json").read_text(encoding="utf-8"))
     with contextlib.ExitStack() as stack:
         endpoint = "internet" if internet else "local"
         invitation = directory / "invitation.txt"
         stack.callback(invitation.unlink, missing_ok=True)
 
-        def launch(guest: bool, code: str = ""):
-            role = "guest" if guest else "host"
+        def launch(number: int):
+            guest = number != 0
+            role = "host" if not guest else "guest"
+            if number > 1:
+                role = f"guest-{number}"
             local = directory / role
             local.mkdir()
             data = local / "data"
@@ -279,17 +340,19 @@ def run(executable: pathlib.Path, assets: pathlib.Path, directory: pathlib.Path,
                 json.dumps(test_config(defaults, guest, fps, mixed_video, host_players, saves)),
                 encoding="utf-8")
             selection = local / "scenario.json"
-            selection.write_text(json.dumps(test_scenario(source, guest, host_players)),
+            selection.write_text(json.dumps(test_scenario(source, guest, host_players, number)),
                                  encoding="utf-8")
             path = local / "game.log"
             stream = stack.enter_context(path.open("w", encoding="utf-8"))
             command = [str(executable), "--assets", str(assets), "--data", str(data),
                        "--scenario", str(selection), "--netplay-test", endpoint,
                        "--netplay-content", content, "--netplay-auto-start"]
-            if code:
-                command.extend(["--netplay-room", code])
+            if guest:
+                command.extend(["--netplay-room", str(invitation)])
             else:
                 command.extend(["--netplay-invite", str(invitation)])
+                if join_after is not None:
+                    command.append("--netplay-dropin")
             if validation:
                 command.append("--validation")
             process = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL,
@@ -300,34 +363,45 @@ def run(executable: pathlib.Path, assets: pathlib.Path, directory: pathlib.Path,
             print(f"{role.title()} PID {process.pid}; log: {path}", flush=True)
             return process, path
 
-        host = launch(False)
+        host = launch(0)
         netplay_test.wait_invitation(host[0], invitation, host[1])
-        guest = launch(True, str(invitation))
-        print("Invitation ready. Waiting for the guest to connect and both stages to load...", flush=True)
+        after_epoch = wait_solo(host, join_after) if join_after is not None else 0
+        windows = [host] + [launch(number) for number in range(1, guests + 1)]
+        if join_after is not None:
+            print("Guests are catching up. Keep playing while they join.", flush=True)
+        else:
+            print("Invitation ready. Waiting for both stages to load...", flush=True)
         deadline = time.monotonic() + 90
+        manual_join = join_after is not None and not seconds
         while True:
-            texts = [healthy(*child) for child in (host, guest)]
-            if ready_pair(texts, expected_level):
+            if manual_join and any(child[0].poll() is not None for child in windows):
+                watch_until_closed(windows)
+                return
+            texts = [healthy(*child) for child in windows]
+            if ready_group(texts, expected_level, after_epoch):
                 initial = [progress(text) for text in texts]
                 break
-            if time.monotonic() >= deadline:
+            if not manual_join and time.monotonic() >= deadline:
                 raise RuntimeError(f"Stage loading timed out: {directory}")
             time.sleep(POLL_SECONDS)
-        print("Both native scenes are advancing. Start or Escape opens the Tower or Game Menu;\n"
+        print("All native scenes are advancing. Start or Escape opens the Tower or Game Menu;\n"
               "the game continues. Leave Game closes a window, and the other stays open until\n"
               "it is closed too. Campaign travel, secret returns and tally/shop use the native\n"
               "flow. Character saves stay in the test folder.", flush=True)
         if not seconds:
-            watch_until_closed([host, guest])
+            watch_until_closed(windows)
             return
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
-            if any(child[0].poll() is not None for child in (host, guest)):
+            if any(child[0].poll() is not None for child in windows):
                 raise RuntimeError(f"Game exited before the {seconds}s check completed: {directory}")
-            for child in (host, guest):
+            for child in windows:
                 healthy(*child)
             time.sleep(POLL_SECONDS)
-        final = [progress(healthy(*child)) for child in (host, guest)]
+        texts = [healthy(*child) for child in windows]
+        final = [progress(text) for text in texts]
+        if not ready_group(texts, "", after_epoch):
+            raise RuntimeError(f"Peers no longer share an active stage: {directory}")
         if not all(advancing(first, latest) for first, latest in zip(initial, final)):
             raise RuntimeError(f"Host/guest native ticks did not advance: {initial} -> {final}")
         print(f"Completed {seconds}s of live native gameplay; completed ticks {initial} -> {final}.",
@@ -349,11 +423,16 @@ def main(argv=None) -> int:
     parser.add_argument("--internet", action="store_true", help="enable iroh's public relays")
     parser.add_argument("--expect-level", default="",
                         help="require both windows to enter this level before timing the test")
+    parser.add_argument("--join-after", type=float, metavar="S",
+                        help="start the host alone, then join mid-level S seconds into play")
+    parser.add_argument("--guests", type=int, choices=(1, 2, 3), default=1,
+                        help="guest windows to launch with --join-after (four characters maximum)")
     parser.add_argument("--host-players", type=int, choices=HOST_PLAYER_CHOICES, default=1,
                         help="2 seats a second host character on the keyboard, the first "
                              "on the first controller")
     args = parser.parse_args(argv)
     try:
+        validate_launch(args.host_players, args.guests, args.join_after)
         if args.seconds != 0 and args.seconds < 10:
             raise ValueError("--seconds must be 0 (manual) or at least 10 for progress checks")
         expected_level = args.expect_level.upper()
@@ -373,7 +452,8 @@ def main(argv=None) -> int:
         logs = pathlib.Path(tempfile.mkdtemp(prefix="scene-", dir=directory))
         print(f"Test files: {logs}", flush=True)
         run(executable, assets, logs, source, content, args.fps, args.seconds, args.validation,
-            expected_level, args.mixed_video, args.internet, args.host_players)
+            expected_level, args.mixed_video, args.internet, args.host_players,
+            join_after=args.join_after, guests=args.guests)
         return 0
     except (OSError, ValueError, RuntimeError) as error:
         print(f"Netplay scene test failed: {error}", file=sys.stderr)

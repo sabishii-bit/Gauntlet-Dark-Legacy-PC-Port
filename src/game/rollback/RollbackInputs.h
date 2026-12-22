@@ -62,6 +62,7 @@ public:
      * eight-tick pacing allowance until its first report, without extending the
      * separate eight-unconfirmed-tick prediction window. */
     bool open(u8 localPeer, u64 epoch, const Owners& owners, const Grants& grants, u8 delay = 1);
+    bool openFollower(u64 epoch, const Owners& owners, const Grants& grants);
     bool sampleReady() const;
     /** Exactly one complete local frame at sampleTick(). Edges may be accumulated
      * by the input adapter while this is backpressured, never merged after admission. */
@@ -138,6 +139,7 @@ public:
 
 private:
     using Actual = std::array<std::optional<InputCommand>, InputCommand::kSeats>;
+    bool start(u8 localPeer, u64 epoch, const Owners& owners, const Grants& grants, u8 delay);
     bool occupied(u8 peer) const;
     Admission admit(u8 peer, std::span<const InputCommand> commands);
     bool complete(u64 tick, const Actual& frame) const;

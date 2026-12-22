@@ -114,6 +114,10 @@ void NetplayMenu::show(RenderDevice& device, const StringTable& strings, const V
         return;
     }
     const bool changedPage = !m_open || m_view.page != view.page;
+    const bool joined = !changedPage && !m_view.connected && view.connected &&
+                        (view.page == Page::Guest || view.page == Page::Host);
+    const bool guestChosen = !changedPage && view.page == Page::Guest && !m_view.selected &&
+                             view.selected && view.connected;
     m_open = true;
     m_view = view;
     m_rows.clear();
@@ -144,9 +148,7 @@ void NetplayMenu::show(RenderDevice& device, const StringTable& strings, const V
         // The game's rules have a page of their own; a guest reads them there.
         row(words("netplay.gameSettings"), Action::GameSettings, view.connected);
         row(filled(words("netplay.selectCharacters"), view.localPlayers), Action::SelectCharacters,
-            view.connected && !view.ready);
-        row(words(view.ready ? "netplay.notReady" : "netplay.ready"), Action::Ready,
-            view.connected && view.selected);
+            view.connected && (host || !view.selected));
         if (host) {
             row(words("netplay.start"), Action::Start, view.canStart);
         }
@@ -194,11 +196,12 @@ void NetplayMenu::show(RenderDevice& device, const StringTable& strings, const V
     m_titleText = title;
     m_title = text(device, title);
     m_notice = text(device, view.status);
-    // The complete opaque ticket is copied, never truncated for transport or logged. Its
-    // preview deliberately elides the middle so it cannot force tiny unreadable menu text.
-    std::string code = view.invitation;
-    if (code.size() > 58) {
-        code = code.substr(0, 38) + "..." + code.substr(code.size() - 16);
+    std::string code;
+    if (!view.invitation.empty()) {
+        const auto head = std::min<usize>(38, view.invitation.size() / 3);
+        const auto tail = std::min<usize>(16, head);
+        code = view.invitation.substr(0, head) + "..." +
+               view.invitation.substr(view.invitation.size() - tail);
     }
     m_code = text(device, code.empty() ? "" : filled(words("netplay.code"), code));
     for (auto& item : m_rows) {
@@ -210,7 +213,11 @@ void NetplayMenu::show(RenderDevice& device, const StringTable& strings, const V
             m_pointerTargets.add(rowArea(i), i);
         }
     }
-    if (changedPage || m_selection >= m_rows.size()) {
+    if ((joined && !view.selected) || guestChosen) {
+        const auto action = guestChosen ? Action::GameSettings : Action::SelectCharacters;
+        const auto select = std::ranges::find(m_rows, action, &Row::action);
+        m_selection = static_cast<usize>(select - m_rows.begin());
+    } else if (changedPage || m_selection >= m_rows.size()) {
         m_selection = 0;
     }
     for (usize i = 0; i < m_rows.size() && !m_rows[m_selection].enabled; ++i) {
@@ -218,10 +225,15 @@ void NetplayMenu::show(RenderDevice& device, const StringTable& strings, const V
     }
 }
 void NetplayMenu::progress(RenderDevice& device, const StringTable& strings,
-                           const std::optional<NativeTreeProgress>& progress, f64 deltaSeconds) {
+                           const std::optional<NativeTreeProgress>& progress, f64 deltaSeconds,
+                           std::optional<f32> joining) {
+    m_joining = !progress && joining.has_value();
     if (!progress) {
         m_progress.reset();
         m_progressShare.reset();
+        if (joining) {
+            m_progressShare = std::clamp(*joining, 0.0f, 1.0f);
+        }
         m_progressCount.clear();
         m_progressFile.clear();
         m_progressCountText.reset();
@@ -311,9 +323,10 @@ void NetplayMenu::render(RenderDevice& device, const Mat4& projection, f32 width
         }
     }
     // The check's count stands in the status line until something else is said there.
-    const bool counting = m_progressShare && m_view.status.empty();
-    draw(canvas, counting ? m_progressCountText.get() : m_notice.get(), kStatusArea.x,
-         kStatusArea.y, kStatusArea.width, kStatusArea.height);
+    const bool counting = m_progress && m_view.status.empty();
+    const auto& statusArea = m_joining ? kProgressFileArea : kStatusArea;
+    draw(canvas, counting ? m_progressCountText.get() : m_notice.get(), statusArea.x, statusArea.y,
+         statusArea.width, statusArea.height);
     canvas.end();
 }
 } // namespace gdl::game

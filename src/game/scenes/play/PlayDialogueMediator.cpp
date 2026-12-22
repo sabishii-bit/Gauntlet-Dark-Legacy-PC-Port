@@ -57,7 +57,9 @@ void PlayDialogueMediator::updateHints(const SessionInputs::Frame& inputs, s32 t
         std::vector<ClassProgress> party;
         party.reserve(m_party.size());
         for (const PlayerRuntime& runtime : m_party.members()) {
-            party.push_back(runtime.actor.save().progress());
+            if (!runtime.departed) {
+                party.push_back(runtime.actor.save().progress());
+            }
         }
         m_sumnerVisit.answer(event.topic, m_messages.text(), m_level.services().strings,
                              HintKnowledge::ofParty(party));
@@ -109,7 +111,7 @@ u32 PlayDialogueMediator::acceptedPlayers(const SessionInputs::Frame& inputs) co
     for (const PlayerRuntime& runtime : m_party.members()) {
         const PlayerActor& actor = runtime.actor;
         const auto player = static_cast<usize>(actor.player());
-        if (player < inputs.size() &&
+        if (!runtime.departed && player < inputs.size() &&
             (inputs[player].menu.buttonPressed || inputs[player].menu.select ||
              inputs[player].menu.back || inputs[player].menu.start ||
              inputs[player].menu.pointerPressed || inputs[player].menu.pointerBack)) {

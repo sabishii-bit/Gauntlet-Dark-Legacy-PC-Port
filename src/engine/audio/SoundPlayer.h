@@ -87,6 +87,7 @@ public:
     void setCategoryPaused(SoundCategory category, bool paused);
     /** Fades a voice (or every voice) out over a few milliseconds; it no longer plays. */
     void stop(SoundHandle handle);
+    void cancelQueued(SoundHandle handle);
     void stopAll();
     bool isPlaying(SoundHandle handle) const;
     usize voiceCount() const { return m_voices.size(); }

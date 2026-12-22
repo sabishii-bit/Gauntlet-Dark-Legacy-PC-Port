@@ -154,6 +154,30 @@ TEST_CASE("adopted journal input is actual for every seat and sampling resumes a
     CHECK(inputs.sampleReady());
 }
 
+TEST_CASE("Only the host presses Regroup and speculative frames never repeat the press",
+          "[netplay][rollback-inputs][regroup]") {
+    Fixture times({1, 2, 0, 0});
+    auto forged = times.frame(2, 1);
+    forged.front().pressedButtons = static_cast<u32>(CommandPress::Regroup);
+    CHECK(times.inputs.submit(2, forged) == Admission::WrongPeer);
+    CHECK_FALSE(times.inputs.adoptActual(forged.front()));
+    RollbackInputs guest;
+    REQUIRE(guest.open(2, kEpoch, times.owners, times.grants, 0));
+    CHECK_FALSE(guest.sample(forged));
+    auto first = times.frame(1, 1);
+    first.front().pressedButtons = static_cast<u32>(CommandPress::Regroup);
+    REQUIRE(guest.submit(1, first) == Admission::Accepted);
+    REQUIRE(guest.sample(times.frame(2, 1)));
+    const auto actual = guest.advance();
+    REQUIRE(actual);
+    CHECK(actual->commands[0].pressed(CommandPress::Regroup));
+    REQUIRE(guest.sample(times.frame(2, 2)));
+    const auto prediction = guest.advance();
+    REQUIRE(prediction);
+    CHECK_FALSE(prediction->commands[0].pressed(CommandPress::Regroup));
+    CHECK(prediction->predictedSeats == 1);
+}
+
 TEST_CASE("a dropped peer's seats hold neutral actual input from the first still tick",
           "[netplay][rollback-inputs][drop]") {
     RollbackInputs inputs;

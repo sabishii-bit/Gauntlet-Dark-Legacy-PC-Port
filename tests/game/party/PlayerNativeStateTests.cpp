@@ -464,6 +464,21 @@ TEST_CASE("native player digest ignores allocation addresses and external runtim
     CHECK(nativeDigest(first.simulation()) == nativeDigest(second.simulation()));
 }
 
+TEST_CASE("native player digest includes arrival anchor, collision mask and elapsed ticks",
+          "[arrival][regroup][player-native-state]") {
+    std::array<PlayerRuntime, 3> players;
+    for (s32 seat = 0; seat < 3; ++seat) {
+        players[static_cast<usize>(seat)].actor.spawn(seat, {}, nullptr, {0, 0, 0}, 0);
+    }
+    auto& guest = players[2];
+    guest.arrival.begin(0, guest, players);
+    expectChanged(guest.simulation(), "anchor",
+                  [&](auto& state) { state.arrival.begin(1, guest, players); });
+    expectChanged(guest.simulation(), "overlap", [](auto& state) { state.arrival.departed(1); });
+    expectChanged(guest.simulation(), "ticks",
+                  [&](auto& state) { state.arrival.advance(1, guest, players); });
+}
+
 TEST_CASE("native player digest bytes stay pinned for a pending gesture and reaction",
           "[native-state-digest][player-native-state][native-digest-pin]") {
     PlayerSimulation player;
@@ -472,7 +487,7 @@ TEST_CASE("native player digest bytes stay pinned for a pending gesture and reac
     // SHA-256 of the native digest of the player above, which netplay peers must hash alike: a
     // literal moves only when what is visited, or the number a deed is stored as, changes.
     constexpr std::string_view kDigest =
-        "a0dcf6650934b7a51d0b16a452a7ae5f3544123e447e102f498587ab5dd1b7bd";
+        "03cfeb1875f018626a6219909367797233d27e970ab94d01bfce1f5e8acf4f93";
     CHECK(test::hexBytes(nativeDigest(player)) == kDigest);
 }
 } // namespace

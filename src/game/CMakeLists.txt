@@ -37,8 +37,18 @@ add_library(game STATIC
     party/TurboEffectResources.cpp
     party/MeleeGeometry.cpp
     netplay/MatchSession.cpp
+    netplay/MatchControl.cpp
+    netplay/MatchSessionConsole.cpp
+    netplay/MatchSessionBoundaries.cpp
+    netplay/MatchSessionControls.cpp
+    netplay/MatchSessionRepairs.cpp
+    netplay/MatchSessionDrops.cpp
+    netplay/MatchSessionMembership.cpp
     netplay/ShopSync.cpp
     netplay/OnlineSession.cpp
+    netplay/SessionWire.cpp
+    netplay/OnlineSessionJoin.cpp
+    netplay/OnlineSessionLinks.cpp
     characters/CharacterProfile.cpp
     rollback/PartyCheckpoint.cpp
     netplay/PartyBootstrap.cpp
@@ -46,6 +56,20 @@ add_library(game STATIC
     online/NativePlaySetup.cpp
     online/LivePresentation.cpp
     online/NativeOnlinePlay.cpp
+    online/NativeOnlinePlayData.h
+    online/NativeOnlinePlayFrame.cpp
+    online/NativeOnlinePlayFeed.cpp
+    online/NativeOnlinePlayFollower.cpp
+    online/FollowerPacket.cpp
+    online/NativeOnlinePlayBoundaries.cpp
+    online/NativeOnlinePlayRebuild.cpp
+    online/NativeOnlinePlayCatchUp.cpp
+    online/TravelOpening.cpp
+    online/NativeOnlinePlayChain.cpp
+    online/ChainStreamProxy.cpp
+    online/NativeOnlinePlayShop.cpp
+    online/StageOpeningBuilder.cpp
+    online/SecretReturnCommand.cpp
     online/TowerShop.cpp
     online/TowerShopVisits.cpp
     online/PartyStore.h
@@ -54,6 +78,11 @@ add_library(game STATIC
     online/OnlineLevelEntry.cpp
     online/OnlineCompletion.cpp
     app/OnlineRun.cpp
+    app/OnlineRunImpl.h
+    app/OnlineRunLobby.cpp
+    app/OnlineRunUpdate.cpp
+    app/OnlineRunNotices.cpp
+    app/SessionNoticeObserver.cpp
     app/NativeOnlineIdentity.cpp
     app/NumericWitness.cpp
     party/PlayerNativeState.cpp
@@ -392,6 +421,8 @@ add_library(game STATIC
     level/LevelMusic.h
     level/LevelMusic.cpp
     audio/LevelSoundscape.cpp
+    audio/LevelSoundscapeMusic.cpp
+    audio/LevelSoundscapeSpeech.cpp
     audio/MenuMusic.cpp
     audio/MenuSoundtracks.cpp
     audio/VoiceQueue.cpp
@@ -502,6 +533,7 @@ add_library(game STATIC
     scenes/SeatCameras.h
     scenes/TowerCeremonies.h
     party/PartyMotion.cpp
+    party/ArrivalState.cpp
     party/PartyCollision.cpp
     party/FloorRiding.cpp
     party/PartyFigures.cpp
@@ -530,11 +562,18 @@ add_library(game STATIC
     party/PartyPickups.cpp
     level/LevelFixtures.cpp
     enemies/LevelOpponents.cpp
+    enemies/LevelOpponentsViews.cpp
     enemies/ImportedOpponentCues.h
     enemies/ImportedOpponentCues.cpp
     enemies/OpponentSimulation.cpp
     enemies/OpponentPlacements.cpp
     party/PlayerAttacks.cpp
+    party/PlayerContactAttacks.cpp
+    party/PlayerShieldAttacks.cpp
+    party/PlayerDeathHold.cpp
+    party/PlayerTurboStrikes.cpp
+    party/PlayerAttackTargets.cpp
+    party/PlayerProjectileAttacks.cpp
     enemies/EnemyMissileEmission.cpp
     effects/CritterCueEmission.cpp
     party/PartyLighting.cpp
@@ -593,6 +632,7 @@ add_library(game STATIC
     scenes/play/PlayMementoOriginator.h
     scenes/play/PlayMementoOriginator.cpp
     scenes/PlayScene.cpp
+    scenes/PlaySceneAdmission.cpp
     scenes/SharedConsoleVerbs.h
     scenes/SharedConsoleVerbs.cpp
     scenes/SharedConsoleCommand.h
@@ -633,11 +673,13 @@ add_dependencies(game source_identity)
 
 find_package(nlohmann_json CONFIG REQUIRED)
 
-target_link_libraries(game PUBLIC gdl::engine PRIVATE gdl::formats nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
+find_package(lz4 CONFIG REQUIRED)
+target_link_libraries(game PUBLIC gdl::engine PRIVATE gdl::formats lz4::lz4 nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
 if(GDL_ENABLE_NETPLAY)
     target_link_libraries(game PRIVATE gdl::engine_net)
 endif()
-set_source_files_properties(app/OnlineRun.cpp PROPERTIES
+set_source_files_properties(app/OnlineRun.cpp app/OnlineRunLobby.cpp app/OnlineRunUpdate.cpp
+    app/OnlineRunNotices.cpp PROPERTIES
     COMPILE_DEFINITIONS GDL_ENABLE_NETPLAY=$<BOOL:${GDL_ENABLE_NETPLAY}>)
 gdl_apply_compiler_options(game)
 set_target_properties(game PROPERTIES FOLDER "game")

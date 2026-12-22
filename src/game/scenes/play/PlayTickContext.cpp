@@ -88,7 +88,8 @@ PlayTickContext::TickClock PlayTickContext::beginTick(f64 deltaSeconds) {
     const f32 seconds = static_cast<f32>(ticks) / tickRate;
 
     const s32 joinedPlayers = m_party.partyCount(static_cast<s32>(m_party.joinedCount()));
-    m_world->setPlayerCount(joinedPlayers);
+    m_world->setPlayerCount(m_party.fixedRoster() ? m_party.partyCount(m_party.openingCount())
+                                                  : joinedPlayers);
     m_audio.setPlayerCount(joinedPlayers);
     m_audio.updateNarration(seconds);
     m_travel.advanceSpeech(seconds);
@@ -338,7 +339,9 @@ PlayOutcome PlayTickContext::PlayingHandler::advance(PlayTickContext& context, T
         return PlayOutcome::Travel;
     }
     advancePowerupsAndWorld(context, ticks, seconds, held);
+    context.m_combat.presentArrivals();
     std::vector<CameraSubject> subjects = m_motion.advancePartyMotion(ticks, seconds, inputs, held);
+    context.m_party.advanceArrivals(ticks);
     m_encounter.advanceCombat(ticks, seconds, held);
     if (context.m_level.hasDevice()) {
         m_loot.collect();

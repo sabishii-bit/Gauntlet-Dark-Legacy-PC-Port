@@ -48,7 +48,8 @@ std::optional<usize> meet(std::span<const PlayerRuntime> players, usize mover, c
         // Only the standing count, and not one carried off or hung on a partner (hud_flags
         // 0x20).
         if (i == mover || other.life != PlayerLife::Standing || other.departed ||
-            other.capture.held() || other.combo.riding) {
+            other.capture.held() || other.combo.riding || other.arrival.passes(self.player()) ||
+            players[mover].arrival.passes(other.actor.player())) {
             continue;
         }
         const Vec3& centre = other.actor.position();

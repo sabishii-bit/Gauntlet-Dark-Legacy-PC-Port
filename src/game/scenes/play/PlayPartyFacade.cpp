@@ -32,7 +32,8 @@ void PlayPartyFacade::spawnParty(std::span<const PartyMember> party, const PlayO
     yaw = options.yaw.value_or(yaw);
     const Vec3 sideways{portable::cos(yaw), 0.0f, -portable::sin(yaw)};
     const f32 first = -0.5f * static_cast<f32>(party.size() - 1) * PartyMotion::kStartSpacing;
-    m_players.reserve(party.size());
+    m_openingCount = static_cast<s32>(party.size());
+    m_players.reserve(PlayOptions::kSeats);
     for (usize i = 0; i < party.size(); ++i) {
         const PartyMember& member = party[i];
         CharacterSave save = member.save;
@@ -316,10 +317,10 @@ bool PlayPartyFacade::allDeparted() const {
 }
 bool PlayPartyFacade::animateEntrance(s32 ticks, f32 seconds) {
     const bool entering = std::ranges::any_of(m_players, [](const auto& member) {
-        return member.figure && member.figure->animator().entering();
+        return !member.departed && member.figure && member.figure->animator().entering();
     });
     for (auto& player : m_players) {
-        if (player.figure) {
+        if (!player.departed && player.figure) {
             player.figure->animate(0, ticks, seconds);
         }
     }
@@ -381,6 +382,11 @@ bool PlayPartyFacade::registerSnapshot(const HistoryRecord& saved,
     return true;
 }
 bool PlayPartyFacade::registerFigures(NativeStateResources& resources) const {
+    for (const auto& figure : m_retired) {
+        if (!figure->registerNativeResources(resources)) {
+            return false;
+        }
+    }
     for (const auto& player : m_players) {
         if (player.figure && !player.figure->registerNativeResources(resources)) {
             return false;
@@ -401,8 +407,9 @@ bool PlayPartyFacade::anyButton(const SessionInputs::Frame& inputs) const {
     return std::ranges::any_of(m_players, [&inputs](const PlayerRuntime& runtime) {
         const PlayerActor& actor = runtime.actor;
         const auto player = static_cast<usize>(actor.player());
-        return player < inputs.size() && (inputs[player].menu.select || inputs[player].menu.back ||
-                                          inputs[player].menu.start);
+        return !runtime.departed && player < inputs.size() &&
+               (inputs[player].menu.select || inputs[player].menu.back ||
+                inputs[player].menu.start);
     });
 }
 
@@ -417,6 +424,32 @@ void PlayPartyFacade::onFallen(usize i) {
     }
 
     m_players[i].towerPrompt = !m_world->isTower();
+}
+
+void PlayPartyFacade::cull(usize index) {
+    auto& runtime = m_players[index];
+    const s32 seat = runtime.actor.player();
+    runtime.arrival = {};
+    for (auto& player : m_players) {
+        player.arrival.departed(seat);
+    }
+    runtime.departed = true;
+    runtime.actor.update({}, 0, 0, nullptr);
+    runtime.capture.clear();
+    runtime.transport.clear();
+    runtime.knockback.clear();
+    runtime.meleeFacing.reset();
+    runtime.attackStep.reset();
+    runtime.life = PlayerLife::InTower;
+    runtime.towerPrompt = false;
+    runtime.mikey.clear();
+    runtime.mikeyFigure.reset();
+    runtime.move = {};
+    runtime.pojoTurbo = false;
+    runtime.rammed.clear();
+    runtime.deathHeld = -1;
+    runtime.deathDrainTicks = 0;
+    runtime.deathHaloHeard = false;
 }
 
 void PlayPartyFacade::waitInTower(usize i, PartyMotion::Level& level) {
@@ -504,6 +537,9 @@ void PlayPartyFacade::observeLevels() {
     }
 }
 std::optional<s32> PlayPartyFacade::applyLevelGain(usize index) {
+    if (m_players[index].departed) {
+        return std::nullopt;
+    }
     auto& actor = m_players[index].actor;
     auto& save = actor.save();
     const auto change = m_levels.observe(actor.player(), experienceLevel(save.experience()));
@@ -581,6 +617,9 @@ bool PlayPartyFacade::noclipMove(s32 player, const Vec3& offset, std::optional<f
 void PlayPartyFacade::holdHealthToLimit() {
     const ImportedLevel* imported = m_world->imported();
     for (PlayerRuntime& player : m_players) {
+        if (player.departed) {
+            continue;
+        }
         const s32 level = experienceLevel(player.actor.save().experience());
         PlayerHealth::holdToLimit(std::span{&player, 1}, imported != nullptr
                                                              ? imported->healthLimit(level)
@@ -591,6 +630,9 @@ void PlayPartyFacade::holdHealthToLimit() {
 void PlayPartyFacade::praiseStreaks(f32 seconds, bool wizard, const MechanicsFacade& mechanics,
                                     LevelSoundscape& audio) {
     for (PlayerRuntime& runtime : m_players) {
+        if (runtime.departed) {
+            continue;
+        }
         s32& best = runtime.actor.save().progress().lifetime.bestStreak;
         best = std::max(best, runtime.streak.count());
         const f32 quiet =
@@ -606,6 +648,9 @@ void PlayPartyFacade::praiseStreaks(f32 seconds, bool wizard, const MechanicsFac
 
 void PlayPartyFacade::raiseLegendGlow(s32 bearer) {
     for (PlayerRuntime& runtime : m_players) {
+        if (runtime.departed) {
+            continue;
+        }
         runtime.glow.raise(runtime.actor.player() == bearer ? BodyGlow::kBearer
                                                             : BodyGlow::kOthers);
     }

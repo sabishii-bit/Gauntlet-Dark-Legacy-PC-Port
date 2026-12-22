@@ -239,6 +239,22 @@ void SoundPlayer::stop(SoundHandle handle) {
     std::erase_if(m_pending, [handle](const Pending& p) { return p.handle == handle; });
 }
 
+void SoundPlayer::cancelQueued(SoundHandle handle) {
+    const auto found = std::ranges::find(m_pending, handle, &Pending::handle);
+    if (found == m_pending.end()) {
+        return;
+    }
+    for (auto& waiting : m_pending) {
+        if (waiting.after == handle) {
+            waiting.after = found->after;
+        }
+    }
+    m_pending.erase(found);
+    if (m_observer) {
+        m_observer({Event::Kind::Stop, handle, kNoSound, {}});
+    }
+}
+
 void SoundPlayer::stopAll() {
     if (m_observer) {
         for (const auto& voice : m_voices) {

@@ -7,188 +7,15 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include "fixtures/PacketStar.h"
-#include "fixtures/RecordingPacketTransport.h"
-#include "game/netplay/MatchSessionRoom.h"
-#include "game/rollback/InputJournal.h"
-#include "game/rollback/RollbackInputs.h"
-#include "game/rollback/RollbackSessionHarness.h"
+#include "engine/core/Types.h"
+
+#include "game/rollback/MatchLockstepRoom.h"
 
 namespace {
 using namespace gdl;
 using namespace gdl::game;
-using Phase = MatchSession::Phase;
-using Admission = MatchSession::Admission;
-constexpr PacketTransport::Connection kHost = 99;
-constexpr test::StarLinks kStar{kHost};
-
-using Wire = test::RecordingPacketTransport;
-
-std::vector<u8> inputBytes(std::span<const InputCommand> frame) {
-    const auto encoded = InputPacket::encode(frame);
-    REQUIRE(encoded);
-    return *encoded;
+using namespace gdl::test::lockstep;
 }
-std::vector<u8> inputMessage(u8 origin, std::span<const InputCommand> frame, u64 nextTick = 1,
-                             u64 serial = 1) {
-    REQUIRE_FALSE(frame.empty());
-    const RollbackExchange::Message message{frame.front().epoch,          origin, nextTick, {},
-                                            {frame.begin(), frame.end()}, serial};
-    const auto encoded = RollbackExchange::encode(message);
-    REQUIRE(encoded);
-    return *encoded;
-}
-std::vector<u8> controlBytes(MatchControlKind kind, const MatchContext& context) {
-    const auto encoded = MatchControlPacket::encode({kind, MatchStop::None, context});
-    REQUIRE(encoded);
-    return *encoded;
-}
-
-struct Room : test::MatchSessionRoom {
-    explicit Room(MatchOwners roster = {1, 2, 0, 0}, u8 delay = 0)
-        : MatchSessionRoom(roster, kStar) {
-        std::vector<MatchLink> links;
-        for (u8 peer = 2; peer <= 4; ++peer) {
-            if (present(peer)) {
-                links.push_back({peer, kStar.guest(peer)});
-                const std::array host{MatchLink{1, kHost}};
-                REQUIRE(sessions[peer].open(peer, owners, host, delay));
-            }
-        }
-        REQUIRE(sessions[1].open(1, owners, links, delay));
-    }
-    /** What a packet delivered at `now` meets: its delivery mode checked against its kind,
-     * then its receiver, which takes it, finds it stale, or has already stopped. */
-    auto arrival(const MatchSession::Time& now) {
-        return [this, &now](u8 source, u8 target, PacketTransport::Connection sender,
-                            const Packet& packet) {
-            CAPTURE(source, target);
-            CHECK(packet.delivery == (RollbackExchange::recognizes(packet.bytes)
-                                          ? PacketTransport::Delivery::Unreliable
-                                          : PacketTransport::Delivery::Reliable));
-            const auto admitted = sessions[target].receive(sender, packet.bytes, now);
-            REQUIRE((
-                admitted == Admission::Accepted || admitted == Admission::Stale ||
-                (sessions[target].phase() == Phase::Stopped && admitted == Admission::WrongPhase)));
-        };
-    }
-    void deliver(u8 source, MatchSession::Time now = MatchSession::Clock::now()) {
-        PacketStar::deliver(source, arrival(now));
-    }
-    /** Four passes of flush then deliver. A peer's packets arrive at the clock read once its
-     * flush is done, the time deliver(peer) would take. */
-    void pump() {
-        MatchSession::Time now;
-        PacketStar::pump(
-            4,
-            [this, &now](u8 peer, Wire& wire) {
-                sessions[peer].flush(wire);
-                now = MatchSession::Clock::now();
-            },
-            arrival(now));
-    }
-    bool loaded(u8 peer) {
-        if (sessions[peer].context().transition != MatchTransition::Shop &&
-            bound[peer] != sessions[peer].context().epoch) {
-            if (!inputs[peer].bind(sessions[peer])) {
-                return false;
-            }
-            bound[peer] = sessions[peer].context().epoch;
-        }
-        return sessions[peer].loaded();
-    }
-    void prepare() {
-        REQUIRE(sessions[1].prepare(7));
-        pump();
-        for (u8 peer = 1; peer <= 4; ++peer) {
-            if (present(peer)) {
-                REQUIRE(sessions[peer].phase() == Phase::Loading);
-                CHECK_FALSE(inputs[peer].advance());
-                CHECK_FALSE(inputs[peer].sampleReady());
-            }
-        }
-    }
-    void commit() {
-        for (u8 peer = 1; peer <= 4; ++peer) {
-            if (present(peer)) {
-                REQUIRE(loaded(peer));
-            }
-        }
-        pump();
-        for (u8 peer = 1; peer <= 4; ++peer) {
-            if (present(peer)) {
-                REQUIRE(sessions[peer].phase() == Phase::Running);
-            }
-        }
-    }
-    void ready() {
-        prepare();
-        commit();
-    }
-    std::vector<InputCommand> commands(u8 peer, u64 tick, bool actions = true) const {
-        std::vector<InputCommand> frame;
-        // NOLINTNEXTLINE(bugprone-too-small-loop-variable): seats and peers number at most five
-        for (u8 seat = 0; seat < static_cast<u8>(owners.size()); ++seat) {
-            if (owners[seat] != peer) {
-                continue;
-            }
-            InputCommand command;
-            command.epoch = sessions[1].context().epoch;
-            command.tick = tick;
-            command.grant = sessions[1].context().grants[seat];
-            command.seat = seat;
-            if (actions) {
-                command.direction = {1, 0};
-                command.magnitude = 0.5f;
-                command.aimDirection = Vec3{0, 0, 1};
-                command.heldButtons = static_cast<u32>(CommandHeld::ThrowPotion);
-                if (tick % 3 == 0) {
-                    command.pressedButtons = static_cast<u32>(CommandPress::UsePotion);
-                }
-            }
-            frame.push_back(command);
-        }
-        return frame;
-    }
-    void advanceAll(u64 tick, bool actions) {
-        for (u8 peer = 1; peer <= 4; ++peer) {
-            if (!present(peer)) {
-                continue;
-            }
-            CAPTURE(peer, tick);
-            const auto frame = inputs[peer].advance();
-            REQUIRE(frame);
-            CHECK(frame->predictedSeats == 0);
-            for (u8 source = 1; source <= 4; ++source) {
-                if (!present(source)) {
-                    continue;
-                }
-                for (const auto& expected : commands(source, tick, actions)) {
-                    const auto& actual = frame->commands[expected.seat];
-                    CHECK(inputBytes(std::span{&actual, 1}) == inputBytes(std::span{&expected, 1}));
-                }
-            }
-            CHECK(inputs[peer].tick() == tick + 1);
-            REQUIRE(inputs[peer].complete());
-        }
-    }
-    void agreeTerminal(MatchSession::Time now = MatchSession::Clock::now()) {
-        for (u8 peer = 1; peer <= 4; ++peer) {
-            if (present(peer)) {
-                REQUIRE(inputs[peer].submitBoundaryDigest(now));
-            }
-        }
-        PacketStar::pump(
-            4, [this, now](u8 peer, Wire& wire) { sessions[peer].flush(wire, now); }, arrival(now));
-        for (u8 peer = 1; peer <= 4; ++peer) {
-            if (present(peer)) {
-                REQUIRE(inputs[peer].completeBoundary());
-            }
-        }
-    }
-    MatchParty party() const { return MatchSessionRoom::party("NATIVE"); }
-};
-} // namespace
 
 TEST_CASE("match control authenticates every supported native startup delay",
           "[match-lockstep][match-rollback]") {
@@ -892,87 +719,7 @@ TEST_CASE("native transition fences refuse stale impossible and conflicting boun
     CHECK_FALSE(room->inputs[2].advance());
 }
 
-namespace {
-NativeAgreement::Digest observed(u8 value = 0) {
-    NativeAgreement::Digest digest{};
-    digest[0] = value;
-    digest.back() = static_cast<u8>(value ^ 0xa5);
-    return digest;
-}
-std::vector<u8> observationReport(u64 epoch, const NativeAgreement::Digest& digest) {
-    NativeAgreement sender;
-    const std::array links{NativeAgreement::Link{1, kHost}};
-    REQUIRE(sender.open(2, epoch, {1, 2, 0, 0}, links, MatchSession::kNativeAgreementPeriod,
-                        MatchSession::Time{}));
-    REQUIRE(sender.submit(MatchSession::kNativeAgreementPeriod, digest, MatchSession::Time{}) ==
-            NativeAgreement::Admission::Accepted);
-    Wire wire;
-    REQUIRE(sender.flush(wire, MatchSession::Time{}));
-    REQUIRE(wire.sent.size() == 1);
-    return wire.sent.front().bytes;
-}
-void pumpAgreement(Room& room, MatchSession::Time now = {}) {
-    for (u8 pass = 0; pass < 3; ++pass) {
-        for (u8 source = 1; source <= 4; ++source) {
-            if (!room.present(source)) {
-                continue;
-            }
-            room.sessions[source].flush(room.wires[source], now);
-            auto packets = std::move(room.wires[source].sent);
-            room.wires[source].sent.clear();
-            for (const auto& packet : packets) {
-                CHECK(packet.delivery == (RollbackExchange::recognizes(packet.bytes)
-                                              ? PacketTransport::Delivery::Unreliable
-                                              : PacketTransport::Delivery::Reliable));
-                const auto target = source == 1 ? static_cast<u8>(packet.connection - 100) : u8{1};
-                const auto connection = source == 1 ? kHost : 100 + source;
-                if (room.sessions[target].dropped(source)) {
-                    continue; // that link is closed; its late traffic never arrives
-                }
-                const bool stopped = room.sessions[target].phase() == Phase::Stopped;
-                const auto result = room.sessions[target].receive(connection, packet.bytes, now);
-                CAPTURE(source, target, static_cast<u32>(result),
-                        RollbackExchange::recognizes(packet.bytes),
-                        NativeAgreement::recognizes(packet.bytes), packet.bytes.size());
-                if (stopped) {
-                    // Reliable traffic already in flight can precede the Stop
-                    // echo (notably a peer's scheduled observation at timeout).
-                    if (RollbackExchange::recognizes(packet.bytes)) {
-                        REQUIRE(RollbackExchange::decode(packet.bytes));
-                    } else if (NativeAgreement::recognizes(packet.bytes)) {
-                        REQUIRE(packet.bytes.size() == NativeAgreement::kPacketBytes);
-                    } else {
-                        const auto control = MatchControlPacket::decode(packet.bytes);
-                        REQUIRE(control);
-                        CHECK(control->kind == MatchControlKind::Stop);
-                    }
-                    // A disconnected authenticated link is removed before its
-                    // already-queued traffic can arrive. Neither refusal may
-                    // revive the stopped session.
-                    CHECK((result == Admission::WrongPhase || result == Admission::WrongPeer));
-                } else {
-                    REQUIRE((result == Admission::Accepted || result == Admission::Stale));
-                }
-            }
-        }
-    }
-}
-void executeThrough(Room& room, u64 last) {
-    while (room.inputs[1].tick() <= last) {
-        const auto tick = room.inputs[1].tick();
-        for (u8 peer = 1; peer <= 4; ++peer) {
-            if (room.present(peer)) {
-                REQUIRE(room.inputs[peer].sample(
-                    room.commands(peer, room.inputs[peer].sampleTick(), false)));
-            }
-        }
-        pumpAgreement(room);
-        room.advanceAll(tick, false);
-    }
-}
-} // namespace
-
-TEST_CASE("off-cadence terminal certificates reject disagreement and gate transition",
+TEST_CASE("off-cadence terminal certificates isolate disagreement and gate transition",
           "[match-rollback][native-travel][match-native-agreement]") {
     const bool mismatch = GENERATE(false, true);
     auto room = std::make_unique<Room>();
@@ -997,9 +744,9 @@ TEST_CASE("off-cadence terminal certificates reject disagreement and gate transi
     room->wires[2].result = PacketTransport::SendResult::Sent;
     pumpAgreement(*room);
     if (mismatch) {
-        CHECK(room->sessions[1].phase() == Phase::Stopped);
+        CHECK(room->sessions[1].phase() == Phase::Running);
         CHECK(room->sessions[2].phase() == Phase::Stopped);
-        CHECK(room->sessions[1].stopReason() == MatchStop::TransportFailure);
+        CHECK(room->sessions[1].nativeTerminalAgreed(epoch, 31));
     } else {
         REQUIRE(room->sessions[1].nativeTerminalAgreed(epoch, 31));
         REQUIRE(room->sessions[2].nativeTerminalAgreed(epoch, 31));
@@ -1194,316 +941,6 @@ TEST_CASE("the host sees which peer went quiet and drops it so the rest carry on
     }
 }
 
-TEST_CASE("a host observation mismatch orders the diverged peer to rebuild and the match goes on",
-          "[match-lockstep][match-native-agreement][journal]") {
-    auto room = std::make_unique<Room>(MatchOwners{1, 2, 3, 4});
-    room->ready();
-    executeThrough(*room, 30);
-    REQUIRE(room->sessions[1].observeNative(30, observed(), MatchSession::Time{}));
-    REQUIRE(room->sessions[2].observeNative(30, observed(1), MatchSession::Time{}));
-    REQUIRE(room->sessions[3].observeNative(30, observed(), MatchSession::Time{}));
-    pumpAgreement(*room);
-    CHECK(room->sessions[1].phase() == Phase::Running);
-    CHECK_FALSE(room->sessions[1].resyncing());
-    REQUIRE(room->sessions[1].nativeAgreement());
-    CHECK(room->sessions[1].nativeAgreement()->agreedTick() == 0);
-    REQUIRE(room->sessions[4].observeNative(30, observed(), MatchSession::Time{}));
-    pumpAgreement(*room);
-    // Nobody stops: the host names peer two and restarts agreement at tick 30 everywhere.
-    for (u8 peer = 1; peer <= 4; ++peer) {
-        CAPTURE(peer);
-        CHECK(room->sessions[peer].phase() == Phase::Running);
-        REQUIRE(room->sessions[peer].resyncing());
-        CHECK(room->sessions[peer].resync()->tick == 30);
-        CHECK(room->sessions[peer].resync()->peers.bits() == 0b100);
-        REQUIRE(room->sessions[peer].nativeAgreement());
-        CHECK(room->sessions[peer].nativeAgreement()->agreedTick() == 30);
-        CHECK(room->inputs[peer].sampleReady());
-    }
-    const auto pending = room->sessions[1].pendingResync();
-    REQUIRE(pending);
-    CHECK(pending->tick == 30);
-    CHECK(pending->peers.bits() == 0b100);
-    CHECK(room->sessions[2].resyncRequested() == 30);
-    CHECK_FALSE(room->sessions[3].resyncRequested());
-    CHECK_FALSE(room->sessions[2].journalReady());
-    // The host alone sends the named peer the journal of the thirty confirmed ticks.
-    EpochInputJournal journal;
-    REQUIRE(journal.open(room->sessions[1].context().epoch, room->owners));
-    for (u64 tick = 1; tick <= 30; ++tick) {
-        JournalFrame frame;
-        for (u8 peer = 1; peer <= 4; ++peer) {
-            for (const auto& command : room->commands(peer, tick, false)) {
-                frame[command.seat] = command;
-            }
-        }
-        REQUIRE(journal.append(tick, frame));
-    }
-    const auto chunks = JournalPacket::chunks(journal, 1, 30, true);
-    REQUIRE_FALSE(chunks.empty());
-    CHECK_FALSE(room->sessions[2].queueJournal(2, chunks.front()));
-    CHECK_FALSE(room->sessions[1].queueJournal(3, chunks.front()));
-    for (const auto& chunk : chunks) {
-        REQUIRE(room->sessions[1].queueJournal(2, chunk));
-    }
-    CHECK(room->sessions[1].queuedJournal() == chunks.size());
-    REQUIRE(room->sessions[1].journalQueued(2));
-    CHECK_FALSE(room->sessions[1].pendingResync());
-    CHECK_FALSE(room->sessions[1].queueJournal(2, chunks.front()));
-    pumpAgreement(*room);
-    CHECK(room->sessions[1].queuedJournal() == 0);
-    REQUIRE(room->sessions[2].journalReady());
-    const auto commands = room->sessions[2].takeJournal();
-    CHECK(commands.size() == usize{30} * 4);
-    CHECK(commands.front().tick == 1);
-    CHECK(commands.back().tick == 30);
-    CHECK_FALSE(room->sessions[2].journalReady());
-    REQUIRE(room->sessions[2].finishResync());
-    CHECK_FALSE(room->sessions[2].resyncing());
-    CHECK_FALSE(room->sessions[2].finishResync());
-    pumpAgreement(*room);
-    for (u8 peer = 1; peer <= 4; ++peer) {
-        CAPTURE(peer);
-        CHECK(room->sessions[peer].phase() == Phase::Running);
-        CHECK_FALSE(room->sessions[peer].resyncing());
-    }
-    // Agreement continues from the restart with everyone in step.
-    executeThrough(*room, 60);
-    for (u8 peer = 1; peer <= 4; ++peer) {
-        REQUIRE(room->sessions[peer].observeNative(60, observed(), MatchSession::Time{}));
-    }
-    pumpAgreement(*room);
-    for (u8 peer = 1; peer <= 4; ++peer) {
-        CAPTURE(peer);
-        CHECK(room->sessions[peer].phase() == Phase::Running);
-        REQUIRE(room->sessions[peer].nativeAgreement());
-        CHECK(room->sessions[peer].nativeAgreement()->agreedTick() == 60);
-    }
-}
-
-TEST_CASE("a repair outlasting the agreement deadline stops nobody",
-          "[match-lockstep][match-native-agreement][journal]") {
-    const bool hashedBeforeVerdict = GENERATE(false, true);
-    auto room = std::make_unique<Room>(MatchOwners{1, 2, 3, 0});
-    room->ready();
-    executeThrough(*room, 60);
-    for (u8 peer = 1; peer <= 3; ++peer) {
-        REQUIRE(room->sessions[peer].observeNative(30, observed(peer == 2 ? 1 : 0),
-                                                   MatchSession::Time{}));
-    }
-    if (hashedBeforeVerdict) {
-        for (u8 peer = 1; peer <= 3; ++peer) {
-            REQUIRE(room->sessions[peer].observeNative(60, observed(peer == 2 ? 1 : 0),
-                                                       MatchSession::Time{}));
-        }
-    }
-    pumpAgreement(*room);
-    auto& guest = room->sessions[2];
-    REQUIRE(guest.resyncRequested() == 30);
-    if (!hashedBeforeVerdict) {
-        // The others confirm sixty from input the guest sent before it heard of the repair.
-        for (const u8 peer : {u8{1}, u8{3}}) {
-            REQUIRE(room->sessions[peer].observeNative(60, observed(), MatchSession::Time{}));
-        }
-        pumpAgreement(*room);
-    }
-    // The rebuild takes longer than any agreement deadline; nobody is late meanwhile.
-    const auto during = MatchSession::Time{} + NativeAgreement::kGuestTimeout;
-    for (const u8 peer : {u8{1}, u8{3}}) {
-        room->sessions[peer].update(1.0 / 60, during);
-    }
-    pumpAgreement(*room, during);
-    for (u8 peer = 1; peer <= 3; ++peer) {
-        CAPTURE(peer);
-        CHECK(room->sessions[peer].phase() == Phase::Running);
-    }
-    REQUIRE(guest.finishResync());
-    pumpAgreement(*room, during);
-    // The repair held the host's wait on the rebuilt guest: nothing is overdue once it ends.
-    room->sessions[1].update(1.0 / 60, during);
-    CHECK(room->sessions[1].phase() == Phase::Running);
-    CHECK_FALSE(room->sessions[1].dropped(2));
-    REQUIRE(guest.publishNativeInputs({}, 61));
-    REQUIRE(guest.confirmNativeTick(guest.context().epoch, 60));
-    CHECK(guest.observeNative(60, observed(), during));
-    pumpAgreement(*room, during);
-    for (u8 peer = 1; peer <= 3; ++peer) {
-        CAPTURE(peer);
-        CHECK(room->sessions[peer].phase() == Phase::Running);
-        REQUIRE(room->sessions[peer].nativeAgreement());
-        CHECK(room->sessions[peer].nativeAgreement()->agreedTick() == 60);
-    }
-}
-
-TEST_CASE("a rebuilt guest that disagrees again at its next report stops play instead of "
-          "rebuilding forever",
-          "[match-lockstep][match-native-agreement][journal]") {
-    auto room = std::make_unique<Room>();
-    room->ready();
-    executeThrough(*room, 30);
-    auto& host = room->sessions[1];
-    auto& guest = room->sessions[2];
-    REQUIRE(host.observeNative(30, observed(), MatchSession::Time{}));
-    REQUIRE(guest.observeNative(30, observed(1), MatchSession::Time{}));
-    pumpAgreement(*room);
-    REQUIRE(guest.resyncRequested() == 30);
-    REQUIRE(guest.finishResync());
-    pumpAgreement(*room);
-    REQUIRE_FALSE(host.resyncing());
-    executeThrough(*room, 60);
-    REQUIRE(host.observeNative(60, observed(), MatchSession::Time{}));
-    REQUIRE(guest.observeNative(60, observed(1), MatchSession::Time{}));
-    pumpAgreement(*room);
-    CHECK_FALSE(host.resyncing());
-    CHECK(host.phase() == Phase::Stopped);
-    CHECK(guest.phase() == Phase::Stopped);
-}
-
-TEST_CASE("an epoch's repairs are limited: a divergence that keeps coming back stops play",
-          "[match-lockstep][match-native-agreement][journal]") {
-    auto room = std::make_unique<Room>();
-    room->ready();
-    auto& host = room->sessions[1];
-    auto& guest = room->sessions[2];
-    // Each divergence comes a cadence after the last repair agreed: every one is fresh.
-    for (const u64 tick : {u64{30}, u64{90}, u64{150}}) {
-        CAPTURE(tick);
-        executeThrough(*room, tick);
-        REQUIRE(host.observeNative(tick, observed(), MatchSession::Time{}));
-        REQUIRE(guest.observeNative(tick, observed(1), MatchSession::Time{}));
-        pumpAgreement(*room);
-        REQUIRE(guest.resyncRequested() == tick);
-        REQUIRE(guest.finishResync());
-        pumpAgreement(*room);
-        REQUIRE_FALSE(host.resyncing());
-        executeThrough(*room, tick + 30);
-        REQUIRE(host.observeNative(tick + 30, observed(), MatchSession::Time{}));
-        REQUIRE(guest.observeNative(tick + 30, observed(), MatchSession::Time{}));
-        pumpAgreement(*room);
-        REQUIRE(host.phase() == Phase::Running);
-    }
-    executeThrough(*room, 210);
-    REQUIRE(host.observeNative(210, observed(), MatchSession::Time{}));
-    REQUIRE(guest.observeNative(210, observed(1), MatchSession::Time{}));
-    pumpAgreement(*room);
-    CHECK_FALSE(host.resyncing());
-    CHECK(host.phase() == Phase::Stopped);
-    CHECK(guest.phase() == Phase::Stopped);
-}
-
-TEST_CASE("a rebuild that never finishes costs that guest its place, not the match",
-          "[match-lockstep][journal][drop]") {
-    auto room = std::make_unique<Room>(MatchOwners{1, 2, 3, 0});
-    room->ready();
-    executeThrough(*room, 30);
-    for (u8 peer = 1; peer <= 3; ++peer) {
-        REQUIRE(room->sessions[peer].observeNative(30, observed(peer == 2 ? 1 : 0),
-                                                   MatchSession::Time{}));
-    }
-    pumpAgreement(*room);
-    REQUIRE(room->sessions[2].resyncRequested() == 30);
-    // The guest never finishes; for a while that holds nobody to account.
-    const auto during = MatchSession::Time{} + std::chrono::seconds{20};
-    for (const u8 peer : {u8{1}, u8{3}}) {
-        room->sessions[peer].update(1.0 / 60, during);
-    }
-    CHECK(room->sessions[1].phase() == Phase::Running);
-    CHECK_FALSE(room->sessions[1].dropped(2));
-    // Past its allowance the repair costs the guest its place.
-    const auto late = MatchSession::Time{} + std::chrono::seconds{31};
-    room->sessions[1].update(1.0 / 60, late);
-    pumpAgreement(*room, late);
-    CHECK(room->sessions[1].phase() == Phase::Running);
-    CHECK(room->sessions[1].dropped(2));
-    CHECK_FALSE(room->sessions[1].resyncing());
-    CHECK(room->sessions[3].phase() == Phase::Running);
-    CHECK(room->sessions[3].dropped(2));
-}
-
-TEST_CASE("a rebuilt guest hashes again the ticks its diverged scene had already hashed",
-          "[match-lockstep][match-native-agreement][journal]") {
-    auto room = std::make_unique<Room>(MatchOwners{1, 2, 3, 0});
-    room->ready();
-    executeThrough(*room, 60);
-    for (u8 peer = 1; peer <= 3; ++peer) {
-        REQUIRE(room->sessions[peer].observeNative(30, observed(peer == 2 ? 1 : 0),
-                                                   MatchSession::Time{}));
-    }
-    // The verdict on tick 30 comes once every peer has also hashed tick 60, the diverged
-    // guest wrongly.
-    for (u8 peer = 1; peer <= 3; ++peer) {
-        REQUIRE(room->sessions[peer].observeNative(60, observed(peer == 2 ? 1 : 0),
-                                                   MatchSession::Time{}));
-    }
-    pumpAgreement(*room);
-    auto& guest = room->sessions[2];
-    REQUIRE(guest.resyncRequested() == 30);
-    REQUIRE(guest.finishResync());
-    pumpAgreement(*room);
-    // Rebuilt, the guest reaches tick 60 again and hashes it as everyone else did.
-    REQUIRE(guest.publishNativeInputs({}, 61));
-    REQUIRE(guest.confirmNativeTick(guest.context().epoch, 60));
-    CHECK(guest.observeNative(60, observed(), MatchSession::Time{}));
-    pumpAgreement(*room);
-    for (u8 peer = 1; peer <= 3; ++peer) {
-        CAPTURE(peer);
-        CHECK(room->sessions[peer].phase() == Phase::Running);
-        CHECK_FALSE(room->sessions[peer].resyncing());
-        REQUIRE(room->sessions[peer].nativeAgreement());
-        CHECK(room->sessions[peer].nativeAgreement()->agreedTick() == 60);
-    }
-}
-
-TEST_CASE("a rebuild target dropped mid-repair leaves nothing owed and the rest carry on",
-          "[match-lockstep][match-native-agreement][journal][drop]") {
-    const bool transferStarted = GENERATE(false, true);
-    const bool linkLost = GENERATE(false, true);
-    CAPTURE(transferStarted, linkLost);
-    auto room = std::make_unique<Room>(MatchOwners{1, 2, 3, 0});
-    room->ready();
-    executeThrough(*room, 30);
-    for (u8 peer = 1; peer <= 3; ++peer) {
-        REQUIRE(room->sessions[peer].observeNative(30, observed(peer == 2 ? 1 : 0),
-                                                   MatchSession::Time{}));
-    }
-    pumpAgreement(*room);
-    auto& host = room->sessions[1];
-    REQUIRE(host.pendingResync());
-    REQUIRE(host.resync()->peers.bits() == 0b100);
-    EpochInputJournal journal;
-    REQUIRE(journal.open(host.context().epoch, room->owners));
-    for (u64 tick = 1; tick <= 30; ++tick) {
-        JournalFrame frame;
-        for (u8 peer = 1; peer <= 3; ++peer) {
-            for (const auto& command : room->commands(peer, tick, false)) {
-                frame[command.seat] = command;
-            }
-        }
-        REQUIRE(journal.append(tick, frame));
-    }
-    const auto chunks = JournalPacket::chunks(journal, 1, 30, true);
-    REQUIRE_FALSE(chunks.empty());
-    if (transferStarted) {
-        for (const auto& chunk : chunks) {
-            REQUIRE(host.queueJournal(2, chunk));
-        }
-        REQUIRE(host.journalQueued(2));
-    }
-    // The target's link is lost, or the stall deadline drops it while the link stands.
-    REQUIRE((linkLost ? host.disconnected(102) : host.drop(2)));
-    REQUIRE(host.dropped(2));
-    CHECK(host.queuedJournal() == 0);
-    CHECK_FALSE(host.queueJournal(2, chunks.front()));
-    pumpAgreement(*room);
-    for (const u8 peer : {u8{1}, u8{3}}) {
-        CAPTURE(peer);
-        CHECK(room->sessions[peer].phase() == Phase::Running);
-        CHECK(room->sessions[peer].dropped(2));
-        CHECK_FALSE(room->sessions[peer].resyncing());
-        CHECK_FALSE(room->sessions[peer].pendingResync());
-    }
-}
-
 TEST_CASE("the stage after a guest's drop opens, skips its movie and plays without that guest",
           "[match-lockstep][drop][native-travel]") {
     const auto owners =
@@ -1519,19 +956,18 @@ TEST_CASE("the stage after a guest's drop opens, skips its movie and plays witho
     room->advanceAll(1, false);
     room->agreeTerminal();
     auto& host = room->sessions[1];
-    // The guest goes before the host prepares, or while the others are still being told to
-    // and are finishing the stage it leaves.
     const bool afterPrepare = GENERATE(false, true);
     CAPTURE(afterPrepare);
-    const auto party = room->party();
+    auto party = room->party();
     if (!afterPrepare) {
         REQUIRE(host.disconnected(102));
+        party[1].reset();
     }
     REQUIRE(host.prepare(8, MatchTransition::Travel, &party));
     if (afterPrepare) {
         REQUIRE(host.disconnected(102));
     }
-    REQUIRE(host.dropped(2));
+    CHECK(host.dropped(2) == afterPrepare);
     room->pump();
     std::vector<u8> survivors;
     for (u8 peer = 1; peer <= 4; ++peer) {
@@ -1547,7 +983,6 @@ TEST_CASE("the stage after a guest's drop opens, skips its movie and plays witho
         REQUIRE(room->sessions[peer].phase() == Phase::Loading);
         REQUIRE(room->sessions[peer].context() == host.context());
     }
-    // Everyone left asks to skip the entry movie; the dropped guest's seat counts as asking.
     for (const u8 peer : survivors) {
         for (u8 seat = 0; seat < static_cast<u8>(owners.size()); ++seat) {
             if (owners[seat] == peer) {
@@ -1566,11 +1001,12 @@ TEST_CASE("the stage after a guest's drop opens, skips its movie and plays witho
         CAPTURE(peer);
         REQUIRE(room->sessions[peer].phase() == Phase::Running);
         const auto drops = room->sessions[peer].dropsFor(host.context().epoch);
-        REQUIRE(drops.size() == 1);
-        CHECK(drops.front().tick == 1);
-        REQUIRE(room->inputs[peer].inputs().suspend(2, drops.front().tick));
+        REQUIRE(drops.size() == (afterPrepare ? 1U : 0U));
+        if (afterPrepare) {
+            CHECK(drops.front().tick == 1);
+            REQUIRE(room->inputs[peer].inputs().suspend(2, drops.front().tick));
+        }
     }
-    // The dropped guest's seat holds still from the first tick, and nobody waits for it.
     for (u64 tick = 1; tick <= 5; ++tick) {
         for (const u8 peer : survivors) {
             REQUIRE(room->inputs[peer].sample(room->commands(peer, tick, false)));
@@ -1585,150 +1021,6 @@ TEST_CASE("the stage after a guest's drop opens, skips its movie and plays witho
             REQUIRE(room->inputs[peer].complete());
         }
     }
-}
-
-TEST_CASE("the host ignores what a rebuilding guest reported before it was told to rebuild",
-          "[match-lockstep][match-native-agreement][journal]") {
-    auto room = std::make_unique<Room>();
-    room->ready();
-    executeThrough(*room, 60);
-    // The guest's report on sixty follows its wrong one on thirty, so it reaches the host
-    // only after the host has restarted agreement and ordered the rebuild.
-    for (u8 peer = 1; peer <= 2; ++peer) {
-        for (const u64 tick : {u64{30}, u64{60}}) {
-            REQUIRE(room->sessions[peer].observeNative(tick, observed(peer == 2 ? 1 : 0),
-                                                       MatchSession::Time{}));
-        }
-    }
-    pumpAgreement(*room);
-    auto& host = room->sessions[1];
-    auto& guest = room->sessions[2];
-    CHECK(host.phase() == Phase::Running);
-    REQUIRE(host.resync());
-    CHECK(host.resync()->tick == 30);
-    REQUIRE(guest.resyncRequested() == 30);
-    REQUIRE(guest.finishResync());
-    pumpAgreement(*room);
-    // Rebuilt, it confirms sixty again and hashes what the host hashed there.
-    REQUIRE(room->inputs[2].complete());
-    REQUIRE(guest.observeNative(60, observed(), MatchSession::Time{}));
-    pumpAgreement(*room);
-    for (u8 peer = 1; peer <= 2; ++peer) {
-        CAPTURE(peer);
-        CHECK(room->sessions[peer].phase() == Phase::Running);
-        CHECK_FALSE(room->sessions[peer].resyncing());
-        REQUIRE(room->sessions[peer].nativeAgreement());
-        CHECK(room->sessions[peer].nativeAgreement()->agreedTick() == 60);
-    }
-}
-
-TEST_CASE("a mismatch the host's own late digest completes is repaired rather than ending play",
-          "[match-lockstep][match-native-agreement][journal]") {
-    auto room = std::make_unique<Room>(MatchOwners{1, 2, 3, 0});
-    room->ready();
-    executeThrough(*room, 30);
-    // Both guests report thirty before the host's own scene has hashed it; guest two's differs.
-    REQUIRE(room->sessions[2].observeNative(30, observed(1), MatchSession::Time{}));
-    REQUIRE(room->sessions[3].observeNative(30, observed(), MatchSession::Time{}));
-    pumpAgreement(*room);
-    auto& host = room->sessions[1];
-    REQUIRE_FALSE(host.resyncing());
-    REQUIRE(host.observeNative(30, observed(), MatchSession::Time{}));
-    CHECK(host.phase() == Phase::Running);
-    REQUIRE(host.resync());
-    CHECK(host.resync()->tick == 30);
-    CHECK(host.resync()->peers.bits() == 0b100);
-    pumpAgreement(*room);
-    for (u8 peer = 1; peer <= 3; ++peer) {
-        CAPTURE(peer);
-        CHECK(room->sessions[peer].phase() == Phase::Running);
-    }
-    CHECK(room->sessions[2].resyncRequested() == 30);
-    CHECK_FALSE(room->sessions[3].resyncRequested());
-}
-
-TEST_CASE("a drop that leaves the remaining digests disagreeing orders a repair, not an end",
-          "[match-lockstep][match-native-agreement][journal][drop]") {
-    // The next update orders the repair, or else the next flush before the failed stream's
-    // notice could leave.
-    const bool updated = GENERATE(false, true);
-    CAPTURE(updated);
-    auto room = std::make_unique<Room>(MatchOwners{1, 2, 3, 0});
-    room->ready();
-    executeThrough(*room, 30);
-    auto& host = room->sessions[1];
-    REQUIRE(host.observeNative(30, observed(), MatchSession::Time{}));
-    REQUIRE(room->sessions[2].observeNative(30, observed(1), MatchSession::Time{}));
-    pumpAgreement(*room);
-    // Guest three never reports thirty; dropping it leaves only the disagreement.
-    REQUIRE_FALSE(host.resyncing());
-    REQUIRE(host.drop(3));
-    if (updated) {
-        host.update(0.0, MatchSession::Time{});
-        REQUIRE(host.resync());
-    }
-    pumpAgreement(*room);
-    CHECK(host.phase() == Phase::Running);
-    REQUIRE(host.resync());
-    CHECK(host.resync()->tick == 30);
-    CHECK(host.resync()->peers.bits() == 0b100);
-    CHECK(room->sessions[2].phase() == Phase::Running);
-    CHECK(room->sessions[2].resyncRequested() == 30);
-}
-
-TEST_CASE("after a rebuild target is dropped mid-repair the next divergence is repaired too",
-          "[match-lockstep][match-native-agreement][journal][drop]") {
-    const bool linkLost = GENERATE(false, true);
-    CAPTURE(linkLost);
-    auto room = std::make_unique<Room>(MatchOwners{1, 2, 3, 0});
-    room->ready();
-    executeThrough(*room, 30);
-    for (u8 peer = 1; peer <= 3; ++peer) {
-        REQUIRE(room->sessions[peer].observeNative(30, observed(peer == 2 ? 1 : 0),
-                                                   MatchSession::Time{}));
-    }
-    pumpAgreement(*room);
-    auto& host = room->sessions[1];
-    REQUIRE(host.resyncing());
-    REQUIRE(host.resync()->peers.bits() == 0b100);
-    // The target's link goes, or the stall deadline drops it, before it reports a rebuild.
-    REQUIRE((linkLost ? host.disconnected(102) : host.drop(2)));
-    pumpAgreement(*room);
-    for (const u8 peer : {u8{1}, u8{3}}) {
-        CAPTURE(peer);
-        REQUIRE_FALSE(room->sessions[peer].resyncing());
-        const auto drops = room->sessions[peer].takeDrops();
-        REQUIRE(drops.size() == 1);
-        REQUIRE(room->inputs[peer].inputs().suspend(2, drops.front().tick));
-    }
-    for (u32 attempt = 0; attempt < 200 && (room->inputs[1].confirmedTick() < 60 ||
-                                            room->inputs[3].confirmedTick() < 60);
-         ++attempt) {
-        for (const u8 peer : {u8{1}, u8{3}}) {
-            if (room->inputs[peer].sampleReady()) {
-                REQUIRE(room->inputs[peer].sample(
-                    room->commands(peer, room->inputs[peer].sampleTick(), false)));
-            }
-        }
-        pumpAgreement(*room);
-        for (const u8 peer : {u8{1}, u8{3}}) {
-            if (room->inputs[peer].advance()) {
-                REQUIRE(room->inputs[peer].complete());
-            }
-        }
-    }
-    REQUIRE(room->sessions[1].observeNative(60, observed(), MatchSession::Time{}));
-    REQUIRE(room->sessions[3].observeNative(60, observed(3), MatchSession::Time{}));
-    pumpAgreement(*room);
-    // A repair left waiting on the dropped peer would make this mismatch end the match.
-    for (const u8 peer : {u8{1}, u8{3}}) {
-        CAPTURE(peer);
-        CHECK(room->sessions[peer].phase() == Phase::Running);
-        REQUIRE(room->sessions[peer].resyncing());
-        CHECK(room->sessions[peer].resync()->tick == 60);
-        CHECK(room->sessions[peer].resync()->peers.bits() == 0b1000);
-    }
-    CHECK(room->sessions[3].resyncRequested() == 60);
 }
 
 TEST_CASE("local input conflicts report history failure instead of a connection failure",
@@ -2145,15 +1437,15 @@ TEST_CASE("a guest still linked to a dropped guest opens the next stage without 
     auto& host = room->sessions[1];
     auto& third = room->sessions[3];
     REQUIRE(host.disconnected(102));
-    const auto party = room->party();
+    auto party = room->party();
+    party[1].reset();
     REQUIRE(host.prepare(8, MatchTransition::Travel, &party));
     pumpLinked(*room);
     REQUIRE(room->inputs[3].completeBoundary());
     REQUIRE(third.phase() == Phase::Loading);
     REQUIRE(third.context() == host.context());
-    CHECK(third.dropped(2));
-    // Nothing has told guest three that its own link to guest two is gone.
-    REQUIRE(third.directLinks() == 1);
+    CHECK_FALSE(third.dropped(2));
+    REQUIRE(third.directLinks() == 0);
     for (const u8 peer : {u8{1}, u8{3}}) {
         for (u8 seat = 0; seat < static_cast<u8>(room->owners.size()); ++seat) {
             if (room->owners[seat] == peer) {
@@ -2170,9 +1462,7 @@ TEST_CASE("a guest still linked to a dropped guest opens the next stage without 
     for (const u8 peer : {u8{1}, u8{3}}) {
         CAPTURE(peer);
         REQUIRE(room->sessions[peer].phase() == Phase::Running);
-        const auto drops = room->sessions[peer].dropsFor(host.context().epoch);
-        REQUIRE(drops.size() == 1);
-        REQUIRE(room->inputs[peer].inputs().suspend(2, drops.front().tick));
+        CHECK(room->sessions[peer].dropsFor(host.context().epoch).empty());
     }
     for (u64 tick = 1; tick <= 5; ++tick) {
         for (const u8 peer : {u8{1}, u8{3}}) {

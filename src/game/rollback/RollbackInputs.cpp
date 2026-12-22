@@ -50,8 +50,17 @@ bool RollbackInputs::occupied(u8 peer) const {
 
 bool RollbackInputs::open(u8 localPeer, u64 epoch, const Owners& owners, const Grants& grants,
                           u8 delay) {
-    if (m_open || localPeer == 0 || localPeer > 4 || epoch == 0 || delay > kMaxDelay ||
-        std::ranges::find(owners, localPeer) == owners.end()) {
+    return localPeer != 0 && std::ranges::find(owners, localPeer) != owners.end() &&
+           start(localPeer, epoch, owners, grants, delay);
+}
+
+bool RollbackInputs::openFollower(u64 epoch, const Owners& owners, const Grants& grants) {
+    return std::ranges::find(owners, 1) != owners.end() && start(0, epoch, owners, grants, 0);
+}
+
+bool RollbackInputs::start(u8 localPeer, u64 epoch, const Owners& owners, const Grants& grants,
+                           u8 delay) {
+    if (m_open || localPeer > 4 || epoch == 0 || delay > kMaxDelay) {
         return false;
     }
     for (usize seat = 0; seat < owners.size(); ++seat) {
@@ -65,6 +74,10 @@ bool RollbackInputs::open(u8 localPeer, u64 epoch, const Owners& owners, const G
     m_delay = delay;
     m_owners = owners;
     m_grants = grants;
+    if (localPeer == 0) {
+        m_sample = 0;
+        return true;
+    }
     m_sample = 1 + delay;
     for (u8 peer = 1; peer <= 4; ++peer) {
         if (occupied(peer)) {
@@ -131,6 +144,9 @@ bool RollbackInputs::suspend(u8 peer, u64 fromTick, u64 settledThrough) {
     if (m_suspendedFrom[peer] != 0) {
         return m_suspendedFrom[peer] == fromTick;
     }
+    if (m_local == 0 && (peer == 1 || fromTick < m_next)) {
+        return false;
+    }
     m_suspendedFrom[peer] = fromTick;
     // Ticks already executed on a prediction become actual neutral input, and so does input
     // a direct link brought here before the host had it: every peer holds the host's tick.
@@ -191,8 +207,8 @@ RollbackInputs::Admission RollbackInputs::admit(u8 peer, std::span<const InputCo
         if (command.epoch != m_epoch) {
             return Admission::WrongEpoch;
         }
-        if (m_owners[command.seat] != peer ||
-            (command.console && (peer != 1 || m_owners[command.console->seat] == 0))) {
+        if (m_owners[command.seat] != peer || (command.hostOnly() && peer != 1) ||
+            (command.console && m_owners[command.console->seat] == 0)) {
             return Admission::WrongPeer;
         }
         if (command.grant != m_grants[command.seat]) {
@@ -272,7 +288,7 @@ RollbackInputs::Admission RollbackInputs::admit(u8 peer, std::span<const InputCo
 }
 
 bool RollbackInputs::sampleReady() const {
-    return m_open && !replaying() && !m_mismatch &&
+    return m_open && m_local != 0 && !replaying() && !m_mismatch &&
            m_next <= std::numeric_limits<u64>::max() - m_delay && m_sample <= m_next + m_delay &&
            m_sample != std::numeric_limits<u64>::max();
 }
@@ -293,7 +309,7 @@ bool RollbackInputs::sample(std::span<const InputCommand> commands) {
 
 RollbackInputs::Admission RollbackInputs::submit(u8 authenticatedPeer,
                                                  std::span<const InputCommand> commands) {
-    if (!occupied(authenticatedPeer) || authenticatedPeer == m_local) {
+    if (m_local == 0 || !occupied(authenticatedPeer) || authenticatedPeer == m_local) {
         return Admission::WrongPeer;
     }
     return admit(authenticatedPeer, commands);
@@ -301,7 +317,7 @@ RollbackInputs::Admission RollbackInputs::submit(u8 authenticatedPeer,
 
 std::vector<InputCommand> RollbackInputs::resendInputs(u64 firstTick) const {
     std::vector<InputCommand> result;
-    if (!m_open || firstTick == 0) {
+    if (!m_open || m_local == 0 || firstTick == 0) {
         return result;
     }
     auto frame = m_actual.find(firstTick);
@@ -336,7 +352,7 @@ u64 RollbackInputs::confirmedTick() const {
 }
 
 bool RollbackInputs::observeHostReceipt(u8 peer, u64 through) {
-    if (!m_open || m_local == 1 || peer == 1 || peer == m_local || !occupied(peer)) {
+    if (!m_open || m_local <= 1 || peer == 1 || peer == m_local || !occupied(peer)) {
         return false;
     }
     m_hostReceipts[peer] = std::max(m_hostReceipts[peer].value_or(0), through);
@@ -347,6 +363,9 @@ bool RollbackInputs::ready() const {
     if (!m_open || m_mismatch || m_next == std::numeric_limits<u64>::max() ||
         m_next - confirmedTick() > kPredictionTicks) {
         return false;
+    }
+    if (m_local == 0) {
+        return m_next <= m_actualThrough;
     }
     const auto next = m_actual.find(m_next);
     for (usize seat = 0; seat < m_owners.size(); ++seat) {
@@ -401,7 +420,9 @@ std::optional<RollbackInputs::Frame> RollbackInputs::advance() {
             frame.predictedSeats |= static_cast<u8>(1U << seat);
         }
     }
-    m_used.insert_or_assign(m_next, frame);
+    if (m_local != 0) {
+        m_used.insert_or_assign(m_next, frame);
+    }
     ++m_next;
     trim();
     return frame;
@@ -430,6 +451,10 @@ bool RollbackInputs::finishReplayAt(u64 nextTick) {
 }
 
 void RollbackInputs::trim() {
+    if (m_local == 0) {
+        m_actual.erase(m_next - 1);
+        return;
+    }
     if (m_next <= kHistoryTicks) {
         return;
     }
@@ -448,7 +473,7 @@ void RollbackInputs::trim() {
 
 RollbackInputs::Admission RollbackInputs::observePeerTick(u8 peer, u64 epoch, u64 nextTick,
                                                           u8 transitTicks) {
-    if (!m_open || !occupied(peer) || peer == m_local) {
+    if (!m_open || m_local == 0 || !occupied(peer) || peer == m_local) {
         return Admission::WrongPeer;
     }
     if (epoch != m_epoch) {
@@ -505,14 +530,14 @@ std::vector<InputCommand> RollbackInputs::actualAfter(u64 tick) const {
 
 bool RollbackInputs::adoptActual(const InputCommand& command) {
     if (!m_open || !command.valid() || command.tick == 0 || command.epoch != m_epoch ||
-        command.seat >= m_owners.size() || m_owners[command.seat] == 0 ||
-        command.grant != m_grants[command.seat] ||
-        (command.console &&
-         (m_owners[command.seat] != 1 || m_owners[command.console->seat] == 0))) {
+        (m_local == 0 && command.tick != m_next) || command.seat >= m_owners.size() ||
+        m_owners[command.seat] == 0 || command.grant != m_grants[command.seat] ||
+        (command.hostOnly() && m_owners[command.seat] != 1) ||
+        (command.console && m_owners[command.console->seat] == 0)) {
         return false;
     }
     if (suspendedSeat(command.seat, command.tick)) {
-        return true; // still from its drop on, as live input from there is ignored
+        return m_local != 0 || same(command, neutral(command.seat, command.tick));
     }
     auto& slot = m_actual[command.tick][command.seat];
     if (slot) {
@@ -535,7 +560,7 @@ bool RollbackInputs::adoptActual(const InputCommand& command) {
 }
 
 bool RollbackInputs::resumeSampling() {
-    if (!m_open || replaying() || m_mismatch) {
+    if (!m_open || m_local == 0 || replaying() || m_mismatch) {
         return false;
     }
     u64 last = m_next - 1;
@@ -567,7 +592,7 @@ bool RollbackInputs::resumeSampling() {
 }
 
 bool RollbackInputs::timeSyncIdle() const {
-    if (!m_open || replaying()) {
+    if (!m_open || m_local == 0 || replaying()) {
         return false;
     }
     for (u8 peer = 1; peer <= 4; ++peer) {

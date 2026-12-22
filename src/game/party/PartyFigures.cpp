@@ -163,7 +163,8 @@ bool PartyFigures::shown(const PlayerRuntime& runtime, const Scene& scene) {
 }
 
 f32 PartyFigures::alphaOf(const PlayerRuntime& runtime, const PowerupEffects& worn) {
-    return worn.bodyAlpha() * runtime.transport.alpha();
+    const f32 alpha = runtime.arrival.active() ? runtime.arrival.alpha() : worn.bodyAlpha();
+    return alpha * runtime.transport.alpha();
 }
 
 void PartyFigures::draw(RenderDevice& device, std::span<const PlayerRuntime> players,

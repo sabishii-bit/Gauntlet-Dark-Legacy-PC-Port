@@ -62,12 +62,13 @@ void exchangeFrames(std::span<OnlineSession* const> sessions,
             for (const auto seat : session->seats()) {
                 InputCommand command;
                 command.epoch = session->match().context().epoch;
-                command.tick = tick;
+                command.tick = inputs[i]->sampleTick();
                 command.grant = session->match().context().grants[seat];
                 command.seat = seat;
                 command.direction = {1, 0};
                 command.magnitude = 1;
-                command.pressedButtons = tick % 3 == 0 ? static_cast<u32>(CommandPress::Attack) : 0;
+                command.pressedButtons =
+                    command.tick % 3 == 0 ? static_cast<u32>(CommandPress::Attack) : 0;
                 commands.push_back(command);
             }
             REQUIRE(inputs[i]->sample(commands));
@@ -99,8 +100,9 @@ void exchangeFrames(std::span<OnlineSession* const> sessions,
                 const auto& command = frame->commands[seat];
                 CHECK(command.tick == tick);
                 CHECK(command.seat == seat);
-                CHECK(command.direction == Vec2{1, 0});
-                CHECK(command.pressed(CommandPress::Attack) == (tick % 3 == 0));
+                const bool buffered = tick <= sessions[i]->match().context().inputLead;
+                CHECK(command.direction == (buffered ? Vec2{0} : Vec2{1, 0}));
+                CHECK(command.pressed(CommandPress::Attack) == (!buffered && tick % 3 == 0));
                 const auto bytes = InputPacket::encode(std::span(&command, 1));
                 REQUIRE(bytes);
                 CHECK(bytes == InputPacket::encode(
@@ -218,11 +220,11 @@ TEST_CASE("provider room rejects incompatible content without losing the host",
     CHECK(host.phase() == OnlineSession::Phase::Lobby);
 }
 
-TEST_CASE("three independent provider peers admit a late third player and start together",
+TEST_CASE("two provider peers continue playing and regroup with a late third player",
           "[netplay][iroh][three-peers][serial]") {
     auto wire = open();
     auto remote = open(wire->invitation());
-    HostedRoom a(*wire, true, 1, "adapter-test", std::string(64, 'a'));
+    HostedRoom a(*wire, true, 1, "adapter-test", std::string(64, 'a'), true);
     HostedRoom b(*remote, false, 1, "adapter-test", std::string(64, 'a'));
     OnlineSession host(a, a.transport(), true, 1);
     OnlineSession first(b, b.transport(), false, 1);
@@ -244,6 +246,28 @@ TEST_CASE("three independent provider peers admit a late third player and start 
     REQUIRE(host.ready());
     REQUIRE(first.ready());
     until([&] { return host.room()->members[1].ready; }, pumpPair);
+    REQUIRE(host.start());
+    until(
+        [&] {
+            return host.phase() == OnlineSession::Phase::Active &&
+                   first.phase() == OnlineSession::Phase::Active;
+        },
+        pumpPair);
+    REQUIRE(host.match().prepare(1));
+    until([&] { return first.match().phase() == MatchSession::Phase::Loading; }, pumpPair);
+    test::RollbackSessionHarness hostInputs;
+    test::RollbackSessionHarness firstInputs;
+    REQUIRE(hostInputs.bind(host.match()));
+    REQUIRE(firstInputs.bind(first.match()));
+    REQUIRE(host.match().loaded());
+    REQUIRE(first.match().loaded());
+    until(
+        [&] {
+            return host.match().phase() == MatchSession::Phase::Running &&
+                   first.match().phase() == MatchSession::Phase::Running;
+        },
+        pumpPair);
+    const auto original = host.match().context();
     auto thirdWire = open(wire->invitation());
     HostedRoom c(*thirdWire, false, 1, "adapter-test", std::string(64, 'a'));
     OnlineSession second(c, c.transport(), false, 1);
@@ -266,33 +290,52 @@ TEST_CASE("three independent provider peers admit a late third player and start 
                    second.connected() && host.connected();
         },
         pump);
-    CHECK_FALSE(host.room()->members[0].ready);
-    CHECK_FALSE(host.room()->members[1].ready);
     CHECK(first.seats()[0] == 1);
     CHECK(second.seats()[0] == 2);
-    REQUIRE(host.ready());
-    REQUIRE(first.ready());
-    REQUIRE(second.ready());
-    until([&] { return host.room()->members[1].ready && host.room()->members[2].ready; }, pump);
-    REQUIRE(host.start());
+    until([&] { return host.pendingJoins() == 1; }, pump);
+    REQUIRE(second.phase() == OnlineSession::Phase::Waiting);
+    REQUIRE_FALSE(second.ready());
+    const auto followers = host.followers();
+    REQUIRE(followers.size() == 1);
+    REQUIRE(followers.front().selected);
+    const std::array pair{&host, &first};
+    const std::array channels{&hostInputs, &firstInputs};
+    exchangeFrames(pair, channels, pump);
+    REQUIRE(host.match().context() == original);
+    REQUIRE(second.phase() == OnlineSession::Phase::Waiting);
+    REQUIRE(hostInputs.submitBoundaryDigest());
+    REQUIRE(firstInputs.submitBoundaryDigest());
+    const auto terminal = hostInputs.confirmedTick();
     until(
         [&] {
-            return host.phase() == OnlineSession::Phase::Active &&
-                   first.phase() == OnlineSession::Phase::Active &&
-                   second.phase() == OnlineSession::Phase::Active;
+            return host.match().nativeTerminalAgreed(original.epoch, terminal) &&
+                   first.match().nativeTerminalAgreed(original.epoch, terminal);
         },
         pump);
-    REQUIRE(host.match().prepare(1));
+    REQUIRE(hostInputs.completeBoundary());
+    REQUIRE(host.party());
+    REQUIRE(host.prepareRegroup(original.scene, *host.party(),
+                                std::array{followers.front().connection}));
+    until([&] { return first.match().pendingNativeContext() != nullptr; }, pump);
+    REQUIRE(firstInputs.completeBoundary());
     until(
         [&] {
             return first.match().phase() == MatchSession::Phase::Loading &&
+                   first.match().travelParty() && second.phase() == OnlineSession::Phase::Active &&
                    second.match().phase() == MatchSession::Phase::Loading;
         },
         pump);
-    test::RollbackSessionHarness hostInputs;
+    CHECK(second.joiningStage());
+    const auto& regroup = second.match().context();
+    REQUIRE(regroup == host.match().context());
+    REQUIRE(regroup == first.match().context());
+    CHECK(regroup.transition == MatchTransition::Regroup);
+    CHECK(regroup.scene == original.scene);
+    CHECK(regroup.sourceEpoch == original.epoch);
+    CHECK(regroup.sourceTick == terminal);
+    CHECK(regroup.owners == MatchOwners{1, 2, 3, 0});
     REQUIRE(hostInputs.bind(host.match()));
     REQUIRE(host.match().loaded());
-    test::RollbackSessionHarness firstInputs;
     REQUIRE(firstInputs.bind(first.match()));
     REQUIRE(first.match().loaded());
     for (usize i = 0; i < 50; ++i) {

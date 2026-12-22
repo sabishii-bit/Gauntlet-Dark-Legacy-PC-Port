@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <vector>
@@ -19,8 +20,6 @@ struct NativeTimingSummary {
     f64 maximum = 0;
 };
 
-// Milliseconds, with nearest-rank percentiles. Summarize outside the measured
-// update: sorting and report allocation must not count as gameplay work.
 inline std::optional<NativeTimingSummary> summarizeNativeTimings(std::span<const f64> samples) {
     if (samples.empty() || std::ranges::any_of(samples, [](f64 sample) {
             return !std::isfinite(sample) || sample < 0;
@@ -41,4 +40,17 @@ inline std::optional<NativeTimingSummary> summarizeNativeTimings(std::span<const
                                percentile(0.99), sorted.back()};
 }
 
-} // namespace gdl::test
+inline std::vector<f64> summarizeWindows(std::span<const f64> samples, usize window) {
+    std::vector<f64> rates;
+    if (window == 0) {
+        return rates;
+    }
+    while (!samples.empty()) {
+        const auto slice = samples.first(std::min(samples.size(), window));
+        const f64 elapsed = std::accumulate(slice.begin(), slice.end(), 0.0);
+        rates.push_back(elapsed > 0 ? 1000.0 * static_cast<f64>(slice.size()) / elapsed : 0.0);
+        samples = samples.subspan(slice.size());
+    }
+    return rates;
+}
+}

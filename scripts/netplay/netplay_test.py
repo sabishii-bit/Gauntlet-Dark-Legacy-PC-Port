@@ -9,6 +9,7 @@ a same-machine run still does not prove cross-router connectivity or relay use.
 import argparse
 import contextlib
 import json
+import math
 import pathlib
 import subprocess
 import sys
@@ -80,11 +81,19 @@ def build(directory: pathlib.Path, jobs: int = 2) -> None:
                 "-DGDL_ENABLE_NETPLAY=ON", "-DGDL_BUILD_TESTS=ON", "-DVCPKG_MANIFEST_FEATURES=",
                 "-DCMAKE_CXX_SCAN_FOR_MODULES=OFF",
                 f"-DVCPKG_INSTALL_OPTIONS={options}"])
-    devenv.run(["cmake", "--build", str(directory), "--target", "netplaycheck", "netplaytests", "compile_commands",
+    devenv.run(["cmake", "--build", str(directory), "--target", "netplaycheck", "netplaytests",
+                "nativeprobe", "compile_commands",
                 "--parallel", str(jobs)])
 
 
-def run(executable: pathlib.Path, directory: pathlib.Path, clients: int, internet: bool) -> None:
+def validate_delay(seconds: float) -> None:
+    if not math.isfinite(seconds) or not 0 <= seconds <= 10:
+        raise ValueError("--join-after must be between 0 and 10 seconds (host timeout: 25s)")
+
+
+def run(executable: pathlib.Path, directory: pathlib.Path, clients: int, internet: bool,
+        join_after: float = 0) -> None:
+    validate_delay(join_after)
     with contextlib.ExitStack() as stack:
         invitation = directory / "invitation.txt"
         stack.callback(invitation.unlink, missing_ok=True)
@@ -101,8 +110,18 @@ def run(executable: pathlib.Path, directory: pathlib.Path, clients: int, interne
         suffix = ["internet"] if internet else []
         host, host_log = launch("host", "host", str(invitation), str(clients), *suffix)
         wait_invitation(host, invitation, host_log)
-        guests = [launch(f"guest-{i}", "client", str(invitation), "unused", *suffix)
-                  for i in range(clients)]
+        guests = []
+        for i in range(clients):
+            if i == clients - 1 and join_after:
+                deadline = time.monotonic() + join_after
+                while True:
+                    if host.poll() is not None:
+                        raise RuntimeError(f"Host exited before the late client: {host_log}")
+                    remaining = deadline - time.monotonic()
+                    if remaining <= 0:
+                        break
+                    time.sleep(min(remaining, 0.1))
+            guests.append(launch(f"guest-{i}", "client", str(invitation), "unused", *suffix))
         for process, log in guests:
             verify_log(log, "client", process.wait(timeout=40))
         verify_log(host_log, "host", host.wait(timeout=10))
@@ -115,8 +134,11 @@ def main(argv=None) -> int:
     parser.add_argument("--runs", type=int, choices=range(1, 21), default=1)
     parser.add_argument("--jobs", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--internet", action="store_true")
+    parser.add_argument("--join-after", type=float, default=0, metavar="S",
+                        help="delay the last transport client by S seconds (0-10, no gameplay)")
     args = parser.parse_args(argv)
     try:
+        validate_delay(args.join_after)
         directory = args.build_dir.resolve()
         if args.build:
             build(directory, args.jobs)
@@ -135,7 +157,7 @@ def main(argv=None) -> int:
             for clients in (1, 3):
                 target = logs / f"run-{attempt}-{clients}"
                 target.mkdir()
-                run(executable, target, clients, args.internet)
+                run(executable, target, clients, args.internet, args.join_after)
         print("Passed real-process input delivery, reliable ordering, backpressure and teardown.")
         return 0
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:

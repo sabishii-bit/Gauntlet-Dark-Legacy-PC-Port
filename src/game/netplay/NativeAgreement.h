@@ -54,12 +54,14 @@ public:
     static constexpr usize kQueuedPackets = 16; // per destination
     static constexpr u32 kMaxPeriod = 3600;
     static constexpr auto kTimeout = std::chrono::seconds{10};
+    static constexpr auto kRegroupTimeout = std::chrono::seconds{15};
     /** A guest waits longer than the host, so the host's verdict, or its drop of whoever it
      * still waits on, always arrives first. */
     static constexpr auto kGuestTimeout = kTimeout + std::chrono::seconds{15};
 
     static bool recognizes(std::span<const u8> bytes);
     static bool recognizesTerminal(std::span<const u8> bytes);
+    static bool terminalReport(std::span<const u8> bytes);
     /** Validate and return the exact source epoch/tick of a terminal packet.
      * Tick zero is reserved for an epoch-wide failure, never a certificate. */
     static std::optional<std::pair<u64, u64>> terminalContext(std::span<const u8> bytes);
@@ -70,7 +72,7 @@ public:
     /** One exact terminal certificate, in a distinct wire domain from periodic
      * reports even when its tick lies on the periodic schedule. */
     bool openTerminal(u8 localPeer, u64 epoch, const Owners& owners, std::span<const Link> links,
-                      u64 terminalTick, Time now = Clock::now());
+                      u64 terminalTick, Time now = Clock::now(), bool isolateMismatch = false);
     Admission submit(u64 tick, const Digest& digest, Time now = Clock::now());
     Admission receive(PacketTransport::Connection connection, std::span<const u8> bytes,
                       Time now = Clock::now());
@@ -90,6 +92,9 @@ public:
     /** Every wait starts over from `now`: a repair holds the stream, and nobody owes
      * anything until it ends. */
     void rearm(Time now = Clock::now());
+    void beginRegroup(Time now);
+    bool regrouping() const { return m_regroup; }
+    std::optional<Time> reportDueSince(u8 peer) const;
     void disconnected(PacketTransport::Connection connection);
     /** A peer dropped at `now` is awaited no more and told nothing; pending ticks settle
      * without it, and what that owes the others is owed from `now`. */
@@ -116,7 +121,9 @@ private:
         std::array<u8, kPacketBytes> bytes{};
         Time started;
     };
-    std::chrono::seconds timeout() const { return m_local == 1 ? kTimeout : kGuestTimeout; }
+    std::chrono::seconds timeout() const {
+        return m_local == 1 ? (m_regroup ? kRegroupTimeout : kTimeout) : kGuestTimeout;
+    }
     bool expired(Time start, Time now) const;
     bool occupied(u8 peer) const;
     bool queueReady() const;
@@ -130,6 +137,8 @@ private:
     u64 m_epoch = 0;
     u32 m_period = 0;
     std::optional<u64> m_terminal;
+    bool m_isolateMismatch = false;
+    bool m_regroup = false;
     u64 m_submit = 0;
     u64 m_agreed = 0;
     Failure m_failure = Failure::None;

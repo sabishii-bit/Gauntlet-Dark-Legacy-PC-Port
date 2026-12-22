@@ -120,7 +120,8 @@ bool PartyHud::postHelp(s32 id, usize index, std::span<PlayerRuntime> players,
         } else if (!audio.narrationRoom(wait)) {
             return true; // shown, but not heard
         } else if (spec->classVoice && index < players.size() && players[index].figure != nullptr) {
-            audio.queueNarrationFrom(players[index].figure->voice(), spec->voice);
+            audio.queueNarrationFrom(players[index].figure->voice(), spec->voice,
+                                     players[index].actor.player());
         } else if (named) {
             const CharacterSave& save = players[index].actor.save();
             const std::array has{std::string_view{"S_HAS"}, spec->voice};
@@ -132,7 +133,8 @@ bool PartyHud::postHelp(s32 id, usize index, std::span<PlayerRuntime> players,
             const bool asPojo = PickupVoices::carriesPojo(save) && id != HelpMessages::kNowPojo;
             audio.announce(players[index].figure->voice(),
                            PickupVoices::nameOf(save.character, save.color), asPojo, lines, wait,
-                           AnnouncementSubject{save.character, save.color});
+                           AnnouncementSubject{save.character, save.color, asPojo,
+                                               players[index].actor.player()});
         } else {
             const CharacterSave& save = players[index].actor.save();
             audio.queueNarration(

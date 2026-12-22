@@ -110,7 +110,7 @@ std::optional<TheftComplaint> theftComplaint(s32 opener, s32 taker,
     for (usize index = 0; index < players.size(); ++index) {
         const auto& runtime = players[index];
         const CharacterSave& save = runtime.actor.save();
-        if (runtime.actor.player() != opener || runtime.figure == nullptr ||
+        if (runtime.departed || runtime.actor.player() != opener || runtime.figure == nullptr ||
             PickupVoices::carriesPojo(save)) {
             continue;
         }

@@ -48,6 +48,7 @@ enum class CommandPress : u32 {
     MenuStart = 1U << 16U,
     MenuEscape = 1U << 17U,
     MenuAny = 1U << 18U,
+    Regroup = 1U << 19U,
 };
 
 /** One seat's logical controls at an authoritative simulation tick, not a rendered frame.
@@ -57,7 +58,7 @@ enum class CommandPress : u32 {
 struct InputCommand {
     static constexpr usize kSeats = 4;
     static constexpr u32 kHeldMask = (1U << 12U) - 1U;
-    static constexpr u32 kPressMask = ((1U << 19U) - 1U) & ~(1U << 1U);
+    static constexpr u32 kPressMask = ((1U << 20U) - 1U) & ~(1U << 1U);
     static constexpr u8 kShopRows = 128; ///< rows a shop order may name
     u64 epoch = 0;
     u64 tick = 0;
@@ -79,6 +80,7 @@ struct InputCommand {
     bool pressed(CommandPress button) const {
         return (pressedButtons & static_cast<u32>(button)) != 0;
     }
+    bool hostOnly() const { return console.has_value() || pressed(CommandPress::Regroup); }
     bool valid() const;
 
     /** The analogue fields rounded to coarse steps (a 1/256 turn of movement, 1/64 of its
@@ -95,7 +97,7 @@ struct InputCommand {
  * The transport must authenticate the sender separately; a packet cannot name its peer. */
 class InputPacket {
 public:
-    static constexpr u16 kVersion = 7;
+    static constexpr u16 kVersion = 8;
     static constexpr usize kMaxCommands = 16;
     static constexpr usize kHeaderBytes = 8;
     static constexpr usize kCommandBytes = 62; ///< ordinary command; console text is variable

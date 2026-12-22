@@ -264,6 +264,11 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
             players[i].capture.clear();
             players[i].transport.clear();
             players[i].knockback.clear();
+            if (players[i].departed) {
+                letDeathGo(i);
+                subjects.push_back({actor.position(), actor.followPoint()});
+                continue;
+            }
         } else if (players[i].capture.active()) {
             letDeathGo(i);
             players[i].knockback.clear();
@@ -326,7 +331,8 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         // Standing still while held is the port's: the original's hold leaves the walk alone.
         const f32 startYaw = actor.yaw();
         std::optional<Vec3> deathHeld;
-        const bool mayGrabDeath = !held && !down && !reeling && !entering;
+        const bool arriving = players[i].arrival.active();
+        const bool mayGrabDeath = !held && !down && !reeling && !entering && !arriving;
         if (mayGrabDeath) {
             deathHeld = level.deathContact(i, startYaw);
         }
@@ -411,7 +417,12 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         bool potionHeld = false;
         // Whether Auto Attack may force a swing once the step is taken.
         bool mayAutoMelee = false;
-        if (!held && !down && !reeling && !entering && !deathHeld && player < inputs.size()) {
+        const bool free =
+            !held && !down && !reeling && !entering && !deathHeld && player < inputs.size();
+        if (free && arriving && inputs[player].defendPressed) {
+            deed = PlayerDeed::Defend;
+        }
+        if (free && !arriving) {
             const PlayInput& in = inputs[player];
             const bool carrying = !actor.save().progress().inventory.potions.empty();
             // fn_80088938 asks the potion buttons before the combo: one held whose potion has
@@ -678,7 +689,7 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
         if (deathHeld) {
             actor.faceToward(*deathHeld);
         }
-        if (charging) {
+        if (charging && !arriving) {
             level.perform(i, Action::Ram);
         } else {
             players[i].rammed.clear();
@@ -696,7 +707,7 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
             }
             players[i].figure->setPushed(pushed);
             // The close attack sees where the nearest thing to strike lies as it decides.
-            const bool attackHeld = !held && !down && player < inputs.size() &&
+            const bool attackHeld = !held && !down && !arriving && player < inputs.size() &&
                                     (inputs[player].attack || inputs[player].strongAttack);
             if (attackHeld || automatic || players[i].figure->animator().meleeing()) {
                 if (const auto sense = level.meleeSense(i, attackHeld, attackFacing)) {
@@ -715,32 +726,32 @@ std::vector<CameraSubject> PartyMotion::step(std::span<PlayerRuntime> players,
             if (players[i].combo.role == ComboRole::Grabber) {
                 PartyCombo::advance(players, i, ticks);
             }
-            if (players[i].figure->familiarReleased()) {
+            if (!arriving && players[i].figure->familiarReleased()) {
                 level.perform(i, Action::FamiliarShot);
             }
-            if (players[i].figure->animator().meleeStruck()) {
+            if (!arriving && players[i].figure->animator().meleeStruck()) {
                 level.perform(i, Action::Melee);
             }
             if (players[i].life == PlayerLife::Dying && players[i].figure->animator().dead()) {
                 players[i].life = PlayerLife::InTower; // the body goes; its box says where
                 level.perform(i, Action::Fallen);
             }
-            if (players[i].figure->animator().released()) {
+            if (!arriving && players[i].figure->animator().released()) {
                 level.perform(i, Action::ThrowWeapon);
             }
-            if (players[i].figure->animator().strongReleased()) {
+            if (!arriving && players[i].figure->animator().strongReleased()) {
                 level.perform(i, Action::StrongThrow);
             }
-            if (players[i].figure->animator().superReleased()) {
+            if (!arriving && players[i].figure->animator().superReleased()) {
                 level.perform(i, Action::SuperShot);
             }
-            if (players[i].figure->animator().itemReleased() != PlayerDeed::None) {
+            if (!arriving && players[i].figure->animator().itemReleased() != PlayerDeed::None) {
                 level.perform(i, Action::ItemAttack);
             }
             players[i].blockLeft = std::max(players[i].blockLeft - seconds, 0.0f);
             // A barred potion's gesture plays out, but nothing goes off at its release and no
             // potion is taken (start_magic skipped, 0x80085258-0x80085280).
-            if (!restraint.potionsBarred) {
+            if (!arriving && !restraint.potionsBarred) {
                 if (players[i].figure->animator().potionShielded()) {
                     level.perform(i, Action::ShieldPotion);
                 }

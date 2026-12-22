@@ -11,6 +11,7 @@
 #include "game/effects/BodyGlow.h"
 #include "game/effects/HeadGem.h"
 #include "game/effects/WeaponGlow.h"
+#include "game/party/ArrivalState.h"
 #include "game/party/MikeyFigure.h"
 #include "game/party/PlayerFigure.h"
 #include "game/players/ComboMove.h"
@@ -40,6 +41,7 @@ enum class PlayerLife : u8 { Standing, Dying, InTower };
  * effect stores, the party-wide RNG and the world must be rewound alongside it. */
 struct PlayerSimulation {
     PlayerActor actor;
+    ArrivalState arrival;
     bool cursorAiming = false; ///< manual facing must not be redirected by controller assistance
     /** This movement step's requested attack direction, which may differ from the body yaw
      * locked by a quick swing; in a charge the way it rushes, but for held strafe. Shared by

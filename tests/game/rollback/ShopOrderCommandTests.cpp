@@ -16,8 +16,8 @@ constexpr u64 kEpoch = 9;
 constexpr usize kShopOrderByte = 59; ///< the order's offset within an encoded command
 constexpr usize kShopRowByte = 60;
 constexpr usize kConsoleLengthByte = 61;
-constexpr usize kRunShopOrderByte = 42; ///< the order's offset within a journal run
-constexpr usize kRunShopRowByte = 43;
+constexpr usize kRunShopOrderByte = 5;
+constexpr usize kRunShopRowByte = 6;
 
 u8 kindOf(ShopOrder::Kind kind) {
     return static_cast<u8>(kind);
@@ -142,7 +142,8 @@ TEST_CASE("journal runs carry shop orders and split where only the order differs
     REQUIRE(chunk.valid());
     const auto bytes = JournalPacket::encode(chunk);
     REQUIRE(bytes);
-    CHECK(bytes->size() == JournalPacket::kHeaderBytes + orders.size() * JournalPacket::kRunBytes);
+    CHECK(bytes->size() ==
+          JournalPacket::kHeaderBytes + orders.size() * JournalPacket::kRunBytes + 6);
     const usize secondRun = JournalPacket::kHeaderBytes + JournalPacket::kRunBytes;
     CHECK((*bytes)[secondRun + kRunShopOrderByte] == kindOf(ShopOrder::Kind::Buy));
     CHECK((*bytes)[secondRun + kRunShopRowByte] == 4);
@@ -160,7 +161,7 @@ TEST_CASE("journal runs carry shop orders and split where only the order differs
     corrupt[secondRun + kRunShopOrderByte] = 4;
     CHECK_FALSE(JournalPacket::decode(corrupt));
     auto previous = *bytes;
-    previous[4] = 2;
+    previous[4] = 3;
     CHECK_FALSE(JournalPacket::decode(previous));
 }
 
@@ -180,7 +181,7 @@ TEST_CASE("a journal's chunks cut runs at a shop order and nowhere else",
     REQUIRE(chunks.size() == 1);
     const auto bytes = JournalPacket::encode(chunks.front());
     REQUIRE(bytes);
-    CHECK(bytes->size() == JournalPacket::kHeaderBytes + 3 * JournalPacket::kRunBytes);
+    CHECK(bytes->size() == JournalPacket::kHeaderBytes + 3 * JournalPacket::kRunBytes + 2);
     const auto decoded = JournalPacket::decode(*bytes);
     REQUIRE(decoded);
     REQUIRE(decoded->commands.size() == kTicks);

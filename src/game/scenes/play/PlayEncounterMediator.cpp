@@ -234,7 +234,8 @@ void PlayEncounterMediator::sayWithName(usize index, std::string_view line, f32 
     const std::array lines{line};
     m_audio.announce(body->voice(), PickupVoices::nameOf(save.character, save.color),
                      PickupVoices::carriesPojo(save), lines, wait,
-                     AnnouncementSubject{save.character, save.color});
+                     AnnouncementSubject{save.character, save.color, false,
+                                         m_party.member(index).actor.player()});
 }
 
 void PlayEncounterMediator::settleOpponentRewards() {

@@ -21,7 +21,7 @@ namespace {
 constexpr f32 kLostLevelWait = 3.0f; ///< seconds the line waits behind narration (AudioExp)
 
 bool beganInAnotherEpoch(const SoundCueToken& cue, const LevelSoundscape& audio) {
-    return cue && audio.recorder() != nullptr && cue.event.epoch != audio.recorder()->epoch();
+    return cue && audio.recorder() != nullptr && !audio.recorder()->retains(cue.event.epoch);
 }
 } // namespace
 
@@ -150,7 +150,8 @@ void LevelOpponents::updateDeaths(std::span<PlayerRuntime> players, OpponentHost
                     resources.audio.announce(player.figure->voice(),
                                              PickupVoices::nameOf(save.character, save.color),
                                              PickupVoices::carriesPojo(save), lines, kLostLevelWait,
-                                             AnnouncementSubject{save.character, save.color});
+                                             AnnouncementSubject{save.character, save.color, false,
+                                                                 player.actor.player()});
                 }
             } else if (cue.kind == DeathEvent::Kind::MagicHeal) {
                 // damage_enemy's magic heals through heal_player (0x8004E7F8).

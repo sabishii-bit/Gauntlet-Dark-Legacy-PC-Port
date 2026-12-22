@@ -166,7 +166,7 @@ void Gauntlet::onInit() {
                 !m_online->open(renderDevice(), game, onlineLinks(), m_options.netplayTest,
                                 m_options.netplayRoom, m_version, m_options.netplayContent,
                                 scenario.partyMembers(), *level, scenario.tower,
-                                m_options.netplayAutoStart, m_options.netplayInvite)) {
+                                m_options.netplayAutoStart, m_options.netplayInvite, m_options.netplayDropIn)) {
                 log::error("Online scene test could not start");
                 requestQuit();
             }

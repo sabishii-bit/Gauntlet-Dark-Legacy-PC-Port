@@ -63,7 +63,7 @@ struct PlaySceneLinks {
     LevelSoundtracks* soundtracks = nullptr;
 };
 
-enum class PlayOutcome : u8 { Running, Leave, Travel, GameOver };
+enum class PlayOutcome : u8 { Running, Leave, Travel, GameOver, Regroup };
 
 struct ConsoleTravelRequest {
     LevelRef destination;

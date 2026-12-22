@@ -10,6 +10,7 @@ struct AnnouncementSubject {
     s32 character = -1;
     s32 color = -1;
     bool pojo = false;
+    s32 seat = -1;
 };
 
 } // namespace gdl::game

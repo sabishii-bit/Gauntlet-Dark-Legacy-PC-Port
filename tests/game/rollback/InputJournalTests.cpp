@@ -1,4 +1,7 @@
+#include <algorithm>
 #include <array>
+#include <bit>
+#include <limits>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -63,10 +66,10 @@ TEST_CASE("a journal takes frames in tick order under the epoch's owners", "[net
     unoccupied[3].epoch = 77; // an unoccupied seat's command is not inspected
     REQUIRE(journal.append(2, unoccupied));
     CHECK(journal.through() == 2);
-    REQUIRE(journal.frame(2) != nullptr);
+    REQUIRE(journal.frame(2));
     CHECK(journal.frame(2)->at(0).tick == 2);
-    CHECK(journal.frame(3) == nullptr);
-    CHECK(journal.frame(0) == nullptr);
+    CHECK_FALSE(journal.frame(3));
+    CHECK_FALSE(journal.frame(0));
     journal.clear();
     CHECK_FALSE(journal.opened());
 }
@@ -95,7 +98,7 @@ TEST_CASE("journals retain variable console actions and flight for a full epoch 
             const auto decoded = JournalPacket::decode(*encoded);
             REQUIRE(decoded);
             for (const auto& got : decoded->commands) {
-                const auto& expected = (*journal.frame(got.tick))[got.seat];
+                const auto expected = (*journal.frame(got.tick))[got.seat];
                 CHECK(got.console == expected.console);
                 CHECK(got.consoleFlight == expected.consoleFlight);
                 carried += got.console ? 1U : 0U;
@@ -107,6 +110,31 @@ TEST_CASE("journals retain variable console actions and flight for a full epoch 
     auto foreign = frame(41);
     foreign[1].console = ConsoleAction{1, "god"};
     CHECK_FALSE(journal.append(41, foreign));
+}
+
+TEST_CASE("A Regroup press survives the journal once and only from a host seat",
+          "[netplay][journal][regroup]") {
+    auto journal = journalOf(1);
+    auto pressed = frame(2);
+    pressed[1].pressedButtons = static_cast<u32>(CommandPress::Regroup);
+    REQUIRE_FALSE(journal.append(2, pressed));
+    pressed[1].pressedButtons = 0;
+    pressed[0].pressedButtons = static_cast<u32>(CommandPress::Regroup);
+    REQUIRE(journal.append(2, pressed));
+    REQUIRE(journal.append(3, frame(3)));
+    const auto chunks = JournalPacket::chunks(journal, 1, 3, true);
+    REQUIRE(chunks.size() == 1);
+    const auto bytes = JournalPacket::encode(chunks.front());
+    REQUIRE(bytes);
+    const auto replay = JournalPacket::decode(*bytes);
+    REQUIRE(replay);
+    REQUIRE(replay->commands.size() == 9);
+    for (const auto& entry : replay->commands) {
+        CHECK(entry.pressed(CommandPress::Regroup) == (entry.seat == 0 && entry.tick == 2));
+    }
+    auto retired = *bytes;
+    retired[4] = 4;
+    CHECK_FALSE(JournalPacket::decode(retired));
 }
 
 TEST_CASE("journal chunks pack runs, fit the wire and round-trip exactly", "[netplay][journal]") {
@@ -140,7 +168,7 @@ TEST_CASE("journal chunks pack runs, fit the wire and round-trip exactly", "[net
     CHECK(next == 1001);
     REQUIRE(rebuilt.size() == 1000);
     for (u64 tick = 1; tick <= 1000; ++tick) {
-        const auto& expected = *journal.frame(tick);
+        const auto expected = *journal.frame(tick);
         for (u8 seat = 0; seat < 3; ++seat) {
             const auto& got = rebuilt[tick - 1][seat];
             CHECK(got.tick == tick);
@@ -151,9 +179,8 @@ TEST_CASE("journal chunks pack runs, fit the wire and round-trip exactly", "[net
             CHECK(got.grant == expected[seat].grant);
         }
     }
-    // Seat 2 changes every tick, so about 27 ticks fill a chunk; the whole second of
-    // steady input in a two-seat journal would fit one.
-    CHECK(chunks.size() > 30);
+    CHECK(chunks.size() > 1);
+    CHECK(chunks.size() < 15);
     CHECK(JournalPacket::chunks(journal, 1, 1001, true).empty());
     CHECK(JournalPacket::chunks(journal, 0, 10, true).empty());
     const auto tail = JournalPacket::chunks(journal, 990, 1000, false);
@@ -194,50 +221,13 @@ TEST_CASE("journal chunks keep their byte layout", "[netplay][journal]") {
     }
     const auto bytes = JournalPacket::encode(chunk);
     REQUIRE(bytes);
-    constexpr std::string_view kChunk = "47444c4a"                   // magic
-                                        "03010500"                   // version, last, seats, zero
-                                        "8877665544332211"           // epoch
-                                        "0807060504030201"           // first tick
-                                        "0300"                       // count
-                                        "0000"                       // zero
-                                        "0d0c0b0a"                   // seat 0, ticks 0 and 1: grant
-                                        "0000803f000000000000803f"   // direction, magnitude
-                                        "00000000000000000000000000" // aim flag, aim
-                                        "0100000000000000"           // held, pressed
-                                        "0000"                       // hint topic, revision
-                                        "000000"                     // flight
-                                        "0000"                       // shop order, row
-                                        "00"                         // console length
-                                        "0200"                       // run
-                                        "0d0c0b0a"                   // seat 0, tick 2: grant
-                                        "000080bf000000000000803f"   // direction, magnitude
-                                        "00000000000000000000000000" // aim flag, aim
-                                        "0100000000000000"           // held, pressed
-                                        "0000"                       // hint topic, revision
-                                        "000000"                     // flight
-                                        "0000"                       // shop order, row
-                                        "00"                         // console length
-                                        "0100"                       // run
-                                        "0f0c0b0a"                   // seat 2, tick 0: grant
-                                        "000000000000000000000000"   // direction, magnitude
-                                        "0100000000000000000000803f" // aim flag, aim
-                                        "0000000000000000"           // held, pressed
-                                        "0409"                       // hint topic, revision
-                                        "7f8100"                     // flight
-                                        "0000"                       // shop order, row
-                                        "03"                         // console length
-                                        "02"                         // console seat
-                                        "676f64"                     // "god"
-                                        "0100"                       // run
-                                        "0f0c0b0a"                   // seat 2, ticks 1 and 2: grant
-                                        "000000000000000000000000"   // direction, magnitude
-                                        "0100000000000000000000803f" // aim flag, aim
-                                        "0000000000000000"           // held, pressed
-                                        "0409"                       // hint topic, revision
-                                        "7f8100"                     // flight
-                                        "0000"                       // shop order, row
-                                        "00"                         // console length
-                                        "0200";                      // run
+    constexpr std::string_view kChunk =
+        "47444c4a05010500"
+        "8877665544332211080706050403020103000000"
+        "0d0c0b0a050000803f000000000000803f01000200"
+        "0d0c0b0a05000080bf000000000000803f01000100"
+        "0f0c0b0ab200000000000000000000803f04090000803f000080bf000000000302676f640100"
+        "0f0c0b0a3200000000000000000000803f04090000803f000080bf000000000200";
     CHECK(test::hexBytes(*bytes) == kChunk);
     const auto decoded = JournalPacket::decode(*bytes);
     REQUIRE(decoded);
@@ -259,7 +249,7 @@ TEST_CASE("a steady journal packs a long stretch into one chunk", "[netplay][jou
     CHECK(chunks.front().count == 3000);
     const auto bytes = JournalPacket::encode(chunks.front());
     REQUIRE(bytes);
-    CHECK(bytes->size() == JournalPacket::kHeaderBytes + 2 * JournalPacket::kRunBytes);
+    CHECK(bytes->size() == JournalPacket::kHeaderBytes + 2 * JournalPacket::kRunBytes + 12);
     const auto decoded = JournalPacket::decode(*bytes);
     REQUIRE(decoded);
     CHECK(decoded->commands.size() == 6000);
@@ -276,7 +266,7 @@ TEST_CASE("journal packets reject malformed bytes and impossible chunks", "[netp
         CHECK_FALSE(JournalPacket::decode(std::span(bytes).first(cut)));
     }
     auto version = bytes;
-    version[4] = 1;
+    version[4] = 3;
     CHECK_FALSE(JournalPacket::decode(version));
     auto flags = bytes;
     flags[5] = 0x80;
@@ -285,8 +275,8 @@ TEST_CASE("journal packets reject malformed bytes and impossible chunks", "[netp
     trailing.push_back(0);
     CHECK_FALSE(JournalPacket::decode(trailing));
     auto zeroRun = bytes;
-    zeroRun[JournalPacket::kHeaderBytes + JournalPacket::kRunBytes - 2] = 0;
-    zeroRun[JournalPacket::kHeaderBytes + JournalPacket::kRunBytes - 1] = 0;
+    zeroRun[JournalPacket::kHeaderBytes + JournalPacket::kRunBytes + 12 - 2] = 0;
+    zeroRun[JournalPacket::kHeaderBytes + JournalPacket::kRunBytes + 12 - 1] = 0;
     CHECK_FALSE(JournalPacket::decode(zeroRun));
     const JournalPacket::Chunk empty;
     CHECK_FALSE(JournalPacket::encode(empty));
@@ -341,7 +331,7 @@ TEST_CASE("tail chunks cut loose commands at seat and tick gaps and fit the wire
         busy.push_back(command(tick, 1, tick % 2 == 0 ? 1.0f : -1.0f));
     }
     const auto pieces = JournalPacket::tailChunks(kEpoch, busy, false);
-    CHECK(pieces.size() == 5); // 24 runs fill a chunk
+    CHECK(pieces.size() == 2);
     for (const auto& piece : pieces) {
         const auto bytes = JournalPacket::encode(piece);
         REQUIRE(bytes);
@@ -349,6 +339,120 @@ TEST_CASE("tail chunks cut loose commands at seat and tick gaps and fit the wire
         CHECK_FALSE(piece.last);
     }
     CHECK(JournalPacket::tailChunks(kEpoch, {}, true).empty());
+}
+
+TEST_CASE("a three-hour journal replays through bounded windows with per-seat runs",
+          "[netplay][journal][long-stage]") {
+    constexpr u64 kEnd = 648'000;
+    REQUIRE(EpochInputJournal::kMaxFrames == kEnd);
+    constexpr RollbackInputs::Owners kParty{1, 2, 2, 4};
+    EpochInputJournal journal;
+    REQUIRE(journal.open(kEpoch, kParty));
+    const auto record = [](u64 tick) {
+        JournalFrame values;
+        for (u8 seat = 0; seat < InputCommand::kSeats; ++seat) {
+            values[seat] = command(tick, seat);
+            values[seat].grant = seat + 10U;
+        }
+        values[0].direction = {tick > 108'000 ? 1.0f : -1.0f, 0};
+        values[0].magnitude = 1;
+        values[1].aimDirection = Vec3{0, 0, 1};
+        if (tick == 324'000) {
+            values[0].console = ConsoleAction{3, "god"};
+        }
+        if (tick == 648'000) {
+            values[3].pressedButtons = static_cast<u32>(CommandPress::Attack);
+        }
+        return values;
+    };
+    for (u64 tick = 1; tick <= kEnd; ++tick) {
+        if (!journal.append(tick, record(tick))) {
+            FAIL("Failed to record tick " << tick);
+        }
+    }
+    CHECK_FALSE(journal.append(kEnd + 1, record(kEnd + 1)));
+    CHECK(journal.runCount() == 8);
+    EpochInputJournal replay;
+    REQUIRE(replay.open(kEpoch, kParty));
+    usize sent = 0;
+    while (replay.through() < kEnd) {
+        const auto end = std::min(kEnd, replay.through() + JournalPacket::kMaxTicks);
+        const auto chunks = JournalPacket::chunks(journal, replay.through() + 1, end, end == kEnd);
+        REQUIRE(chunks.size() == 1);
+        const auto bytes = JournalPacket::encode(chunks.front());
+        REQUIRE(bytes);
+        sent += bytes->size();
+        const auto decoded = JournalPacket::decode(*bytes);
+        REQUIRE(decoded);
+        CHECK(decoded->last == (end == kEnd));
+        for (u16 i = 0; i < decoded->count; ++i) {
+            const auto tick = decoded->firstTick + i;
+            JournalFrame values;
+            for (usize seat = 0; seat < values.size(); ++seat) {
+                values[seat] = decoded->commands[seat * decoded->count + i];
+            }
+            if (!replay.append(tick, values)) {
+                FAIL("Failed to replay tick " << tick);
+            }
+        }
+        REQUIRE(replay.through() == end);
+    }
+    CHECK(sent < 16 * 1024);
+    CHECK(replay.runCount() == journal.runCount());
+    for (const u64 tick :
+         {1U, 108'000U, 108'001U, 323'999U, 324'000U, 324'001U, 647'999U, 648'000U}) {
+        CAPTURE(tick);
+        const auto actual = replay.frame(tick);
+        REQUIRE(actual);
+        CHECK(InputPacket::encode(*actual) == InputPacket::encode(record(tick)));
+    }
+}
+
+TEST_CASE("journal runs preserve float bits, aim presence and digest framing",
+          "[netplay][journal]") {
+    EpochInputJournal journal;
+    REQUIRE(journal.open(kEpoch, {1, 0, 0, 0}));
+    for (u64 tick = 1; tick <= 4; ++tick) {
+        JournalFrame frame;
+        frame[0] = command(tick, 0);
+        frame[0].consoleFlight = {0.5f, -0.25f, 0};
+        if (tick > 1) {
+            frame[0].direction.x = -0.0f;
+        }
+        if (tick > 2) {
+            frame[0].aimDirection = Vec3{0};
+        }
+        REQUIRE(journal.append(tick, frame));
+    }
+    CHECK(journal.runCount() == 3);
+    auto chunk = JournalPacket::chunks(journal, 1, 4, false).front();
+    chunk.digest = JournalPacket::Digest{1, 2, 3, 4};
+    CHECK_FALSE(JournalPacket::encode(chunk));
+    chunk.last = true;
+    const auto encoded = JournalPacket::encode(chunk);
+    REQUIRE(encoded);
+    auto bytes = *encoded;
+    const auto decoded = JournalPacket::decode(bytes);
+    REQUIRE(decoded);
+    CHECK(decoded->digest == chunk.digest);
+    CHECK(std::bit_cast<u32>(decoded->commands[0].direction.x) == 0);
+    CHECK(std::bit_cast<u32>(decoded->commands[1].direction.x) == 0x80000000U);
+    CHECK_FALSE(decoded->commands[1].aimDirection);
+    CHECK(decoded->commands[2].aimDirection == Vec3{0});
+    CHECK(decoded->commands[0].consoleFlight == Vec3{0.5f, -0.25f, 0});
+    bytes[5] = 2;
+    CHECK_FALSE(JournalPacket::decode(bytes));
+    bytes = *encoded;
+    bytes.pop_back();
+    CHECK_FALSE(JournalPacket::decode(bytes));
+    bytes = *encoded;
+    bytes[6] = 0xff;
+    CHECK_FALSE(JournalPacket::decode(bytes));
+    bytes = *encoded;
+    std::ranges::fill(std::span{bytes}.subspan(16, 8), u8{0xff});
+    CHECK_FALSE(JournalPacket::decode(bytes));
+    chunk.firstTick = std::numeric_limits<u64>::max();
+    CHECK_FALSE(chunk.valid());
 }
 
 } // namespace

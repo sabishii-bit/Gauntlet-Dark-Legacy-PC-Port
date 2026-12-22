@@ -103,6 +103,7 @@ public:
     PlayerArsenal& operator=(PlayerArsenal&&) = delete;
     void bind(const Resources& resources, std::span<TextureSet* const> textureLenders = {});
     void clear();
+    void forget(s32 owner);
     /** Samples current authoritative weapon tuning without launching or spending anything. */
     std::optional<PlayerMissiles::WeaponThrow> weaponThrow(const PlayerActor& actor,
                                                            f32 attackSeconds) const;

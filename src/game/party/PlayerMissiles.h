@@ -327,6 +327,7 @@ public:
     void draw(RenderDevice& device, const Mat4& clip, const WorldLighting& lighting,
               const CameraFrame* camera = nullptr, f32 frameBlend = -1.0f) const;
     void clear();
+    void forget(s32 owner);
 
     usize count() const { return m_sim.missiles.size(); }
     const Missile& missile(usize index) const { return m_sim.missiles[index]; }

@@ -87,6 +87,11 @@ public:
     bool hitWaiting(s32 id, s32 key) const;
     /** Holds great one `id` from `key`'s blows for `seconds` (Combatant::holdHits). */
     void holdHits(s32 id, s32 key, f32 seconds);
+    void forgetHits(s32 key) {
+        for (auto& fighter : m_critters) {
+            fighter.forgetHits(key);
+        }
+    }
     /** Stops it where it stands, its animation with it, for `ticks`. */
     void freeze(s32 id, s32 ticks);
     /** Takes its targets from it for `ticks`, over which it turns at a tenth of its rate. */
