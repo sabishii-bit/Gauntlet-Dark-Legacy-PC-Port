@@ -61,6 +61,41 @@ class TransportHarnessTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             netplay_test.wait_invitation(child, self.root / "invite.txt", self.log)
 
+    def test_transport_only_last_client_is_delayed(self):
+        times = []
+        clock = [0.0]
+
+        def launch(command, **kwargs):
+            times.append((command[1], clock[0]))
+            process = mock.Mock()
+            process.poll.return_value = None
+            process.wait.return_value = 0
+            return process
+
+        def sleep(seconds):
+            clock[0] += seconds
+
+        with mock.patch.object(netplay_test.subprocess, "Popen", side_effect=launch), \
+                mock.patch.object(netplay_test, "wait_invitation"), \
+                mock.patch.object(netplay_test, "verify_log") as verify, \
+                mock.patch.object(netplay_test.time, "sleep", side_effect=sleep), \
+                mock.patch.object(netplay_test.time, "monotonic", side_effect=lambda: clock[0]):
+            netplay_test.run(self.root / "netplaycheck", self.root, 3, False, join_after=1.5)
+        self.assertEqual(times, [("host", 0), ("client", 0), ("client", 0), ("client", 1.5)])
+        self.assertEqual(verify.call_count, 4)
+
+    def test_transport_rejects_invalid_late_delays_and_early_host_exit(self):
+        for seconds in (-1, 11, float("nan"), float("inf")):
+            with self.assertRaises(ValueError):
+                netplay_test.validate_delay(seconds)
+        host = mock.Mock()
+        host.poll.return_value = 1
+        with mock.patch.object(netplay_test.subprocess, "Popen", return_value=host) as launch, \
+                mock.patch.object(netplay_test, "wait_invitation"), \
+                self.assertRaisesRegex(RuntimeError, "before the late client"):
+            netplay_test.run(self.root / "netplaycheck", self.root, 1, False, join_after=1.5)
+        launch.assert_called_once()
+
     def test_ci_lints_the_networking_configuration_shipped_in_releases(self):
         root = pathlib.Path(__file__).resolve().parents[2]
         workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
@@ -74,6 +109,7 @@ class TransportHarnessTests(unittest.TestCase):
         configure = run.call_args_list[0].args[0]
         self.assertIn("-DCMAKE_CXX_SCAN_FOR_MODULES=OFF", configure)
         self.assertIn("-DGDL_ENABLE_NETPLAY=ON", configure)
+        self.assertIn("nativeprobe", run.call_args_list[1].args[0])
 
 
 if __name__ == "__main__":

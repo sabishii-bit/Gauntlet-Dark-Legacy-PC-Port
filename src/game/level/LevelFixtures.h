@@ -134,6 +134,7 @@ public:
     LockedGates& gates() { return m_gates; }
     const LockedGates& gates() const { return m_gates; }
     const Traps& traps() const { return m_traps; }
+    void forgetVisitor(usize index) { m_traps.forgetVisitor(index); }
     const Breakables& barrels() const { return m_barrels; }
     const SafeRocks& safeRocks() const { return m_safeRocks; }
     SafeRocks& safeRocks() { return m_safeRocks; }

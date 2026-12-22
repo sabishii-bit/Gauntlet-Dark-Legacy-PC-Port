@@ -145,6 +145,19 @@ void PlayerArsenal::bind(const Resources& resources, std::span<TextureSet* const
         }
     }
 }
+void PlayerArsenal::forget(s32 owner) {
+    m_missiles.forget(owner);
+    std::erase_if(m_sim.casts, [&](const CastEffect& cast) {
+        if (cast.owner != owner) {
+            return false;
+        }
+        if (m_resources) {
+            m_resources->effects.stop(cast.effect);
+        }
+        return true;
+    });
+}
+
 void PlayerArsenal::clear() {
     m_localBinding = std::make_shared<const u8>(0);
     if (m_resources) {

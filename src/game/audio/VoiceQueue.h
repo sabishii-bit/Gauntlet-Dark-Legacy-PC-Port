@@ -40,7 +40,9 @@ public:
     bool room(f32 maxWait) const;
     /** Queues a sequence behind the rest at `volume`; kNoSound when inaudible,
      * held or full. Logical admission does not depend on playback succeeding. */
-    SoundHandle queue(const SoundSequence& sequence, f32 volume, f32 pan = 0);
+    SoundHandle queue(const SoundSequence& sequence, f32 volume, f32 pan = 0, s32 seat = -1);
+    void forgetAnnouncements(s32 seat);
+    void serviceCancellations();
     SoundCueToken logicalTail() const { return m_sim.tail; }
     /** While held nothing more is let in: the good wizard has the floor. */
     void hold(bool held) { m_sim.held = held; }
@@ -60,13 +62,31 @@ private:
     SoundPlayer* m_output = nullptr;
     SceneSoundEvents* m_events = nullptr;
     SoundHandle m_tail = kNoSound;
+    std::vector<SoundCueToken> m_cancellations;
+    struct NamedLine {
+        usize index = 0;
+        s32 seat = -1;
+        SoundCueToken cue;
+        SoundCueToken previous;
+        template <class Visitor>
+        friend void visitNativeState(Visitor& visitor, const NamedLine& state) {
+            visitor.template fields<4>(state);
+        }
+        bool operator==(const NamedLine&) const = default;
+    };
     struct Simulation {
         std::vector<SpeechTiming> lines;
         bool held = false;
         SoundCueToken tail;
+        std::vector<NamedLine> subjects;
         template <class Visitor>
         friend void visitNativeState(Visitor& visitor, const Simulation& state) {
-            visitor.template fields<3>(state);
+            const auto& [lines, held, tail, subjects] = state;
+            visitor.values(lines, held, tail);
+            if (!subjects.empty()) {
+                visitor.string("VoiceQueue.subjects.1");
+                visitor.value(subjects);
+            }
         }
         bool operator==(const Simulation&) const = default;
     };

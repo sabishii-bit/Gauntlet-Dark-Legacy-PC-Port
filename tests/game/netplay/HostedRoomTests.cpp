@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <array>
 #include <map>
 #include <optional>
@@ -11,11 +10,10 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include "FakeMechanic.h"
 #include "TestSupport.h"
 #include "game/config/GameConfig.h"
-#include "game/mechanics/MechanicCatalog.h"
 #include "game/netplay/HostedRoom.h"
+#include "game/netplay/HostedTrio.h"
 #include "game/netplay/OnlineSession.h"
 #include "game/online/AgreedSetup.h"
 #include "game/rollback/InputCommand.h"
@@ -24,17 +22,8 @@
 namespace {
 using namespace gdl;
 using namespace gdl::game;
-/** A build offering three mechanics as a room's rules. */
-const MechanicCatalog& offered() {
-    static const MechanicCatalog kCatalog = [] {
-        MechanicCatalog mechanics;
-        for (const std::string_view id : {"alpha", "beta", "gamma"}) {
-            REQUIRE(mechanics.add(test::FakeMechanic::descriptor(id)));
-        }
-        return mechanics;
-    }();
-    return kCatalog;
-}
+using test::hosted::offered;
+using test::hosted::Trio;
 struct Wire final : PacketTransport {
     Wire* remote = nullptr;
     std::vector<Event> incoming;
@@ -113,7 +102,8 @@ TEST_CASE("peers missing replay capabilities cannot join even with the same buil
           "[netplay][hosted-room]") {
     for (const u8 oldProtocol :
          {u8{1},  u8{13}, u8{14}, u8{15}, u8{16}, u8{17}, u8{18}, u8{19}, u8{20}, u8{21},
-          u8{22}, u8{23}, u8{24}, u8{25}, u8{26}, u8{27}, u8{28}, u8{29}, u8{30}, u8{31}}) {
+          u8{22}, u8{23}, u8{24}, u8{25}, u8{26}, u8{27}, u8{28}, u8{29}, u8{30}, u8{31},
+          u8{32}, u8{33}, u8{34}, u8{35}, u8{36}, u8{37}, u8{38}, u8{39}}) {
         Pair pair;
         pair.guest.update(0);
         bool rewrote = false;
@@ -126,6 +116,7 @@ TEST_CASE("peers missing replay capabilities cannot join even with the same buil
         REQUIRE(rewrote);
         pair.pump();
         CHECK_FALSE(pair.guest.connected());
+        CHECK(pair.guest.failureDetail() == "Room protocol does not match");
         REQUIRE(pair.host.room());
         CHECK(pair.host.room()->members.size() == 1);
     }
@@ -312,239 +303,6 @@ TEST_CASE("room capacity is enforced when a guest requests multiple local seats"
     CHECK(pair.host.room()->members.size() == 1);
 }
 
-namespace {
-/** Wires that reach each other by address, as the real transport's cards do. */
-struct MeshWire final : PacketTransport {
-    struct Peer {
-        MeshWire* wire;
-        Connection id;
-    };
-    std::string name;
-    std::vector<MeshWire*>* mesh = nullptr;
-    std::vector<Event> incoming;
-    std::map<Connection, Peer> links;
-    std::map<Connection, usize> sentOn;
-    Connection next = 1;
-    /** Round trips reported for each connection, by the name of the wire at its other end.
-     * None by default: a measured round trip paces the inputs, which the other cases do not
-     * expect. */
-    std::map<std::string, s32> pings;
-    /** While set, a link this wire dials comes up only at release(), as a slow path would. */
-    bool holdDials = false;
-    std::vector<std::pair<MeshWire*, Event>> held;
-    std::string address() const override { return "card:" + name; }
-    std::optional<Connection> dial(const std::string& card) override {
-        for (auto* wire : *mesh) {
-            if (wire != this && wire->address() == card) {
-                return connect(*wire, holdDials);
-            }
-        }
-        return std::nullopt;
-    }
-    Connection connect(MeshWire& other, bool hold = false) {
-        const auto mine = next++;
-        const auto theirs = other.next++;
-        links[mine] = {&other, theirs};
-        other.links[theirs] = {this, mine};
-        Event here{EventType::Connected, mine, {}, {}};
-        Event there{EventType::Connected, theirs, {}, {}};
-        if (hold) {
-            held.emplace_back(this, std::move(here));
-            held.emplace_back(&other, std::move(there));
-        } else {
-            incoming.push_back(std::move(here));
-            other.incoming.push_back(std::move(there));
-        }
-        return mine;
-    }
-    /** Both ends hear of every held link. */
-    void release() {
-        for (auto& [wire, event] : std::exchange(held, {})) {
-            wire->incoming.push_back(std::move(event));
-        }
-    }
-    SendResult send(Connection id, std::span<const u8> bytes, Delivery /*delivery*/) override {
-        const auto found = links.find(id);
-        if (found == links.end()) {
-            return SendResult::Disconnected;
-        }
-        ++sentOn[id];
-        found->second.wire->incoming.push_back(
-            {EventType::Message, found->second.id, {bytes.begin(), bytes.end()}, {}});
-        return SendResult::Sent;
-    }
-    std::vector<Event> poll() override { return std::exchange(incoming, {}); }
-    std::optional<Statistics> statistics(Connection connection) const override {
-        const auto link = links.find(connection);
-        if (link == links.end()) {
-            return std::nullopt;
-        }
-        const auto ping = pings.find(link->second.wire->name);
-        if (ping == pings.end()) {
-            return std::nullopt;
-        }
-        Statistics figures;
-        figures.pingMs = ping->second;
-        return figures;
-    }
-    void close(Connection id) override {
-        const auto found = links.find(id);
-        if (found == links.end()) {
-            return;
-        }
-        const auto peer = found->second;
-        links.erase(found);
-        // Both ends hear that the connection ended, as the real transport reports.
-        incoming.push_back({EventType::Disconnected, id, {}, {}});
-        if (peer.wire->links.erase(peer.id) != 0) {
-            peer.wire->incoming.push_back({EventType::Disconnected, peer.id, {}, {}});
-        }
-    }
-    std::optional<Connection> linkTo(const MeshWire& other) const {
-        for (const auto& [id, peer] : links) {
-            if (peer.wire == &other) {
-                return id;
-            }
-        }
-        return std::nullopt;
-    }
-};
-struct Trio {
-    std::vector<MeshWire*> mesh;
-    MeshWire a, b, c;
-    HostedRoom hostRoom, firstRoom, secondRoom;
-    OnlineSession host, first, second;
-    test::RollbackSessionHarness hostInputs, firstInputs, secondInputs;
-    Trio()
-        : hostRoom(a, true, 1, "test", std::string(64, 'a')),
-          firstRoom(b, false, 1, "test", std::string(64, 'a')),
-          secondRoom(c, false, 1, "test", std::string(64, 'a')),
-          host(hostRoom, hostRoom.transport(), true, 1),
-          first(firstRoom, firstRoom.transport(), false, 1),
-          second(secondRoom, secondRoom.transport(), false, 1) {
-        a.name = "host";
-        b.name = "first";
-        c.name = "second";
-        mesh = {&a, &b, &c};
-        for (auto* wire : mesh) {
-            wire->mesh = &mesh;
-        }
-        // Each guest reaches the host first, as the real transport does.
-        REQUIRE(b.dial(a.address()));
-        REQUIRE(c.dial(a.address()));
-        const OnlineSession::NativeIdentity identity{"test", "test-runtime", std::string(64, 'a'),
-                                                     std::string(64, 'b'), "en"};
-        OnlineSession::NativeRules rules;
-        rules.scene = 1;
-        REQUIRE(host.configureNative(identity, rules));
-        REQUIRE(first.configureNative(identity));
-        REQUIRE(second.configureNative(identity));
-        CharacterProfile profile;
-        profile.name = "TEST";
-        for (auto* session : {&host, &first, &second}) {
-            REQUIRE(session->select(std::vector<CharacterProfile>(1, profile)));
-        }
-    }
-    ~Trio() {
-        hostInputs.clear();
-        firstInputs.clear();
-        secondInputs.clear();
-        for (auto* session : {&host, &first, &second}) {
-            session->leave();
-        }
-        for (auto* room : {&hostRoom, &firstRoom, &secondRoom}) {
-            room->leave();
-        }
-    }
-    Trio(const Trio&) = delete;
-    Trio& operator=(const Trio&) = delete;
-    Trio(Trio&&) = delete;
-    Trio& operator=(Trio&&) = delete;
-    static std::vector<InputCommand> localCommands(OnlineSession& session,
-                                                   const test::RollbackSessionHarness& timeline) {
-        std::vector<InputCommand> result;
-        const auto& context = session.match().context();
-        for (usize seat = 0; seat < context.owners.size(); ++seat) {
-            if (context.owners[seat] != session.match().localPeer()) {
-                continue;
-            }
-            InputCommand command;
-            command.epoch = context.epoch;
-            command.tick = timeline.sampleTick();
-            command.grant = context.grants[seat];
-            command.seat = static_cast<u8>(seat);
-            result.push_back(command);
-        }
-        return result;
-    }
-    /** Everyone readies, the host starts, and the first stage loads and runs. */
-    void startStage() {
-        for (auto* session : {&host, &first, &second}) {
-            REQUIRE(session->ready());
-        }
-        pump();
-        REQUIRE(host.start());
-        pump();
-        REQUIRE(host.match().prepare(1));
-        pump();
-        REQUIRE(hostInputs.bind(host.match()));
-        REQUIRE(firstInputs.bind(first.match()));
-        REQUIRE(secondInputs.bind(second.match()));
-        for (auto* session : {&host, &first, &second}) {
-            REQUIRE(session->match().loaded());
-        }
-        pump();
-        for (auto* session : {&host, &first, &second}) {
-            REQUIRE(session->match().phase() == MatchSession::Phase::Running);
-        }
-    }
-    /** Measured round trips: the host's links 30 ms to the first guest and 50 ms to the
-     * second, and 10 ms between the guests. */
-    void measure() {
-        a.pings = {{"first", 30}, {"second", 50}};
-        b.pings = {{"host", 30}, {"second", 10}};
-        c.pings = {{"host", 50}, {"first", 10}};
-    }
-    /** Each other machine's player number and the round trip of the link its inputs come
-     * on, none where they come through the host. */
-    static std::map<u8, std::optional<s32>> figures(const OnlineSession& session) {
-        std::map<u8, std::optional<s32>> result;
-        for (const auto& member : session.memberLinks()) {
-            result[member.peer] =
-                member.link ? std::optional{member.link->pingMs} : std::optional<s32>{};
-        }
-        return result;
-    }
-    /** Everyone samples, the wires carry, everyone advances and confirms. */
-    void step() {
-        const std::array pairs{std::pair{&host, &hostInputs}, std::pair{&first, &firstInputs},
-                               std::pair{&second, &secondInputs}};
-        for (const auto& [session, inputs] : pairs) {
-            if (inputs->sampleReady()) {
-                REQUIRE(inputs->sample(localCommands(*session, *inputs)));
-            }
-        }
-        pump();
-        for (const auto& [session, inputs] : pairs) {
-            if (inputs->advance()) {
-                REQUIRE(inputs->complete());
-            }
-        }
-    }
-    void pump() {
-        for (s32 i = 0; i < 12; ++i) {
-            for (auto* session : {&host, &first, &second}) {
-                session->update(0);
-                if (!session->nativeSetupPending()) {
-                    continue;
-                }
-                test::confirmAgreedSetup(*session, GameConfig{}, {}, &offered());
-            }
-        }
-    }
-};
-} // namespace
-
 TEST_CASE("three hosted peers link the guests directly and the match uses the link",
           "[netplay][hosted-room][direct-link]") {
     Trio trio;
@@ -652,10 +410,20 @@ TEST_CASE("each machine measures every other player on the link the match carrie
         trio.host.update(0);
         trio.first.update(0);
         REQUIRE(trio.first.match().dropped(3));
-        CHECK(trio.first.match().directLinks() == 1); // still up, but its inputs no longer count
+        CHECK(trio.first.match().directLinks() == 0);
         CHECK_FALSE(trio.first.match().directCarrier(3));
-        CHECK(Trio::figures(trio.first) == Figures{{1, 30}, {3, std::nullopt}});
-        CHECK(Trio::figures(trio.host) == Figures{{2, 30}, {3, std::nullopt}});
+        CHECK(Trio::figures(trio.first) == Figures{{1, 30}});
+        CHECK(Trio::figures(trio.host) == Figures{{2, 30}});
+        CHECK_FALSE(trio.a.linkTo(trio.c));
+        CHECK_FALSE(trio.b.linkTo(trio.c));
+        trio.host.update(0);
+        trio.first.update(0);
+        REQUIRE(trio.host.room());
+        REQUIRE(trio.first.room());
+        CHECK(trio.host.room()->members.size() == 2);
+        CHECK(trio.first.room()->members == trio.host.room()->members);
+        CHECK(trio.host.phase() == OnlineSession::Phase::Active);
+        CHECK(trio.first.phase() == OnlineSession::Phase::Active);
     }
 }
 
@@ -751,7 +519,7 @@ TEST_CASE("hosted room packets keep their byte layout", "[netplay][hosted-room]"
     const auto join = firstWire.take(7);
     REQUIRE(join.size() == 1);
     constexpr std::string_view kJoin =
-        "0126"                                                             // join, protocol 38
+        "0128"
         "02"                                                               // players
         "04"                                                               // build length
         "74657374"                                                         // "test"
@@ -767,7 +535,7 @@ TEST_CASE("hosted room packets keep their byte layout", "[netplay][hosted-room]"
     const auto welcome = hostWire.take(7);
     REQUIRE(welcome.size() == 2);
     constexpr std::string_view kRoster =
-        "0226"                                                             // roster, protocol 38
+        "0228"
         "20"                                                               // peer length
         "3030303030303030303030303030303030303030303030303030303030303038" // the guest itself
         "0200000000000000"                                                 // revision
@@ -776,17 +544,17 @@ TEST_CASE("hosted room packets keep their byte layout", "[netplay][hosted-room]"
         "02"                                                               // members
         "20"                                                               // peer length
         "3030303030303030303030303030303030303030303030303030303030303031" // the host
-        "00"                                                               // ready
+        "0000"
         "01"                                                               // seats
         "00"                                                               // seat
         "20"                                                               // peer length
         "3030303030303030303030303030303030303030303030303030303030303038" // the guest
-        "00"                                                               // ready
-        "02"                                                               // seats
-        "0102";                                                            // seats
+        "0000"
+        "02"    // seats
+        "0102"; // seats
     CHECK(test::hexBytes(welcome[0]) == kRoster);
     constexpr std::string_view kCard =
-        "0526"                                                             // card, protocol 38
+        "0528"
         "20"                                                               // peer length
         "3030303030303030303030303030303030303030303030303030303030303031" // the host
         "0900"                                                             // card length
@@ -801,7 +569,7 @@ TEST_CASE("hosted room packets keep their byte layout", "[netplay][hosted-room]"
     first.poll();
     const auto ready = firstWire.take(7);
     REQUIRE(ready.size() == 1);
-    constexpr std::string_view kReady = "0326"             // ready, protocol 38
+    constexpr std::string_view kReady = "0328"
                                         "0200000000000000" // revision
                                         "01";              // ready
     CHECK(test::hexBytes(ready[0]) == kReady);
@@ -813,8 +581,8 @@ TEST_CASE("hosted room packets keep their byte layout", "[netplay][hosted-room]"
     host.poll();
     const auto rejection = hostWire.take(9);
     REQUIRE(rejection.size() == 1);
-    constexpr std::string_view kReject = "0426" // reject, protocol 38
-                                         "02";  // versions differ
+    constexpr std::string_view kReject = "0428"
+                                         "02"; // versions differ
     CHECK(test::hexBytes(rejection[0]) == kReject);
 
     secondWire.incoming.push_back({EventType::Connected, 8, {}, {}});
@@ -834,7 +602,7 @@ TEST_CASE("hosted room packets keep their byte layout", "[netplay][hosted-room]"
     const auto hello = firstWire.take(50);
     REQUIRE(hello.size() == 1);
     constexpr std::string_view kHello =
-        "0626"                                                              // hello, protocol 38
+        "0628"
         "20"                                                                // peer length
         "3030303030303030303030303030303030303030303030303030303030303038"; // the dialling guest
     CHECK(test::hexBytes(hello[0]) == kHello);

@@ -34,7 +34,6 @@ public:
     }
 
 private:
-    bool matches(const OnlineSession& session) const;
     bool admitted(const OnlineSession& session) const;
     static bool sameCharacter(const CharacterProfile& profile, const CharacterSave& save);
     static void keep(PartyMember& member, const CharacterProfile& profile);

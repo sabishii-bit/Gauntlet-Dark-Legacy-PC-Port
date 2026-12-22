@@ -12,7 +12,7 @@ namespace gdl::game {
 namespace {
 // Match checkpoint capabilities at admission, including development builds that
 // share a semver but cannot safely consume one another's replay envelopes.
-constexpr u8 kProtocol = 38;
+constexpr u8 kProtocol = 40;
 constexpr usize kPending = 16;
 constexpr usize kCardLimit = 1024;
 enum class Kind : u8 { Game, Join, Roster, Ready, Reject, Card, Hello };
@@ -47,9 +47,9 @@ bool contentHash(const std::string& text) {
 } // namespace
 
 HostedRoom::HostedRoom(PacketTransport& wire, bool host, u8 players, std::string build,
-                       std::string content)
-    : m_wire(wire), m_host(host), m_players(players), m_build(std::move(build)),
-      m_content(std::move(content)), m_transport(*this) {
+                       std::string content, bool admitsStarted)
+    : m_wire(wire), m_host(host), m_admitsStarted(host && admitsStarted), m_players(players),
+      m_build(std::move(build)), m_content(std::move(content)), m_transport(*this) {
     if (players == 0 || players > 4 || m_build.empty() || m_build.size() > 128 ||
         !contentHash(m_content)) {
         fail(Failure::Protocol);
@@ -85,14 +85,22 @@ bool HostedRoom::queue(Connection id, std::vector<u8> bytes) {
 void HostedRoom::changed(bool membership) {
     if (membership) {
         ++m_room.revision;
-        for (auto& member : m_room.members) {
-            member.ready = false;
+        if (!m_room.started) {
+            for (auto& member : m_room.members) {
+                member.ready = false;
+            }
         }
     }
     m_dirty = true;
-    for (const auto& [id, link] : m_links) {
+    for (auto& [id, link] : m_links) {
         if (link.endpointId.empty() || link.rejected) {
             continue;
+        }
+        if (m_room.started) {
+            std::erase_if(link.pending, [](const auto& pending) {
+                return !pending.empty() && (pending.front() == static_cast<u8>(Kind::Roster) ||
+                                            pending.front() == static_cast<u8>(Kind::Card));
+            });
         }
         auto bytes = packet(Kind::Roster);
         ByteWriter out(bytes);
@@ -108,6 +116,7 @@ void HostedRoom::changed(bool membership) {
         for (const auto& member : m_room.members) {
             string(out, member.endpointId);
             out.writeU8(member.ready ? 1 : 0);
+            out.writeU8(static_cast<u8>(member.state));
             out.writeU8(static_cast<u8>(member.seats.size()));
             out.writeBytes(member.seats);
         }
@@ -121,11 +130,11 @@ void HostedRoom::changed(bool membership) {
             if (member.endpointId == link.endpointId || where.empty()) {
                 continue;
             }
-            auto bytes = packet(Kind::Card);
-            ByteWriter cardOut(bytes);
+            auto cardBytes = packet(Kind::Card);
+            ByteWriter cardOut(cardBytes);
             string(cardOut, member.endpointId);
             card(cardOut, where);
-            if (!queue(id, std::move(bytes))) {
+            if (!queue(id, std::move(cardBytes))) {
                 fail(Failure::Connection);
             }
         }
@@ -161,8 +170,10 @@ void HostedRoom::disconnect(Connection id) {
             fail(Failure::Connection);
         }
     } else if (!peer.empty()) {
-        // A started room keeps its roster; the match decides what a lost guest means.
-        if (!m_room.started) {
+        const auto member = std::ranges::find(m_room.members, peer, &RoomMember::endpointId);
+        if (member != m_room.members.end() &&
+            (!m_room.started || member->state == RoomRosterState::Joining)) {
+            m_cards.erase(peer);
             std::erase_if(m_room.members, [&](const auto& row) { return row.endpointId == peer; });
             changed(true);
         }
@@ -174,7 +185,9 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
         return;
     }
     if (bytes[0] == static_cast<u8>(Kind::Game)) {
-        if (!link.announced || bytes.size() <= 1 ||
+        const bool early = !m_host && id == m_hostLink && !link.endpointId.empty() &&
+                           m_room.started && m_events.size() < 2;
+        if ((!link.announced && !early) || bytes.size() <= 1 ||
             bytes.size() > PacketTransport::kMaxPacketBytes + 1) {
             disconnect(id);
             return;
@@ -186,8 +199,17 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
     try {
         ByteReader reader(bytes);
         const auto kind = static_cast<Kind>(reader.readU8());
-        if (reader.readU8() != kProtocol) {
-            disconnect(id);
+        const auto version = reader.readU8();
+        if (version != kProtocol) {
+            if (kind == Kind::Join && m_host && link.endpointId.empty()) {
+                queue(id,
+                      {static_cast<u8>(Kind::Reject), version, static_cast<u8>(Failure::Protocol)});
+                link.rejected = true;
+            } else if (!m_host && id == m_hostLink) {
+                fail(Failure::Protocol);
+            } else {
+                disconnect(id);
+            }
             return;
         }
         if (kind == Kind::Join && m_host && link.endpointId.empty()) {
@@ -207,7 +229,7 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
             }
             const auto free = m_room.settings.maxPlayers - std::ranges::count(occupied, true);
             Failure failure = Failure::None;
-            if (m_room.started) {
+            if (m_room.started && !m_admitsStarted) {
                 failure = Failure::Started;
             } else if (build != m_build) {
                 failure = Failure::Version;
@@ -229,6 +251,9 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
                 m_cards[link.endpointId] = where;
             }
             RoomMember member{link.endpointId, {}, false};
+            if (m_room.started || m_hostAlone) {
+                member.state = RoomRosterState::Joining;
+            }
             for (u8 seat = 0; seat < 4 && member.seats.size() < players; ++seat) {
                 if (!occupied[seat]) {
                     member.seats.push_back(seat);
@@ -236,7 +261,7 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
             }
             m_room.members.push_back(std::move(member));
             changed(true);
-        } else if (kind == Kind::Roster && !m_host) {
+        } else if (kind == Kind::Roster && !m_host && id == m_hostLink) {
             const auto peer = string(reader);
             RoomSnapshot room{"HOSTROOM", peerId(1), reader.readU64(), false, {}};
             const auto started = reader.readU8();
@@ -252,12 +277,16 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
                 RoomMember member;
                 member.endpointId = string(reader);
                 const auto ready = reader.readU8();
+                const auto state = reader.readU8();
                 const auto seats = reader.readU8();
-                if (ready > 1 || seats == 0 || seats > 4) {
+                if (ready > 1 || seats == 0 || seats > 4 ||
+                    state > static_cast<u8>(RoomRosterState::Joining) ||
+                    (state != 0 && (i == 0 || ready != 0))) {
                     disconnect(id);
                     return;
                 }
                 member.ready = ready != 0;
+                member.state = static_cast<RoomRosterState>(state);
                 const auto values = reader.readBytes(seats);
                 member.seats.assign(values.begin(), values.end());
                 room.members.push_back(std::move(member));
@@ -309,13 +338,16 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
             if (revision == m_room.revision && !m_room.started) {
                 const auto member =
                     std::ranges::find(m_room.members, link.endpointId, &RoomMember::endpointId);
+                if (member == m_room.members.end() || member->state == RoomRosterState::Joining) {
+                    return;
+                }
                 member->ready = value != 0;
                 changed(false);
             }
         } else if (kind == Kind::Reject && !m_host && m_endpointId.empty()) {
             const auto reason = reader.readU8();
             if (!reader.atEnd() || reason < static_cast<u8>(Failure::Version) ||
-                reason > static_cast<u8>(Failure::Started)) {
+                reason > static_cast<u8>(Failure::Protocol)) {
                 fail(Failure::Protocol);
             } else {
                 fail(static_cast<Failure>(reason));
@@ -432,11 +464,44 @@ bool HostedRoom::ready(u64 revision, bool value) {
 }
 bool HostedRoom::start(u64 revision) {
     if (!m_host || m_closed || m_failure != Failure::None || revision != m_room.revision ||
-        m_room.started || !std::ranges::all_of(m_room.members, &RoomMember::ready)) {
+        m_room.started || !std::ranges::all_of(m_room.members, [](const auto& row) {
+            return row.ready || row.state == RoomRosterState::Joining;
+        })) {
         return false;
     }
     m_room.started = true;
     changed(false);
+    return true;
+}
+bool HostedRoom::enter(const std::string& endpointId) {
+    if (!m_admitsStarted || m_closed || m_failure != Failure::None || !m_room.started) {
+        return false;
+    }
+    const auto member = std::ranges::find(m_room.members, endpointId, &RoomMember::endpointId);
+    if (member == m_room.members.end() || member->state != RoomRosterState::Joining) {
+        return false;
+    }
+    member->state = RoomRosterState::Playing;
+    changed(true);
+    return true;
+}
+bool HostedRoom::remove(const std::string& endpointId) {
+    if (!m_host || m_closed || m_failure != Failure::None || !m_room.started ||
+        endpointId == m_endpointId) {
+        return false;
+    }
+    const auto member = std::ranges::find(m_room.members, endpointId, &RoomMember::endpointId);
+    if (member == m_room.members.end()) {
+        return false;
+    }
+    const auto link = std::ranges::find_if(
+        m_links, [&](const auto& row) { return row.second.endpointId == endpointId; });
+    m_cards.erase(endpointId);
+    m_room.members.erase(member);
+    if (link != m_links.end()) {
+        disconnect(link->first);
+    }
+    changed(true);
     return true;
 }
 bool HostedRoom::settings(const RoomSettings& value) {
@@ -490,7 +555,8 @@ HostedRoom::Transport::connectPeer(const std::string& endpointId) {
         for (auto& [id, link] : m_room.m_links) {
             if (link.endpointId == endpointId && !link.announced) {
                 link.announced = true;
-                m_room.m_events.push_back({EventType::Connected, id, {}, {}});
+                m_room.m_events.insert(m_room.m_events.begin(),
+                                       Event{EventType::Connected, id, {}, {}});
                 return id;
             }
         }

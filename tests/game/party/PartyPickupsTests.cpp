@@ -1053,10 +1053,10 @@ TEST_CASE("the chest opener complains only about retail theft eligible pickups",
     const Vec3 spot{10.7f, 10.2f, -60.5f};
     std::array<PlayerRuntime, 2> players;
     players[0].actor.spawn(3, {}, nullptr, spot + Vec3{40, 0, 0}, 0);
+    players[0].departed = GENERATE(false, true);
     players[1].actor.spawn(1, {}, nullptr, spot, 0);
     players[1].actor.save().progress().health = 100;
     players[1].actor.save().progress().inventory.keys = keys;
-
     const auto voiceRoot = test::scratchDirectory("pickup-theft-voice");
     const auto voiceBank = voiceRoot / "audio/WAR";
     const std::array<test::NativeSoundSample, 1> samples{{{48000, std::vector<s16>(48000)}}};
@@ -1094,7 +1094,7 @@ TEST_CASE("the chest opener complains only about retail theft eligible pickups",
     world.setItemOpener(item, 3); // Controller id, not vector index zero.
     PartyPickups pickups;
     pickups.collect(device, players, services);
-    CHECK((audio.barkBacklog() > 0) == complains);
+    CHECK((audio.barkBacklog() > 0) == (complains && !players[0].departed));
     if (kind == ItemKind::Keys) {
         CHECK(players[1].actor.save().progress().inventory.keys == 9);
         CHECK(world.placedItems().item(item).taken == (keys + amount <= 9));

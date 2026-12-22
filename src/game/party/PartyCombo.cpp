@@ -24,9 +24,9 @@ constexpr std::string_view kSeatNode = "DUMMY"; ///< the costume's marker the pa
  * on a floor that does not move, and without Pojo. */
 bool clearToCombo(const PlayerRuntime& runtime) {
     if (runtime.life != PlayerLife::Standing || runtime.departed || runtime.combo.active() ||
-        runtime.capture.active() || runtime.transport.active() || runtime.figure == nullptr ||
-        runtime.floor.object < 0 || (runtime.floor.flags & FloorRiding::kMoving) != 0 ||
-        !runtime.figure->animator().bound()) {
+        runtime.arrival.active() || runtime.capture.active() || runtime.transport.active() ||
+        runtime.figure == nullptr || runtime.floor.object < 0 ||
+        (runtime.floor.flags & FloorRiding::kMoving) != 0 || !runtime.figure->animator().bound()) {
         return false;
     }
     const auto worn = PowerupEffects::of(runtime.actor.save().progress().inventory);

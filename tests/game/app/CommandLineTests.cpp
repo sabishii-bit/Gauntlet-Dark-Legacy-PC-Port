@@ -50,6 +50,13 @@ TEST_CASE("playable netplay probes require a connection scope and an explicit as
     host[6] = "--netplay-invite";
     CHECK(parseCommandLine(host, defaults()).desc.window.title ==
           "Gauntlet Dark Legacy - Netplay Host");
+    host[8] = "--netplay-dropin";
+    const auto dropIn = parseCommandLine(host, defaults());
+    REQUIRE(dropIn.action == CommandLineAction::Run);
+    CHECK(dropIn.options.netplayDropIn);
+    host[6] = "--netplay-room";
+    CHECK(parseCommandLine(host, defaults()).action == CommandLineAction::Fail);
+    CHECK_FALSE(parsed.options.netplayDropIn);
     for (const auto* endpoint : {"https://example.com", "http://127.0.0.1.evil:1234",
                                  "http://127.0.0.1:0", "http://127.0.0.1:65536",
                                  "http://127.0.0.1:123/path", "http://127.0.0.1:123@elsewhere"}) {

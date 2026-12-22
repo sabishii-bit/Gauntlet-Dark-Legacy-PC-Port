@@ -218,7 +218,8 @@ bool TowerShop::localHintReader(const PlayScene& scene) const {
 
 bool TowerShop::departing(const PlayScene& scene, const NativeRollbackDriver& driver) {
     return scene.dialogue().gateway().destination().has_value() ||
-           driver.tentativeTerminal().has_value();
+           (driver.tentativeTerminal() &&
+            driver.tentativeTerminal()->outcome != PlayOutcome::Regroup);
 }
 
 CharacterSave TowerShop::shown(const PlayScene& scene, const NativeRollbackDriver& driver,

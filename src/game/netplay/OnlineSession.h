@@ -16,10 +16,10 @@ namespace gdl::game {
  * tests and the game; it has no HTTP, vendor, renderer or save I/O dependencies.
  * Pump on the owning thread even while loading/paused. RoomService and
  * PeerTransport must outlive this object; their destruction belongs to teardown.
- * One instance represents one room lifetime, with a frozen roster after start. */
+ * One instance represents one room lifetime. */
 class OnlineSession {
 public:
-    enum class Phase : u8 { Joining, Lobby, Starting, Active, Leaving, Closed, Failed };
+    enum class Phase : u8 { Joining, Lobby, Starting, Active, Leaving, Closed, Failed, Waiting };
     enum class Failure : u8 {
         None,
         Admission,
@@ -80,6 +80,23 @@ public:
     bool select(std::span<const CharacterProfile> selections);
     bool ready(bool value = true);
     bool start();
+    usize pendingJoins() const;
+    struct Follower {
+        PacketTransport::Connection connection = 0;
+        bool selected = false;
+    };
+    std::vector<Follower> followers() const;
+    std::optional<MatchParty> joiningProfiles(PacketTransport::Connection connection) const;
+    std::vector<PacketTransport::Event> takeFeed();
+    bool sendFeed(PacketTransport::Connection connection, std::span<const u8> payload);
+    bool reportProgress(f32 progress, std::span<const u8> payload);
+    f32 joinProgress() const { return m_joinProgress; }
+    bool prepareRegroup(u32 scene, const MatchParty& profiles,
+                        std::span<const PacketTransport::Connection> verified);
+    bool prepareTravel(u32 scene, const MatchParty& profiles, bool challengeWon = false,
+                       std::span<const u8> opening = {});
+    bool joiningStage() const;
+    std::span<const u8> joiningOpening() const;
     /** Required before readiness. Only the host supplies rules; guests verify
      * their local content/runtime identity against its offer. No match opens
      * until every peer confirms the complete resolved native setup. */
@@ -124,23 +141,28 @@ public:
     std::vector<MemberLink> memberLinks() const;
     const RoomSnapshot* room() const { return m_room ? &*m_room : nullptr; }
     std::span<const u8> seats() const { return m_seats; }
+    std::span<const CharacterProfile> selections() const { return m_selections; }
     const PartyBootstrap::Party* party() const {
-        return m_party.complete() ? &m_party.party() : nullptr;
+        return m_admittedParty ? &*m_admittedParty
+                               : (m_party.complete() ? &m_party.party() : nullptr);
     }
     MatchSession& match() { return m_match; }
     const MatchSession& match() const { return m_match; }
 
 private:
     using Connection = PacketTransport::Connection;
+    bool prepareMembers(u32 scene, const MatchParty& profiles, std::span<const u8> opening,
+                        MatchTransition transition, std::span<const Connection> verified);
     struct ReadyRequest {
         u64 revision;
         bool value;
     };
     bool admit(RoomSnapshot room, const std::string& endpointId);
-    /** Accepts a started room that only lost members, handling each as its lost link
-     * would be: the host drops it, a guest forgets its direct link. False for any other
-     * change to a started room, which stays a conflict. */
-    bool departed(const RoomSnapshot& next);
+    bool reviseRoster(const RoomSnapshot& next);
+    bool joiningLink(const std::string& endpoint) const;
+    void abandonJoin(const std::string& endpoint);
+    bool joinMessage(Connection connection, const std::string& endpoint, std::span<const u8> bytes);
+    bool advanceJoins(f64 seconds);
     void event(const PacketTransport::Event& event);
     void openMatch();
     bool nativeMessage(Connection connection, std::span<const u8> bytes);
@@ -148,6 +170,7 @@ private:
     bool flushNativeBootstrap();
     void fail(Failure reason);
     void closeLinks();
+    void pruneLinks();
     std::vector<std::string> allowed() const;
     std::vector<std::string> required() const;
 
@@ -169,6 +192,11 @@ private:
     std::vector<PacketTransport::Event> m_earlyParty;
     std::vector<CharacterProfile> m_selections;
     PartyBootstrap m_party;
+    std::optional<MatchParty> m_admittedParty;
+    u64 m_joinEpoch = 0;
+    u64 m_partyEpoch = 0;
+    f32 m_joinProgress = 0;
+    std::vector<PacketTransport::Event> m_feed;
     struct NativeBootstrap;
     std::unique_ptr<NativeBootstrap> m_native;
     f64 m_wait = 0;

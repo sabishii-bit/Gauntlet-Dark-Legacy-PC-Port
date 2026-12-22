@@ -121,6 +121,11 @@ public:
     /** Who is ready on a portal the rest of a party of more than one has yet to reach
      * (DoExit's wait), by place in the party. */
     std::vector<s32> takeWaiting() { return std::exchange(m_wait.waiting, {}); }
+    void forgetVisitor(s32 index) {
+        std::erase(m_wait.waiting, index);
+        std::erase_if(m_wait.visitors,
+                      [index](const auto& visitor) { return visitor.partyIndex == index; });
+    }
     /** The exit `visitor`, one of `party`, stands on, counted as update() counts it for that
      * party: shut ones too, and a secret one while it is shown to the party; never a spent one
      * or one naming no level. None off every exit. */

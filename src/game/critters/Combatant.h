@@ -109,6 +109,16 @@ public:
      * in place of the one with the least time left, the first of those that tie; never for no
      * time at all. */
     void holdHits(s32 key, f32 seconds, s32 partId = -1);
+    void forgetHits(s32 key) {
+        for (auto& wait : m_sim.actor.hitWaits) {
+            if (wait.key == key) {
+                wait = {};
+            }
+        }
+        for (auto& head : children()) {
+            head->forgetHits(key);
+        }
+    }
     /** Whether `key`'s blows still wait on the part `partId`, as CritterNoHit asks: on the part
      * itself, then on its body for a head, or on any of its heads for a body. */
     bool hitWaiting(s32 key, s32 partId = -1) const;

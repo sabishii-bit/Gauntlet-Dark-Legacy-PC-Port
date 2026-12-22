@@ -63,6 +63,13 @@ public:
     void restoreView(const HistoryRecord& saved);
     void clearPresentation();
     void setViewSeat(s32 seat) { m_seats.setViewSeat(seat); }
+    void admit(s32 seat, s32 anchor) {
+        if (soloCameras()) {
+            auto states = m_seats.states();
+            states[static_cast<usize>(seat)] = states[static_cast<usize>(anchor)];
+            m_seats.restore(states);
+        }
+    }
     s32 viewSeat() const { return m_seats.viewSeat(); }
     const TowerCamera& sharedCamera() const { return m_follow; }
     bool overridden() const { return m_viewOverride.has_value(); }

@@ -1,13 +1,10 @@
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cstddef>
-#include <limits>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -16,14 +13,12 @@
 #include "engine/platform/Input.h"
 
 #include "TestSupport.h"
-#include "fixtures/PacketStar.h"
 #include "fixtures/RecordingPacketTransport.h"
 #include "game/camera/CameraMovementLimit.h"
-#include "game/netplay/MatchSessionRoom.h"
 #include "game/netplay/RollbackExchange.h"
+#include "game/netplay/SessionRoom.h"
 #include "game/party/PartyMotion.h"
 #include "game/party/ScriptedMotion.h"
-#include "game/rollback/RollbackSessionHarness.h"
 #include "game/rollback/SessionInputs.h"
 
 namespace {
@@ -32,119 +27,17 @@ using namespace gdl::game;
 using Phase = MatchSession::Phase;
 using Admission = MatchSession::Admission;
 
-/** The host on 99; guest p on p - 1, so peer 2 is connection 1. */
-constexpr test::StarLinks kStar{.host = 99, .guestOffset = -1};
+using Room = test::sessions::Room;
+using Wire = test::sessions::Wire;
 
-using Wire = test::RecordingPacketTransport;
+auto encodeControl(MatchControlKind kind, const MatchContext& context, SeatSet votes = {},
+                   MatchStop stop = MatchStop::None) {
+    return MatchControlPacket::encode({kind, stop, context, votes, 0, {}});
+}
 
-struct Room : test::MatchSessionRoom {
-    /** The tick of the terminal frame each peer has run, which its pending boundary must name;
-     * zero once acknowledged. */
-    std::array<u64, kSlots> completed{};
-    explicit Room(MatchOwners roster = {1, 2, 3, 4}) : MatchSessionRoom(roster, kStar) {
-        std::vector<MatchLink> links;
-        for (u8 peer = 2; peer <= 4; ++peer) {
-            if (present(peer)) {
-                links.push_back({peer, kStar.guest(peer)});
-                const std::array server{MatchLink{1, kStar.host}};
-                REQUIRE(sessions[peer].open(peer, owners, server, 0));
-            }
-        }
-        REQUIRE(sessions[1].open(1, owners, links, 0));
-    }
-    bool loaded(u8 peer) {
-        auto& session = sessions[peer];
-        if (session.phase() != Phase::Loading) {
-            return false;
-        }
-        if (session.context().transition != MatchTransition::Shop &&
-            bound[peer] != session.context().epoch) {
-            if (!inputs[peer].bind(session)) {
-                return false;
-            }
-            bound[peer] = session.context().epoch;
-        }
-        return session.loaded();
-    }
-    bool sample(u8 peer, const SessionInputs::Frame& local = {}) {
-        return inputs[peer].sampleLocal(local);
-    }
-    std::optional<SessionInputs::Frame> advance(u8 peer) { return inputs[peer].advancePlay(); }
-    MatchParty party() const { return MatchSessionRoom::party("TEST"); }
-    /** What a packet delivered at `now` meets: its receiver takes it or finds it stale, then
-     * acknowledges the terminal boundary it waits on. */
-    auto arrival(const MatchSession::Time& now) {
-        return [this, &now](u8 /*source*/, u8 target, PacketTransport::Connection sender,
-                            const Packet& packet) {
-            const auto admitted = sessions[target].receive(sender, packet.bytes, now);
-            REQUIRE((admitted == Admission::Accepted || admitted == Admission::Stale));
-            // This test adapter has already executed the same terminal
-            // frame. Acknowledgment is explicit, not receipt-driven advancement.
-            if (const auto* pending = sessions[target].pendingNativeContext()) {
-                REQUIRE(pending->sourceTick == completed[target]);
-                REQUIRE(sessions[target].completeNativeBoundary(sessions[target].context().epoch,
-                                                                completed[target]));
-                completed[target] = 0;
-            }
-        };
-    }
-    /** Five passes of flush then deliver, all at `now`. */
-    void pump(MatchSession::Time now = MatchSession::Clock::now()) {
-        PacketStar::pump(
-            5, [this, now](u8 peer, Wire& wire) { sessions[peer].flush(wire, now); }, arrival(now));
-    }
-    void completeOne() {
-        const u64 tick = inputs[1].tick();
-        for (u8 peer = 1; peer <= 4; ++peer) {
-            if (present(peer)) {
-                REQUIRE(sample(peer));
-            }
-        }
-        pump();
-        for (u8 peer = 1; peer <= 4; ++peer) {
-            if (present(peer)) {
-                REQUIRE(inputs[peer].advance());
-                REQUIRE(inputs[peer].submitBoundaryDigest());
-                completed[peer] = tick;
-            }
-        }
-        pump();
-        for (u8 peer = 1; peer <= 4; ++peer) {
-            if (present(peer)) {
-                REQUIRE(inputs[peer].completeBoundary());
-            }
-        }
-    }
-    void ready(MatchTransition transition = MatchTransition::Start, u32 scene = 7,
-               bool challengeWon = false) {
-        const auto profiles = party();
-        const bool checkpointed = transition == MatchTransition::Travel ||
-                                  transition == MatchTransition::SecretEnter ||
-                                  transition == MatchTransition::SecretReturn;
-        if (checkpointed) {
-            completeOne();
-        }
-        REQUIRE(sessions[1].prepare(scene, transition, checkpointed ? &profiles : nullptr, nullptr,
-                                    challengeWon));
-        pump();
-        for (u8 peer = 1; peer <= 4; ++peer) {
-            if (present(peer)) {
-                REQUIRE(sessions[peer].phase() == Phase::Loading);
-                REQUIRE(loaded(peer));
-            }
-        }
-        pump();
-        for (u8 peer = 1; peer <= 4; ++peer) {
-            if (present(peer)) {
-                REQUIRE(sessions[peer].phase() == Phase::Running);
-            }
-        }
-    }
-};
 std::vector<u8> message(const MatchSession& session, MatchControlKind kind,
                         MatchStop stop = MatchStop::None, u8 votes = 0) {
-    const auto bytes =
-        MatchControlPacket::encode({kind, stop, session.context(), SeatSet::fromBits(votes)});
+    const auto bytes = encodeControl(kind, session.context(), SeatSet::fromBits(votes), stop);
     REQUIRE(bytes);
     return *bytes;
 }
@@ -301,7 +194,7 @@ TEST_CASE("match control has an exact bounded versioned encoding", "[netplay][ma
     SECTION("zero epoch") {
         context.epoch = 0;
     }
-    CHECK_FALSE(MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, context}));
+    CHECK_FALSE(encodeControl(MatchControlKind::Prepare, context));
 }
 
 TEST_CASE("match control packets keep their byte layout", "[netplay][match-session]") {
@@ -321,7 +214,7 @@ TEST_CASE("match control packets keep their byte layout", "[netplay][match-sessi
     const auto bytes = MatchControlPacket::encode(control);
     REQUIRE(bytes);
     constexpr std::string_view kControl = "47444c54"         // magic
-                                          "08090000"         // version, drop, stop, votes
+                                          "0b090000"         // version, drop, stop, votes
                                           "8877665544332211" // epoch
                                           "34120000"         // scene
                                           "3c000201"         // tick rate, input lead, travel
@@ -354,7 +247,7 @@ TEST_CASE("match control seat votes and peer sets keep their byte layout",
     const auto voteBytes = MatchControlPacket::encode(vote);
     REQUIRE(voteBytes);
     constexpr std::string_view kVote = "47444c54"                         // magic
-                                       "08060005"                         // version, vote, votes
+                                       "0b060005"                         // version, vote, votes
                                        "0300000000000000"                 // epoch
                                        "34120000"                         // scene
                                        "3c000100"                         // tick rate, lead, start
@@ -377,7 +270,7 @@ TEST_CASE("match control seat votes and peer sets keep their byte layout",
     const auto resyncBytes = MatchControlPacket::encode(resync);
     REQUIRE(resyncBytes);
     constexpr std::string_view kResync = "47444c54"         // magic
-                                         "08070000"         // version, resync
+                                         "0b070000"         // version, resync
                                          "0300000000000000" // epoch
                                          "34120000"         // scene
                                          "3c000100"         // tick rate, lead, start
@@ -525,22 +418,19 @@ TEST_CASE("secret result flags are bounded host context and secret entries have 
         context.sourceEpoch = transition == MatchTransition::Start ? 0 : 1;
         context.sourceTick = transition == MatchTransition::Start ? 0 : 1;
         context.challengeWon = false;
-        CHECK(MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, context})
-                  .has_value() == (transition != MatchTransition::Resume));
+        CHECK(encodeControl(MatchControlKind::Prepare, context).has_value() ==
+              (transition != MatchTransition::Resume));
         context.challengeWon = true;
-        const auto encoded =
-            MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, context});
+        const auto encoded = encodeControl(MatchControlKind::Prepare, context);
         CHECK(encoded.has_value() == (transition == MatchTransition::SecretReturn));
         context.challengeWon = false;
-        const auto vote = MatchControlPacket::encode(
-            {MatchControlKind::MovieSkipVote, MatchStop::None, context, SeatSet::of(0)});
+        const auto vote = encodeControl(MatchControlKind::MovieSkipVote, context, SeatSet::of(0));
         CHECK(vote.has_value() ==
               (transition == MatchTransition::Start || transition == MatchTransition::Travel));
     }
     context.transition = MatchTransition::SecretReturn;
     context.challengeWon = true;
-    const auto encoded =
-        MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, context});
+    const auto encoded = encodeControl(MatchControlKind::Prepare, context);
     REQUIRE(encoded);
     REQUIRE(encoded->size() == MatchControlPacket::kBytes);
     CHECK((*encoded)[44] == 1);
@@ -586,12 +476,10 @@ TEST_CASE("secret enter and return form fresh authenticated checkpoint epochs wi
     CHECK(guest.context().epoch == startEpoch + 2);
     auto forged = guest.context();
     forged.challengeWon = !won;
-    const auto forgedPrepare =
-        MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, forged});
+    const auto forgedPrepare = encodeControl(MatchControlKind::Prepare, forged);
     REQUIRE(forgedPrepare);
     CHECK(host.receive(1, *forgedPrepare) == Admission::WrongPeer);
-    const auto forgedReady =
-        MatchControlPacket::encode({MatchControlKind::Ready, MatchStop::None, forged});
+    const auto forgedReady = encodeControl(MatchControlKind::Ready, forged);
     REQUIRE(forgedReady);
     CHECK(host.receive(1, *forgedReady) == Admission::Stale);
     CHECK(host.context().challengeWon == won);
@@ -628,8 +516,7 @@ TEST_CASE("secret transitions require running gameplay and cannot leave a shop",
         ++context.epoch;
         context.sourceTick = 0; // Shop has no native scene frame.
         context.transition = transition;
-        const auto packet =
-            MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, context});
+        const auto packet = encodeControl(MatchControlKind::Prepare, context);
         REQUIRE(packet);
         CHECK(guest.receive(99, *packet) == Admission::WrongPhase);
     }
@@ -703,11 +590,10 @@ TEST_CASE("movie skip masks cannot vote for empty seats or another peer's player
     CHECK(host.movieSkipVotes().empty());
     CHECK_FALSE(host.requestMovieSkip(2));
     for (const u8 mask : std::array<u8, 4>{0, 4, 16, 255}) {
-        CHECK_FALSE(MatchControlPacket::encode({MatchControlKind::MovieSkipVote, MatchStop::None,
-                                                host.context(), SeatSet::fromBits(mask)}));
+        CHECK_FALSE(encodeControl(MatchControlKind::MovieSkipVote, host.context(),
+                                  SeatSet::fromBits(mask)));
     }
-    CHECK_FALSE(MatchControlPacket::encode(
-        {MatchControlKind::Ready, MatchStop::None, host.context(), SeatSet::of(0)}));
+    CHECK_FALSE(encodeControl(MatchControlKind::Ready, host.context(), SeatSet::of(0)));
     REQUIRE(host.requestMovieSkip(0));
     REQUIRE(guest.requestMovieSkip(1));
     room.pump();
@@ -888,8 +774,6 @@ TEST_CASE("local devices map to frozen global seats without UI pointers",
           "[netplay][match-session][controls][multiplayer]") {
     Room room({1, 2, 1, 2});
     room.ready();
-    auto& host = room.sessions[1];
-    auto& guest = room.sessions[2];
     SessionInputs::Frame local;
     const Input devices;
     local[0].move = {{1, 0}, 1};
@@ -967,7 +851,6 @@ TEST_CASE("ready input sampling leaves the caller's attack levels unchanged",
     const bool pressed = GENERATE(false, true);
     Room room({1, 2, 0, 0});
     room.ready();
-    auto& guest = room.sessions[2];
     SessionInputs::Frame input{};
     input[0].attack = held;
     input[0].attackPressed = pressed;
@@ -977,307 +860,6 @@ TEST_CASE("ready input sampling leaves the caller's attack levels unchanged",
     CHECK(room.inputs[2].inputs().redundantInputs().front().held(CommandHeld::Attack) == held);
     CHECK(room.inputs[2].inputs().redundantInputs().front().pressed(CommandPress::Attack) ==
           pressed);
-}
-
-TEST_CASE("a guest still loading a later stage at the deadline is dropped and the rest go on",
-          "[netplay][match-session][drop]") {
-    Room room({1, 2, 3, 0});
-    room.ready();
-    room.completeOne();
-    auto& host = room.sessions[1];
-    const auto profiles = room.party();
-    REQUIRE(host.prepare(8, MatchTransition::Travel, &profiles));
-    room.pump();
-    REQUIRE(room.loaded(1));
-    REQUIRE(room.loaded(2));
-    room.pump(); // peer three never loads: minimised, or hung
-    REQUIRE(host.phase() == Phase::Loading);
-    host.update(MatchSession::kLoadTimeout);
-    CHECK(host.phase() == Phase::Running);
-    CHECK(host.dropped(3));
-    room.pump();
-    CHECK(room.sessions[2].phase() == Phase::Running);
-    CHECK(room.sessions[2].dropped(3));
-    CHECK(room.sessions[3].phase() == Phase::Stopped);
-    CHECK(room.sessions[3].stopReason() == MatchStop::Left);
-}
-
-TEST_CASE("play begun by a guest's last word counts everyone as heard from then",
-          "[netplay][match-session][drop]") {
-    // The host has loaded and waits; the last guest's Ready comes long after, as when the
-    // host's own load ran past the others'. Nobody is silent the moment play begins.
-    Room room({1, 2, 0, 0});
-    const MatchSession::Time loadedAt{};
-    REQUIRE(room.sessions[1].prepare(7));
-    room.pump(loadedAt);
-    REQUIRE(room.sessions[2].phase() == Phase::Loading);
-    room.sessions[1].update(0, loadedAt);
-    REQUIRE(room.loaded(1));
-    REQUIRE(room.loaded(2));
-    const auto readyAt = loadedAt + std::chrono::seconds{16};
-    // One poll brings the guest's heartbeat and then the Ready that completes the barrier.
-    room.sessions[2].flush(room.wires[2], readyAt);
-    auto sent = std::move(room.wires[2].sent);
-    room.wires[2].sent.clear();
-    std::ranges::stable_partition(
-        sent, [](const auto& packet) { return RollbackExchange::recognizes(packet.bytes); });
-    REQUIRE(RollbackExchange::recognizes(sent.front().bytes));
-    for (const auto& packet : sent) {
-        const auto admitted = room.sessions[1].receive(1, packet.bytes, readyAt);
-        REQUIRE((admitted == Admission::Accepted || admitted == Admission::Stale));
-    }
-    REQUIRE(room.sessions[1].phase() == Phase::Running);
-    CHECK(room.sessions[1].quietPeers(MatchSession::kQuietAfter, readyAt).empty());
-    CHECK(room.sessions[1].quietSeconds(readyAt) < MatchSession::kQuietAfter);
-}
-
-TEST_CASE("load timeout aborts even before the prepare message reaches a guest",
-          "[netplay][match-session]") {
-    Room room({1, 2, 0, 0});
-    auto& host = room.sessions[1];
-    REQUIRE(host.prepare(7));
-    host.update(-1);
-    host.update(std::numeric_limits<f64>::quiet_NaN());
-    host.update(std::numeric_limits<f64>::infinity());
-    host.update(MatchSession::kLoadTimeout - 0.5);
-    CHECK(host.phase() == Phase::Loading);
-    host.update(0.5);
-    CHECK(host.phase() == Phase::Stopped);
-    CHECK(host.stopReason() == MatchStop::LoadTimeout);
-    room.pump();
-    CHECK(room.sessions[2].phase() == Phase::Stopped);
-    CHECK(room.sessions[2].stopReason() == MatchStop::LoadTimeout);
-}
-
-TEST_CASE("a guest's lost link drops it while the host and the rest carry on",
-          "[netplay][match-session][drop]") {
-    Room room;
-    room.ready();
-    auto& host = room.sessions[1];
-    auto guestStop = MatchStop::Disconnected;
-    SECTION("running") {}
-    SECTION("loading next stage") {
-        room.completeOne();
-        const auto profiles = room.party();
-        REQUIRE(host.prepare(8, MatchTransition::Travel, &profiles));
-        room.pump();
-        guestStop = MatchStop::TransportFailure; // its retained source certificate fails
-    }
-    REQUIRE(host.disconnected(1)); // remote peer 2, NOT host peer 1
-    CHECK(host.dropped(2));
-    CHECK(host.phase() != Phase::Stopped);
-    CHECK_FALSE(room.sessions[2].disconnected(99)); // its host is gone
-    room.pump();
-    CHECK(room.sessions[2].phase() == Phase::Stopped);
-    CHECK(room.sessions[2].stopReason() == guestStop);
-    for (const u8 peer : {u8{1}, u8{3}, u8{4}}) {
-        CAPTURE(peer);
-        CHECK(room.sessions[peer].phase() != Phase::Stopped);
-        CHECK(room.sessions[peer].dropped(2));
-        CHECK_FALSE(room.sessions[peer].dropped(3));
-        const auto drops = room.sessions[peer].takeDrops();
-        REQUIRE(drops.size() == 1);
-        CHECK(drops.front().peer == 2);
-        CHECK(room.sessions[peer].takeDrops().empty());
-        REQUIRE(room.sessions[peer].dropsFor(drops.front().epoch).size() == 1);
-        CHECK(room.sessions[peer].dropsFor(drops.front().epoch).front().tick == drops.front().tick);
-        CHECK(room.sessions[peer].dropsFor(drops.front().epoch + 1).front().tick == 1);
-        CHECK((room.inputs[peer].inputs().suspend(2, drops.front().tick) ||
-               room.sessions[peer].phase() == Phase::Loading));
-    }
-    CHECK_FALSE(host.drop(2)); // once
-    CHECK_FALSE(host.drop(1)); // never the host
-}
-
-TEST_CASE("send detects a closed guest before its disconnect event without stopping the match",
-          "[netplay][match-session][drop][send-disconnect]") {
-    const auto result =
-        GENERATE(PacketTransport::SendResult::Disconnected, PacketTransport::SendResult::Invalid);
-    Room room({1, 2, 3, 0});
-    room.ready();
-    REQUIRE(room.sample(1));
-    auto& host = room.sessions[1];
-    auto& wire = room.wires[1];
-    REQUIRE(host.queuedControls() == 0);
-    wire.faultConnection = 1; // guest 2; guest 3's connection is healthy
-    wire.result = result;
-    host.flush(wire);
-    if (result == PacketTransport::SendResult::Invalid) {
-        CHECK(host.phase() == Phase::Stopped);
-        CHECK(host.stopReason() == MatchStop::TransportFailure);
-        CHECK_FALSE(host.dropped(2));
-        return;
-    }
-    REQUIRE(host.phase() == Phase::Running);
-    REQUIRE(host.dropped(2));
-    CHECK_FALSE(host.dropped(3));
-    CHECK(host.disconnected(1)); // the delayed provider event is harmless
-    host.flush(wire);
-    REQUIRE_FALSE(wire.sent.empty());
-    for (const auto& packet : wire.sent) {
-        REQUIRE(packet.connection == 2);
-        CHECK(room.sessions[3].receive(99, packet.bytes) == Admission::Accepted);
-    }
-    CHECK(host.phase() == Phase::Running);
-    CHECK(room.sessions[3].phase() == Phase::Running);
-    CHECK(room.sessions[3].dropped(2));
-}
-
-TEST_CASE("a send-time guest departure can retire the draining source exchange safely",
-          "[netplay][match-session][drop][send-disconnect]") {
-    Room room({1, 2, 0, 0});
-    room.ready();
-    room.completeOne();
-    auto& host = room.sessions[1];
-    const auto profiles = room.party();
-    REQUIRE(host.prepare(8, MatchTransition::Travel, &profiles));
-    room.pump();
-    REQUIRE(room.loaded(1));
-    REQUIRE(host.phase() == Phase::Loading);
-    REQUIRE(host.queuedControls() == 0);
-    room.wires[1].result = PacketTransport::SendResult::Disconnected;
-    host.flush(room.wires[1]);
-    CHECK(host.dropped(2));
-    CHECK(host.phase() == Phase::Running);
-    CHECK(host.disconnected(1));
-    host.flush(room.wires[1]);
-    CHECK(host.phase() == Phase::Running);
-}
-
-TEST_CASE("a guest detecting its host closure in send still stops the match",
-          "[netplay][match-session][drop][send-disconnect]") {
-    Room room({1, 2, 0, 0});
-    room.ready();
-    REQUIRE(room.sample(2));
-    room.wires[2].result = PacketTransport::SendResult::Disconnected;
-    room.sessions[2].flush(room.wires[2]);
-    CHECK(room.sessions[2].phase() == Phase::Stopped);
-    CHECK_FALSE(room.sessions[2].dropped(1));
-}
-
-TEST_CASE("a dropped guest's shop messages never hold up the rest of the shop",
-          "[netplay][match-session][drop][online-shop]") {
-    Room room({1, 2, 3, 0});
-    room.ready();
-    room.completeOne();
-    auto& host = room.sessions[1];
-    const auto party = room.party();
-    ShopSetup setup;
-    setup.source = 7;
-    setup.destination = 8;
-    setup.maxima = {1000, 100, 1000};
-    REQUIRE(host.prepare(7, MatchTransition::Shop, &party, &setup));
-    // The setup waits for each guest when guest two's link closes.
-    REQUIRE(host.shop().outgoing().size() == 2);
-    REQUIRE(host.disconnected(1));
-    REQUIRE(host.dropped(2));
-    // As the provider does, a connection it does not hold refuses every send.
-    struct Provider final : PacketTransport {
-        usize shopPackets = 0;
-        usize refused = 0;
-        SendResult send(Connection connection, std::span<const u8> bytes,
-                        Delivery /*delivery*/) override {
-            if (connection != 2) {
-                ++refused;
-                return SendResult::Disconnected;
-            }
-            if (ShopSync::recognizes(bytes)) {
-                ++shopPackets;
-            }
-            return SendResult::Sent;
-        }
-        std::vector<Event> poll() override { return {}; }
-        std::optional<Statistics> statistics(Connection /*connection*/) const override {
-            return std::nullopt;
-        }
-        void close(Connection /*connection*/) override {}
-    } provider;
-    for (u32 attempt = 0; attempt < 3; ++attempt) {
-        host.flush(provider);
-    }
-    CHECK(provider.refused == 0);
-    CHECK(host.shop().outgoing().empty());
-    CHECK(provider.shopPackets == 1); // guest three's setup
-    // Every later step still names the dropped guest; its copy is let go each time.
-    const auto step = host.shop().advance();
-    REQUIRE(step);
-    REQUIRE(host.shop().publish(*step));
-    host.flush(provider);
-    CHECK(provider.refused == 0);
-    CHECK(host.shop().outgoing().empty());
-    CHECK(provider.shopPackets == 2);
-    CHECK(host.phase() == Phase::Loading);
-}
-
-TEST_CASE("a dropped guest holds none of the shops the host opens after its drop",
-          "[netplay][match-session][drop][online-shop]") {
-    const bool earlier = GENERATE(false, true);
-    CAPTURE(earlier);
-    Room room({1, 2, 0, 0});
-    room.ready();
-    room.completeOne();
-    auto& host = room.sessions[1];
-    const auto party = room.party();
-    ShopSetup setup;
-    setup.source = 7;
-    setup.destination = 8;
-    setup.maxima = {1000, 100, 1000};
-    // Dropped in the level before, or while the shop loads.
-    if (earlier) {
-        REQUIRE(host.disconnected(1));
-    }
-    REQUIRE(host.prepare(7, MatchTransition::Shop, &party, &setup));
-    if (!earlier) {
-        REQUIRE(host.disconnected(1));
-    }
-    REQUIRE(host.dropped(2));
-    CHECK_FALSE(host.shop().finished());
-    REQUIRE(host.shop().finish());
-    CHECK(host.shop().finished()); // the host's own lane was the last one owed
-}
-
-TEST_CASE("a guest dropped mid-shop leaves its lane at the host's next step on every peer",
-          "[netplay][match-session][drop][online-shop]") {
-    Room room({1, 2, 3, 0});
-    room.ready();
-    room.completeOne();
-    auto& host = room.sessions[1];
-    auto& guest = room.sessions[2];
-    const auto party = room.party();
-    ShopSetup setup;
-    setup.source = 7;
-    setup.destination = 8;
-    setup.maxima = {1000, 100, 1000};
-    REQUIRE(host.prepare(7, MatchTransition::Shop, &party, &setup));
-    const auto epoch = host.context().epoch;
-    for (u32 step = 0; step < 3; ++step) {
-        const auto ran = host.shop().advance();
-        REQUIRE(ran);
-        REQUIRE(host.shop().publish(*ran));
-    }
-    REQUIRE(host.disconnected(2)); // guest three's link closes after the third step
-    REQUIRE(host.dropped(3));
-    const auto drops = host.dropsFor(epoch);
-    REQUIRE(drops.size() == 1);
-    CHECK(drops.front().tick == 4);
-    CHECK_FALSE(host.shopLaneGone(3, epoch, 2));
-    CHECK(host.shopLaneGone(3, epoch, 3));
-    CHECK_FALSE(host.shopLaneGone(2, epoch, 3));
-    // Controls go out ahead of shop steps, so the drop reaches guest two before the steps the
-    // host ran with the lane still open; guest two still ends it only from the fourth.
-    host.flush(room.wires[1]);
-    const auto sent = std::move(room.wires[1].sent);
-    room.wires[1].sent.clear();
-    for (const auto& packet : sent) {
-        if (packet.connection == 1) {
-            const auto admitted = guest.receive(99, packet.bytes);
-            CHECK((admitted == Admission::Accepted || admitted == Admission::Stale));
-        }
-    }
-    REQUIRE(guest.dropped(3));
-    CHECK(guest.dropsFor(epoch) == drops);
-    CHECK_FALSE(guest.shopLaneGone(3, epoch, 2));
-    CHECK(guest.shopLaneGone(3, epoch, 3));
 }
 
 TEST_CASE("transport send failure terminates loading instead of pretending a start succeeded",
@@ -1297,8 +879,6 @@ TEST_CASE("match lifecycle drives real four player movement events and one share
           "[netplay][match-session][multiplayer][party-motion]") {
     Room room({1, 2, 2, 1});
     room.ready();
-    auto& host = room.sessions[1];
-    auto& guest = room.sessions[2];
     WorldCollision collision;
     CollisionTriangle first;
     first.vertices = {Vec3{-200, 0, -200}, Vec3{200, 0, -200}, Vec3{200, 0, 200}};
@@ -1370,124 +950,3 @@ TEST_CASE("match lifecycle drives real four player movement events and one share
     }
 }
 } // namespace
-
-TEST_CASE("a guest's direct links feed the input exchange and nothing else",
-          "[netplay][match-session][direct-link]") {
-    const MatchOwners owners{1, 2, 3, 0};
-    const std::array star{MatchLink{1, 99}};
-    const std::array hostStar{MatchLink{2, 1}, MatchLink{3, 2}};
-    // The host has none; the host is never a direct peer; owners only, one link each,
-    // on a connection of its own.
-    CHECK_FALSE(MatchSession{}.open(1, owners, hostStar, 1, std::array{MatchLink{3, 5}}));
-    CHECK_FALSE(MatchSession{}.open(2, owners, star, 1, std::array{MatchLink{1, 5}}));
-    CHECK_FALSE(MatchSession{}.open(2, owners, star, 1, std::array{MatchLink{4, 5}}));
-    CHECK_FALSE(MatchSession{}.open(2, owners, star, 1, std::array{MatchLink{3, 99}}));
-    CHECK_FALSE(
-        MatchSession{}.open(2, owners, star, 1, std::array{MatchLink{3, 5}, MatchLink{3, 6}}));
-    MatchSession guest;
-    REQUIRE(guest.open(2, owners, star, 1, std::array{MatchLink{3, 5}}));
-    CHECK(guest.directLinks() == 1);
-    // Only input packets are taken from a direct link; the host still says everything else.
-    const std::vector<u8> stray{1, 2, 3, 4};
-    CHECK(guest.receive(5, stray) == MatchSession::Admission::WrongPeer);
-    const auto inputs = RollbackExchange::encode({1, 3, 1, {}, {}, 1});
-    REQUIRE(inputs);
-    CHECK(guest.receive(5, *inputs) == MatchSession::Admission::Stale); // routed; no stream yet
-    CHECK(guest.receive(6, *inputs) == MatchSession::Admission::WrongPeer);
-    guest.directLost(5);
-    CHECK(guest.directLinks() == 0);
-    CHECK(guest.receive(5, *inputs) == MatchSession::Admission::WrongPeer);
-    CHECK(guest.phase() == MatchSession::Phase::Lobby);
-}
-
-TEST_CASE("a peer's inputs are carried on the link the match opened with, or come relayed",
-          "[netplay][match-session][peer-links]") {
-    const MatchOwners owners{1, 2, 3, 0};
-    const MatchSession offline;
-    for (u8 peer = 0; peer <= 5; ++peer) {
-        CHECK_FALSE(offline.directCarrier(peer));
-    }
-    MatchSession host;
-    REQUIRE(host.open(1, owners, std::array{MatchLink{2, 1}, MatchLink{3, 2}}, 1));
-    CHECK_FALSE(host.directCarrier(1)); // itself
-    CHECK(host.directCarrier(2) == 1);
-    CHECK(host.directCarrier(3) == 2);
-    CHECK_FALSE(host.directCarrier(4)); // nobody plays there
-    CHECK_FALSE(host.directCarrier(0));
-    CHECK_FALSE(host.directCarrier(5));
-    MatchSession linked;
-    REQUIRE(linked.open(2, owners, std::array{MatchLink{1, 99}}, 1, std::array{MatchLink{3, 5}}));
-    CHECK(linked.directCarrier(1) == 99);
-    CHECK_FALSE(linked.directCarrier(2));
-    CHECK(linked.directCarrier(3) == 5);
-    linked.directLost(5);
-    CHECK_FALSE(linked.directCarrier(3)); // the host relays that guest from here
-    CHECK(linked.directCarrier(1) == 99);
-    MatchSession relayed;
-    REQUIRE(relayed.open(3, owners, std::array{MatchLink{1, 99}}, 1));
-    CHECK(relayed.directCarrier(1) == 99);
-    CHECK_FALSE(relayed.directCarrier(2));
-    for (u8 peer = 1; peer <= 4; ++peer) {
-        CHECK_FALSE(host.originAge(peer)); // no stage's inputs flow yet
-        CHECK_FALSE(linked.originAge(peer));
-    }
-}
-
-TEST_CASE("a dropped guest's inputs reach nobody and its arrival age stays measured for the rest",
-          "[netplay][match-session][peer-links][drop]") {
-    Room room;
-    room.ready();
-    for (u8 peer = 1; peer <= 4; ++peer) {
-        REQUIRE(room.sample(peer));
-    }
-    room.pump();
-    auto& host = room.sessions[1];
-    for (u8 peer = 2; peer <= 4; ++peer) {
-        CHECK(host.directCarrier(peer) == kStar.guest(peer));
-        CHECK(host.originAge(peer));
-        CHECK(room.sessions[peer].directCarrier(1) == kStar.host);
-        CHECK(room.sessions[peer].originAge(1));
-    }
-    CHECK_FALSE(host.originAge(1)); // its own
-    REQUIRE(host.disconnected(kStar.guest(2)));
-    room.pump();
-    CHECK_FALSE(host.directCarrier(2));
-    CHECK(host.directCarrier(3) == kStar.guest(3));
-    CHECK_FALSE(room.sessions[3].directCarrier(2));
-    CHECK(room.sessions[3].directCarrier(1) == kStar.host);
-}
-
-TEST_CASE("a drop made once the host prepares reaches a guest still finishing the stage",
-          "[netplay][match-session][online-shop][drop]") {
-    Room room({1, 2, 3, 0});
-    room.ready();
-    room.completeOne();
-    auto& host = room.sessions[1];
-    auto& guest = room.sessions[3];
-    const auto party = room.party();
-    ShopSetup setup;
-    setup.source = 7;
-    setup.destination = 8;
-    REQUIRE(host.prepare(7, MatchTransition::Shop, &party, &setup));
-    REQUIRE(host.disconnected(1)); // guest two leaves as the tally begins
-    host.flush(room.wires[1]);
-    const auto sent = std::move(room.wires[1].sent);
-    room.wires[1].sent.clear();
-    // Prepare, the profiles, the drop and the shop setup arrive in one batch, before guest
-    // three has finished the stage it is leaving.
-    for (const auto& packet : sent) {
-        if (packet.connection == 2) {
-            const auto admitted = guest.receive(99, packet.bytes);
-            CHECK((admitted == Admission::Accepted || admitted == Admission::Stale));
-        }
-    }
-    REQUIRE(guest.pendingNativeContext());
-    CHECK(guest.dropped(2));
-    CHECK(guest.dropsFor(guest.context().epoch).empty()); // not in the stage it finishes
-    REQUIRE(guest.completeNativeBoundary(guest.context().epoch, room.completed[3]));
-    REQUIRE(guest.context() == host.context());
-    const auto drops = guest.dropsFor(guest.context().epoch);
-    REQUIRE(drops.size() == 1);
-    CHECK(drops.front().peer == 2);
-    CHECK(drops.front().tick == host.dropsFor(host.context().epoch).front().tick);
-}

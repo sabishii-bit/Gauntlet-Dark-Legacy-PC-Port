@@ -35,6 +35,7 @@ add_executable(gameplayregressions
     game/shop/ShopTests.cpp game/characters/AutoSaveTests.cpp
     game/level/SecretChallengeTests.cpp game/scenes/PlaySceneChallengeTests.cpp
     game/audio/LevelSoundscapeTests.cpp game/scenes/PlaySceneAmbienceTests.cpp
+    game/audio/LevelSoundscapeDepartureTests.cpp
     game/scenes/PlaySceneSwitchTests.cpp game/level/TriggerCuesTests.cpp
     engine/world/WorldAnimatorTests.cpp
     fixtures/NativeModelFixture.cpp fixtures/ReferenceObj.cpp fixtures/NativeSoundBank.cpp)
@@ -57,6 +58,7 @@ add_executable(playerformtests game/party/PojoTests.cpp game/party/PojoVoiceTest
     game/party/PlayerAttacksBlowPathsTests.cpp
     game/party/PartyPickupsTests.cpp ${GDL_PLAY_SCENE_TESTS}
     game/characters/CharacterProfileTests.cpp
+    game/characters/CharacterProfileOpeningTests.cpp
     game/party/PowerupCompanionTests.cpp fixtures/NativeModelFixture.cpp
     fixtures/ReferenceObj.cpp fixtures/NativeSoundBank.cpp)
 target_link_libraries(playerformtests PRIVATE gdl::game Catch2::Catch2WithMain)
@@ -76,6 +78,9 @@ if(GDL_ENABLE_NETPLAY)
         engine/io/Sha256Tests.cpp game/netplay/AssetDigestTests.cpp
         game/netplay/NativeTreeCheckTests.cpp game/online/NetplayMenuTests.cpp
         game/netplay/HostedRoomTests.cpp game/netplay/OnlineSessionTests.cpp
+        game/netplay/HostedRoomLateJoinTests.cpp game/netplay/HostAloneSessionTests.cpp
+        game/netplay/OnlineJoinTests.cpp
+        game/app/SessionNoticeObserverTests.cpp
         game/app/CommandLineTests.cpp)
     target_link_libraries(netplaytests PRIVATE gdl::game gdl::engine_net Catch2::Catch2WithMain)
     gdl_add_debug_reports(netplaytests)
@@ -90,6 +95,10 @@ if(GDL_ENABLE_NETPLAY)
         engine/world/TreeModelTests.cpp
         game/rollback/ShotIdentityTests.cpp
         game/party/PlayerArsenalTests.cpp
+        game/rollback/InputJournalTests.cpp
+        game/audio/LevelSoundscapeDepartureTests.cpp
+        game/scenes/play/PlayPartyFacadeTests.cpp
+        game/party/PartyPickupsTests.cpp
         game/party/PotionEmissionTests.cpp
         game/party/PotionFlightTests.cpp
         game/enemies/OpponentPlacementsTests.cpp
@@ -166,6 +175,9 @@ if(GDL_ENABLE_NETPLAY)
         game/rollback/InputCommandTests.cpp
         game/rollback/InputTimelineTests.cpp game/rollback/SessionInputsTests.cpp
         game/netplay/MatchSessionTests.cpp game/netplay/ShopSyncTests.cpp game/players/CursorAimTests.cpp
+        game/netplay/MatchControlTests.cpp
+        game/netplay/MatchSessionMembershipTests.cpp
+        game/netplay/MatchSessionDropTests.cpp
         game/party/PartyMotionTests.cpp game/party/PartyFiguresTests.cpp
         game/party/FloorRidingTests.cpp
         game/party/PlayerAttacksTests.cpp game/enemies/EnemiesTests.cpp
@@ -182,20 +194,55 @@ if(GDL_ENABLE_NETPLAY)
     endif()
     set_target_properties(netplayplaytests PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>")
     # Actual gameplay, independent-process determinism observations; no replicas.
-    add_executable(nativeprobe game/rollback/NativeSimulationProbe.cpp game/rollback/NativeProbeLink.cpp)
-    target_link_libraries(nativeprobe PRIVATE gdl::game gdl::mods gdl::engine_net)
+    find_package(lz4 CONFIG REQUIRED)
+    set(GDL_STAGE_PROBE
+        game/rollback/ProbeOptionsBuilder.cpp
+        game/rollback/ProbeWorkloadFactory.cpp
+        game/rollback/StageOpeningJsonAdapter.cpp
+        game/rollback/StageChainProbeBuilder.cpp
+        game/rollback/StageFollowerFacade.cpp
+        game/rollback/LoadTimingCommand.cpp)
+    add_executable(nativeprobe game/rollback/NativeSimulationProbe.cpp game/rollback/NativeProbeLink.cpp
+        ${GDL_STAGE_PROBE})
+    target_link_libraries(nativeprobe PRIVATE gdl::game gdl::mods gdl::engine_net lz4::lz4)
+    if(MSVC)
+        target_link_options(nativeprobe PRIVATE /STACK:16777216)
+    endif()
     target_include_directories(nativeprobe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_definitions(nativeprobe PRIVATE
         GDL_TEST_ASSET_DIR="${GDL_ASSET_DIR}" GDL_TEST_DATA_DIR="${GDL_DATA_DIR}")
     gdl_apply_compiler_options(nativeprobe)
     set_target_properties(nativeprobe PROPERTIES RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>")
     target_sources(netplayplaytests PRIVATE game/level/SimulationSeedTests.cpp
+        game/menu/PauseInvitationTests.cpp
+        game/audio/SceneSoundEventsTests.cpp
+        game/party/PlayerNativeStateTests.cpp
+        game/enemies/EnemiesDeathTests.cpp
         game/scenes/NativePresentationReadinessTests.cpp
         game/rollback/HintInputCommandTests.cpp game/rollback/NativeHintInputTests.cpp
         game/rollback/ShopOrderCommandTests.cpp game/rollback/NativeShopOrderTests.cpp
         game/netplay/NativeAgreementSceneTests.cpp
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineNativeBootstrapTests.cpp game/online/NativeOnlinePlayTests.cpp
+        game/online/StageOpeningBuilderTests.cpp
+        game/online/StageOpeningProfileTests.cpp
+        game/online/StageFollowerTests.cpp
+        game/online/NativeCullTests.cpp
+        game/scenes/PlaySceneAdmissionTests.cpp
+        game/online/NativeStageJoinTests.cpp
+        game/online/TravelOpeningTests.cpp
+        game/online/NativeRollbackFollowerTests.cpp
+        game/rollback/RollbackFollowerTests.cpp
+        game/online/NativeHostAloneTests.cpp
+        game/online/SecretReturnCommandTests.cpp
+        game/online/StageFollowerSecretTests.cpp
+        ${GDL_STAGE_PROBE}
+        game/rollback/ProbeOptionsBuilderTests.cpp
+        game/rollback/ProbeWorkloadFactoryTests.cpp
+        game/rollback/StageOpeningJsonAdapterTests.cpp
+        game/rollback/StageChainProbeBuilderTests.cpp
+        game/rollback/StageFollowerFacadeTests.cpp
+        game/rollback/LoadTimingCommandTests.cpp
         game/online/NativeOnlinePlaySecretTests.cpp
         game/online/NativeOnlineInputTests.cpp
         game/online/NativeOnlineTravelTests.cpp
@@ -203,6 +250,7 @@ if(GDL_ENABLE_NETPLAY)
         game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp
         game/rollback/SimulationObservationTests.cpp game/scenes/PlaySceneSimulationCameraTests.cpp
         game/rollback/LockstepInputsTests.cpp game/rollback/LockstepInputs.cpp game/rollback/MatchLockstepTests.cpp
+        game/rollback/MatchJournalTests.cpp
         game/online/NativeRollbackLifecycleTests.cpp game/online/NativePlaySetupTests.cpp
         game/audio/SpeechTimingTests.cpp)
     add_executable(simulationtests game/level/SimulationSeedTests.cpp
@@ -309,6 +357,13 @@ if(GDL_ENABLE_NETPLAY)
         game/party/PlayerCompanionLocalRewindTests.cpp game/party/PlayerFigureTests.cpp
         game/party/PartyMotionTests.cpp game/party/PartyFiguresTests.cpp
         game/rollback/NativeProbeTimingTests.cpp
+        ${GDL_STAGE_PROBE}
+        game/rollback/ProbeOptionsBuilderTests.cpp
+        game/rollback/ProbeWorkloadFactoryTests.cpp
+        game/rollback/StageOpeningJsonAdapterTests.cpp
+        game/rollback/StageChainProbeBuilderTests.cpp
+        game/rollback/StageFollowerFacadeTests.cpp
+        game/rollback/LoadTimingCommandTests.cpp
         game/enemies/EnemiesLocalRewindTests.cpp engine/world/TextureAnimatorTests.cpp
         game/scenes/NativePresentationReadinessTests.cpp
         engine/app/ApplicationTimingTests.cpp
@@ -320,6 +375,18 @@ if(GDL_ENABLE_NETPLAY)
         game/netplay/NativeAgreementTests.cpp
         game/netplay/OnlineSessionTests.cpp game/netplay/OnlineNativeBootstrapTests.cpp
         game/online/NativeOnlinePlayTests.cpp
+        game/online/StageOpeningBuilderTests.cpp
+        game/online/StageOpeningProfileTests.cpp
+        game/online/StageFollowerTests.cpp
+        game/online/NativeCullTests.cpp
+        game/scenes/PlaySceneAdmissionTests.cpp
+        game/online/NativeStageJoinTests.cpp
+        game/online/TravelOpeningTests.cpp
+        game/online/NativeRollbackFollowerTests.cpp
+        game/rollback/RollbackFollowerTests.cpp
+        game/online/NativeHostAloneTests.cpp
+        game/online/SecretReturnCommandTests.cpp
+        game/online/StageFollowerSecretTests.cpp
         game/online/NativeOnlinePlaySecretTests.cpp
         game/online/NativeOnlineInputTests.cpp
         game/online/NativeOnlineTravelTests.cpp game/online/TowerShopTests.cpp
@@ -330,7 +397,11 @@ if(GDL_ENABLE_NETPLAY)
         game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp engine/assets/StringTableTests.cpp
         game/rollback/SimulationObservationTests.cpp game/scenes/PlaySceneSimulationCameraTests.cpp
         game/rollback/LockstepInputsTests.cpp game/rollback/LockstepInputs.cpp game/rollback/MatchLockstepTests.cpp
+        game/rollback/MatchJournalTests.cpp
         game/netplay/MatchSessionTests.cpp game/netplay/ShopSyncTests.cpp game/shop/ShopTests.cpp
+        game/netplay/MatchControlTests.cpp
+        game/netplay/MatchSessionMembershipTests.cpp
+        game/netplay/MatchSessionDropTests.cpp
         game/scenes/AfterLevelDrawPinTests.cpp
     game/scenes/AfterLevelLiveScreenTests.cpp
     game/scenes/AfterLevelLookTests.cpp
@@ -338,6 +409,7 @@ if(GDL_ENABLE_NETPLAY)
         game/online/NativeRollbackLifecycleTests.cpp game/online/NativePlaySetupTests.cpp
         game/audio/SpeechTimingTests.cpp
         game/audio/VoiceQueueTests.cpp game/audio/LevelSoundscapeTests.cpp
+        game/audio/LevelSoundscapeDepartureTests.cpp
         game/bosses/BossSequenceTests.cpp fixtures/NativeSoundBank.cpp fixtures/NativeModelFixture.cpp
         fixtures/ReferenceObj.cpp game/party/PlayerAttacksTests.cpp game/party/PartyPickupsTests.cpp
         ${GDL_PLAY_SCENE_TESTS} engine/math/Mt19937Tests.cpp)
@@ -374,7 +446,20 @@ target_sources(tests PRIVATE engine/io/Sha256Tests.cpp game/netplay/AssetDigestT
     game/online/NativeRollbackLifecycleTests.cpp game/rollback/LockstepInputsTests.cpp game/rollback/LockstepInputs.cpp
     game/netplay/NativeAgreementSceneTests.cpp
     game/rollback/MatchLockstepTests.cpp game/netplay/NativeAgreementTests.cpp
+    game/rollback/MatchJournalTests.cpp
     game/netplay/OnlineNativeBootstrapTests.cpp game/online/NativeOnlinePlayTests.cpp
+    game/online/StageOpeningBuilderTests.cpp
+    game/online/StageOpeningProfileTests.cpp
+    game/online/StageFollowerTests.cpp
+    game/online/NativeCullTests.cpp
+    game/scenes/PlaySceneAdmissionTests.cpp
+    game/online/NativeStageJoinTests.cpp
+    game/online/TravelOpeningTests.cpp
+    game/online/NativeRollbackFollowerTests.cpp
+    game/rollback/RollbackFollowerTests.cpp
+    game/online/NativeHostAloneTests.cpp
+    game/online/SecretReturnCommandTests.cpp
+    game/online/StageFollowerSecretTests.cpp
     game/online/NativeOnlinePlaySecretTests.cpp
     game/online/NativeOnlineInputTests.cpp
     game/online/NativeOnlineTravelTests.cpp

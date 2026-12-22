@@ -80,6 +80,10 @@ public:
     void close();
     void openStyle(HudStyles* styles);
     void settleStyle();
+    void admit(s32 seat) {
+        m_hud.forget(seat);
+        m_rosterChanged = true;
+    }
     bool load(RenderDevice& device, const GameServices& services);
     void loadNames(RenderDevice& device, TextureSet& textures) {
         m_names.load(device, m_level.services().unpackedRoot, textures);
@@ -133,6 +137,8 @@ private:
     const Texture* m_glowSheet = nullptr;
     bool m_hudHidden = false;
     bool m_menuOver = false;
+    bool m_rosterChanged = false;
+    HudStyles* m_styles = nullptr;
     Canvas m_canvas;
     ChallengeHud m_challengeHud;
     TextureSet m_challengeIcons;

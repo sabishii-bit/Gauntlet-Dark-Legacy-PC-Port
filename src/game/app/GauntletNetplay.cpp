@@ -98,7 +98,9 @@ bool Gauntlet::openOnlineMenu(const SceneInput& sceneInput) {
                             {.seat = opening->seat,
                              .controlsPlayer = opening->device,
                              .keyboard = opening->mayPoint,
-                             .canShop = m_online->canShop()},
+                             .canShop = m_online->canShop(),
+                             .host = m_online->consoleHost(),
+                             .canInvite = m_online->canInvite()},
                             &m_liveSettings, m_online->consoleWorld())) {
         releaseOnlineMenu();
         return false;
@@ -143,6 +145,7 @@ bool Gauntlet::updateOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput) 
     }
     if (m_pause.isOpen()) {
         m_pause.setShopAvailable(m_online->canShop());
+        m_pause.setInvitationAvailable(m_online->canInvite());
         m_pause.followLevel(m_online->consoleWorld());
         outcome =
             m_pause.update(deltaSeconds, sceneInput.onlinePause(ui.scrollOwner, ui.scrollPoints));
@@ -153,6 +156,12 @@ bool Gauntlet::updateOnlineMenu(f64 deltaSeconds, const SceneInput& sceneInput) 
         }
     }
     switch (outcome) {
+    case PauseOutcome::CopyInvitation:
+        if (const auto invitation = m_online->invitation(); !invitation.empty()) {
+            window().setClipboardText(invitation);
+            m_online->notify(std::string(m_strings.get("netplay.invitationCopied")));
+        }
+        return false;
     case PauseOutcome::Shop:
         if (m_online->openShop()) {
             ui.scrollHolds = false;
@@ -272,10 +281,10 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
             connectNetplay(); // opens the room, or starts a check dropped meanwhile again
         }
     }
-    const auto menu = consoleOpen ? MenuInput{} : sceneInput.shared();
+    auto menu = consoleOpen ? MenuInput{} : sceneInput.shared();
     if (m_online) {
         const bool opened = stepOnlineGame(deltaSeconds, sceneInput, !consoleOpen && !ui.overlay,
-                                           m_select.isOpen() || consoleOpen, {});
+                                           ui.overlay || m_select.isOpen() || consoleOpen, {});
         if (!ui.assetsForgotten && m_online->assetsRefused()) {
             // The recorded digest may vouch for files changed in place: the next room reads
             // every file again, while this one keeps the digest it opened with.
@@ -283,24 +292,39 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
             m_nativeTree.forget();
         }
         if (m_select.isOpen()) {
-            updateSelect(deltaSeconds);
-            return;
+            if (m_online->lobby().page != Page::Finished) {
+                updateSelect(deltaSeconds);
+                return;
+            }
+            m_select.close();
+            resetPlayInput();
         }
         if (settleOnlineMenu(deltaSeconds, sceneInput, opened)) {
             return;
         }
-        if (!m_online->playing() && ui.view.page != Page::Leave) {
-            // The lobby is read afresh each time; the rules page stays up over it.
+        if (!m_online->playing()) {
             const Page shown = ui.view.page;
-            ui.view = m_online->lobby();
+            auto next = m_online->lobby();
+            if (shown != Page::Leave || next.page == Page::Finished) {
+                ui.view = std::move(next);
+            }
+            if (ui.view.page == Page::Finished) {
+                ui.notice.clear();
+                if (shown != Page::Finished) {
+                    menu = {};
+                }
+            }
             if (shown == Page::Settings &&
                 (ui.view.page == Page::Host || ui.view.page == Page::Guest)) {
                 ui.previous = ui.view.page;
                 ui.view.page = Page::Settings;
             }
             ui.overlay = true;
-        } else if (ui.view.page == Page::Host || ui.view.page == Page::Guest) {
+        } else if (m_online->playing() && ui.overlay && ui.view.page != Page::Leave) {
             ui.overlay = false;
+            ui.notice.clear();
+            ui.view.invitation.clear();
+            ui.pendingInvitation.clear();
             setMaxFrameRate(m_config.timing.gameplayFrameRate);
         }
     }
@@ -332,7 +356,7 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
         if (code.empty() || code.size() > 2048 || std::ranges::any_of(code, [](char c) {
                 return c <= 32 || static_cast<u8>(c) >= 127;
             })) {
-            ui.notice = "Clipboard does not contain a valid invitation code.";
+            ui.notice = m_strings.get("netplay.badInvitation");
         } else {
             ui.view.invitation = std::move(code);
             ui.notice.clear();
@@ -347,7 +371,7 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
         break;
     case Action::Copy:
         window().setClipboardText(ui.view.invitation);
-        ui.notice = "Invitation copied. Share it privately with your friends.";
+        ui.notice = m_strings.get("netplay.invitationCopied");
         break;
     case Action::SelectCharacters:
         ui.notice.clear();
@@ -357,14 +381,9 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
             resetPlayInput();
         }
         break;
-    case Action::Ready:
-        if (m_online) {
-            m_online->ready(!ui.view.ready);
-        }
-        break;
     case Action::Start:
-        if (m_online) {
-            m_online->start();
+        if (m_online && m_online->start()) {
+            ui.notice.clear();
         }
         break;
     case Action::GameSettings:
@@ -393,15 +412,17 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
         if (event.action == Action::Rule && event.rule < MechanicCatalog::kMostRoomRules) {
             rules.mechanics = static_cast<u8>(rules.mechanics ^ (1U << event.rule));
         }
-        if (m_online && !m_online->settings(rules)) {
-            ui.notice = "The player limit cannot be lower than the joined party.";
-        } else {
-            ui.notice = "Room settings changed. Everyone must ready again.";
-            if (event.action == Action::Camera) {
-                // The camera rule is kept for the next room hosted.
-                m_config.multiplayer.soloCamera = rules.camera == 1;
-                saveSettings(m_config);
-            }
+        ui.notice.clear();
+        if (rules.maxPlayers < ui.view.players) {
+            ui.notice = m_strings.get("netplay.limitTooLow");
+        } else if (m_online && m_online->settings(rules) &&
+                   (event.action == Action::Camera || event.action == Action::Difficulty ||
+                    event.action == Action::FriendlyFire)) {
+            auto next = m_config;
+            next.multiplayer.soloCamera = rules.camera == 1;
+            next.multiplayer.hostDifficulty = rules.difficulty;
+            next.multiplayer.hostFriendlyFire = static_cast<MultiplayerMode>(rules.friendlyFire);
+            saveSettings(next);
         }
         break;
     }
@@ -413,9 +434,8 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
         }
         ui.previous = ui.view.page;
         ui.view.page = Page::Leave;
-        ui.notice = ui.previous == Page::Host
-                        ? std::string(m_strings.get("netplay.leaveClosesRoom"))
-                        : "Disconnect from this game?";
+        ui.notice = m_strings.get(ui.previous == Page::Host ? "netplay.leaveClosesRoom"
+                                                            : "netplay.disconnect");
         break;
     case Action::Back:
         // NOLINTNEXTLINE(bugprone-branch-clone): each page leaves for its own reason
@@ -443,7 +463,8 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
         } else {
             ui.previous = ui.view.page;
             ui.view.page = Page::Leave;
-            ui.notice = "Disconnect from this game?";
+            ui.notice = m_strings.get(ui.previous == Page::Host ? "netplay.leaveClosesRoom"
+                                                                : "netplay.disconnect");
         }
         break;
     default: break;
@@ -452,8 +473,9 @@ void Gauntlet::updateNetplay(f64 deltaSeconds, const SceneInput& sceneInput) {
         ui.view.status = ui.notice;
     }
     // A wait given up this frame shows no more of the check.
-    ui.menu.progress(renderDevice(), m_strings, ui.waitingSince ? checking : std::nullopt,
-                     deltaSeconds);
+    ui.menu.progress(
+        renderDevice(), m_strings, ui.waitingSince ? checking : std::nullopt, deltaSeconds,
+        m_online && ui.view.page == Page::Guest ? m_online->joinProgress() : std::nullopt);
     ui.menu.show(renderDevice(), m_strings, ui.view);
 }
 } // namespace gdl::game

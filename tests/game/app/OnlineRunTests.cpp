@@ -27,13 +27,24 @@
 #include "game/characters/ClassData.h"
 #include "game/characters/Party.h"
 #include "game/context/GameServices.h"
+#include "game/level/LevelWorld.h"
 #include "game/online/TowerShopVisits.h"
-#include "game/rollback/RollbackInputs.h"
+#include "game/rollback/SessionInputs.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/play/PlayDialogueMediator.h"
 
 namespace {
 using namespace gdl;
 using namespace gdl::game;
+
+SessionInputs::Frame hostInput(const OnlineRun& host, SessionInputs::Frame input = {}) {
+    const auto* scene = host.consoleScene();
+    if (scene && scene->isOpen() && host.simulatedTick() % 15 == 0 &&
+        scene->dialogue().messageActive()) {
+        input[0].menu.buttonPressed = true;
+    }
+    return input;
+}
 
 void exerciseLobby(RenderDevice& hostDevice, RenderDevice& guestDevice,
                    const std::function<void()>& frameFinished) {
@@ -59,7 +70,7 @@ void exerciseLobby(RenderDevice& hostDevice, RenderDevice& guestDevice,
     const auto pump = [&](const auto& finished) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (!finished() && std::chrono::steady_clock::now() < deadline) {
-            host.update({}, {});
+            host.update(hostInput(host), {});
             guest.update({}, {});
             REQUIRE(hostDevice.beginFrame());
             REQUIRE(guestDevice.beginFrame());
@@ -84,7 +95,10 @@ void exerciseLobby(RenderDevice& hostDevice, RenderDevice& guestDevice,
     REQUIRE(guest.openLobby(guestDevice, context, OnlineRun::Links{}, host.lobby().invitation,
                             "test", std::string(64, 'a'), 1, true));
     pump([&] { return guest.lobby().connected && host.lobby().players == 2; });
-    CHECK_FALSE(host.ready(true));
+    CHECK(host.canInvite());
+    CHECK_FALSE(guest.canInvite());
+    CHECK(guest.invitation().empty());
+    CHECK(guest.status().empty());
     PartyMember first;
     first.player = 0;
     first.save.name = "HOST";
@@ -98,8 +112,9 @@ void exerciseLobby(RenderDevice& hostDevice, RenderDevice& guestDevice,
     CHECK_FALSE(host.settings({2, 2, 1, 1, 1})); // a mechanic this build does not offer
     REQUIRE(host.settings({2, 2, 1, 1, 0}));
     pump([&] { return guest.lobby().settings == RoomSettings{2, 2, 1, 1, 0}; });
-    REQUIRE(host.ready(true));
-    REQUIRE(guest.ready(true));
+    CHECK_FALSE(host.canInvite());
+    CHECK(host.invitation().empty());
+    CHECK(guest.status() == "Waiting to join the session.");
     pump([&] { return host.lobby().canStart; });
     REQUIRE(host.start());
     pump([&] {
@@ -110,9 +125,8 @@ void exerciseLobby(RenderDevice& hostDevice, RenderDevice& guestDevice,
         host.update({}, {});
         guest.update({}, {});
     }
-    CHECK(host.status() == "Local menu open - the game continues for everyone.");
+    CHECK(host.status().empty());
     CHECK(guest.status().empty());
-    // A menu's own line takes the bar in its place, as the host's does while it asks to leave.
     host.menuOver(true, "Leaving closes the room for everyone.");
     host.update({}, {});
     CHECK(host.status() == "Leaving closes the room for everyone.");
@@ -123,13 +137,13 @@ void exerciseLobby(RenderDevice& hostDevice, RenderDevice& guestDevice,
     CHECK(host.status().empty());
     REQUIRE(guest.pause(2));
     guest.update({}, {});
-    CHECK(guest.status() == "Local menu open - the game continues for everyone.");
-    guest.notify("A player dropped out of the online game. The game goes on.");
+    CHECK(guest.status().empty());
+    guest.notify("HOST has disconnected from the session.");
     guest.update({}, {});
-    CHECK(guest.status() == "A player dropped out of the online game. The game goes on.");
+    CHECK(guest.status() == "HOST has disconnected from the session.");
     guest.menuOver(true, "Leaving closes the room for everyone.");
     guest.update({}, {});
-    CHECK(guest.status() == "A player dropped out of the online game. The game goes on.");
+    CHECK(guest.status() == "HOST has disconnected from the session.");
     guest.menuOver(false);
     guest.resume();
     guest.update({}, {});
@@ -210,15 +224,20 @@ TEST_CASE("connection boxes show every other machine's players in seat order",
 
 TEST_CASE("a stall is announced after a second with the seconds left to its deadline",
           "[netplay][online-run]") {
-    CHECK_FALSE(OnlineRun::stallNotice(0.0));
-    CHECK_FALSE(OnlineRun::stallNotice(0.9));
-    CHECK(OnlineRun::stallNotice(1.0) == "Waiting for another player... 14s");
-    CHECK(OnlineRun::stallNotice(7.5) == "Waiting for another player... 8s");
-    CHECK(OnlineRun::stallNotice(14.99) == "Waiting for another player... 1s");
-    CHECK(OnlineRun::stallNotice(20.0) == "Waiting for another player... 0s");
+    StringTable strings;
+    REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
+    const auto pattern = strings.get("netplay.stall");
+    CHECK_FALSE(OnlineRun::stallNotice(0.0, pattern));
+    CHECK_FALSE(OnlineRun::stallNotice(0.9, pattern));
+    CHECK(OnlineRun::stallNotice(1.0, pattern) == "Waiting for another player... 14s");
+    CHECK(OnlineRun::stallNotice(7.5, pattern) == "Waiting for another player... 8s");
+    CHECK(OnlineRun::stallNotice(14.99, pattern) == "Waiting for another player... 1s");
+    CHECK(OnlineRun::stallNotice(20.0, pattern) == "Waiting for another player... 0s");
+    CHECK(OnlineRun::stallNotice(10.0, "Attente: {}") == "Attente: 5");
+    CHECK(OnlineRun::stallNotice(10.0, "Attente: {") == "Attente: {");
 }
 
-TEST_CASE("menu-created iroh rooms select characters ready and enter the shared tower",
+TEST_CASE("an early guest joins a menu host without a readiness step",
           "[netplay][online-lobby][assets][serial]") {
     REQUIRE(NativeOnlineIdentity::prepareProcessNumeric());
     const bool threaded = GENERATE(false, true);
@@ -286,6 +305,9 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
     std::array<std::unique_ptr<OnlineRun>, 3> runs;
     for (usize peer = 0; peer < runs.size(); ++peer) {
         configs[peer].game.autoSave = true;
+        configs[peer].multiplayer.hostDifficulty = peer == 0 ? 0 : 2;
+        configs[peer].multiplayer.hostFriendlyFire =
+            peer == 0 ? MultiplayerMode::Hurt : MultiplayerMode::Normal;
         contexts[peer].config = &configs[peer];
         contexts[peer].strings = &strings;
         contexts[peer].levels = &levels;
@@ -306,7 +328,7 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
             if (!active[peer]) {
                 continue;
             }
-            runs[peer]->update(input[peer], {});
+            runs[peer]->update(peer == 0 ? hostInput(*runs[peer], input[peer]) : input[peer], {});
             REQUIRE(devices[peer]->beginFrame());
             runs[peer]->render(*devices[peer], Mat4{1}, 640, 448, 1.0 / 60, 1);
             devices[peer]->endFrame();
@@ -336,21 +358,9 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
     };
     REQUIRE(runs[0]->openLobby(*devices[0], contexts[0], links(0), {}, "test", std::string(64, 'a'),
                                2, true));
-    pump([&] { return !runs[0]->lobby().invitation.empty(); });
-    // The actual provider invitation stays private; never include it in INFO/CAPTURE.
-    const auto invitation = runs[0]->lobby().invitation;
-    for (usize peer = 1; peer < runs.size(); ++peer) {
-        REQUIRE(runs[peer]->openLobby(*devices[peer], contexts[peer], links(peer), invitation,
-                                      "test", std::string(64, 'a'), 1, true));
-    }
-    pump([&] {
-        return std::ranges::all_of(runs, [](const auto& run) {
-            return run->lobby().connected && run->lobby().players == 4;
-        });
-    });
-    // The two guests link to each other directly, so their inputs need not cross the host.
-    pump([&] { return runs[1]->directLinks() == 1 && runs[2]->directLinks() == 1; });
-    CHECK(runs[0]->directLinks() == 0);
+    pump([&] { return runs[0]->lobby().connected; });
+    CHECK(runs[0]->lobby().settings.difficulty == 0);
+    CHECK(runs[0]->lobby().settings.friendlyFire == static_cast<u8>(MultiplayerMode::Hurt));
     const auto member = [](s32 device, s32 character, const char* name) {
         PartyMember result;
         result.player = device;
@@ -362,24 +372,46 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
         return result;
     };
     REQUIRE(runs[0]->select(std::array{member(0, 0, "HOST"), member(3, 1, "LOCAL")}));
-    REQUIRE(runs[1]->select(std::array{member(2, 2, "GUEST1")}));
-    REQUIRE(runs[2]->select(std::array{member(1, 3, "GUEST2")}));
     const RoomSettings rules{4, 2, 1};
     REQUIRE(runs[0]->settings(rules));
-    pump([&] {
-        return std::ranges::all_of(runs,
-                                   [&](const auto& run) { return run->lobby().settings == rules; });
-    });
-    for (const auto& run : runs) {
-        REQUIRE(run->ready(true));
-    }
-    pump([&] { return runs[0]->lobby().canStart; });
+    pump([&] { return runs[0]->lobby().canStart && runs[0]->lobby().settings == rules; });
     REQUIRE(runs[0]->start());
+    pump([&] { return runs[0]->playing() && runs[0]->confirmedTick() >= 90; });
+    REQUIRE(runs[0]->inputLead() == 0);
+    REQUIRE(runs[0]->canInvite());
+    const auto invitation = runs[0]->invitation();
+    const auto connect = [&](usize peer) {
+        REQUIRE(runs[peer]->openLobby(*devices[peer], contexts[peer], links(peer), invitation,
+                                      "test", std::string(64, 'a'), 1, true));
+        pump([&] { return runs[peer]->lobby().connected; });
+        CHECK(runs[peer]->lobby().settings == rules);
+        CHECK_FALSE(runs[peer]->canInvite());
+    };
+    connect(1);
+    connect(2);
+    pump([&] { return runs[0]->lobby().players == 4; });
+    CHECK_FALSE(runs[0]->canInvite());
+    {
+        test::FakeRenderDevice rejectedDevice;
+        OnlineRun rejected;
+        REQUIRE(rejected.openLobby(rejectedDevice, contexts[1], {}, invitation, "test",
+                                   std::string(64, 'a'), 1, true));
+        pump([&] {
+            rejected.update({}, {});
+            return rejected.lobby().page == NetplayMenu::Page::Finished;
+        });
+        CHECK(rejected.status() == "Room has no free player slots. Escape exits.");
+        CHECK(runs[0]->playing());
+    }
+    REQUIRE(runs[1]->select(std::array{member(2, 2, "GUEST1")}));
+    REQUIRE(runs[2]->select(std::array{member(1, 3, "GUEST2")}));
     pump([&] {
         return std::ranges::all_of(runs, [](const auto& run) {
             return run->playing() && run->status().empty() && run->confirmedTick() >= 90;
         });
     });
+    pump([&] { return runs[1]->directLinks() == 1 && runs[2]->directLinks() == 1; });
+    CHECK(runs[0]->directLinks() == 0);
     for (const auto& run : runs) {
         CHECK(run->confirmedTick() <= run->simulatedTick());
         CHECK(run->simulatedTick() - run->confirmedTick() <= 8);
@@ -415,7 +447,7 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
         }
         return true;
     });
-    CHECK(runs[0]->status() == "Local menu open - the game continues for everyone.");
+    CHECK(runs[0]->status().empty());
     CHECK(runs[1]->status().empty());
     CHECK(runs[2]->status().empty());
     runs[0]->resume();
@@ -425,7 +457,7 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
     // machines say so, keep simulating and never finish or save on its account.
     runs[1]->close();
     active[1] = false;
-    const std::string notice = "A player dropped out of the online game. The game goes on.";
+    const std::string notice = "GUEST1 has disconnected from the session.";
     pump([&] { return runs[0]->status() == notice && runs[2]->status() == notice; });
     for (const usize peer : {usize{0}, usize{2}}) {
         confirmed[peer] = runs[peer]->confirmedTick();
@@ -439,6 +471,18 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
     // The departed guest's box is gone from both machines left.
     CHECK(names(0) == Names{"GUEST2"});
     CHECK(names(2) == Names{"HOST", "LOCAL"});
+    REQUIRE(runs[0]->canInvite());
+    active[1] = true;
+    connect(1);
+    REQUIRE(runs[1]->select(std::array{member(2, 2, "BACK")}));
+    const std::string returned = "BACK has joined the session.";
+    pump([&] { return runs[0]->status() == returned && runs[2]->status() == returned; });
+    pump([&] {
+        return runs[1]->playing() && runs[1]->confirmedTick() >= 90 &&
+               names(0) == Names{"BACK", "GUEST2"} && names(2) == Names{"HOST", "LOCAL", "BACK"};
+    });
+    CHECK_FALSE(runs[0]->canInvite());
+    CHECK(runs[1]->consoleSeat(2) == 2);
     for (const usize peer : {usize{0}, usize{2}}) {
         CAPTURE(peer);
         CHECK(runs[peer]->playing());
@@ -485,11 +529,12 @@ TEST_CASE("a guest turned away for different game assets is known as such on bot
     REQUIRE(guest.openLobby(guestDevice, context, OnlineRun::Links{}, host.lobby().invitation,
                             "test", std::string(64, 'b'), 1, true));
     pump([&] { return guest.assetsRefused() && host.assetsRefused(); });
+    CHECK(guest.status() == "Game assets do not match. Escape exits.");
     CHECK(guest.lobby().page == NetplayMenu::Page::Finished);
     CHECK(host.lobby().page == NetplayMenu::Page::Host);
 }
 
-TEST_CASE("a menu room starts at the input delay its host's measured link calls for",
+TEST_CASE("a menu host starts at zero lead while an undecided guest quietly catches up",
           "[netplay][online-run][assets][serial]") {
     REQUIRE(NativeOnlineIdentity::prepareProcessNumeric());
     const auto root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
@@ -513,7 +558,7 @@ TEST_CASE("a menu room starts at the input delay its host's measured link calls 
     const auto pump = [&](const auto& finished) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (!finished() && std::chrono::steady_clock::now() < deadline) {
-            host.update({}, {});
+            host.update(hostInput(host), {});
             guest.update({}, {});
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }
@@ -532,20 +577,21 @@ TEST_CASE("a menu room starts at the input delay its host's measured link calls 
     second.save.name = "GUEST";
     second.save.color = 1;
     REQUIRE(host.select(std::array{first}));
-    REQUIRE(guest.select(std::array{second}));
-    REQUIRE(host.ready(true));
-    REQUIRE(guest.ready(true));
     pump([&] { return host.lobby().canStart; });
     CHECK_FALSE(host.startupDelay());
     REQUIRE(host.start());
-    pump([&] { return host.playing() && guest.playing(); });
-    // The menu's Start takes the delay from the lobby's round trip, as the development launcher's
-    // does; every peer's match runs at it.
+    pump([&] { return host.playing() && host.confirmedTick() >= 90 && guest.joinProgress(); });
+    REQUIRE_FALSE(guest.playing());
+    CHECK(guest.status().empty());
     const auto chosen = host.startupDelay();
     REQUIRE(chosen);
-    CHECK(chosen->ticks == RollbackInputs::leadForPing(chosen->pingMs));
-    CHECK(host.inputLead() == chosen->ticks);
-    CHECK(guest.inputLead() == chosen->ticks);
+    CHECK(chosen->ticks == 0);
+    CHECK(host.inputLead() == 0);
+    CHECK_FALSE(host.settings({}));
+    REQUIRE(guest.select(std::array{second}));
+    pump([&] { return host.playing() && guest.playing() && guest.confirmedTick() >= 90; });
+    CHECK_FALSE(guest.joinProgress());
+    CHECK(host.inputLead() == guest.inputLead());
     CHECK_FALSE(guest.startupDelay());
     host.close();
     guest.close();
@@ -553,6 +599,10 @@ TEST_CASE("a menu room starts at the input delay its host's measured link calls 
 
 TEST_CASE("development iroh launcher retains explicit native setup and automatic start",
           "[netplay][online-native-launch][assets][serial]") {
+    enum class Arrival { BeforeStart, Travel, MidLevel };
+    const auto arrival = GENERATE(Arrival::BeforeStart, Arrival::Travel, Arrival::MidLevel);
+    const bool dropIn = arrival != Arrival::BeforeStart;
+    CAPTURE(arrival);
     REQUIRE(NativeOnlineIdentity::prepareProcessNumeric());
     const auto root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
     const auto directory = test::scratchDirectory("online-native-launch");
@@ -586,13 +636,20 @@ TEST_CASE("development iroh launcher retains explicit native setup and automatic
     OnlineRun host;
     OnlineRun guest;
     REQUIRE(host.open(*hostDevice, context, OnlineRun::Links{}, "local", {}, "test",
-                      std::string(64, 'a'), std::array{first}, *initial, options, true,
-                      invitation));
+                      std::string(64, 'a'), std::array{first}, *initial, options, true, invitation,
+                      dropIn));
     bool joined = false;
+    bool travelling = false;
+    u64 waitingAt = 0;
     const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(45);
     while (std::chrono::steady_clock::now() < deadline) {
-        host.update({}, {});
-        if (!joined && std::filesystem::exists(invitation)) {
+        host.update(hostInput(host), {});
+        if (!joined && std::filesystem::exists(invitation) &&
+            (!dropIn || (host.consoleAllowed() && host.confirmedTick() >= 90))) {
+            if (dropIn) {
+                REQUIRE(host.inputLead() == 0);
+                REQUIRE(host.lobby().players == 1);
+            }
             REQUIRE(std::filesystem::file_size(invitation) > 0);
             REQUIRE(guest.open(*guestDevice, context, OnlineRun::Links{}, "local",
                                invitation.string(), "test", std::string(64, 'a'),
@@ -600,17 +657,41 @@ TEST_CASE("development iroh launcher retains explicit native setup and automatic
             joined = true;
         }
         guest.update({}, {});
+        if (dropIn && joined && !travelling &&
+            guest.status() == strings.get("netplay.waitingToJoin")) {
+            REQUIRE_FALSE(guest.playing());
+            if (waitingAt == 0) {
+                waitingAt = host.confirmedTick();
+            }
+            if (arrival == Arrival::Travel && host.confirmedTick() >= waitingAt + 15) {
+                REQUIRE(host.consoleCommand(0, "goto G2"));
+                travelling = true;
+            }
+        }
+        INFO(host.status());
+        INFO(guest.status());
         REQUIRE(host.lobby().page != NetplayMenu::Page::Finished);
         REQUIRE(guest.lobby().page != NetplayMenu::Page::Finished);
         host.render(*hostDevice, Mat4{1}, 640, 448, 1.0 / 60, 1);
         guest.render(*guestDevice, Mat4{1}, 640, 448, 1.0 / 60, 1);
         if (joined && host.playing() && guest.playing() && host.status().empty() &&
-            guest.status().empty()) {
+            guest.status().empty() && (!dropIn || guest.confirmedTick() >= 90)) {
             break;
         }
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }
     REQUIRE(joined);
+    if (dropIn) {
+        REQUIRE(waitingAt >= 90);
+        REQUIRE(travelling == (arrival == Arrival::Travel));
+        for (const auto* run : {&host, &guest}) {
+            REQUIRE(run->consoleScene());
+            REQUIRE(run->consoleScene()->world());
+            REQUIRE(run->consoleScene()->world()->ref().name == (travelling ? "G2" : "G1"));
+            CHECK(run->confirmedTick() >= 60);
+            CHECK(run->consoleScene()->actor(1));
+        }
+    }
     CHECK(host.playing());
     CHECK(guest.playing());
     CHECK(host.status().empty());
@@ -658,7 +739,7 @@ TEST_CASE("the iroh test launcher seats a two-player host's characters and takes
                       scenario.tower, true, invitation));
     bool joined = false;
     const auto step = [&] {
-        host.update({}, {});
+        host.update(hostInput(host), {});
         if (!joined && std::filesystem::exists(invitation)) {
             REQUIRE(guest.open(*guestDevice, context, OnlineRun::Links{}, "local",
                                invitation.string(), "test", std::string(64, 'a'),

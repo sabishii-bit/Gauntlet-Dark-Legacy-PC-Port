@@ -174,6 +174,13 @@ std::vector<ShopEvent> ShopSession::takeEvents() {
     return std::exchange(m_events, {});
 }
 void ShopSession::abandon(s32 player) {
+    if (m_visit == ShopVisit::Level || m_visit == ShopVisit::Completion) {
+        std::erase_if(m_lanes,
+                      [player](const ShopLane& lane) { return lane.member.player == player; });
+        std::erase_if(m_events,
+                      [player](const ShopEvent& event) { return event.player == player; });
+        return;
+    }
     const auto found =
         std::ranges::find(m_lanes, player, [](const ShopLane& lane) { return lane.member.player; });
     if (found != m_lanes.end() && found->phase != ShopPhase::Done) {

@@ -259,8 +259,8 @@ std::vector<u8> prepare(MatchOwners owners = {1, 2, 0, 0}) {
     for (usize seat = 0; seat < owners.size(); ++seat) {
         context.grants[seat] = owners[seat] == 0 ? 0 : 1;
     }
-    const auto bytes =
-        MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, context});
+    const auto bytes = MatchControlPacket::encode(
+        {MatchControlKind::Prepare, MatchStop::None, context, {}, 0, {}});
     REQUIRE(bytes);
     return *bytes;
 }
@@ -728,7 +728,7 @@ TEST_CASE("authoritative stop wins over stale gameplay in the same online receiv
     guest.session.update(0);
     REQUIRE(guest.session.match().phase() == MatchSession::Phase::Loading);
     const auto stop = MatchControlPacket::encode(
-        {MatchControlKind::Stop, MatchStop::Left, guest.session.match().context()});
+        {MatchControlKind::Stop, MatchStop::Left, guest.session.match().context(), {}, 0, {}});
     REQUIRE(stop);
     guest.wire.message(99, *stop);
     guest.wire.message(99, std::vector<u8>{1, 2, 3});
@@ -847,14 +847,11 @@ TEST_CASE("each machine lists the others by player number with the link their in
     REQUIRE(pair.hostSession.memberLinks()[0].link);
     CHECK(pair.hostSession.memberLinks()[0].link->pingMs == -1);
     pair.hostWire.figures = hostLink;
-    // A dropped guest keeps its places but has no link any more.
     pair.hostWire.events.push_back({EventType::Disconnected, 1, {}, {}});
     pair.hostSession.update(0);
     REQUIRE(pair.host.dropped(2));
-    const auto dropped = pair.hostSession.memberLinks();
-    REQUIRE(dropped.size() == 1);
-    CHECK(dropped[0].peer == 2);
-    CHECK_FALSE(dropped[0].link);
+    CHECK(pair.hostSession.memberLinks().empty());
+    CHECK_FALSE(pair.hostSession.linkStatistics());
 }
 
 TEST_CASE("a started member's departure reported by the room drops it as its lost link would",

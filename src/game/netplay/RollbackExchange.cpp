@@ -206,8 +206,8 @@ RollbackExchange::Admission RollbackExchange::validate(const Message& message,
     for (const auto& command : message.commands) {
         if (!command.valid() || command.epoch != m_epoch || command.tick <= m_delay ||
             command.grant != m_grants[command.seat] || m_owners[command.seat] != message.origin ||
-            tooFar(command.tick, m_next[m_local]) ||
-            (command.console && (message.origin != 1 || m_owners[command.console->seat] == 0))) {
+            tooFar(command.tick, m_next[m_local]) || (command.hostOnly() && message.origin != 1) ||
+            (command.console && m_owners[command.console->seat] == 0)) {
             return Admission::Invalid;
         }
         incoming[command.tick].push_back(command);

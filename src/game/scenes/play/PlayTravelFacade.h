@@ -109,6 +109,7 @@ public:
         return m_portals.update(ticks, seconds, standing);
     }
     std::vector<s32> takeWaiting() { return m_portals.takeWaiting(); }
+    void forgetVisitor(usize index) { m_portals.forgetVisitor(static_cast<s32>(index)); }
     bool takeSecretExit(usize portal);
     bool registerRoutes(NativeStateResources& resources) const {
         return m_portals.registerNativeResources(resources) &&

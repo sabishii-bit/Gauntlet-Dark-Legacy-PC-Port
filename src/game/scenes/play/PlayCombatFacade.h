@@ -82,6 +82,11 @@ public:
     void updateFigures(f32 seconds);
     void equipFigures();
     const ItemArchive& weapons() const { return m_weapons; }
+    bool preloadArrivals(std::span<const PartyMember> arrivals) {
+        return m_party.preloadArrivals(arrivals, m_weapons);
+    }
+    void presentArrivals();
+    void forgetVisitor(usize index, s32 seat);
     const EffectTrees& effects() const { return m_effects; }
     const MechanicsFacade& mechanics() const { return m_mechanics; }
     const LevelFixtures& fixtures() const { return m_fixtures; }
@@ -90,6 +95,10 @@ public:
     const BossSequence& bossSequence() const { return m_bossSequence; }
     const PlayerMissiles& missiles() const { return m_arsenal.missiles(); }
     const MoveStrikes& strikes() const { return m_attacks.strikes(); }
+    void forgetAttacks(usize index, s32 seat) {
+        m_arsenal.forget(seat);
+        m_attacks.forget(index, seat);
+    }
 
     auto fixturesHistory() { return PlayHistoryProxy{m_fixtures}; }
 

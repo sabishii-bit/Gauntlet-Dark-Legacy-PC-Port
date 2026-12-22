@@ -1,11 +1,4 @@
-// Runs the real gameplay update in an independent process. Offline mode reports
-// the running digest of every owner in the scene's native digest; network mode
-// exercises native rollback over actual Iroh (local by default, relay opt-in),
-// reporting confirmed native hashes. Neither mode uses a replica scene or opens
-// an audio/display device.
 #include <algorithm>
-#include <array>
-#include <charconv>
 #include <chrono>
 #include <filesystem>
 #include <format>
@@ -21,9 +14,13 @@
 #include <variant>
 #include <vector>
 
+#include <lz4.h>
 #include <nlohmann/json.hpp>
 
 #include "engine/assets/StringTable.h"
+#include "engine/audio/AudioMixer.h"
+#include "engine/audio/SoundPlayer.h"
+#include "engine/core/Types.h"
 #include "engine/io/NativeStateDigest.h"
 #include "engine/io/Sha256.h"
 #include "engine/math/Math.h"
@@ -35,9 +32,14 @@
 #include "game/mechanics/MechanicCatalog.h"
 #include "game/netplay/AssetDigest.h"
 #include "game/rollback/InputCommand.h"
+#include "game/rollback/LoadTimingCommand.h"
 #include "game/rollback/NativeProbeLink.h"
 #include "game/rollback/NativeProbeTiming.h"
+#include "game/rollback/ProbeOptionsBuilder.h"
+#include "game/rollback/ProbeWorkloadFactory.h"
 #include "game/rollback/SessionInputs.h"
+#include "game/rollback/StageChainProbeBuilder.h"
+#include "game/rollback/StageFollowerFacade.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 
@@ -46,163 +48,10 @@ using namespace gdl;
 using namespace gdl::game;
 using Json = nlohmann::json;
 
-struct Options {
-    std::filesystem::path report;
-    std::filesystem::path timings;
-    u32 timingWarmup = 0;
-    bool enemyRoundtrip = false;
-    std::filesystem::path assets = GDL_TEST_ASSET_DIR;
-    std::filesystem::path data = GDL_TEST_DATA_DIR;
-    std::string stage = "G1";
-    std::string workload = "combat";
-    u32 ticks = 600;
-    u32 players = 2;
-    u32 renderEvery = 0;
-    u32 perturbTick = 0;
-    std::string networkRole;
-    std::string networkPath = "local";
-    u32 networkPeer = 0;
-    std::filesystem::path ticket;
-    u32 inputDelay = 0;
-    test::NativeProbeImpairment impairment;
-    std::vector<std::string> mechanics; ///< switched on, by id, from the build's own
-};
-
 void require(bool condition, std::string_view reason) {
     if (!condition) {
         throw std::runtime_error(std::string(reason));
     }
-}
-
-u32 number(std::string_view value) {
-    u32 result = 0;
-    const auto parsed = std::from_chars(value.data(), value.data() + value.size(), result);
-    require(parsed.ec == std::errc{} && parsed.ptr == value.data() + value.size(),
-            "Expected an unsigned integer");
-    return result;
-}
-
-Options parse(std::span<char*> args) {
-    Options result;
-    for (usize index = 1; index < args.size(); ++index) {
-        const std::string_view key = args[index];
-        require(index + 1 < args.size(), "Missing option value");
-        const std::string_view value = args[++index];
-        if (key == "--report") {
-            result.report = value;
-        } else if (key == "--timings") {
-            result.timings = value;
-        } else if (key == "--timing-warmup") {
-            result.timingWarmup = number(value);
-        } else if (key == "--enemy-roundtrip") {
-            require(value == "0" || value == "1", "Enemy roundtrip must be 0 or 1");
-            result.enemyRoundtrip = value == "1";
-        } else if (key == "--assets") {
-            result.assets = value;
-        } else if (key == "--data") {
-            result.data = value;
-        } else if (key == "--stage") {
-            result.stage = value;
-        } else if (key == "--workload") {
-            require(value == "idle" || value == "combat", "Workload must be idle or combat");
-            result.workload = value;
-        } else if (key == "--ticks") {
-            result.ticks = number(value);
-        } else if (key == "--players") {
-            result.players = number(value);
-        } else if (key == "--render-every") {
-            result.renderEvery = number(value);
-        } else if (key == "--perturb-tick") {
-            result.perturbTick = number(value);
-        } else if (key == "--network-role") {
-            require(value == "host" || value == "guest", "Network role must be host or guest");
-            result.networkRole = value;
-        } else if (key == "--ticket") {
-            result.ticket = value;
-        } else if (key == "--network-path") {
-            require(value == "local" || value == "relay", "Network path must be local or relay");
-            result.networkPath = value;
-        } else if (key == "--network-peer") {
-            result.networkPeer = number(value);
-        } else if (key == "--input-delay") {
-            result.inputDelay = number(value);
-        } else if (key == "--input-latency-ms") {
-            result.impairment.latencyMs = number(value);
-        } else if (key == "--input-jitter-ms") {
-            result.impairment.jitterMs = number(value);
-        } else if (key == "--input-loss-ppm") {
-            result.impairment.lossPpm = number(value);
-        } else if (key == "--input-reorder-ppm") {
-            result.impairment.reorderPpm = number(value);
-        } else if (key == "--input-reorder-ms") {
-            result.impairment.reorderMs = number(value);
-        } else if (key == "--input-impairment-seed") {
-            result.impairment.seed = number(value);
-        } else if (key == "--input-outage-tick") {
-            result.impairment.outageTick = number(value);
-        } else if (key == "--input-outage-ms") {
-            result.impairment.outageMs = number(value);
-        } else if (key == "--input-outage-peer") {
-            result.impairment.outagePeer = number(value);
-        } else if (key == "--mechanic") {
-            result.mechanics.emplace_back(value);
-        } else {
-            throw std::runtime_error("Unknown option: " + std::string(key));
-        }
-    }
-    require(!result.report.empty(), "--report is required");
-    require(!result.enemyRoundtrip || (!result.timings.empty() && result.networkRole.empty()),
-            "Enemy roundtrip requires --timings and offline mode");
-    require(!std::filesystem::exists(result.report), "Report exists; choose a new path");
-    require(result.ticks > 0 && result.ticks <= 36'000, "Ticks must be 1..36000");
-    require(!result.timings.empty() || result.timingWarmup == 0,
-            "Timing warmup requires --timings");
-    require(result.timingWarmup < result.ticks, "Timing warmup must leave measured ticks");
-    if (!result.timings.empty()) {
-        require(!std::filesystem::exists(result.timings), "Timings exist; choose a new path");
-        require(std::filesystem::weakly_canonical(result.timings) !=
-                    std::filesystem::weakly_canonical(result.report),
-                "Timing and observation reports must be distinct");
-    }
-    require(result.players >= 1 && result.players <= 4, "Players must be 1..4");
-    require(result.renderEvery <= 60, "Render interval must be 0..60 ticks");
-    require(result.perturbTick <= result.ticks, "Perturbation is outside the run");
-    require(result.inputDelay <= RollbackInputs::kMaxDelay, "Input delay must be 0..4");
-    require(result.networkRole.empty() || result.timings.empty(),
-            "Network rollback reports contain their own native timing metrics");
-    require(result.networkRole.empty() == result.ticket.empty(), "Network role requires a ticket");
-    require(!result.networkRole.empty() || result.networkPath == "local",
-            "Relay path requires network mode");
-    require(!result.networkRole.empty() || result.inputDelay == 0, "Delay requires network mode");
-    require(result.networkRole.empty() || result.players >= 2,
-            "Network probe requires two to four players");
-    const auto& impairment = result.impairment;
-    require(impairment.latencyMs <= 500 && impairment.jitterMs <= 500 &&
-                impairment.lossPpm <= 250'000 && impairment.reorderPpm <= 1'000'000 &&
-                impairment.reorderMs <= 500 && impairment.seed != 0 &&
-                ((impairment.reorderPpm == 0) == (impairment.reorderMs == 0)),
-            "Invalid bounded native input impairment");
-    require(
-        (impairment.outageMs == 0 && impairment.outageTick == 0 && impairment.outagePeer == 0) ||
-            (impairment.outageMs <= 5000 && impairment.outageMs != 0 &&
-             impairment.outageTick != 0 && impairment.outageTick < result.ticks &&
-             result.ticks - impairment.outageTick > 8 && impairment.outagePeer >= 1 &&
-             impairment.outagePeer <= result.players),
-        "Outage requires a peer, duration1..5000ms and a tick leaving eight recovery ticks");
-    require(!result.networkRole.empty() || !impairment.enabled(),
-            "Input impairment requires real network mode");
-    if (!result.networkRole.empty()) {
-        if (result.networkPeer == 0) {
-            result.networkPeer = result.networkRole == "host" ? 1 : 2;
-        }
-        require(
-            result.networkPeer <= result.players &&
-                (result.networkRole == "host" ? result.networkPeer == 1 : result.networkPeer >= 2),
-            "Network peer does not match its role or player count");
-    } else {
-        require(result.networkPeer == 0, "Network peer requires network mode");
-    }
-    return result;
 }
 
 std::string hex(std::span<const u8> bytes) {
@@ -345,23 +194,18 @@ Json networkMetrics(const test::NativeProbeLink::Metrics& value) {
               {"residence_max_ms", injected.residenceMaxMs}}}};
 }
 
-/** One owner's running digest in an offline report, or why it has none. */
 struct ProbeSubsystem {
     std::string name;
     std::optional<NativeStateDigest::Digest> digest;
-    std::string unavailable; ///< nonempty exactly when there is no digest
+    std::string unavailable;
 };
 
-/** Most owners an offline report names: two digits of place keep the names in stream order. */
 constexpr usize kMaxSubsystems = 100;
 
-/** An owner's report name: its place in the digest stream, then its own name, so that the
- * sorted names a report carries list the owners in the order they are hashed. */
 std::string subsystemName(usize index, std::string_view owner) {
     return std::format("{:02}-{}", index, owner);
 }
 
-/** The report names of the profile's owners, in stream order. */
 std::vector<std::string> subsystemNames(const PlayScene::NativeDigestProfile& profile) {
     require(profile.samples.size() <= kMaxSubsystems, "Too many native digest owners to name");
     std::vector<std::string> names;
@@ -372,7 +216,6 @@ std::vector<std::string> subsystemNames(const PlayScene::NativeDigestProfile& pr
     return names;
 }
 
-/** Each named owner's running digest in `profile`, or why it has none. */
 std::vector<ProbeSubsystem> subsystemsOf(const PlayScene::NativeDigestProfile& profile,
                                          std::span<const std::string> names) {
     std::vector<ProbeSubsystem> result;
@@ -392,41 +235,23 @@ std::vector<ProbeSubsystem> subsystemsOf(const PlayScene::NativeDigestProfile& p
     return result;
 }
 
-// Journal v1 is tick-indexed, including startup. Aim is already resolved into
-// world space, just as it must be at the device/network input boundary. No mouse
-// projection, current camera, wall clock or render cadence selects these inputs.
-std::vector<InputCommand> journal(const Options& options, u32 tick) {
-    constexpr std::array<Vec2, 4> kDirections{Vec2{0, 1}, Vec2{1, 0}, Vec2{0, -1}, Vec2{-1, 0}};
-    std::vector<InputCommand> commands;
-    for (u32 seat = 0; seat < options.players; ++seat) {
-        PlayInput input;
-        if (options.workload == "combat" && tick > 360) {
-            const u32 elapsed = tick - 361;
-            const u32 phase = (elapsed + seat * 30) % 240;
-            const Vec2 direction = kDirections[(elapsed / 120 + seat) % kDirections.size()];
-            input.move = {direction, 1};
-            input.aimDirection = Vec3{direction.x, 0, -direction.y};
-            input.attack = phase < 90;
-            input.attackPressed = phase == 0;
-            input.strongAttack = phase >= 120 && phase < 150;
-            input.turbo = phase >= 180 && phase < 190;
-            input.defendPressed = phase == 180;
-            input.usePotion = elapsed % 600 == 300;
-            input.menu.select = elapsed % 120 == 0;
-            input.menu.buttonPressed = input.menu.select;
-        }
-        // Negative control changes the resolved journal, not scene internals.
-        if (seat == 0 && tick == options.perturbTick) {
-            input.move = {{-1, 0}, 1};
-            input.aimDirection = Vec3{-1, 0, 0};
-            input.usePotion = true;
-        }
-        commands.push_back(SessionInputs::command(input, 1, tick, 1, static_cast<u8>(seat)));
-    }
-    return commands;
+usize compressedSize(std::span<const u8> bytes) {
+    require(!bytes.empty() && bytes.size() <= LZ4_MAX_INPUT_SIZE, "Out of range compression size");
+    const auto input = static_cast<int>(bytes.size());
+    std::vector<char> output(static_cast<usize>(LZ4_compressBound(input)));
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
+    const int size = LZ4_compress_default(reinterpret_cast<const char*>(bytes.data()),
+                                          output.data(), input, static_cast<int>(output.size()));
+    require(size > 0, "Journal compression failed");
+    return static_cast<usize>(size);
 }
 
-void run(const Options& options) {
+void run(const test::ProbeOptions& options) {
+    if (!options.figures.empty()) {
+        test::LoadTimingCommand::execute(options.assets, options.figures);
+        return;
+    }
+    const test::ProbeWorkloadFactory workload(options);
     GameConfig config;
     config.timing.tickRate = 60;
     MechanicCatalog mechanics;
@@ -439,36 +264,56 @@ void run(const Options& options) {
     StringTable strings;
     require(levels.load(options.assets), "Native level catalog missing");
     require(strings.load(options.data / "text", "en"), "Shipped text missing");
-    const auto level =
-        options.stage == "tower" ? std::optional{LevelRef::tower()} : levels.byName(options.stage);
-    require(level.has_value(), "Requested stage missing from native catalog");
     const std::string assetsDigest = assetDigest(options.assets);
     const std::string dataDigest = assetDigest(options.data);
     const std::string configuration = config.toJson();
     const auto configBytes =
-        // byte view of a trivially copyable buffer
         // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
         std::span{reinterpret_cast<const u8*>(configuration.data()), configuration.size()};
     test::FakeRenderDevice device;
     device.recordDraws = false;
-    LevelWorld world;
-    require(world.load(device, options.assets, *level), "Could not load native stage");
     GameServices context;
     context.config = &config;
     context.levels = &levels;
     context.mechanics = &mechanics;
     context.strings = &strings;
     context.unpackedRoot = options.assets;
+    if (!options.record.empty() || !options.follow.empty()) {
+        std::string error;
+        const auto inputs = NativeOnlineIdentity::snapshot(strings, &error);
+        require(inputs.has_value(), error);
+        const auto identity = NativeOnlineIdentity::capture(*inputs, &error);
+        require(identity.has_value() && NativeOnlineIdentity::numericMatches(*inputs),
+                error.empty() ? "Native runtime identity changed" : error);
+        const Json contract{{"assets", assetsDigest},
+                            {"data", dataDigest},
+                            {"config", digest(configBytes)},
+                            {"runtime", identity->runtime},
+                            {"language", identity->language}};
+        AudioMixer mixer{48000};
+        SoundPlayer sounds{mixer};
+        context.sounds = &sounds;
+        config.camera.horizontalFovDegrees += static_cast<f32>(options.fovOffset);
+        const auto report =
+            !options.record.empty()
+                ? test::StageChainProbeBuilder::record(device, context, options, contract,
+                                                       compressedSize)
+                : test::StageFollowerFacade::follow(device, context, options, contract);
+        std::cout << report.dump() << '\n';
+        return;
+    }
+    const auto level = test::ProbeOptionsBuilder::stage(levels, options.stage);
+    require(level.has_value(), "Requested stage missing from native catalog");
+    LevelWorld world;
+    require(world.load(device, options.assets, *level), "Could not load native stage");
     f32 stopTimeTotal = 0;
-    // No save slots, persisted settings, audio devices or other external side
-    // effects. Their exclusion is part of the observation's coverage contract.
     std::vector<PartyMember> party;
     for (u32 seat = 0; seat < options.players; ++seat) {
         CharacterSave character;
         character.name = "PROBE";
         character.character = static_cast<s32>(seat);
         character.color = static_cast<s32>(seat);
-        character.progress().health = 2000;
+        character.progress().health = static_cast<s32>(options.health);
         character.progress().inventory.addKeys(9);
         character.progress().inventory.addPotions(static_cast<s32>(seat + 1), 9);
         party.push_back({static_cast<s32>(seat), character});
@@ -503,13 +348,14 @@ void run(const Options& options) {
             {"ticks", options.ticks},
             {"workload", options.workload},
             {"delay", options.inputDelay},
+            {"aim", options.aim},
+            {"health", options.health},
             {"network_path", options.networkPath},
             {"players", options.players},
             {"impairment", impairmentConfig(options.impairment)},
             {"protocol",
              "native-rollback-probe-v4"}}.dump();
         const auto contractBytes =
-            // byte view of a trivially copyable buffer
             // NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast)
             std::span{reinterpret_cast<const u8*>(contract.data()), contract.size()};
         auto network = std::make_unique<test::NativeProbeLink>(
@@ -546,7 +392,7 @@ void run(const Options& options) {
         while (network->completed() < options.ticks) {
             require(std::chrono::steady_clock::now() < deadline, "Native rollback probe timed out");
             const auto result = network->frame(options.ticks, [&](u64 tick, u8 seat) {
-                return journal(options, static_cast<u32>(tick))[seat];
+                return workload.journal(static_cast<u32>(tick))[seat];
             });
             for (const auto& confirmed : result.confirmed) {
                 const auto& frame = confirmed.frame;
@@ -583,8 +429,6 @@ void run(const Options& options) {
         require(!report.fail(), "Could not finish native rollback report");
         return;
     }
-    // Offline, each tick reports the running digest after every owner of the scene's
-    // native digest, so the first differing name is the owner that diverged first.
     const Mat4 projection = glm::ortho(0.0f, 640.0f, 448.0f, 0.0f, -1.0f, 1.0f);
     std::vector<std::string> names;
     u32 readyTicks = 0;
@@ -619,7 +463,7 @@ void run(const Options& options) {
                     .count();
             samples.push_back(elapsed);
         };
-        const auto commands = journal(options, tick);
+        const auto commands = workload.journal(tick);
         const auto bytes = InputPacket::encode(commands);
         require(bytes.has_value(), "Invalid journal input");
         PlayScene::Inputs inputs;
@@ -631,10 +475,6 @@ void run(const Options& options) {
         measure(updateTimes, [&] { outcome = scene.update(1.0 / 60, inputs); });
         require(outcome == PlayOutcome::Running,
                 "Scene requested travel or ended; campaign transitions are not exercised yet");
-        // An identity roundtrip inside the real scene tests integration without pretending
-        // that rewinding only enemies could replay a whole scene. The running digests and a
-        // separate uninterrupted run compare outcomes; neither capture nor restore emits world
-        // events.
         if (enemySaved) {
             bool saved = false;
             bool restored = false;
@@ -656,7 +496,6 @@ void run(const Options& options) {
             });
         }
         PlayScene::NativeDigestProfile profile;
-        // A refused digest leaves its owner without a running digest, which the row reports.
         measure(observationTimes,
                 [&] { static_cast<void>(scene.nativeAgreementDigest(&profile)); });
         if (tick == 1) {
@@ -752,37 +591,22 @@ void run(const Options& options) {
               << " most_enemies=" << mostEnemies << " most_player_projectiles=" << mostProjectiles
               << '\n';
 }
-} // namespace
+}
 
-// NOLINTNEXTLINE(bugprone-exception-escape): the handler only reports
+// NOLINTNEXTLINE(bugprone-exception-escape)
 int main(int argc, char** argv) {
     try {
         std::string numericError;
         if (!NativeOnlineIdentity::prepareProcessNumeric(&numericError)) {
             throw std::runtime_error(numericError);
         }
-        // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic): argv
-        if (argc == 2 && std::string_view(argv[1]) == "--help") {
-            std::cout
-                << "nativeprobe --report path.jsonl [--stage G1|tower|...] [--ticks 600] "
-                   "[--players 1..4] [--render-every 0..60] [--workload idle|combat] "
-                   "[--assets path] [--data path] [--perturb-tick tick] [--mechanic id]... "
-                   "[--timings timings.json --timing-warmup ticks] "
-                   "[--enemy-roundtrip 0|1 (offline, with timings)] "
-                   "[--network-role host|guest --network-peer 1..4 --ticket path "
-                   "--input-delay 0..2 --network-path local|relay]\n"
-                   "[--input-latency-ms 0..500 --input-jitter-ms 0..500 "
-                   "--input-loss-ppm 0..250000 --input-reorder-ppm 0..1000000 "
-                   "--input-reorder-ms 0..500 --input-impairment-seed positive]\n"
-                   "[--input-outage-tick tick --input-outage-ms 1..5000 --input-outage-peer 1..4]\n"
-                   "Relay is opt-in public Iroh with direct paths disabled. "
-                   "Impairment is simulated outbound application input, "
-                   "not Internet latency. Reliable controls and provider RTT are unmodified.\n"
-                   "No desktop control, audio device, or persisted saves. "
-                   "Partial state observation; not a full determinism certificate.\n";
+        const auto args = std::span{argv, static_cast<usize>(argc)}.subspan(1);
+        if (args.size() == 1 && std::string_view(args.front()) == "--help") {
+            std::cout << test::ProbeOptionsBuilder::usage();
             return 0;
         }
-        run(parse({argv, static_cast<usize>(argc)}));
+        const std::vector<std::string_view> options(args.begin(), args.end());
+        run(test::ProbeOptionsBuilder::parse(options));
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Native simulation probe failed: " << error.what() << '\n';

@@ -99,6 +99,10 @@ bool NativeAgreement::recognizes(std::span<const u8> bytes) {
 bool NativeAgreement::recognizesTerminal(std::span<const u8> bytes) {
     return bytes.size() >= 4 && ByteReader(bytes).readU32() == kTerminalMagic;
 }
+bool NativeAgreement::terminalReport(std::span<const u8> bytes) {
+    const auto message = decode(bytes);
+    return message && message->terminal && message->kind == Kind::Report && message->tick != 0;
+}
 std::optional<std::pair<u64, u64>> NativeAgreement::terminalContext(std::span<const u8> bytes) {
     const auto message = decode(bytes);
     if (!message || !message->terminal || (message->tick == 0 && message->kind != Kind::Failed)) {
@@ -114,6 +118,7 @@ void NativeAgreement::suspend(u8 peer, Time now) {
         return;
     }
     m_suspended[peer] = true;
+    m_mismatched[peer] = false;
     m_outgoing[peer].clear();
     m_links[peer] = 0;
     // A verdict the drop settles is sent from now, not from the stream's last call.
@@ -161,11 +166,13 @@ bool NativeAgreement::open(u8 localPeer, u64 epoch, const Owners& owners,
     return true;
 }
 bool NativeAgreement::openTerminal(u8 localPeer, u64 epoch, const Owners& owners,
-                                   std::span<const Link> links, u64 terminalTick, Time now) {
+                                   std::span<const Link> links, u64 terminalTick, Time now,
+                                   bool isolateMismatch) {
     if (terminalTick == 0 || !open(localPeer, epoch, owners, links, 1, now)) {
         return false;
     }
     m_terminal = terminalTick;
+    m_isolateMismatch = isolateMismatch && localPeer == 1;
     m_submit = terminalTick;
     return true;
 }
@@ -269,6 +276,23 @@ std::vector<u8> NativeAgreement::overdue(Time now) const {
     }
     return late;
 }
+void NativeAgreement::beginRegroup(Time now) {
+    if (m_terminal && !m_regroup) {
+        m_regroup = true;
+        rearm(now);
+    }
+}
+std::optional<NativeAgreement::Time> NativeAgreement::reportDueSince(u8 peer) const {
+    if (!m_regroup || m_local != 1 || peer < 2 || peer > 4 || !occupied(peer) ||
+        m_pending.empty()) {
+        return std::nullopt;
+    }
+    const auto& pending = m_pending.begin()->second;
+    if (!pending.digests[1] || pending.digests[peer]) {
+        return std::nullopt;
+    }
+    return pending.started;
+}
 void NativeAgreement::rearm(Time now) {
     if (!m_open || failed()) {
         return;
@@ -346,7 +370,9 @@ void NativeAgreement::settle() {
                 }
             }
             if (mismatch) {
-                fail(Failure::Mismatch, tick);
+                if (!m_isolateMismatch) {
+                    fail(Failure::Mismatch, tick);
+                }
                 return;
             }
             if (!queueReady()) {

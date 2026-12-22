@@ -4,6 +4,7 @@
 #include <cmath>
 #include <exception>
 #include <limits>
+#include <optional>
 #include <utility>
 
 #include "engine/core/Log.h"
@@ -37,10 +38,28 @@ bool sameContent(const SoundSequence& left, const SoundSequence& right) {
            });
 }
 
-bool validPredecessor(const SoundCueToken& after, u64 epoch, u64 tick) {
-    return after && after.event.epoch == epoch && after.event.tick <= tick;
-}
 } // namespace
+
+bool SceneSoundEvents::validPredecessor(const SoundCueToken& after, u64 tick) const {
+    return after && (after.event.epoch == m_epoch ? after.event.tick <= tick
+                                                  : m_priorEpochs.contains(after.event.epoch));
+}
+
+bool SceneSoundEvents::continueEpoch(u64 epoch) {
+    if (m_epoch == 0 || m_recording || m_scope || !m_ledger.continueLoops(epoch)) {
+        return false;
+    }
+    if (!m_loopFrames.empty()) {
+        m_loopBase = std::move(m_loopFrames.rbegin()->second);
+    }
+    m_loopFrames.clear();
+    m_dispatched.clear();
+    m_priorEpochs.insert(m_epoch);
+    m_epoch = epoch;
+    m_tick = 0;
+    m_firstTick = m_dispatchFloor = 1;
+    return true;
+}
 
 SceneSoundEvents::Scope::Scope(SceneSoundEvents& owner, FrameEventEmitter emitter, u32 cue)
     : m_owner(owner), m_previous(owner.m_scope), m_capture(owner.m_capture),
@@ -101,6 +120,7 @@ void SceneSoundEvents::close() {
         }
     }
     m_handles.clear();
+    m_priorEpochs.clear();
     m_loops.clear();
     m_loopFrames.clear();
     m_loopBase.clear();
@@ -205,7 +225,7 @@ void SceneSoundEvents::desireLoop(const FrameLoopKey& key, const SoundSequence& 
         !std::isfinite(pan) ||
         (playback != SceneSoundPlayback::RepeatWhileDesired &&
          playback != SceneSoundPlayback::PlayOnceUntilCancelled) ||
-        (start != SoundCueToken{} && !validPredecessor(start, m_epoch, m_tick)) ||
+        (start != SoundCueToken{} && !validPredecessor(start, m_tick)) ||
         (playback == SceneSoundPlayback::PlayOnceUntilCancelled && !start)) {
         unsupported("invalid desired sound lifetime, identity or parameters");
     }
@@ -230,10 +250,10 @@ SoundCueToken SceneSoundEvents::emit(const SoundSequence& sequence, f32 volume, 
     }
     const bool hasPredecessor = after != SoundCueToken{};
     if (!std::isfinite(volume) || !std::isfinite(pan) || !std::isfinite(sequence.volume) ||
-        (hasPredecessor && !validPredecessor(after, m_epoch, m_tick))) {
+        (hasPredecessor && !validPredecessor(after, m_tick))) {
         unsupported("invalid sound gain, pan or logical predecessor");
     }
-    if (hasPredecessor && after.event.tick == m_tick &&
+    if (hasPredecessor && after.event.epoch == m_epoch && after.event.tick == m_tick &&
         std::ranges::find(m_journal.events, after.event, &Ledger::Event::id) ==
             m_journal.events.end()) {
         unsupported("same-tick sound predecessor has not been emitted before its successor");
@@ -250,10 +270,11 @@ SoundCueToken SceneSoundEvents::emit(const SoundSequence& sequence, f32 volume, 
     if (after && after.event == identity) {
         unsupported("sound cue cannot depend on itself");
     }
-    SceneSoundPayload payload{.resource = bindResource(sequence), .volume = volume, .pan = pan};
-    if (hasPredecessor) {
-        payload.after = after;
-    }
+    SceneSoundPayload payload{.resource = bindResource(sequence),
+                              .volume = volume,
+                              .pan = pan,
+                              .after = hasPredecessor ? std::optional{after} : std::nullopt,
+                              .start = {}};
     m_journal.events.push_back({identity, Ledger::Policy::OneShot, std::move(payload), {}});
     m_occurrences.insert_or_assign(*m_scope, occurrence + 1);
     ++m_recorded;
@@ -299,10 +320,10 @@ SceneSoundEvents::Result SceneSoundEvents::reconcileFrames(u64 firstTick,
                 !std::isfinite(event.payload.volume) || !std::isfinite(event.payload.pan)) {
                 unsupported("finite sound journal references an unsupported policy or resource");
             }
-            if (event.payload.after &&
-                (!validPredecessor(*event.payload.after, m_epoch, event.id.tick) ||
-                 (event.payload.after->event.tick >= firstTick &&
-                  !earlier.contains(event.payload.after->event)))) {
+            if (event.payload.after && (!validPredecessor(*event.payload.after, event.id.tick) ||
+                                        (event.payload.after->event.epoch == m_epoch &&
+                                         event.payload.after->event.tick >= firstTick &&
+                                         !earlier.contains(event.payload.after->event)))) {
                 unsupported(
                     "sound correction refers to a missing or later predecessor in its suffix");
             }
@@ -319,10 +340,9 @@ SceneSoundEvents::Result SceneSoundEvents::reconcileFrames(u64 firstTick,
             if (!desire.key.valid() || desire.key.channel >= kMostChannels ||
                 !keys.insert(desire.key).second || !m_resources.contains(payload.resource) ||
                 !std::isfinite(payload.volume) || !std::isfinite(payload.pan) || payload.after ||
-                (payload.start != SoundCueToken{} &&
-                 !validPredecessor(payload.start, m_epoch, tick)) ||
+                (payload.start != SoundCueToken{} && !validPredecessor(payload.start, tick)) ||
                 (payload.playback == SceneSoundPlayback::PlayOnceUntilCancelled &&
-                 !validPredecessor(payload.start, m_epoch, tick)) ||
+                 !validPredecessor(payload.start, tick)) ||
                 (payload.playback != SceneSoundPlayback::RepeatWhileDesired &&
                  payload.playback != SceneSoundPlayback::PlayOnceUntilCancelled)) {
                 unsupported("invalid complete desired-loop frame");
@@ -442,6 +462,17 @@ void SceneSoundEvents::dispatch(const Result& result) {
         }
     }
     servicePlayback();
+}
+
+void SceneSoundEvents::cancelQueued(SoundCueToken cue) {
+    if (m_recording) {
+        unsupported("cancelling queued playback during a native tick");
+    }
+    if (m_output) {
+        if (const auto found = m_handles.find(cue.event); found != m_handles.end()) {
+            m_output->cancelQueued(found->second);
+        }
+    }
 }
 
 void SceneSoundEvents::startLoop(const FrameLoopKey& key, const SceneSoundPayload& payload) {

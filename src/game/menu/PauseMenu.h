@@ -30,6 +30,7 @@ enum class PauseOutcome : u8 {
     Title,
     ReturnTower,
     Shop,
+    CopyInvitation,
     Inventory,
     Desktop
 };
@@ -54,6 +55,8 @@ public:
         s32 controlsPlayer = -1;
         bool keyboard = true;
         bool canShop = false;
+        bool host = false;
+        bool canInvite = false;
     };
     bool openOnline(RenderDevice& device, const GameServices& services, const OnlineOpen& online,
                     LiveSettings* settings = nullptr, const LevelWorld* level = nullptr);
@@ -79,6 +82,7 @@ public:
      * settings leave as Back out of them would. */
     void resume();
     void setShopAvailable(bool available);
+    void setInvitationAvailable(bool available);
     /** Follows the level the game has moved on to: the main page's title and rows, the chosen
      * row kept by what it does, and the settings' from their next opening. An online game's
      * menu without one (the shop, a stage loading) is titled Game Menu. */
@@ -159,6 +163,8 @@ private:
     bool m_open = false;
     bool m_preloaded = false;
     bool m_shopAvailable = false;
+    bool m_host = false;
+    bool m_canInvite = false;
     bool m_inTower = true;
     bool m_inImportedTower = false; ///< an imported game's own tower: quit from like ours
     bool m_inSecretWorld = false;

@@ -634,6 +634,19 @@ void PlayerMissiles::draw(RenderDevice& device, const Mat4& clip, const WorldLig
     }
 }
 
+void PlayerMissiles::forget(s32 owner) {
+    const auto owned = [owner](const auto& entry) { return entry.owner == owner; };
+    for (const auto& shot : m_sim.missiles) {
+        if (owned(shot)) {
+            m_visuals.stop(shot.effect);
+            m_visuals.stop(shot.rider);
+        }
+    }
+    std::erase_if(m_sim.missiles, owned);
+    std::erase_if(m_sim.impacts, owned);
+    std::erase_if(m_sim.visualHistory, owned);
+}
+
 void PlayerMissiles::clear() {
     ++m_localEpoch;
     m_sim.visualHistory.clear();

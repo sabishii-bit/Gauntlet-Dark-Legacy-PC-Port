@@ -62,8 +62,9 @@ public:
     std::span<const PartyMember> party() const { return m_party; }
     const std::string& digest() const { return m_digest; }
     u32 scene() const { return m_scene; }
-    f32& stopTimeTotal() { return m_stopTimeTotal; }
-    f32 stopTimeTotal() const { return m_stopTimeTotal; }
+    f32& stopTimeTotal() { return *m_stopTimeTotal; }
+    f32 stopTimeTotal() const { return *m_stopTimeTotal; }
+    void adoptTimer(NativePlaySetup& previous) { m_stopTimeTotal.swap(previous.m_stopTimeTotal); }
 
 private:
     NativePlaySetup() = default;
@@ -73,6 +74,6 @@ private:
     std::vector<PartyMember> m_party;
     std::string m_digest;
     u32 m_scene = 0;
-    f32 m_stopTimeTotal = 0;
+    std::unique_ptr<f32> m_stopTimeTotal = std::make_unique<f32>(0.f);
 };
 } // namespace gdl::game

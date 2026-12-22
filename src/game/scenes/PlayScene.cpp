@@ -342,6 +342,10 @@ bool PlayScene::beginRecordedAudio(u64 epoch) {
     return m_output->beginRecordedAudio(epoch);
 }
 
+bool PlayScene::continueRecordedAudio(u64 epoch) {
+    return m_output->continueRecordedAudio(epoch);
+}
+
 void PlayScene::endRecordedAudio() {
     m_output->endRecordedAudio();
 }
@@ -667,6 +671,26 @@ void PlayScene::setViewOverride(const std::optional<WorldCamera>& camera) {
 
 bool PlayScene::kill(s32 player) {
     return m_encounter->kill(player);
+}
+
+bool PlayScene::cull(s32 seat) {
+    for (usize index = 0; index < m_party->size(); ++index) {
+        const auto& player = m_party->member(index);
+        if (player.actor.player() == seat) {
+            if (!player.departed) {
+                if (player.deathHeld >= 0) {
+                    m_combat->attacksFor(*m_encounter)
+                        .grabDeath(index, 0, false, player.actor.yaw());
+                }
+                m_party->cull(index);
+                m_audio->forgetAnnouncements(seat);
+                m_dialogue->releaseReader(seat);
+                m_combat->forgetAttacks(index, seat);
+            }
+            return true;
+        }
+    }
+    return false;
 }
 
 bool PlayScene::waitInTower(s32 player) {

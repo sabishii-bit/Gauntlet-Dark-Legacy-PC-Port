@@ -455,6 +455,10 @@ template <class Io, class Config> void visitSettings(Io& io, Config& config) {
         game.named("multiplayer", config.multiplayer.mode, MultiplayerConfig::kNames,
                    "multiplayer mode must be normal, stun or hurt");
         game.value("soloCamera", config.multiplayer.soloCamera);
+        game.named("hostDifficulty", config.multiplayer.hostDifficulty, DifficultyConfig::kNames,
+                   "host difficulty must be easy, normal or hard");
+        game.named("hostFriendlyFire", config.multiplayer.hostFriendlyFire,
+                   MultiplayerConfig::kNames, "host friendly fire must be normal, stun or hurt");
     });
     io.section("controls", [&](Io& controls) {
         controls.section("keyboard", [&](Io& keyboard) {

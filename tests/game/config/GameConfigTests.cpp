@@ -563,7 +563,6 @@ TEST_CASE("the online camera rule is kept with the settings, shared unless said 
     CHECK(config.multiplayer.soloCamera);
 }
 
-/** The settings file the defaults write. */
 constexpr std::string_view kDefaultSettingsFile = R"json({
   "audio": {
     "effectsVolume": 0.501960813999176,
@@ -832,6 +831,8 @@ constexpr std::string_view kDefaultSettingsFile = R"json({
     },
     "difficulty": "normal",
     "expandedShop": false,
+    "hostDifficulty": "normal",
+    "hostFriendlyFire": "normal",
     "mechanics": {},
     "multiplayer": "normal",
     "soloCamera": false
@@ -850,7 +851,6 @@ constexpr std::string_view kDefaultSettingsFile = R"json({
 }
 )json";
 
-/** The settings file `awayFromDefaults` writes. */
 constexpr std::string_view kChangedSettingsFile = R"json({
   "audio": {
     "effectsVolume": 0.0,
@@ -1309,6 +1309,8 @@ constexpr std::string_view kChangedSettingsFile = R"json({
     },
     "difficulty": "bogus",
     "expandedShop": true,
+    "hostDifficulty": "hard",
+    "hostFriendlyFire": "hurt",
     "mechanics": {
       "calm": false,
       "rage": true
@@ -1330,9 +1332,6 @@ constexpr std::string_view kChangedSettingsFile = R"json({
 }
 )json";
 
-/** Every setting away from its default: bindings changed, emptied and reordered, a customized
- * profile beside three that are not, two mechanics, a difficulty no table names and a HUD look
- * no build offers. Escape keeps its fixed binding, which reading the file's menu keys restores. */
 GameConfig awayFromDefaults() {
     GameConfig config;
     auto& display = config.display;
@@ -1373,6 +1372,8 @@ GameConfig awayFromDefaults() {
     config.difficulty.level = "bogus";
     config.multiplayer.mode = MultiplayerMode::Stun;
     config.multiplayer.soloCamera = true;
+    config.multiplayer.hostDifficulty = 2;
+    config.multiplayer.hostFriendlyFire = MultiplayerMode::Hurt;
     config.combat.autoMelee = true;
     config.combat.enemyHealthBars = false;
     config.combat.autoActivateItems = false;
@@ -1380,7 +1381,6 @@ GameConfig awayFromDefaults() {
     config.game.expandedShop = true;
     config.game.autoSave = true;
     config.game.mechanics = {{"calm", false}, {"rage", true}};
-
     auto& menu = config.menu;
     menu.up = {Key::I};
     menu.down.clear();

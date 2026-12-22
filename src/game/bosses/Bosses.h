@@ -140,6 +140,7 @@ public:
     void holdHits(s32 key, f32 seconds, s32 partId = kTargetId) {
         m_fighter.holdHits(key, seconds, partId);
     }
+    void forgetHits(s32 key) { m_fighter.forgetHits(key); }
     /** Wakes it as the party coming within its threshold would. */
     void wake();
     bool frozen() const;

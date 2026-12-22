@@ -168,7 +168,7 @@ TEST_CASE("a maximum four-seat console frame still fits the single-fragment enve
     CHECK(InputPacket::encode(decoded->commands) == InputPacket::encode(frame));
 }
 
-TEST_CASE("direct guest links cannot smuggle host-only console input",
+TEST_CASE("direct guest links cannot smuggle host-only console or regroup input",
           "[rollback-exchange][console-input]") {
     constexpr Exchange::Owners kOwners{1, 2, 3, 0};
     constexpr Exchange::Grants kGrants{10, 11, 12, 0};
@@ -180,7 +180,12 @@ TEST_CASE("direct guest links cannot smuggle host-only console input",
     command.tick = 1;
     command.grant = 12;
     command.seat = 2;
-    command.console = ConsoleAction{2, "god"};
+    SECTION("console") {
+        command.console = ConsoleAction{2, "god"};
+    }
+    SECTION("regroup") {
+        command.pressedButtons = static_cast<u32>(CommandPress::Regroup);
+    }
     Exchange::Message message;
     message.epoch = kEpoch;
     message.origin = 3;

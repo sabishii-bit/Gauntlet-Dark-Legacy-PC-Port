@@ -7,33 +7,28 @@
 #include <format>
 #include <memory>
 #include <optional>
-#include <stdexcept>
 #include <utility>
 
-#include "engine/audio/AdsStream.h"
-#include "engine/audio/StreamPlaylist.h"
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
 #include "engine/platform/Paths.h"
 
-#include "game/audio/LevelStreams.h"
 #include "game/combat/ArmorFlags.h"
 
 namespace gdl::game {
 namespace {
-// fn_8009EFCC's table (sounds_evt.c 90-93) by step kind, first and second foot.
+
 constexpr std::array<std::string_view, 5> kStepKinds{"ROCK", "WOOD", "STAIR", "MET", "WATER"};
 constexpr std::string_view kPickupSound = "S_PICKUPMAGIC";
 constexpr std::string_view kEntranceSound = "S_ENTRANCE";
 constexpr std::string_view kStunHint = "S_SHOTSSTUN";
 constexpr std::string_view kGrabHint = "S_GRAB";
-constexpr std::string_view kTrapMotion = "S_TRAP"; ///< plus the realm's letter
+constexpr std::string_view kTrapMotion = "S_TRAP";
 constexpr std::string_view kQuakeMotion = "S_QUAKEC";
 constexpr std::string_view kClunkMotion = "S_ELVCNNK";
 constexpr char kPyramidRealm = 'C';
 constexpr char kSkyRealm = 'K';
-// sounds_evt.c's material table, not the order of sounds in any one bank.
-// In CATHEDRAL the ICE slot contains the heavy-door creak recordings.
+
 constexpr std::array<std::string_view, 6> kOpeningMaterials{"MET", "ROPE",  "CHAIN",
                                                             "ICE", "STONE", "*ROCK"};
 constexpr u32 kAmbientOwner = 10;
@@ -41,7 +36,7 @@ constexpr u32 kOpeningOwner = 11;
 constexpr u32 kScrollOwner = 16;
 constexpr u32 kSharedLoopOwner = 13;
 
-} // namespace
+}
 
 void LevelSoundscape::saveLocal(LocalSnapshot& saved) const {
     saved.m_values = m_sim;
@@ -101,8 +96,7 @@ void LevelSoundscape::recordTo(SceneSoundEvents* events) {
             if (events->epoch() == 0 || events->recording()) {
                 events->unsupported("attaching scene sound recording requires an open idle epoch");
             }
-            // A live opening or scroll has no pre-existing logical birth. Attach
-            // before it starts rather than silently lose or restart that lifetime.
+
             if (!canAttachRecorder()) {
                 events->unsupported("attach scene sound recording before owned cues begin");
             }
@@ -232,6 +226,7 @@ void LevelSoundscape::servicePresentation(f32 seconds) {
     }
     serviceMusic(seconds);
     if (m_events != nullptr) {
+        m_narration.serviceCancellations();
         m_events->servicePlayback();
     }
 }
@@ -287,11 +282,10 @@ void LevelSoundscape::updateAmbience(std::span<const Vec3> listeners, const Ambi
                                      f32 volume, bool ducked, const WorldScene* world) {
     m_ear = ear;
     if (m_events != nullptr) {
-        return; // The root gathers one complete final desire after all replay work.
+        return;
     }
     if (m_output != nullptr) {
-        // Motion loops belong to their still-moving target, not to the menu's
-        // clock. Restore only the records that survived a gameplay pause.
+
         for (auto& opening : m_openings) {
             if (opening.handle == kNoSound) {
                 opening.handle = playOpening(opening.slot, false);
@@ -316,9 +310,7 @@ void LevelSoundscape::pauseAmbience() {
     }
     stopLoop(m_exitFlame);
     stopLoop(m_hourglass);
-    // Some opening slots are finite (TOWAMB S_ELVMETL), even when the target
-    // keeps moving. Do not replay a cue that ended before the initial pause.
-    // A zero handle already belongs to a live cue retained by an earlier pause.
+
     std::erase_if(m_openings, [this](const Opening& opening) {
         return opening.handle != kNoSound && !isPlaying(opening.handle);
     });
@@ -345,365 +337,6 @@ void LevelSoundscape::releaseSounds() {
     }
 }
 
-void LevelSoundscape::updateMusicAreas(std::span<const Vec3> listeners, const WorldScene* world) {
-    if (const std::optional<MusicCue> cue = m_areas.update(listeners, m_sim.music.area, world);
-        cue.has_value()) {
-        selectMusicArea(cue->area, cue->how);
-    }
-}
-
-s32 LevelSoundscape::partsOf(s32 area) const {
-    if (area < 0 || static_cast<usize>(area) >= m_streamParts.size()) {
-        return 1;
-    }
-    return std::max(m_streamParts[static_cast<usize>(area)], 1);
-}
-
-std::string LevelSoundscape::streamName(s32 area, s32 part) const {
-    return levelStreamName(m_stream, m_streamAreas, partsOf(area), area, part);
-}
-
-std::vector<std::unique_ptr<StreamSource>> LevelSoundscape::openArea(s32 area) const {
-    std::vector<std::unique_ptr<StreamSource>> parts;
-    if (m_assets == nullptr) {
-        return parts;
-    }
-    for (s32 i = 0; i < partsOf(area); ++i) {
-        const std::string name = streamName(area, i);
-        const auto file = m_assets->find(std::format("STREAMS/{}.ads", name));
-        if (!file.has_value()) {
-            log::warn("Level music stream {} is not among the game's files", name);
-            return {};
-        }
-        auto part = std::make_unique<AdsStream>();
-        if (!part->open(*file)) {
-            return {};
-        }
-        parts.push_back(std::move(part));
-    }
-    return parts;
-}
-
-void LevelSoundscape::startMusic(const AssetLocator* assets, f32 volume) {
-    requirePresentation("starting a music stream during a native tick");
-    // A resumed scene may have no soundtrack (native imported maps supply their
-    // own). Its gameplay/narration clock still resumes after suspend().
-    m_sim.cuesEnabled = true;
-    if (assets == nullptr || m_stream.empty()) {
-        return;
-    }
-    // BGMusicStart: the first area at full level, with nothing else asked for.
-    m_assets = assets;
-    m_musicVolume = volume;
-    m_sim.music.area = 0;
-    m_sim.music.how = MusicSwitch::AtPartEnd;
-    m_sim.music.enabled = true;
-    m_sim.duck = 0;
-    m_sim.duckScale = 1;
-    m_sim.music.start = ++m_sim.music.revision;
-    applyMusicRequest();
-}
-
-void LevelSoundscape::offerSoundtracks(std::vector<Soundtrack> tracks) {
-    requirePresentation("offering soundtracks during a native tick");
-    stopTracks();
-    m_tracks.clear();
-    for (Soundtrack& offered : tracks) {
-        if (offered.track != nullptr) {
-            m_tracks.push_back({.id = std::move(offered.id), .source = std::move(offered.track)});
-        }
-    }
-    if (m_musicOn) {
-        startTracks();
-    }
-}
-
-void LevelSoundscape::chooseSoundtrack(std::string_view id) {
-    requirePresentation("choosing a soundtrack during a native tick");
-    m_chosen = id;
-    applyMusicVolume();
-}
-
-void LevelSoundscape::holdMusic(bool held) {
-    requirePresentation("holding the music during a native tick");
-    m_musicHeld = held;
-    applyMusicVolume();
-}
-
-std::string_view LevelSoundscape::soundtrackHeard() const {
-    const Track* heard = heardTrack();
-    return heard != nullptr ? std::string_view{heard->id} : std::string_view{};
-}
-
-const LevelSoundscape::Track* LevelSoundscape::heardTrack() const {
-    if (m_output == nullptr) {
-        return nullptr;
-    }
-    for (const Track& track : m_tracks) {
-        // A track that would not play leaves the level its own streams.
-        if (track.id == m_chosen && m_output->isPlaying(track.voice)) {
-            return &track;
-        }
-    }
-    return nullptr;
-}
-
-void LevelSoundscape::startTracks() {
-    if (m_output == nullptr) {
-        return;
-    }
-    for (Track& track : m_tracks) {
-        stop(track.voice);
-        if (track.played) {
-            track.source->rewind();
-        }
-        track.played = true;
-        track.voice = m_output->playStream(track.source, true, 0.0f, SoundCategory::Music);
-    }
-    applyMusicVolume();
-}
-
-void LevelSoundscape::stopTracks() {
-    for (Track& track : m_tracks) {
-        stop(track.voice);
-        track.voice = kNoSound;
-    }
-}
-
-void LevelSoundscape::selectMusicArea(s32 area, MusicSwitch how) {
-    m_sim.music.area = area;
-    m_sim.music.how = how;
-    ++m_sim.music.revision;
-}
-
-void LevelSoundscape::applyMusicRequest() {
-    const MusicRequest& requested = m_sim.music;
-    if (m_musicPlayback.applied == requested) {
-        return;
-    }
-    const bool restart =
-        requested.start != m_musicPlayback.applied.start || !m_musicPlayback.applied.enabled;
-    m_musicPlayback.applied = requested;
-    m_musicPlayback.area = requested.area;
-    m_musicPlayback.how = requested.how;
-    if (!requested.enabled) {
-        stopMusic();
-        stopTracks();
-        m_musicOn = false;
-        m_musicSilent = false;
-        m_playingArea = -1;
-        return;
-    }
-    m_musicOn = true;
-    if (restart) {
-        m_musicPlayback.level = kFullLevel;
-        m_musicPlayback.trackLevel = kFullLevel;
-        m_musicPlayback.frames = 0;
-        m_musicPlayback.ambientDuck = 0;
-        if (m_output != nullptr && m_assets != nullptr) {
-            playArea(std::clamp(requested.area, 0, m_streamAreas - 1));
-            // The other soundtracks' tracks set out with the level's own.
-            startTracks();
-        }
-    }
-}
-
-void LevelSoundscape::followMusic(const AssetLocator* assets, s32 area, s32 level, f32 volume) {
-    requirePresentation("following mixer music during a native tick");
-    if (m_output == nullptr || assets == nullptr || area < -1 || area >= m_streamAreas ||
-        level < 0 || level > kFullLevel) {
-        return;
-    }
-    m_assets = assets;
-    m_musicVolume = volume;
-    m_musicPlayback.level = level;
-    m_musicPlayback.trackLevel = level;
-    if (area == -1) {
-        stopMusic();
-        stopTracks();
-        m_playingArea = -1;
-        return;
-    }
-    if (area != m_playingArea) {
-        playArea(area);
-    }
-    applyMusicVolume();
-}
-
-void LevelSoundscape::bossAwake(bool awake) {
-    if (awake && !m_sim.bossAwake) {
-        selectMusicArea(1, MusicSwitch::Faded);
-    }
-    m_sim.bossAwake = awake;
-}
-
-void LevelSoundscape::duckMusic(f32 seconds, f32 scale) {
-    // AudioClampMusicVol: the scale is kept between a fifth and the whole.
-    constexpr f32 kLeastScale = 0.2f;
-    m_sim.duck = std::max(seconds, 0.0f);
-    m_sim.duckScale = scale < kLeastScale ? kLeastScale : std::min(scale, 1.0f);
-}
-
-void LevelSoundscape::duckAmbientMusic(f32 seconds, f32 scale) {
-    requirePresentation("ducking ambient music during native capture");
-    if (!std::isfinite(seconds) || !std::isfinite(scale)) {
-        return;
-    }
-    m_musicPlayback.ambientDuck = std::max(seconds, 0.0f);
-    m_musicPlayback.ambientDuckScale = std::clamp(scale, 0.2f, 1.0f);
-}
-
-void LevelSoundscape::updateMusic(f32 seconds) {
-    // A single-area level ignores alternate selections regardless of whether
-    // this machine has an audio device or has consumed a stream callback.
-    if (m_streamAreas <= 1 && m_sim.music.area != 0) {
-        m_sim.music.area = 0;
-        m_sim.music.how = MusicSwitch::AtPartEnd;
-    }
-    m_sim.duck = std::max(m_sim.duck - seconds, 0.0f);
-    if (recording()) {
-        return; // Native request normalization above is independent of the mixer.
-    }
-    serviceMusic(seconds);
-}
-
-void LevelSoundscape::serviceMusic(f32 seconds) {
-    applyMusicRequest();
-    if (m_output == nullptr || m_assets == nullptr || !m_musicOn) {
-        return;
-    }
-    m_musicPlayback.ambientDuck = std::max(m_musicPlayback.ambientDuck - seconds, 0.0f);
-    m_musicPlayback.frames += seconds * kMusicRate;
-    while (m_musicPlayback.frames >= 1.0f) {
-        m_musicPlayback.frames -= 1.0f;
-        stepMusic();
-    }
-}
-
-void LevelSoundscape::stepMusic() {
-    setupStreams();
-    s32 ducked = kFullLevel;
-    if (m_sim.duck > 0.0f || m_musicPlayback.ambientDuck > 0.0f) {
-        const auto scale = m_sim.duck > 0 ? m_sim.duckScale : m_musicPlayback.ambientDuckScale;
-        ducked = static_cast<s32>(static_cast<f32>(kFullLevel) * scale);
-    }
-    s32 target = ducked;
-    if (m_musicPlayback.how == MusicSwitch::Faded && m_musicPlayback.area != m_playingArea &&
-        m_streamAreas > 1) {
-        target = m_musicPlayback.level > kFadedLevel ? m_musicPlayback.level - kFadeStep
-                                                     : m_musicPlayback.level;
-    }
-    const s32 step = std::clamp(target - m_musicPlayback.level, -kRiseStep, kRiseStep);
-    const s32 trackStep = std::clamp(ducked - m_musicPlayback.trackLevel, -kRiseStep, kRiseStep);
-    if (step == 0 && trackStep == 0) {
-        return;
-    }
-    m_musicPlayback.level += step;
-    m_musicPlayback.trackLevel += trackStep;
-    applyMusicVolume();
-}
-
-void LevelSoundscape::setupStreams() {
-    if (m_playlist != nullptr && m_playlist->followed() != m_followsTaken) {
-        // The switch at the part's end has gone through: the stream is the area it waited for.
-        m_followsTaken = m_playlist->followed();
-        m_playingArea = m_followArea;
-        m_followArea = -1;
-    }
-    const s32 area = std::clamp(m_musicPlayback.area, 0, m_streamAreas - 1);
-    if (m_music != kNoSound) {
-        if (m_musicPlayback.area == m_playingArea) {
-            if (m_followArea >= 0) {
-                m_playlist->follow({});
-                m_followArea = -1;
-            }
-            return;
-        }
-        if (m_musicPlayback.how == MusicSwitch::AtPartEnd) {
-            // The original starts the area when its stream's end callback comes; the
-            // playlist takes the area's parts over at that boundary instead.
-            if (m_streamAreas > 1 && m_playlist != nullptr && m_followArea != area) {
-                m_followArea = area;
-                if (auto parts = openArea(area); !parts.empty()) {
-                    try {
-                        m_playlist->follow(std::move(parts));
-                    } catch (const std::exception& e) {
-                        log::warn("Level music {}: {}", streamName(area, 0), e.what());
-                    }
-                }
-            }
-            return;
-        }
-        if (m_musicPlayback.how == MusicSwitch::Faded && m_musicPlayback.level > kFadedLevel) {
-            return;
-        }
-        if (m_streamAreas <= 1) {
-            m_musicPlayback.area = 0;
-            m_musicPlayback.how = MusicSwitch::AtPartEnd;
-            return;
-        }
-    } else if (m_musicSilent && m_musicPlayback.area == m_playingArea) {
-        return;
-    }
-    playArea(area);
-}
-
-void LevelSoundscape::playArea(s32 area) {
-    std::vector<std::unique_ptr<StreamSource>> parts = openArea(area);
-    stopMusic();
-    m_playingArea = area;
-    // Playing an area's stream clears what was asked (sMusicSubState goes to nought).
-    m_musicPlayback.how = MusicSwitch::AtPartEnd;
-    m_musicSilent = parts.empty();
-    if (parts.empty()) {
-        return;
-    }
-    try {
-        m_playlist = std::make_shared<StreamPlaylist>(std::move(parts));
-    } catch (const std::exception& e) {
-        log::warn("Level music {}: {}", streamName(area, 0), e.what());
-        m_musicSilent = true;
-        return;
-    }
-    m_music = m_output->playStream(m_playlist, false, musicVolume(), SoundCategory::Music);
-}
-
-f32 LevelSoundscape::musicVolume() const {
-    if (m_musicHeld || heardTrack() != nullptr) {
-        return 0.0f;
-    }
-    return static_cast<f32>(m_musicPlayback.level) / static_cast<f32>(kFullLevel) * m_musicVolume;
-}
-
-f32 LevelSoundscape::trackVolume(const Track& track) const {
-    // The level's volume is its own streams': another soundtrack's track comes at its own.
-    return !m_musicHeld && &track == heardTrack()
-               ? static_cast<f32>(m_musicPlayback.trackLevel) / static_cast<f32>(kFullLevel)
-               : 0.0f;
-}
-
-void LevelSoundscape::applyMusicVolume() {
-    if (m_output == nullptr) {
-        return;
-    }
-    if (m_music != kNoSound) {
-        m_output->setVolume(m_music, musicVolume());
-    }
-    for (const Track& track : m_tracks) {
-        if (track.voice != kNoSound) {
-            m_output->setVolume(track.voice, trackVolume(track));
-        }
-    }
-}
-
-void LevelSoundscape::stopMusic() {
-    stop(m_music);
-    m_music = kNoSound;
-    m_playlist.reset();
-    m_followArea = -1;
-    m_followsTaken = 0;
-}
-
 void LevelSoundscape::stop(SoundHandle handle) {
     requirePresentation("stopping a physical sound handle during a native tick");
     if (m_output != nullptr && handle != kNoSound) {
@@ -721,9 +354,7 @@ void LevelSoundscape::stopVoice() {
 }
 
 void LevelSoundscape::stopCues() {
-    // Defeat/departure also stops cues within a live scene. Mixer state is not
-    // rewind state; only bank/owner changes invalidate logical local history.
-    // AudioStopSelect: the stream is let go of until the next start.
+
     m_sim.music.enabled = false;
     ++m_sim.music.revision;
     m_sim.cuesEnabled = false;
@@ -763,7 +394,7 @@ void LevelSoundscape::suspend() {
 void LevelSoundscape::close() {
     requirePresentation("closing scene sound banks during a native tick");
     if (m_events != nullptr) {
-        m_events->close(); // Borrowed clips must not outlive the banks below.
+        m_events->close();
         recordTo(nullptr);
     }
     ++m_localEpoch;
@@ -844,8 +475,7 @@ SoundSet* LevelSoundscape::bankOf(std::string_view name, u32& sound) {
 }
 
 bool LevelSoundscape::borrowBank(const std::filesystem::path& directory) {
-    // Native WDATA bank names are root-relative. Cache disk resources separately
-    // from active lookup order so rollback cannot leak a future bank into a tick.
+
     const std::string key = paths::genericUtf8(directory.filename());
     auto found = std::ranges::find(m_borrowed, key, &BorrowedBank::name);
     if (found == m_borrowed.end()) {
@@ -855,7 +485,7 @@ bool LevelSoundscape::borrowBank(const std::filesystem::path& directory) {
         }
         m_borrowed.push_back({key, directory, std::move(bank)});
     } else if (found->directory != directory) {
-        return false; // One logical bank cannot silently bind different roots.
+        return false;
     }
     if (std::ranges::find(m_sim.borrowedBanks, key) == m_sim.borrowedBanks.end()) {
         m_sim.borrowedBanks.push_back(key);
@@ -945,223 +575,6 @@ SoundHandle LevelSoundscape::playFromCall(SoundSet& bank, u32 call, f32 volume) 
     return track(playSequence(bank.sequence(call), volume));
 }
 
-SoundHandle LevelSoundscape::playPromotion(std::string_view name, SoundHandle after) {
-    u32 sound = 0;
-    if (m_output != nullptr || m_events != nullptr) {
-        if (SoundSet* bank = promotionBankOf(name, sound)) {
-            return track(playSequence(bank->sequence(sound), 1, 0, after));
-        }
-    }
-    return after;
-}
-
-SoundHandle LevelSoundscape::narrate(std::string_view name, Narrator which, SoundHandle after) {
-    if (m_output == nullptr && m_events == nullptr) {
-        return kNoSound;
-    }
-    u32 sound = 0;
-    if (SoundSet* bank = narrationBankOf(name, which, sound)) {
-        return track(playSequence(bank->sequence(sound), 1, 0, after));
-    }
-    return kNoSound;
-}
-
-SoundSet* LevelSoundscape::narrationBankOf(std::string_view name, Narrator which, u32& sound) {
-    for (SoundSet* bank : {&m_narrator, &m_narratorSecond}) {
-        if (const auto found = bank->find(name); found.has_value()) {
-            sound = *found;
-            return bank;
-        }
-        if (which == Narrator::Primary) {
-            break;
-        }
-    }
-    return nullptr;
-}
-
-SoundSet* LevelSoundscape::promotionBankOf(std::string_view name, u32& sound) {
-    if (const auto found = m_promotions.find(name)) {
-        sound = *found;
-        return &m_promotions;
-    }
-    if (SoundSet* bank = bankOf(name, sound)) {
-        return bank;
-    }
-    // The shared level-99 speech is in the main narrator bank, not WIZTOWER.
-    return narrationBankOf(name, Narrator::Primary, sound);
-}
-
-LevelSoundscape::Speech LevelSoundscape::speech(SoundSet& bank, u32 sound, const Speech& after) {
-    const auto sequence = bank.sequence(sound);
-    Speech result = after;
-    const auto timing = SpeechTiming::of(sequence);
-    result.timing.append(timing);
-    if (m_events != nullptr) {
-        if (!timing.playing()) {
-            return after;
-        }
-        if (after.handle != kNoSound && !after.cue) {
-            m_events->unsupported("speech chain lacks its logical predecessor cue");
-        }
-        result.cue = m_events->emit(sequence, 1, 0, after.cue);
-        result.handle = kNoSound;
-        return result;
-    }
-    if (m_output != nullptr) {
-        // Optional playback must not erase a decoded line's gameplay duration.
-        // Keep source decoding outside this catch: an invalid bank is not an
-        // audio-device failure, and retains the caller's existing error policy.
-        try {
-            const auto handle =
-                m_output->playAfter(after.handle, sequence, 1.0f, SoundCategory::Effects);
-            if (handle != kNoSound) {
-                result.handle = handle;
-            }
-            track(handle);
-        } catch (const std::exception& e) {
-            log::warn("Tower: speech output: {}", e.what());
-        }
-    }
-    return result;
-}
-
-LevelSoundscape::Speech LevelSoundscape::speechNamed(std::string_view name, const Speech& after) {
-    u32 sound = 0;
-    SoundSet* bank = bankOf(name, sound);
-    if (bank != nullptr) {
-        try {
-            return speech(*bank, sound, after);
-        } catch (const SceneSoundEvents::Unsupported&) {
-            throw;
-        } catch (const std::exception& e) {
-            log::warn("Tower: sound {}: {}", name, e.what());
-        }
-    }
-    return after;
-}
-
-LevelSoundscape::Speech LevelSoundscape::speechFrom(SoundSet& bank, std::string_view name) {
-    const auto found = bank.find(name);
-    return found ? speech(bank, *found, {}) : Speech{};
-}
-
-LevelSoundscape::Speech LevelSoundscape::speechPromotion(std::string_view name,
-                                                         const Speech& after) {
-    u32 sound = 0;
-    SoundSet* bank = promotionBankOf(name, sound);
-    return bank != nullptr ? speech(*bank, sound, after) : after;
-}
-
-LevelSoundscape::Speech LevelSoundscape::speechNarration(std::string_view name, Narrator which) {
-    u32 sound = 0;
-    SoundSet* bank = narrationBankOf(name, which, sound);
-    return bank != nullptr ? speech(*bank, sound, {}) : Speech{};
-}
-
-bool LevelSoundscape::narrationRoom(f32 maxWait) const {
-    return m_narration.room(maxWait);
-}
-
-f64 LevelSoundscape::narrationBacklog() const {
-    return m_narration.backlog();
-}
-
-void LevelSoundscape::bindAnnouncements(AnnouncementResolver resolver) {
-    requirePresentation("binding an announcement adapter during a native tick");
-    if (m_events != nullptr || m_narration.backlog() != 0) {
-        throw std::logic_error("announcement adapters require an idle offline soundscape");
-    }
-    ++m_localEpoch;
-    m_announcements = std::move(resolver);
-}
-
-SoundHandle LevelSoundscape::queueNarration(std::string_view name, Narrator which,
-                                            std::optional<AnnouncementSubject> subject) {
-    if (m_announcements && !m_narration.held()) {
-        const std::array lines{name};
-        if (const auto sequence = m_announcements(lines, subject)) {
-            return track(m_narration.queue(*sequence, 1));
-        }
-    }
-    return queueNarrationFallback(name, which);
-}
-
-SoundHandle LevelSoundscape::queueNarrationFallback(std::string_view name, Narrator which) {
-    for (SoundSet* bank : {&m_narrator, &m_narratorSecond}) {
-        if (const auto found = bank->find(name); found.has_value()) {
-            return queue(*bank, *found);
-        }
-        if (which == Narrator::Primary) {
-            return kNoSound;
-        }
-    }
-    // Some of the narrator's lines live in the level's own banks (the tower's S_WAITINGL).
-    u32 sound = 0;
-    if (SoundSet* bank = bankOf(name, sound); bank != nullptr) {
-        return queue(*bank, sound);
-    }
-    return kNoSound;
-}
-
-SoundHandle LevelSoundscape::queueNarrationFrom(SoundSet& bank, std::string_view name) {
-    const auto found = bank.find(name);
-    return found.has_value() ? queue(bank, *found) : kNoSound;
-}
-
-SoundHandle LevelSoundscape::queue(SoundSet& bank, u32 sound) {
-    return track(m_narration.queue(bank.sequence(sound), 1.0f));
-}
-
-bool LevelSoundscape::announce(SoundSet& characterBank, std::string_view name, bool pojo,
-                               std::span<const std::string_view> lines, f32 maxWait,
-                               std::optional<AnnouncementSubject> subject) {
-    if (!narrationRoom(maxWait)) {
-        return false;
-    }
-    if (m_announcements && subject) {
-        subject->pojo = pojo;
-        if (const auto sequence = m_announcements(lines, subject)) {
-            track(m_narration.queue(*sequence, 1));
-            return true;
-        }
-    }
-    if (pojo) {
-        queueNarrationFallback(kPojoName, Narrator::Either);
-    } else {
-        queueNarrationFrom(characterBank, name);
-    }
-    for (const std::string_view line : lines) {
-        queueNarrationFallback(line, Narrator::Either);
-    }
-    return true;
-}
-
-void LevelSoundscape::updateNarration(f32 seconds) {
-    m_narration.update(seconds);
-    m_barks.update(seconds);
-}
-
-bool LevelSoundscape::barkRoom(f32 maxWait) const {
-    return m_barks.room(maxWait);
-}
-
-SoundHandle LevelSoundscape::bark(SoundSet& bank, std::string_view name, f32 volume, f32 maxWait) {
-    const auto found = bank.find(name);
-    if (!found.has_value() || !m_barks.room(maxWait)) {
-        return kNoSound;
-    }
-    return track(m_barks.queue(bank.sequence(*found), volume));
-}
-
-SoundHandle LevelSoundscape::barkNamed(std::string_view name, f32 volume, f32 maxWait) {
-    u32 sound = 0;
-    SoundSet* bank = bankOf(name, sound);
-    if (bank == nullptr || !m_barks.room(maxWait)) {
-        return kNoSound;
-    }
-    return track(m_barks.queue(bank->sequence(sound), volume));
-}
-
 void LevelSoundscape::playPickup() {
     if ((m_output != nullptr || m_events != nullptr) && m_pickup.has_value()) {
         track(playSequence(m_common.sequence(*m_pickup)));
@@ -1169,7 +582,7 @@ void LevelSoundscape::playPickup() {
 }
 
 f32 LevelSoundscape::attenuation(f32 distance) {
-    // sndFxPlay3DAtten: 1.4 - d / 50, held between nothing and the whole.
+
     const f32 heard = 1.0f - (distance - kAttenuationNear) / (kAttenuationFar - kAttenuationNear);
     return std::clamp(heard, 0.0f, 1.0f);
 }
@@ -1265,7 +678,7 @@ void LevelSoundscape::stopLoop(PlacedLoop& loop) {
 
 void LevelSoundscape::updateExitFlame(const std::optional<Vec3>& stander, const AmbientEar& ear) {
     if (m_events != nullptr) {
-        return; // Final root gather supplies the portal's current stander.
+        return;
     }
     placeLoop(m_exitFlame, stander, ear);
 }
@@ -1302,7 +715,7 @@ void LevelSoundscape::speakOverScroll(std::string_view name) {
 
 void LevelSoundscape::opening(const TriggerOpening& event) {
     auto scope = soundScope({kOpeningOwner, static_cast<u64>(std::max(event.target, 0)), 1}, 1);
-    // ProcessItemWobjs tests its signed sound slot before bridge and motion dispatch too.
+
     if (event.atOnce || event.sound < 0) {
         return;
     }
@@ -1367,8 +780,7 @@ std::string LevelSoundscape::openingName(s32 slot, bool settled) const {
     if (slot < 0 || static_cast<usize>(slot) >= kOpeningMaterials.size()) {
         return {};
     }
-    // GC 800a1614 constructs the sixth pair without a realm suffix, and
-    // selects the B-suffixed elevator names in boss arenas.
+
     const auto material = kOpeningMaterials[static_cast<usize>(slot)];
     if (material.starts_with('*')) {
         return std::format("S_{}{}", material.substr(1), settled ? "STOP" : "ROTATE");
@@ -1398,4 +810,4 @@ void LevelSoundscape::playMotion(s32 slot, s32 target, bool settled) {
     }
 }
 
-} // namespace gdl::game
+}

@@ -70,6 +70,13 @@ public:
     /** Takes, in tick order, `epoch`'s receipts at or before `through`, which the room agreed. */
     Settlement settle(u64 epoch, u64 through);
     void forgetUnsettled();
+    void regroup(u64 previous, u64 next) {
+        for (auto& leaves : m_queuedLeaves) {
+            if (leaves.epoch == previous) {
+                leaves.epoch = next;
+            }
+        }
+    }
     /** Whether a trade settled since the last save is unsaved; it counts as saved from now. */
     bool takeUnsaved();
     void clear();

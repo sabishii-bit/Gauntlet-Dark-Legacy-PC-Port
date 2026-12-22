@@ -13,6 +13,7 @@
 #include "game/netplay/OnlinePair.h"
 #include "game/netplay/OnlineParty.h"
 #include "game/online/NativeOnlinePlay.h"
+#include "game/online/NativeRoom.h"
 #include "game/players/PlayerActor.h"
 #include "game/scenes/AfterLevelScene.h"
 #include "game/scenes/NativeDigestProfileSupport.h"
@@ -357,7 +358,7 @@ TEST_CASE("a guest catching up the shop hears only its newest steps' menu cues",
     CHECK_FALSE(NativeOnlinePlay::shopCuesHeard(false, NativeOnlinePlay::kHeardShopSteps));
 }
 
-TEST_CASE("a guest gone quiet is dropped by the host and its character waits in the tower",
+TEST_CASE("a guest gone quiet is dropped by the host and its character leaves the party",
           "[native-online-play][native-rollback-online][drop][assets]") {
     auto pair = std::make_unique<NativePair>(immediateTower(), "", false, "L1", true);
     pair->settle();
@@ -401,6 +402,10 @@ TEST_CASE("a guest gone quiet is dropped by the host and its character waits in 
     CHECK_FALSE(actor->moving());
     REQUIRE(pair->host.scene()->runtime(kSeats[1]) != nullptr);
     CHECK(pair->host.scene()->runtime(kSeats[1])->life == PlayerLife::InTower);
+    CHECK(pair->host.scene()->runtime(kSeats[1])->departed);
+    REQUIRE(pair->host.scene()->party().size() == 1);
+    CHECK(pair->hostSession.match().context().owners[kSeats[1]] == 2);
+    CHECK(pair->hostSession.match().activeOwners()[kSeats[1]] == 0);
     CHECK(pair->host.scene()->actor(kSeats[0])->moving());
     CHECK(pair->guestSession.match().phase() == MatchSession::Phase::Stopped);
     CHECK(pair->guestSession.match().stopReason() == MatchStop::Left);
@@ -431,18 +436,191 @@ TEST_CASE("the remaining player leaves the tower once its guest is dropped",
         const_cast<PlayerActor*>(pair->host.scene()->actor(kSeats[0]))->place(spot);
         REQUIRE(pair->host.update({}) != NativeOnlinePlay::Phase::Failed);
     }
-    CHECK(pair->hostSession.match().dropped(2));
+    CHECK_FALSE(pair->hostSession.match().dropped(2));
     REQUIRE(pair->hostSession.match().context().epoch == before + 1);
     CHECK(pair->hostSession.match().context().transition == MatchTransition::Travel);
+    CHECK(pair->hostSession.match().context().owners[kSeats[1]] == 0);
+    CHECK(pair->hostSession.match().context().grants[kSeats[1]] == 0);
+    REQUIRE(pair->hostSession.match().travelParty());
+    CHECK_FALSE(pair->hostSession.match().travelParty()->at(kSeats[1]));
 
     REQUIRE(pair->host.scene());
     const auto* dropped = pair->host.scene()->runtime(kSeats[1]);
     REQUIRE(dropped != nullptr);
     CHECK(dropped->life == PlayerLife::InTower);
+    CHECK(dropped->departed);
     const auto party = pair->host.scene()->party();
     const auto member = std::ranges::find(party, static_cast<s32>(kSeats[1]), &PartyMember::player);
-    REQUIRE(member != party.end());
-    CHECK(member->fallen);
+    CHECK(member == party.end());
+}
+
+class SilentGuest {
+public:
+    explicit SilentGuest(test::NativeRoom& room)
+        : m_room(room), m_machine(std::move(room.machines.back())) {
+        room.machines.pop_back();
+    }
+    ~SilentGuest() { m_room.machines.push_back(std::move(m_machine)); }
+    SilentGuest(const SilentGuest&) = delete;
+    SilentGuest& operator=(const SilentGuest&) = delete;
+
+private:
+    test::NativeRoom& m_room;
+    std::unique_ptr<test::NativeRoom::Machine> m_machine;
+};
+
+void verifyRemainingPeers(test::NativeRoom& room, bool resumed) {
+    for (u32 frame = 0; frame < 120; ++frame) {
+        room.stepMoving();
+    }
+    CHECK(room.resyncFrames == 0);
+    for (auto& machine : room.machines) {
+        const auto& match = machine->session.match();
+        CHECK(match.context().owners == MatchOwners{1, 2, 0, 0});
+        CHECK_FALSE(match.dropped(3));
+        REQUIRE(match.travelParty());
+        CHECK_FALSE(match.travelParty()->at(2));
+        REQUIRE(match.nativeAgreement());
+        CHECK(match.nativeAgreement()->agreedTick() >= 60);
+        const auto* scene = machine->play.scene();
+        REQUIRE(scene);
+        CHECK(scene->party().size() == 2);
+        if (resumed) {
+            REQUIRE(scene->runtime(2));
+            CHECK(scene->runtime(2)->departed);
+            REQUIRE(machine->play.stageReturn());
+            CHECK(machine->play.stageReturn()->members.size() == 2);
+            CHECK_FALSE(machine->play.stageReturn()->cheats[2].god);
+        } else {
+            CHECK_FALSE(scene->runtime(2));
+            REQUIRE(machine->play.stageOpening());
+            CHECK(machine->play.stageOpening()->members.size() == 2);
+        }
+    }
+}
+
+TEST_CASE("secret parent repair replays departures before and during the challenge",
+          "[native-online-play][native-secret][journal][drop][assets]") {
+    test::NativeRoom room({.machines = 3, .initialLevel = "G1"});
+    const auto travel = [&](std::string_view command, std::string_view stage) {
+        const auto before = room.epoch();
+        REQUIRE(room.hostMatch().requestConsole({0, std::string{command}}));
+        for (u32 frame = 0; frame < 1800 && room.epoch() == before; ++frame) {
+            room.step();
+        }
+        REQUIRE(room.epoch() > before);
+        room.arrive(stage);
+    };
+    const bool during = GENERATE(false, true);
+    CAPTURE(during);
+    const auto* parent = room.host().play.scene();
+    if (during) {
+        travel("goto S4", "S4");
+    }
+    REQUIRE(room.hostMatch().setConsolePermissions(true));
+    for (u32 frame = 0; frame < 30; ++frame) {
+        room.step();
+    }
+    REQUIRE(room.machines.back()->session.match().requestConsole({2, "god"}));
+    for (u32 frame = 0; frame < 30; ++frame) {
+        room.step();
+    }
+    REQUIRE(room.host().play.scene()->cheats(2).god);
+    REQUIRE(room.hostMatch().drop(3));
+    const SilentGuest silent(room);
+    if (!during) {
+        for (u32 frame = 0; frame < 90; ++frame) {
+            room.stepMoving();
+        }
+        REQUIRE(room.host().play.scene()->runtime(2));
+        REQUIRE(room.host().play.scene()->runtime(2)->departed);
+        travel("goto S4", "S4");
+    }
+    travel("goto G1", "G1");
+    REQUIRE(parent == room.host().play.scene());
+    verifyRemainingPeers(room, true);
+    room.synchronize();
+    auto& survivor = *room.machines.back();
+    const auto* resumed = survivor.play.scene();
+    ++test::NativeRoom::mutableActor(survivor.play, 0).save().gold;
+    for (u32 frame = 0; frame < 900; ++frame) {
+        room.step();
+        if (room.resyncFrames > 0 && !room.hostMatch().resyncing() &&
+            !survivor.session.match().resyncing()) {
+            break;
+        }
+    }
+    REQUIRE(room.resyncFrames > 0);
+    REQUIRE_FALSE(room.hostMatch().resyncing());
+    REQUIRE_FALSE(survivor.session.match().resyncing());
+    REQUIRE(survivor.play.scene() != resumed);
+    for (u32 frame = 0; frame < 90; ++frame) {
+        room.step();
+    }
+    REQUIRE(survivor.play.scene()->runtime(2));
+    CHECK(survivor.play.scene()->runtime(2)->departed);
+    CHECK(survivor.play.scene()->party().size() == 2);
+    CHECK(survivor.play.scene()->actor(0)->save().gold ==
+          room.host().play.scene()->actor(0)->save().gold);
+    CHECK_FALSE(survivor.play.scene()->cheats(2).god);
+    CHECK_FALSE(survivor.session.match().resyncing());
+}
+
+TEST_CASE("a dropped results lane disappears without blocking the surviving players' shop",
+          "[native-online-play][native-shop][drop][assets]") {
+    const bool inShop = GENERATE(false, true);
+    CAPTURE(inShop);
+    test::NativeRoom room({.machines = 3, .initialLevel = "G1"});
+    std::optional<SilentGuest> silent;
+    const auto drop = [&] {
+        REQUIRE(room.hostMatch().drop(3));
+        silent.emplace(room);
+        for (u32 tick = 0; tick < 30; ++tick) {
+            room.step();
+        }
+    };
+    if (!inShop) {
+        drop();
+    }
+    const auto& portals = room.host().play.scene()->portals();
+    usize index = 0;
+    while (index < portals.size() && (portals.portal(index).secret || portals.portal(index).shut ||
+                                      !portals.portal(index).destination)) {
+        ++index;
+    }
+    REQUIRE(index < portals.size());
+    const auto position = portals.portal(index).position;
+    for (u32 frame = 0;
+         frame < 1800 && room.host().play.phase() != NativeOnlinePlay::Phase::Shopping; ++frame) {
+        if (room.hostMatch().context().transition == MatchTransition::Start) {
+            room.placeEveryone(position);
+        }
+        room.step();
+    }
+    REQUIRE(room.host().play.phase() == NativeOnlinePlay::Phase::Shopping);
+    REQUIRE(room.host().play.shopScene());
+    REQUIRE(room.host().play.shopScene()->session().lanes().size() == room.machines.size());
+    if (inShop) {
+        drop();
+    }
+    for (const auto& machine : room.machines) {
+        REQUIRE(machine->play.shopScene());
+        const auto& shop = machine->play.shopScene()->session();
+        CHECK(shop.lanes().size() == 2);
+        CHECK(shop.party().size() == 2);
+    }
+    const auto before = room.epoch();
+    for (u32 frame = 0; frame < 3600 && room.epoch() == before; ++frame) {
+        std::array<SessionInputs::Frame, 2> devices{};
+        for (auto& device : devices) {
+            device[test::NativeRoom::kDevice].menu.start = frame % 60 == 0;
+            device[test::NativeRoom::kDevice].menu.select = frame % 60 == 30;
+        }
+        room.step(devices);
+    }
+    REQUIRE(room.epoch() > before);
+    room.arrive("L1");
+    verifyRemainingPeers(room, false);
 }
 
 TEST_CASE(
@@ -451,7 +629,7 @@ TEST_CASE(
     auto pair = std::make_unique<NativePair>(immediateTower(), "", false, "L1", true);
     pair->settle();
     pair->synchronize();
-    for (u32 frame = 0; frame < 40; ++frame) {
+    for (u32 frame = 0; frame < 270; ++frame) {
         SessionInputs::Frame first;
         SessionInputs::Frame second;
         first[kHostDevice].move = {{1, 0}, 0.5f};
@@ -467,6 +645,9 @@ TEST_CASE(
     bool ordered = false;
     u32 rebuiltAt = 0;
     u64 orderedTick = 0;
+    u64 repaired = 0;
+    u32 slices = 0;
+    const auto* old = pair->guest.scene();
     for (u32 frame = 0; frame < 600 && rebuiltAt == 0; ++frame) {
         SessionInputs::Frame first;
         SessionInputs::Frame second;
@@ -478,6 +659,17 @@ TEST_CASE(
             orderedTick = pair->hostSession.match().resync()->tick;
             CHECK(pair->hostSession.match().resync()->peers.bits() == 0b100);
         }
+        if (const auto through = pair->guest.repairThrough()) {
+            CHECK(pair->guest.phase() == NativeOnlinePlay::Phase::Resyncing);
+            CHECK(pair->guest.scene() == old);
+            CHECK(*through >= repaired);
+            CHECK(*through <= orderedTick);
+            if (*through > repaired) {
+                ++slices;
+                repaired = *through;
+            }
+            pair->draw(pair->guest, pair->guestDevice);
+        }
         if (ordered && !pair->hostSession.match().resyncing() &&
             !pair->guestSession.match().resyncing()) {
             rebuiltAt = frame;
@@ -485,6 +677,9 @@ TEST_CASE(
     }
     REQUIRE(ordered);
     REQUIRE(rebuiltAt > 0);
+    CHECK(repaired == orderedTick);
+    CHECK(slices > 1);
+    CHECK_FALSE(pair->guest.repairThrough());
     CHECK(orderedTick % MatchSession::kNativeAgreementPeriod == 0);
     CHECK(pair->host.phase() == NativeOnlinePlay::Phase::Playing);
     CHECK(pair->guest.phase() == NativeOnlinePlay::Phase::Playing);
@@ -507,6 +702,89 @@ TEST_CASE(
     CHECK(pair->hostSession.match().nativeAgreement()->agreedTick() > orderedTick);
     CHECK_FALSE(pair->hostSession.match().resyncing());
     CHECK_FALSE(pair->guestSession.match().resyncing());
+}
+
+TEST_CASE("a repair that disagrees at a prior period or the host verdict removes only the guest",
+          "[native-online-play][journal][drop][assets]") {
+    const bool prior = GENERATE(false, true);
+    CAPTURE(prior);
+    auto pair = std::make_unique<NativePair>(immediateTower(), "", false);
+    pair->settle();
+    pair->synchronize();
+    ++test::NativeRoom::mutableActor(pair->host, kSeats[0]).save().gold;
+    if (prior) {
+        ++test::NativeRoom::mutableActor(pair->guest, kSeats[0]).save().gold;
+        for (u32 tick = 0; tick < 90; ++tick) {
+            pair->step();
+        }
+        REQUIRE_FALSE(pair->hostSession.match().resyncing());
+        ++test::NativeRoom::mutableActor(pair->guest, kSeats[0]).save().gold;
+    }
+    u64 target = 0;
+    u64 repaired = 0;
+    for (u32 frame = 0; frame < 600; ++frame) {
+        REQUIRE(pair->host.update({}) != NativeOnlinePlay::Phase::Failed);
+        if (const auto* request = pair->hostSession.match().resync()) {
+            target = request->tick;
+        }
+        if (pair->guest.update({}) == NativeOnlinePlay::Phase::Failed) {
+            break;
+        }
+        if (const auto through = pair->guest.repairThrough()) {
+            repaired = *through;
+        }
+    }
+    REQUIRE(target > 0);
+    CHECK((repaired < target) == prior);
+    REQUIRE(pair->guest.failure() == NativeOnlinePlay::Failure::Scene);
+    CHECK_FALSE(pair->guest.repairThrough());
+    for (u32 frame = 0; frame < 120; ++frame) {
+        REQUIRE(pair->host.update({}) == NativeOnlinePlay::Phase::Playing);
+    }
+    CHECK_FALSE(pair->hostSession.match().resyncing());
+    CHECK(pair->hostSession.match().dropped(2));
+    CHECK(pair->host.scene()->party().size() == 1);
+    CHECK(pair->host.confirmedTick() > target + 60);
+}
+
+TEST_CASE("a journal repair restores the guest's stage-opening Stop Time and agrees again",
+          "[native-online-play][journal][stage-opening][assets]") {
+    auto pair = std::make_unique<NativePair>(immediateTower(), "", false, "L1", true);
+    pair->settle();
+    pair->synchronize();
+    REQUIRE(pair->guest.stageOpening());
+    const f32 original = pair->guest.stageOpening()->stopTimeTotal;
+    REQUIRE(original == 0);
+    REQUIRE(pair->guest.setup());
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-const-cast)
+    const_cast<NativePlaySetup*>(pair->guest.setup())->stopTimeTotal() = 7.5f;
+    REQUIRE(pair->guest.stageOpening()->stopTimeTotal == original);
+
+    auto& match = pair->hostSession.match();
+    u64 ordered = 0;
+    for (u32 frame = 0; frame < 600; ++frame) {
+        pair->step();
+        if (match.resyncing()) {
+            ordered = match.resync()->tick;
+        }
+        if (ordered != 0 && !match.resyncing() && !pair->guestSession.match().resyncing()) {
+            break;
+        }
+    }
+    REQUIRE(ordered > 0);
+    REQUIRE_FALSE(match.resyncing());
+    REQUIRE_FALSE(pair->guestSession.match().resyncing());
+    REQUIRE(pair->guest.setup()->stopTimeTotal() == original);
+    REQUIRE(pair->guest.stageOpening());
+    CHECK(pair->guest.stageOpening()->stopTimeTotal == original);
+    for (u32 frame = 0; frame < 120; ++frame) {
+        pair->step();
+        REQUIRE_FALSE(match.resyncing());
+    }
+    REQUIRE(match.nativeAgreement());
+    CHECK(match.nativeAgreement()->agreedTick() > ordered);
+    REQUIRE(pair->guest.stageJournal());
+    CHECK(pair->guest.stageJournal()->through() > ordered);
 }
 
 TEST_CASE("a guest rebuilt from the host's journal opens its HUD look again and still agrees",

@@ -25,7 +25,9 @@ void PlayCombatFacade::setPartyCountOverride(std::optional<s32> count) {
                           : std::nullopt);
     m_opponents.setPartyCount(m_party.partyCountOverride());
     if (m_level.isOpen()) {
-        m_fixtures.setPlayerCount(m_party.partyCount(static_cast<s32>(m_party.size())));
+        const s32 present =
+            m_party.fixedRoster() ? m_party.openingCount() : static_cast<s32>(m_party.size());
+        m_fixtures.setPlayerCount(m_party.partyCount(present));
     }
 }
 

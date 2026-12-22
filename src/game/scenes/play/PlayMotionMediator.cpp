@@ -61,6 +61,9 @@ std::vector<CameraSubject> PlayMotionMediator::stepParty(std::span<const PlayInp
 }
 
 void PlayMotionMediator::perform(usize i, PartyMotion::Action action) {
+    if (m_party.member(i).departed) {
+        return;
+    }
     const auto audioScope =
         m_audio.soundScope({33, 0, 1, static_cast<u8>(m_party.member(i).actor.player())},
                            static_cast<u32>(action) + 1);

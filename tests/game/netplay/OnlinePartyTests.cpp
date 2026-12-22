@@ -2,6 +2,7 @@
 
 #include "TestSupport.h"
 #include "game/app/Scenario.h"
+#include "game/netplay/HostedTrio.h"
 #include "game/netplay/OnlinePair.h"
 #include "game/netplay/OnlineParty.h"
 
@@ -268,5 +269,108 @@ TEST_CASE("two plus two local parties compact sparse device IDs without crossing
             CHECK((*inputs)[3].move.direction == Vec2{-1, 0});
         }
     }
+}
+TEST_CASE("A joining pair keeps its device order and save slots across its first Travel",
+          "[netplay][online-party][online-join]") {
+    using test::hosted::Trio;
+    Trio trio(Trio::SecondGuest::Later, true, 2);
+    OnlineParty original;
+    OnlineParty arriving;
+    const auto veteran = selected(2, "HOST", 10);
+    const auto first = selected(0, "LATE", 6);
+    const auto second = selected(3, "EXTRA", 12);
+    REQUIRE(original.select(trio.host, std::array{veteran}));
+    REQUIRE(arriving.select(trio.second, std::array{second, first}));
+    trio.pump();
+    trio.startStage();
+    trio.dialSecond();
+    trio.pump();
+    REQUIRE(trio.host.pendingJoins() == 1);
+    CHECK_FALSE(arriving.members(trio.second));
+    CHECK_FALSE(arriving.inputs(trio.second, {}));
+    CHECK_FALSE(arriving.device(trio.second, 2));
+    REQUIRE(trio.host.party());
+    auto travel = *trio.host.party();
+    CHECK_FALSE(arriving.checkpoint(trio.second, travel));
+    REQUIRE(travel[0]);
+    travel[0]->gold = travel[0]->progress.gold = 888;
+
+    trio.step();
+    REQUIRE(trio.hostInputs.submitBoundaryDigest());
+    REQUIRE(trio.firstInputs.submitBoundaryDigest());
+    trio.pump();
+    REQUIRE(trio.hostInputs.completeBoundary());
+    REQUIRE(trio.host.prepareTravel(2, travel));
+    trio.pump();
+    REQUIRE(trio.firstInputs.completeBoundary());
+    trio.pump();
+
+    const auto* admitted = trio.second.match().travelParty();
+    REQUIRE(admitted);
+    REQUIRE((*admitted)[0]);
+    REQUIRE((*admitted)[2]);
+    REQUIRE((*admitted)[3]);
+    CHECK((*admitted)[2]->name == first.save.name);
+    CHECK((*admitted)[3]->name == second.save.name);
+    CHECK(arriving.device(trio.second, 2) == 0);
+    CHECK(arriving.device(trio.second, 3) == 3);
+    CHECK_FALSE(arriving.device(trio.second, 1));
+    SessionInputs::Frame devices;
+    devices[3].attack = true;
+    devices[0].move = {{-1, 0}, 1};
+    devices[2].strongAttack = true;
+    const auto controls = arriving.inputs(trio.second, devices);
+    REQUIRE(controls);
+    CHECK((*controls)[0].move.direction == Vec2{-1, 0});
+    CHECK((*controls)[1].attack);
+    CHECK_FALSE((*controls)[2].strongAttack);
+    auto profiles = *admitted;
+    REQUIRE(original.checkpoint(trio.host, profiles));
+    REQUIRE(original.members(trio.host));
+    CHECK(original.localMembers().front().save.gold == 888);
+    REQUIRE(trio.host.selections().size() == 1);
+    CHECK(trio.host.selections()[0].gold == veteran.save.gold);
+
+    profiles[2]->gold = 321;
+    profiles[3]->gold = 654;
+    auto spoof = profiles;
+    spoof[3]->name = "FAKE";
+    CHECK_FALSE(arriving.checkpoint(trio.second, spoof));
+    CHECK(arriving.localMembers()[0].save.gold == first.save.gold);
+    REQUIRE(arriving.checkpoint(trio.second, profiles));
+    const auto members = arriving.members(trio.second);
+    REQUIRE(members);
+    REQUIRE(members->size() == 4);
+    CHECK_FALSE((*members)[0].slot);
+    CHECK_FALSE((*members)[1].slot);
+    CHECK((*members)[2].slot == first.slot);
+    CHECK((*members)[2].save.gold == 321);
+    CHECK((*members)[3].slot == second.slot);
+    CHECK((*members)[3].save.gold == 654);
+    CHECK((*members)[3].save.moviesSeen == second.save.moviesSeen);
+    CHECK((*members)[2].save.classes[0].experience == first.save.classes[0].experience);
+    CHECK_FALSE(arriving.checkpointSeat(trio.second, 0, *profiles[0]));
+    REQUIRE(arriving.inputs(trio.second, devices));
+}
+
+TEST_CASE("Admission tracks the active roster rather than the host's frozen opening party",
+          "[netplay][online-party]") {
+    test::OnlinePair pair({}, false);
+    OnlineParty selection;
+    REQUIRE(selection.select(pair.hostSession, std::array{selected(2, "HOST", 5)}));
+    pair.start();
+    pair.prepare();
+    pair.ready();
+    REQUIRE(pair.host.drop(2));
+    REQUIRE(pair.hostSession.party());
+    REQUIRE((*pair.hostSession.party())[1]);
+    const auto kept = selection.members(pair.hostSession);
+    REQUIRE(kept);
+    REQUIRE(kept->size() == 1);
+    CHECK(kept->front().slot == 5);
+    REQUIRE(selection.inputs(pair.hostSession, {}));
+    selection.localMembers()[0].save.name = "OTHER";
+    CHECK_FALSE(selection.inputs(pair.hostSession, {}));
+    CHECK_FALSE(selection.device(pair.hostSession, 0));
 }
 } // namespace

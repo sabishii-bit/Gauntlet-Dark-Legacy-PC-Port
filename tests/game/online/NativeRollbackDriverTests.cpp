@@ -283,7 +283,7 @@ TEST_CASE("a bound scene returned to its epoch's start replays the journal where
     CHECK(diverged->scene.nativeAgreementDigest() == live->scene.nativeAgreementDigest());
 }
 
-TEST_CASE("a dropped peer's character waits in the tower from its first still tick on every peer",
+TEST_CASE("a dropped peer's character disappears from its first still tick on every peer",
           "[native-rollback-driver][drop][assets]") {
     // Two survivors of a three-peer room learn that peer three holds still from tick 40: one
     // before it runs that tick, the other only after running past it on a guess.
@@ -322,7 +322,7 @@ TEST_CASE("a dropped peer's character waits in the tower from its first still ti
         REQUIRE(dropped != nullptr);
         CHECK(dropped->life == PlayerLife::InTower);
         CHECK_FALSE(dropped->towerPrompt);
-        CHECK_FALSE(dropped->departed);
+        CHECK(dropped->departed);
         REQUIRE(fixture->scene.runtime(1) != nullptr);
         CHECK(fixture->scene.runtime(1)->life == PlayerLife::Standing);
     }
@@ -332,10 +332,8 @@ TEST_CASE("a dropped peer's character waits in the tower from its first still ti
     CHECK(early->scene.nativeAgreementDigest() == late->scene.nativeAgreementDigest());
 }
 
-TEST_CASE("a guest rebuilt after a drop sends the dropped character to the tower when the host did",
+TEST_CASE("a guest rebuilt after a drop culls the character when the host did",
           "[native-rollback-driver][drop][journal][assets]") {
-    // The rebuild learns of the drop first, as an online rebuild applies drops before the
-    // journal, then replays the host's journal through and past the still tick.
     constexpr u64 kStill = 20;
     constexpr u64 kThrough = 40;
     constexpr s32 kDroppedSeat = 2;
@@ -374,6 +372,7 @@ TEST_CASE("a guest rebuilt after a drop sends the dropped character to the tower
         const auto* dropped = fixture->scene.runtime(kDroppedSeat);
         REQUIRE(dropped != nullptr);
         CHECK(dropped->life == PlayerLife::InTower);
+        CHECK(dropped->departed);
     }
     REQUIRE(host->scene.nativeAgreementDigest());
     CHECK(rebuilt->scene.nativeAgreementDigest() == host->scene.nativeAgreementDigest());
@@ -1426,6 +1425,7 @@ TEST_CASE("a dropped peer's seat never holds up the arrival camera's skip",
     CHECK(scene.startCamera().phase() != StartCamera::Phase::Hold);
     REQUIRE(scene.runtime(1) != nullptr);
     CHECK(scene.runtime(1)->life == PlayerLife::InTower);
+    CHECK(scene.runtime(1)->departed);
 }
 
 TEST_CASE("active native rollback measures warm eight frame corrections with recorded audio",

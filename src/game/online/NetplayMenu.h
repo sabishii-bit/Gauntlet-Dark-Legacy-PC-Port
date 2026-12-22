@@ -31,7 +31,6 @@ public:
         Connect,
         Copy,
         SelectCharacters,
-        Ready,
         Start,
         Capacity,
         GameSettings,
@@ -53,7 +52,6 @@ public:
         bool connected = false;
         bool available = true;
         bool selected = false;
-        bool ready = false;
         bool canStart = false;
         std::string invitation;
         std::string status;
@@ -73,7 +71,8 @@ public:
      * view has no status. The bar follows every call; the words, every
      * kProgressRefreshSeconds of `deltaSeconds` or at a change of stage. */
     void progress(RenderDevice& device, const StringTable& strings,
-                  const std::optional<NativeTreeProgress>& progress, f64 deltaSeconds);
+                  const std::optional<NativeTreeProgress>& progress, f64 deltaSeconds,
+                  std::optional<f32> joining = std::nullopt);
     Event update(const MenuInput& raw);
     void render(RenderDevice& device, const Mat4& projection, f32 width, f32 height);
     const View& view() const { return m_view; }
@@ -110,6 +109,7 @@ private:
     std::unique_ptr<Texture> m_code;
     std::optional<NativeTreeProgress> m_progress; ///< as last laid out
     std::optional<f32> m_progressShare;
+    bool m_joining = false;
     std::string m_progressCount;
     std::string m_progressFile;
     std::unique_ptr<Texture> m_progressCountText;

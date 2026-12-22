@@ -37,14 +37,15 @@ TEST_CASE("Death events retain their birth through slot reuse and eight tick nat
     REQUIRE(enemies.saveLocal(*saved));
     const auto advance = [&](s32 tick, bool wrong) {
         if (tick == 0) {
-            enemies.hurt(0, EnemyHit{.damage = 1, .player = 0});
+            enemies.hurt(0, EnemyHit{.damage = 1, .player = 0, .where = {}});
         } else if (tick == 1) {
-            enemies.hurt(0, EnemyHit{.damage = 1, .player = 0, .antiDeath = !wrong});
+            enemies.hurt(0, EnemyHit{.damage = 1, .player = 0, .where = {}, .antiDeath = !wrong});
         } else if (tick == 2) {
-            enemies.hurt(0, EnemyHit{.flags = EnemyHit::kMagic, .player = 0, .level = 99});
+            enemies.hurt(
+                0, EnemyHit{.flags = EnemyHit::kMagic, .player = 0, .level = 99, .where = {}});
         } else if (tick == 3) {
             REQUIRE(enemies.spawn(spawn, {}) == 0);
-            enemies.hurt(0, EnemyHit{.damage = 1, .player = 0});
+            enemies.hurt(0, EnemyHit{.damage = 1, .player = 0, .where = {}});
         } else if (tick == 4) {
             enemies.finishDeath(0, 0);
         }
@@ -275,6 +276,33 @@ TEST_CASE("Death contact drains on its clock, stops on separation, and expires w
     enemies.update(35, 35.0f / 60, players);
     CHECK(enemies.count() == 0);
     CHECK(enemies.takeLosses().empty());
+}
+
+TEST_CASE("A regroup arrival cannot be drained by Death at contact",
+          "[arrival][regroup][death][enemies]") {
+    test::FakeRenderDevice device;
+    Enemies enemies;
+    enemies.open(device, test::deathArchive(), nullptr, 1, {}, 1);
+    REQUIRE(enemies.loadKind(kDeathKind));
+    const auto slot = enemies.spawn({.kind = kDeathKind, .tier = 2, .placed = true}, {});
+    REQUIRE(slot);
+    std::array players{EnemyView{.player = 2, .position = {0, 0, 8}, .level = 30}};
+    for (s32 frame = 0; frame < 120 && !enemies.draining(*slot); ++frame) {
+        enemies.update(2, 1.0f / 30, players);
+    }
+    REQUIRE(enemies.draining(*slot));
+    const auto health = enemies.healthOf(*slot);
+    enemies.takeDeathEvents();
+    players[0].arriving = true;
+    for (s32 frame = 0; frame < 12; ++frame) {
+        enemies.update(2, 1.0f / 30, players);
+        CHECK_FALSE(enemies.draining(*slot));
+    }
+    CHECK(enemies.takeDeathEvents().empty());
+    CHECK(enemies.healthOf(*slot) == health);
+    players[0].arriving = false;
+    enemies.update(2, 1.0f / 30, players);
+    CHECK(enemies.draining(*slot));
 }
 
 TEST_CASE("Anti Death repels Death and returns its resource, while magic kills outright",

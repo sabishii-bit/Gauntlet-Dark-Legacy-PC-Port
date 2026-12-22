@@ -7,7 +7,7 @@ void Enemies::drain(Enemy& enemy, s32 slot, s32 ticks, std::span<const EnemyView
     const EnemyView* victim = viewOf(players, enemy.contact);
     enemy.draining = false;
     if (enemy.state != State::Active || victim == nullptr || victim->hidden || victim->antiDeath ||
-        enemy.stunTicks > 0 || enemy.animator.entering()) {
+        victim->arriving || enemy.stunTicks > 0 || enemy.animator.entering()) {
         enemy.drainTicks = std::max(0, enemy.drainTicks - ticks);
         return;
     }

@@ -80,6 +80,7 @@ struct EnemyView {
     std::optional<Vec3> decoy = std::nullopt; ///< swarm range/bearing, never a collision body
     std::optional<f32> collisionRadius = std::nullopt; ///< native contact radius, else radius
     s32 heldDeath = -1; ///< current Anti-Death contact, refreshed with the player's state
+    bool arriving = false;
 
     /** Its whole width, which contacts meet: the native contact radius, else its radius. */
     f32 width() const { return collisionRadius.value_or(radius); }

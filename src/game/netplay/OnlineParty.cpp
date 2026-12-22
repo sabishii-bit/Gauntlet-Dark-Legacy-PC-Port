@@ -33,40 +33,60 @@ bool OnlineParty::select(OnlineSession& session, std::span<const PartyMember> lo
     return true;
 }
 bool OnlineParty::admitted(const OnlineSession& session) const {
-    return m_session == &session && session.phase() == OnlineSession::Phase::Active &&
-           session.party() != nullptr && !m_local.empty() &&
-           m_local.size() == session.seats().size();
-}
-bool OnlineParty::matches(const OnlineSession& session) const {
-    if (!admitted(session)) {
+    const auto& match = session.match();
+    if (m_session != &session || session.phase() != OnlineSession::Phase::Active ||
+        match.phase() == MatchSession::Phase::Stopped || match.localPeer() == 0 ||
+        m_local.empty() || m_local.size() != session.seats().size() ||
+        m_local.size() != session.selections().size()) {
+        return false;
+    }
+    const auto owners = match.activeOwners();
+    if (MatchContext::seatsOf(owners, match.localPeer()).count() != m_local.size()) {
         return false;
     }
     for (usize local = 0; local < m_local.size(); ++local) {
         const auto seat = session.seats()[local];
-        const auto profile = CharacterProfile::capture(m_local[local].save);
-        const auto& agreed = (*session.party())[seat];
-        if (!profile || !agreed ||
-            CharacterProfilePacket::encode(*profile) != CharacterProfilePacket::encode(*agreed)) {
+        const auto& member = m_local[local];
+        const auto& original = session.selections()[local];
+        if (seat >= owners.size() || owners[seat] != match.localPeer() || member.player < 0 ||
+            member.player >= static_cast<s32>(InputCommand::kSeats) ||
+            (local != 0 && m_local[local - 1].player >= member.player) ||
+            original.name != member.save.name || original.character != member.save.character ||
+            original.color != member.save.color) {
             return false;
         }
     }
     return true;
 }
 std::optional<std::vector<PartyMember>> OnlineParty::members(const OnlineSession& session) const {
-    if (!matches(session)) {
+    if (!admitted(session)) {
+        return std::nullopt;
+    }
+    const auto owners = session.match().activeOwners();
+    const auto* profiles = session.match().travelParty();
+    if (!profiles) {
+        profiles = session.party();
+    }
+    if (!profiles) {
         return std::nullopt;
     }
     std::vector<PartyMember> result;
-    for (usize seat = 0; seat < session.party()->size(); ++seat) {
-        const auto& profile = (*session.party())[seat];
-        if (!profile) {
+    for (usize seat = 0; seat < owners.size(); ++seat) {
+        if (owners[seat] == 0) {
             continue;
+        }
+        const auto& profile = (*profiles)[seat];
+        if (!profile) {
+            return std::nullopt;
         }
         PartyMember member;
         member.player = static_cast<s32>(seat);
         const auto own = std::ranges::find(session.seats(), seat);
         if (own != session.seats().end()) {
             const auto local = static_cast<usize>(own - session.seats().begin());
+            if (!sameCharacter(*profile, m_local[local].save)) {
+                return std::nullopt;
+            }
             member.save = m_local[local].save;
             member.slot = m_local[local].slot;
         } else {

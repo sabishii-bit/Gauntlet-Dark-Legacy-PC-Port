@@ -1,8 +1,6 @@
 #include <algorithm>
-#include <filesystem>
 #include <optional>
 #include <span>
-#include <string>
 #include <string_view>
 #include <vector>
 
@@ -19,88 +17,27 @@
 #include "game/enemies/EnemyMind.h"
 #include "game/enemies/Generators.h"
 #include "game/enemies/LevelOpponents.h"
-#include "game/level/ExitPortals.h"
 #include "game/level/LevelCatalog.h"
 #include "game/level/SecretChallenge.h"
 #include "game/netplay/MatchSession.h"
 #include "game/online/NativeRoom.h"
-#include "game/players/ItemPickup.h"
+#include "game/online/NativeRoomSecrets.h"
 
 namespace {
 using namespace gdl;
 using namespace gdl::game;
 using test::NativeRoom;
+using namespace gdl::test::secret;
 
-constexpr s32 kSkyRealm = 11;
-constexpr std::string_view kTestRealm = "TEST";
 constexpr std::string_view kBomberParent = "D3";
 constexpr u32 kPlayOnFrames = 660;
 constexpr u32 kEntryFrames = 1800;
-constexpr u32 kScrollFrames = 1200;
-constexpr u32 kClockMarginFrames = 900;
 constexpr u32 kWakeFrames = 900;
 constexpr u32 kCryFrames = 6;
 constexpr f32 kBomberApproach = 0.5f;
 constexpr usize kHandedOutSlot = 60;
 
-struct SecretExit {
-    std::string parent;
-    s32 realm = -1;
-    std::string secret;
-};
-
 enum class Finish : u8 { Coins, Clock };
-
-std::vector<SecretExit> secretExits(const LevelCatalog& catalog,
-                                    const std::filesystem::path& root) {
-    std::vector<SecretExit> exits;
-    for (const auto& realm : catalog.realms()) {
-        if (realm.id < 0 || realm.id >= LevelRef::kSecretRealm || realm.file == kTestRealm) {
-            continue;
-        }
-        for (const auto& name : realm.levels) {
-            const auto level = catalog.byName(name);
-            WorldLayout layout;
-            if (!level || !layout.load(root / level->directory)) {
-                continue;
-            }
-            for (const auto& contact : ExitPortals::contacts(layout, nullptr)) {
-                if (!contact.secret) {
-                    continue;
-                }
-                const auto& instance = layout.itemInstances()[static_cast<usize>(contact.instance)];
-                const auto destination = catalog.byTag(ExitPortals::tagOf(instance));
-                if (destination && destination->isSecret()) {
-                    exits.push_back({name, realm.id, destination->name});
-                }
-            }
-        }
-    }
-    return exits;
-}
-
-std::vector<SecretExit> discoveredExits() {
-    const auto root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
-    LevelCatalog catalog;
-    REQUIRE(catalog.load(root));
-    auto exits = secretExits(catalog, root);
-    REQUIRE_FALSE(exits.empty());
-    return exits;
-}
-
-SecretExit skyExit() {
-    const auto exits = discoveredExits();
-    const auto sky = std::ranges::find(exits, kSkyRealm, &SecretExit::realm);
-    REQUIRE(sky != exits.end());
-    return *sky;
-}
-
-SecretExit exitFrom(std::string_view parent) {
-    const auto exits = discoveredExits();
-    const auto found = std::ranges::find(exits, parent, &SecretExit::parent);
-    REQUIRE(found != exits.end());
-    return *found;
-}
 
 void enterSecret(NativeRoom& room, const SecretExit& exit) {
     const auto before = room.epoch();
@@ -114,44 +51,6 @@ void enterSecret(NativeRoom& room, const SecretExit& exit) {
     for (const auto& machine : room.machines) {
         REQUIRE(machine->play.scene()->challenge().state() == SecretChallenge::State::Collecting);
         REQUIRE(machine->play.scene()->challenge().totalCoins() > 0);
-    }
-}
-
-void collectEveryCoin(NativeRoom& room) {
-    const auto& items = room.host().play.scene()->world()->placedItems();
-    for (usize index = 0; index < items.size(); ++index) {
-        const auto& coin = items.item(index);
-        if (coin.subtype != static_cast<s32>(ItemKind::Gold) || !coin.visible || coin.taken) {
-            continue;
-        }
-        room.synchronize();
-        room.placeEveryone(coin.position);
-        room.step();
-        room.step();
-    }
-    for (const auto& machine : room.machines) {
-        REQUIRE(machine->play.scene()->challenge().won());
-    }
-}
-
-void burnWonScroll(NativeRoom& room) {
-    const auto before = room.epoch();
-    for (u32 frame = 0; frame < kScrollFrames && room.epoch() == before; ++frame) {
-        room.stepPressing(frame % 30 == 0);
-    }
-    REQUIRE(room.epoch() != before);
-}
-
-void outlastClock(NativeRoom& room) {
-    const auto before = room.epoch();
-    const f32 seconds = room.host().play.scene()->challenge().remaining();
-    const auto limit = static_cast<u32>(seconds * 60.0f) + kClockMarginFrames;
-    for (u32 frame = 0; frame < limit && room.epoch() == before; ++frame) {
-        room.stepMoving();
-    }
-    REQUIRE(room.epoch() != before);
-    for (const auto& machine : room.machines) {
-        CHECK_FALSE(machine->play.scene()->challenge().won());
     }
 }
 
@@ -194,19 +93,6 @@ void playSecretRoundTrip(NativeRoom& room, const SecretExit& exit, Finish finish
     finishChallenge(room, finish, latency);
     room.arrive(exit.parent);
     playOn(room, exit);
-}
-
-Vec3 secretIcon(NativeRoom& room, const SecretExit& exit) {
-    const auto& portals = room.host().play.scene()->portals();
-    std::optional<Vec3> icon;
-    for (usize index = 0; index < portals.size() && !icon; ++index) {
-        const auto& portal = portals.portal(index);
-        if (portal.secret && portal.destination && portal.destination->name == exit.secret) {
-            icon = portal.position;
-        }
-    }
-    REQUIRE(icon);
-    return *icon;
 }
 
 Vec3 bomberBeside(NativeRoom& room, const Vec3& icon) {
@@ -264,7 +150,7 @@ void wakeBomberBeside(NativeRoom& room, const SecretExit& exit) {
 TEST_CASE("the sky dominion's secret level returns every online peer to its parent and plays on",
           "[native-online-play][native-secret][secret-return][assets]") {
     const auto exit = skyExit();
-    const auto machines = GENERATE(as<usize>{}, 2, 3);
+    const auto machines = GENERATE(as<usize>{}, 1, 2, 3);
     const auto finish = GENERATE(Finish::Coins, Finish::Clock);
     const auto latency = GENERATE(as<u64>{}, 0, 4);
     CAPTURE(exit.parent, exit.secret, machines, static_cast<u32>(finish), latency);
@@ -329,7 +215,7 @@ TEST_CASE("a secret level entered after a resync rebuild returns and plays on",
 TEST_CASE("a parent left while a bomber's cry sounds plays on after its secret level online",
           "[native-online-play][native-secret][secret-return][assets]") {
     const auto exit = exitFrom(kBomberParent);
-    const auto machines = GENERATE(as<usize>{}, 2, 3);
+    const auto machines = GENERATE(as<usize>{}, 1, 2, 3);
     const auto finish = GENERATE(Finish::Coins, Finish::Clock);
     CAPTURE(exit.parent, exit.secret, machines, static_cast<u32>(finish));
     NativeRoom room({.machines = machines, .initialLevel = exit.parent, .soloCamera = true});
@@ -340,7 +226,7 @@ TEST_CASE("the sky dominion's spire plays on online after a bomber cried out as 
           "level was taken",
           "[native-online-play][native-secret][secret-return][assets]") {
     const auto exit = skyExit();
-    const auto machines = GENERATE(as<usize>{}, 2, 3);
+    const auto machines = GENERATE(as<usize>{}, 1, 2, 3);
     CAPTURE(exit.parent, exit.secret, machines);
     NativeRoom room({.machines = machines, .initialLevel = exit.parent, .soloCamera = true});
     wakeBomberBeside(room, exit);
@@ -393,4 +279,53 @@ TEST_CASE("a slot handed out by a won secret level's online save stays on this m
             CHECK_FALSE(member.slot);
         }
     }
+}
+
+TEST_CASE("resync verifies each previous secret segment and repeats no challenge side effects",
+          "[native-online-play][native-secret][journal][assets]") {
+    NativeRoom room({.machines = 2, .initialLevel = "G1"});
+    const auto go = [&](const std::string& name) {
+        const u64 old = room.epoch();
+        REQUIRE(room.hostMatch().requestConsole({0, "goto " + name}));
+        for (u32 frame = 0; frame < kEntryFrames && room.epoch() == old; ++frame) {
+            room.step();
+        }
+        REQUIRE(room.epoch() == old + 1);
+        room.arrive(name);
+    };
+    for (usize segment = 0; segment < 2; ++segment) {
+        REQUIRE(room.hostMatch().requestConsole({0, "get gold 50"}));
+        for (u32 frame = 0; frame < 90; ++frame) {
+            room.step();
+        }
+        go("S4");
+        REQUIRE(room.hostMatch().context().transition == MatchTransition::SecretEnter);
+        REQUIRE(room.hostMatch().requestConsole({0, "god"}));
+        for (u32 frame = 0; frame < 30; ++frame) {
+            room.step();
+        }
+        go("G1");
+        REQUIRE(room.hostMatch().context().transition == MatchTransition::SecretReturn);
+    }
+    auto& guest = *room.machines.back();
+    const auto* resumed = guest.play.scene();
+    const auto saves = guest.store.autoSaves;
+    const auto through = room.resyncFrames;
+    ++NativeRoom::mutableActor(guest.play, 0).save().gold;
+    for (u32 frame = 0; frame < 600; ++frame) {
+        room.step();
+        if (room.resyncFrames > through && !room.hostMatch().resyncing() &&
+            !guest.session.match().resyncing()) {
+            break;
+        }
+    }
+    REQUIRE(room.resyncFrames > through);
+    REQUIRE_FALSE(room.hostMatch().resyncing());
+    REQUIRE_FALSE(guest.session.match().resyncing());
+    room.synchronize();
+    REQUIRE(guest.play.scene() != resumed);
+    CHECK(guest.play.scene()->actor(0)->save().gold ==
+          room.host().play.scene()->actor(0)->save().gold);
+    CHECK_FALSE(guest.play.scene()->cheats(0).god);
+    CHECK(guest.store.autoSaves == saves);
 }

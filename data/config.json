@@ -50,6 +50,8 @@
     "difficulty": "normal",
     "multiplayer": "normal",
     "soloCamera": false,
+    "hostDifficulty": "normal",
+    "hostFriendlyFire": "normal",
     "combat": { "autoMelee": false, "enemyHealthBars": true, "autoActivateItems": true }
   },
   "controls": {

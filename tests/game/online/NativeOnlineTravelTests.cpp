@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <format>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -437,8 +438,9 @@ TEST_CASE("native secret travel resumes each retained parent and commits only lo
     CHECK(pair->hostStore.autoSaves == 1);
     CHECK(pair->guestStore.autoSaves == 1);
 }
-TEST_CASE("a parent resumed from a secret challenge rebuilds a guest divergence in place",
-          "[native-online-play][native-secret][journal][assets]") {
+TEST_CASE(
+    "a parent resumed from a secret challenge rebuilds a guest divergence from its stage chain",
+    "[native-online-play][native-secret][journal][assets]") {
     PlayOptions options;
     options.welcome = false;
     auto pair = std::make_unique<NativePair>(options, "B1", false, "B2");
@@ -458,11 +460,20 @@ TEST_CASE("a parent resumed from a secret challenge rebuilds a guest divergence 
         pair->settle();
         pair->synchronize();
     };
+    const auto& portals = pair->host.scene()->portals();
+    usize portalIndex = 0;
+    while (portalIndex < portals.size() &&
+           (!portals.portal(portalIndex).secret || !portals.portal(portalIndex).destination ||
+            portals.portal(portalIndex).destination->name != "S4")) {
+        ++portalIndex;
+    }
+    REQUIRE(portalIndex < portals.size());
+    const auto at = portals.portal(portalIndex).position;
+    REQUIRE(pair->hostSession.match().requestConsole(
+        {kSeats[0], std::format("goto {} {} {}", at.x, at.y, at.z)}));
     const auto parentEpoch = pair->hostSession.match().context().epoch;
     for (u32 frame = 0; frame < 1800 && pair->hostSession.match().context().epoch == parentEpoch;
          ++frame) {
-        pair->placeOnPortal(pair->host, "S4", true);
-        pair->placeOnPortal(pair->guest, "S4", true);
         pair->step();
     }
     REQUIRE(pair->hostSession.match().context().transition == MatchTransition::SecretEnter);
@@ -518,7 +529,7 @@ TEST_CASE("a parent resumed from a secret challenge rebuilds a guest divergence 
     REQUIRE(ordered);
     REQUIRE(recovered);
 
-    CHECK(pair->guest.scene() == resumed);
+    CHECK(pair->guest.scene() != resumed);
     for (u32 frame = 0; frame < 150; ++frame) {
         pair->step();
     }

@@ -82,9 +82,21 @@ add_executable(tests
     game/party/PlayerLocalRewindTests.cpp
     game/party/PlayerSimulationEqualityTests.cpp
     game/rollback/NativeProbeTimingTests.cpp
+    game/rollback/ProbeOptionsBuilder.cpp
+    game/rollback/ProbeOptionsBuilderTests.cpp
+    game/rollback/ProbeWorkloadFactory.cpp
+    game/rollback/ProbeWorkloadFactoryTests.cpp
+    game/rollback/StageOpeningJsonAdapter.cpp
+    game/rollback/StageOpeningJsonAdapterTests.cpp
+    game/rollback/StageChainProbeBuilder.cpp
+    game/rollback/StageFollowerFacade.cpp
+    game/rollback/LoadTimingCommand.cpp
     engine/app/ApplicationTimingTests.cpp
     engine/math/Mt19937Tests.cpp
     game/netplay/HostedRoomTests.cpp
+    game/netplay/HostedRoomLateJoinTests.cpp
+    game/netplay/HostAloneSessionTests.cpp
+    game/netplay/OnlineJoinTests.cpp
     game/rollback/ConsoleActionTests.cpp
     game/rollback/SharedConsoleWordsTests.cpp
     game/rollback/InputCommandTests.cpp
@@ -140,6 +152,10 @@ add_executable(tests
     game/critters/CritterStatuesLocalRewindTests.cpp
     game/enemies/OpponentSimulationTests.cpp
     game/netplay/MatchSessionTests.cpp
+    game/netplay/MatchControlTests.cpp
+    game/netplay/MatchSessionMembershipTests.cpp
+    game/rollback/RollbackFollowerTests.cpp
+    game/netplay/MatchSessionDropTests.cpp
     game/netplay/ShopSyncTests.cpp
     game/online/OnlineCompletionTests.cpp
     game/online/OnlineLevelEntryTests.cpp
@@ -149,11 +165,13 @@ add_executable(tests
     game/online/TowerShopVisitsTests.cpp
     game/netplay/OnlineSessionTests.cpp
     game/characters/CharacterProfileTests.cpp
+    game/characters/CharacterProfileOpeningTests.cpp
     game/characters/PartyCheckpointTests.cpp
     game/netplay/PartyBootstrapTests.cpp
     game/netplay/OnlinePartyTests.cpp
     game/rollback/SessionInputsTests.cpp
     game/app/BuildLabelTests.cpp
+    game/app/SessionNoticeObserverTests.cpp
     game/app/FrameBorderTests.cpp
     game/app/LevelDebugOverlayTests.cpp
     game/console/DevConsoleTests.cpp
@@ -221,6 +239,7 @@ add_executable(tests
     game/hud/CinematicBarsTests.cpp
     game/menu/SaveMenuTests.cpp
     game/menu/PauseMenuTests.cpp
+    game/menu/PauseInvitationTests.cpp
     formats/ShopWadTests.cpp
     game/shop/ShopTests.cpp
     game/scenes/AfterLevelDrawPinTests.cpp
@@ -392,6 +411,7 @@ add_executable(tests
     game/party/PojoVoiceTests.cpp
     game/level/LevelMusicTests.cpp
     game/audio/LevelSoundscapeTests.cpp
+    game/audio/LevelSoundscapeDepartureTests.cpp
     game/audio/MenuMusicTests.cpp
     game/audio/MenuSoundtracksTests.cpp
     game/audio/VoiceQueueTests.cpp

@@ -355,7 +355,9 @@ TEST_CASE("native player digest includes private body and action state without p
     const TurboMove::Events ignore{.announce = [](s32) {},
                                    .dim = [](f32) {},
                                    .volley = [](const Vec3&) {},
-                                   .strike = [](s32) {}};
+                                   .strike = [](s32) {},
+                                   .identifiedVolley = {},
+                                   .identifiedStrike = {}};
     attacking.move.advance(PlayerAnimator::Action::TurboStrong, 0, {0, 0, 1}, &stats,
                            attacking.turbo, ignore);
     REQUIRE(attacking.turbo == pending.turbo);
@@ -404,6 +406,8 @@ TEST_CASE("native player digest follows one through eight corrected ticks and di
             &stats, player.turbo,
             {.announce = [](s32) {},
              .dim = [](f32) {},
+             .volley = {},
+             .strike = {},
              .identifiedVolley = [&](const auto& shot) { result.volleys.push_back(shot); },
              .identifiedStrike = [&](const auto& hit) { result.strikes.push_back(hit); }});
         player.surfaceGap = wrong ? 0.75f : 0.25f;
@@ -464,6 +468,21 @@ TEST_CASE("native player digest ignores allocation addresses and external runtim
     CHECK(nativeDigest(first.simulation()) == nativeDigest(second.simulation()));
 }
 
+TEST_CASE("native player digest includes arrival anchor, collision mask and elapsed ticks",
+          "[arrival][regroup][player-native-state]") {
+    std::array<PlayerRuntime, 3> players;
+    for (s32 seat = 0; seat < 3; ++seat) {
+        players[static_cast<usize>(seat)].actor.spawn(seat, {}, nullptr, {0, 0, 0}, 0);
+    }
+    auto& guest = players[2];
+    guest.arrival.begin(0, guest, players);
+    expectChanged(guest.simulation(), "anchor",
+                  [&](auto& state) { state.arrival.begin(1, guest, players); });
+    expectChanged(guest.simulation(), "overlap", [](auto& state) { state.arrival.departed(1); });
+    expectChanged(guest.simulation(), "ticks",
+                  [&](auto& state) { state.arrival.advance(1, guest, players); });
+}
+
 TEST_CASE("native player digest bytes stay pinned for a pending gesture and reaction",
           "[native-state-digest][player-native-state][native-digest-pin]") {
     PlayerSimulation player;
@@ -472,7 +491,7 @@ TEST_CASE("native player digest bytes stay pinned for a pending gesture and reac
     // SHA-256 of the native digest of the player above, which netplay peers must hash alike: a
     // literal moves only when what is visited, or the number a deed is stored as, changes.
     constexpr std::string_view kDigest =
-        "e632c827e28d21e42b55d129576ed6cd1264560251352861bb11cddc62ad7878";
+        "c51b20dc5012289174174ed65cb69bd927a22a925c7b6389e4ca432ed3bbe87f";
     CHECK(test::hexBytes(nativeDigest(player)) == kDigest);
 }
 } // namespace

@@ -2,6 +2,7 @@
 
 #include <array>
 #include <optional>
+#include <ranges>
 #include <span>
 #include <vector>
 
@@ -24,7 +25,7 @@ using JournalFrame = std::array<InputCommand, InputCommand::kSeats>;
  */
 class EpochInputJournal {
 public:
-    static constexpr usize kMaxFrames = usize{60} * 60 * 30; ///< half an hour at the native rate
+    static constexpr usize kMaxFrames = usize{60} * 60 * 60 * 3;
 
     bool open(u64 epoch, const RollbackInputs::Owners& owners);
     void clear();
@@ -36,16 +37,29 @@ public:
     u64 epoch() const { return m_epoch; }
     const RollbackInputs::Owners& owners() const { return m_owners; }
     /** The last tick recorded; zero before the first. */
-    u64 through() const { return m_frames.size(); }
-    std::span<const JournalFrame> frames() const { return m_frames; }
-    const JournalFrame* frame(u64 tick) const {
-        return tick >= 1 && tick <= m_frames.size() ? &m_frames[tick - 1] : nullptr;
+    u64 through() const { return m_through; }
+    usize runCount() const;
+    std::optional<JournalFrame> frame(u64 tick) const;
+    auto frames() const {
+        return std::views::iota(u64{1}, m_through + 1) |
+               std::views::transform([this](u64 tick) { return *frame(tick); });
     }
 
 private:
+    struct Run {
+        u32 first;
+        u32 offset;
+    };
+    struct Seat {
+        std::vector<Run> runs;
+        std::vector<u8> controls;
+        InputCommand latest;
+    };
+
     u64 m_epoch = 0;
+    u64 m_through = 0;
     RollbackInputs::Owners m_owners{};
-    std::vector<JournalFrame> m_frames;
+    std::array<Seat, InputCommand::kSeats> m_seats;
 };
 
 /**
@@ -56,6 +70,7 @@ private:
  */
 class JournalPacket {
 public:
+    using Digest = std::array<u8, 32>;
     struct Chunk {
         u64 epoch = 0;
         u64 firstTick = 0;
@@ -64,11 +79,12 @@ public:
         bool last = false;
         /** For each present seat in seat order, `count` commands in tick order. */
         std::vector<InputCommand> commands;
+        std::optional<Digest> digest;
         bool valid() const;
     };
-    static constexpr u8 kVersion = 3;
+    static constexpr u8 kVersion = 5;
     static constexpr usize kHeaderBytes = 28;
-    static constexpr usize kRunBytes = 47; ///< ordinary run; console text is variable
+    static constexpr usize kRunBytes = 7;
     static constexpr usize kMaxBytes = 1200;
     static constexpr u16 kMaxTicks = 4096;
 
