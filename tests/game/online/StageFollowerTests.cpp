@@ -28,8 +28,9 @@ TEST_CASE("A cold stage follower agrees with every tick after a solo host change
           "[assets][journal][stage-follower]") {
     const bool fromTower = GENERATE(true, false);
     CAPTURE(fromTower);
-    const auto destination = fromTower ? "G1" : "L1";
-    test::NativeRoom room({.machines = 1, .initialLevel = fromTower ? "L1" : "G1", .inputDelay = 0});
+    const std::string_view destination = fromTower ? "G1" : "L1";
+    test::NativeRoom room(
+        {.machines = 1, .initialLevel = fromTower ? "L1" : "G1", .inputDelay = 0});
     auto& play = room.host().play;
     auto& match = room.hostMatch();
     REQUIRE(match.setConsolePermissions(true));
@@ -55,7 +56,8 @@ TEST_CASE("A cold stage follower agrees with every tick after a solo host change
     constexpr u64 kObservedTicks = 300;
     std::vector<StageObservation> samples;
     for (u32 frame = 0; frame < kTravelLimit && samples.size() < kObservedTicks; ++frame) {
-        if (play.phase() == NativeOnlinePlay::Phase::Playing && play.simulatedTick() > samples.size()) {
+        if (play.phase() == NativeOnlinePlay::Phase::Playing &&
+            play.simulatedTick() > samples.size()) {
             REQUIRE(play.simulatedTick() == samples.size() + 1);
             REQUIRE(play.confirmedTick() == play.simulatedTick());
             auto& sample = samples.emplace_back();
@@ -80,18 +82,18 @@ TEST_CASE("A cold stage follower agrees with every tick after a solo host change
     auto services = room.host().context;
     services.config = &config;
     u64 seen = 0;
-    test::StageFollowerFacade::replay(
-        *device, services, *play.stageOpening(), *play.stageJournal(),
-        [&](u64 tick, const NativeStateDigest::Digest& digest,
-            const PlayScene::NativeDigestProfile& profile) {
-            REQUIRE(tick == seen + 1);
-            REQUIRE(seen < samples.size());
-            const auto& expected = samples[static_cast<usize>(seen)];
-            INFO("tick " << tick << " first divergent owner: "
-                         << test::firstDivergence(expected.profile, profile));
-            REQUIRE(digest == expected.digest);
-            ++seen;
-        });
+    test::StageFollowerFacade::replay(*device, services, *play.stageOpening(), *play.stageJournal(),
+                                      [&](u64 tick, const NativeStateDigest::Digest& digest,
+                                          const PlayScene::NativeDigestProfile& profile) {
+                                          REQUIRE(tick == seen + 1);
+                                          REQUIRE(seen < samples.size());
+                                          const auto& expected = samples[static_cast<usize>(seen)];
+                                          INFO("tick "
+                                               << tick << " first divergent owner: "
+                                               << test::firstDivergence(expected.profile, profile));
+                                          REQUIRE(digest == expected.digest);
+                                          ++seen;
+                                      });
     CHECK(seen == kObservedTicks);
 }
 }
