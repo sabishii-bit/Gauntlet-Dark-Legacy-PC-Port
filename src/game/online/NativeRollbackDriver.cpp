@@ -114,15 +114,14 @@ struct NativeRollbackDriver::Data {
             if (presses.empty()) {
                 continue;
             }
-            const auto& carried = presses.front();
-            command.pressedButtons |= carried.pressedButtons;
-            if (carried.pressed(CommandPress::Attack)) {
+            const auto& queued = presses.front();
+            command.pressedButtons |= queued.pressedButtons;
+            if (queued.pressed(CommandPress::Attack)) {
                 command.heldButtons |= static_cast<u32>(CommandHeld::Attack);
             }
-            if (scene->dialogue().hintMenu().acceptsTopic(carried.hintTopic,
-                                                          carried.hintRevision)) {
-                command.hintTopic = carried.hintTopic;
-                command.hintRevision = carried.hintRevision;
+            if (scene->dialogue().hintMenu().acceptsTopic(queued.hintTopic, queued.hintRevision)) {
+                command.hintTopic = queued.hintTopic;
+                command.hintRevision = queued.hintRevision;
                 command.pressedButtons &= ~static_cast<u32>(CommandPress::MenuAny);
             }
             presses.pop_front();

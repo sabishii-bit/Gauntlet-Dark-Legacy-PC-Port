@@ -10,7 +10,7 @@ using Adapter = test::StageOpeningJsonAdapter;
 
 TEST_CASE("stage opening records preserve the controls, transient party and exact float bits",
           "[stage-opening]") {
-    LevelCatalog catalog;
+    const LevelCatalog catalog;
     Adapter::Opening opening;
     opening.stage = LevelRef::tower();
     opening.stopTimeTotal = 102.25f;
@@ -54,7 +54,7 @@ TEST_CASE("stage opening records preserve the controls, transient party and exac
 
 TEST_CASE("stage opening rejects corrupt profiles, duplicate seats and unknown stages",
           "[stage-opening]") {
-    LevelCatalog catalog;
+    const LevelCatalog catalog;
     Adapter::Opening opening;
     opening.stage = LevelRef::tower();
     opening.members.emplace_back().save.name = "PROBE";
