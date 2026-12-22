@@ -110,8 +110,8 @@ PlayerActor opener(const Vec3& feet, s32 keys, bool xray) {
 }
 
 void watchRollingChest(LegendsPlatform platform, std::string_view name, f32 step) {
-    Level looked(platform, name);
-    Level unseen(platform, name);
+    const Level looked(platform, name);
+    const Level unseen(platform, name);
     const auto target = rollingChest(*looked.scene);
     REQUIRE(target);
     const std::array party{ChestVisitor{target->base, 1, 0, true}};

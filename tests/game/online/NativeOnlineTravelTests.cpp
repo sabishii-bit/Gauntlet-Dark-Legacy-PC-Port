@@ -23,7 +23,7 @@
 namespace {
 TEST_CASE("expansion stage identities admit only installed canonical maps",
           "[expansion-online][netplay]") {
-    LevelCatalog catalog;
+    const LevelCatalog catalog{};
     for (const u8 world : {u8{0}, u8{1}}) {
         const auto platform = static_cast<LegendsPlatform>(world);
         const auto required = static_cast<u8>(1U << world);

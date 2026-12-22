@@ -196,7 +196,7 @@ TEST_CASE("Legends rewind restores pickups, counts, unlocks and coin room audio"
           "[legends][coin-room][rollback][assets]") {
     const auto platform = GENERATE(LegendsPlatform::N64, LegendsPlatform::Dreamcast);
     const bool n64 = platform == LegendsPlatform::N64;
-    Room room(platform, n64 ? "secret4" : "levels1");
+    const Room room(platform, n64 ? "secret4" : "levels1");
     auto& level = *room.level;
     level.setOnlineSimulation(true);
     level.setSoundRecording(true);
@@ -259,7 +259,7 @@ TEST_CASE("A Dreamcast room's last coin says all the gold is found, once a room 
     auto advice = std::make_shared<LegendsAdviceState>();
     const auto collectAll = [&](std::string_view map) {
         const Room room(LegendsPlatform::Dreamcast, map, 1, advice);
-        CharacterSave save;
+        const CharacterSave save{};
         PlayerActor actor;
         actor.spawn(0, save, nullptr, Vec3{0}, 0);
         std::array<PlayerActor*, 1> party{&actor};
@@ -310,7 +310,7 @@ TEST_CASE("A Dreamcast room's banner voice speaks once, as its level start ends"
         CHECK(room.level->openingVoice().empty());
         room.level->playSounds(output, Vec3{0});
         CHECK(spoken() == 0);
-        CharacterSave save;
+        const CharacterSave save{};
         PlayerActor actor;
         actor.spawn(0, save, nullptr, Vec3{0}, 0);
         std::array<PlayerActor*, 1> party{&actor};
@@ -327,7 +327,7 @@ TEST_CASE("A Dreamcast room's banner voice speaks once, as its level start ends"
     opening("levels1", 0x60);
     opening("levels2", 0x4d);
     const Room castle(LegendsPlatform::Dreamcast, "levela1");
-    CharacterSave save;
+    const CharacterSave save{};
     PlayerActor actor;
     actor.spawn(0, save, nullptr, Vec3{0}, 0);
     std::array<PlayerActor*, 1> party{&actor};

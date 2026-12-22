@@ -251,7 +251,8 @@ TEST_CASE("imported Sumner topics keep six choices and release borrowed native a
 
     private:
         const TextPainter& m_text;
-    } native(f.text);
+    };
+    const NativePresentation native(f.text);
     HintMenuLabels labels;
     labels.title = "Sumner";
     labels.topics = {{"Continue", 0x11},  {"Shop", 0x15},       {"Rune Hint", 0x2e},

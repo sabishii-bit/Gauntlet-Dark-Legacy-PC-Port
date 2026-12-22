@@ -73,7 +73,7 @@ TEST_CASE("Discarded native audio never leaks into a confirmed frame or a late a
           "[legends][native-ambient][imported-audio][netplay][assets]") {
     AudioMixer mixer(48000);
     SoundPlayer output(mixer);
-    AmbientFixture fixture{"mount1"};
+    const AmbientFixture fixture{"mount1"};
     auto& level = *fixture.level;
     const Vec3 waterfall{-42.5f, 171.25f, -89.75f};
     const Vec3 outside = waterfall + Vec3{0, 1000, 0};
@@ -144,7 +144,7 @@ TEST_CASE("Native level ambient audio resumes at the same PCM cursor after effec
     AudioMixer referenceMixer(48000);
     SoundPlayer output(mixer);
     SoundPlayer reference(referenceMixer);
-    AmbientFixture fixture{"mount1"};
+    const AmbientFixture fixture{"mount1"};
     const Vec3 waterfall{-42.5f, 171.25f, -89.75f};
     LegendsSounds sounds;
     REQUIRE(sounds.openN64(test::dataDirectory().parent_path() / "assets/n64/extracted"));
@@ -184,7 +184,7 @@ TEST_CASE("Overlapping native ambient placements retain separate same-cue voices
           "[legends][ambient-playback][native-ambient][audio][assets]") {
     AudioMixer mixer(48000);
     SoundPlayer output(mixer);
-    AmbientFixture fixture{"mount3"};
+    const AmbientFixture fixture{"mount3"};
     // The first two authored cue277 regions overlap here. The third does not.
     const Vec3 overlap{-75, 40, 29};
     fixture.level->playSounds(output, overlap);
@@ -209,7 +209,7 @@ TEST_CASE("Native finite ambient samples are not replayed while remaining inside
           "[legends][ambient-playback][native-ambient][audio][assets]") {
     AudioMixer mixer(48000);
     SoundPlayer output(mixer);
-    AmbientFixture fixture{"ice3"};
+    const AmbientFixture fixture{"ice3"};
     // Only cue276 is audible at its exact authored position. Its sample is not
     // looped; the native macro waits for key-off after the slow sample finishes.
     const Vec3 finite{-24, -69.5f, 112};

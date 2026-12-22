@@ -156,8 +156,8 @@ TEST_CASE("N64 Courtyard and Treasury pads pair and rearm only after stepping of
 
 TEST_CASE("Independent Legends stages agree on live state and detect a damaged shootwall",
           "[legends][netplay][level-progress][assets]") {
-    ProgressFixture host{"mount2"};
-    ProgressFixture guest{"mount2"};
+    const ProgressFixture host{"mount2"};
+    const ProgressFixture guest{"mount2"};
     host.level->setOnlineSimulation(true);
     guest.level->setOnlineSimulation(true);
     const auto fingerprint = [](const LegendsLevel& level) {
