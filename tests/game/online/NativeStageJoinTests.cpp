@@ -192,7 +192,7 @@ TEST_CASE("A hosted party admits new players mid-level or during fresh travel",
             const auto* scene = station.play.scene();
             REQUIRE(scene->actor(0));
             CHECK(scene->actor(0)->save().gold >= 150);
-            for (s32 seat : {2, 3}) {
+            for (const s32 seat : {2, 3}) {
                 REQUIRE(scene->actor(seat));
                 CHECK(scene->actor(seat)->save().gold == 100 + seat);
             }
@@ -285,7 +285,7 @@ TEST_CASE("A solo host admits the first guest at the Tower entry or return after
     REQUIRE(live.pendingJoins() == 1);
     REQUIRE(waiting.phase() == OnlineSession::Phase::Waiting);
     const auto& portals = host->play.scene()->portals();
-    const auto target = shop ? "G2" : "G1";
+    const std::string_view target = shop ? "G2" : "G1";
     usize index = 0;
     while (index < portals.size() && (!portals.portal(index).destination ||
                                       portals.portal(index).destination->name != target ||
