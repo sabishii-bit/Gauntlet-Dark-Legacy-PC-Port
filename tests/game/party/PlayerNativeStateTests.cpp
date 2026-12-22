@@ -355,7 +355,9 @@ TEST_CASE("native player digest includes private body and action state without p
     const TurboMove::Events ignore{.announce = [](s32) {},
                                    .dim = [](f32) {},
                                    .volley = [](const Vec3&) {},
-                                   .strike = [](s32) {}};
+                                   .strike = [](s32) {},
+                                   .identifiedVolley = {},
+                                   .identifiedStrike = {}};
     attacking.move.advance(PlayerAnimator::Action::TurboStrong, 0, {0, 0, 1}, &stats,
                            attacking.turbo, ignore);
     REQUIRE(attacking.turbo == pending.turbo);
@@ -404,6 +406,8 @@ TEST_CASE("native player digest follows one through eight corrected ticks and di
             &stats, player.turbo,
             {.announce = [](s32) {},
              .dim = [](f32) {},
+             .volley = {},
+             .strike = {},
              .identifiedVolley = [&](const auto& shot) { result.volleys.push_back(shot); },
              .identifiedStrike = [&](const auto& hit) { result.strikes.push_back(hit); }});
         player.surfaceGap = wrong ? 0.75f : 0.25f;
