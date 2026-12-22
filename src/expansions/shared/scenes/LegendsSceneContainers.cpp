@@ -94,7 +94,8 @@ bool LegendsSceneAdapter::strikeContainer(s32 localId, f32 power, u32 flags, s32
 
 std::vector<LegendsSceneAdapter::ChestContents> LegendsSceneAdapter::chestContents() const {
     std::vector<ChestContents> result;
-    for (const auto& container : m_containers) {
+    for (usize index = 0; index < m_containers.size(); ++index) {
+        const auto& container = m_containers[index];
         const auto& definition = container.state.definition();
         if (definition.kind != LegendsContainerDefinition::Kind::Chest) {
             continue;
@@ -116,7 +117,22 @@ std::vector<LegendsSceneAdapter::ChestContents> LegendsSceneAdapter::chestConten
             if (!outcome.pickup && !outcome.death) {
                 ++chest.unfilled;
             }
+            if (!outcome.xray) {
+                ++chest.unseen;
+            }
+            if (chest.state != LegendsContainer::State::Closed &&
+                outcome.pickup == container.pickup && outcome.death == container.death) {
+                chest.given = outcome.key;
+            }
         }
+        if (chest.state == LegendsContainer::State::Closed) {
+            if (const auto upcoming = upcomingOutcome(index)) {
+                chest.upcoming = container.outcomes[*upcoming].key;
+            }
+        }
+        chest.revealed = container.xrayShown;
+        chest.preview = container.xrayShown ? container.xrayFigure : std::nullopt;
+        chest.shellOpacity = m_fixtureOpacity[container.closedFigure];
         result.push_back(std::move(chest));
     }
     return result;
@@ -140,6 +156,7 @@ void LegendsSceneAdapter::stockContainer(usize index) {
 }
 
 void LegendsSceneAdapter::openContainer(usize index) {
+    concealXray(index);
     selectDreamcastContainer(index);
     auto& container = m_containers[index];
     const auto& definition = container.state.definition();

@@ -63,6 +63,7 @@ ChestSurvey surveyChests(LegendsPlatform platform) {
                 continue;
             }
             CHECK(chest.unfilled == 0);
+            CHECK(chest.unseen == 0);
             CHECK(chest.pickups.size() + chest.deaths > 0);
             if (chest.deaths > 0) {
                 survey.deaths.emplace_back(entry.name, chest.nativeIndex);

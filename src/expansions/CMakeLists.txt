@@ -353,6 +353,7 @@ function(gdl_add_expansion_game_sources target)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/scenes/LegendsSceneSelection.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/scenes/LegendsSceneSwitches.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/scenes/LegendsSceneTraps.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/scenes/LegendsSceneXray.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/scenes/LegendsSceneAdapter.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/scenes/LegendsTraversal.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/shared/scenes/LegendsTraversal.h")

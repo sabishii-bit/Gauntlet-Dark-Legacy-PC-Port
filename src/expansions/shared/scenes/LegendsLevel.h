@@ -1,6 +1,7 @@
 #pragma once
 
 #include <bitset>
+#include <utility>
 
 #include "expansions/dreamcast/audio/LegendsDreamcastAmbient.h"
 #include "expansions/dreamcast/audio/LegendsDreamcastAnnouncements.h"
@@ -120,6 +121,8 @@ public:
     /** Only the app's completed native departure calls this; console jumps do not. */
     void completeTravel(std::span<PartyMember> party) const;
     std::vector<ImportedPickup> takePickups() override;
+    usize takeXrayReveals() override { return std::exchange(m_xrayReveals, 0); }
+    bool playXrayCue() override;
     std::vector<ImportedTarget> targets() const override;
     bool strike(s32 id, f32 power, u32 flags, s32 player) override;
     bool strikeWorldObject(s32 object, f32 power, u32 flags, s32 player) override;
@@ -252,6 +255,7 @@ private:
     std::vector<std::string> answerN64Dialogue(s32 topic);
     std::unique_ptr<ItemArchive> loadN64EnemyAssets(s32 kind) const;
     std::unique_ptr<ItemArchive> loadDreamcastEnemyAssets(s32 kind) const;
+    void seeIntoChests(std::span<PlayerActor* const> players);
     bool playN64OpponentSound(std::string_view name);
     bool playDreamcastOpponentSound(std::string_view name);
     bool playN64EnemyFeedback(const EnemyFeedback& feedback, f32 health);
@@ -346,6 +350,7 @@ private:
     SoundPlayer* m_soundOutput = nullptr;
     std::vector<SoundHandle> m_soundHandles;
     std::vector<u32> m_opponentSounds;
+    usize m_xrayReveals = 0;
     SoundHandle m_deathDrainSound = kNoSound;
     bool m_deathDrainContact = false;
     std::vector<std::string> m_missingOpponentSounds;

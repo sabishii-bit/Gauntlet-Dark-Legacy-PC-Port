@@ -4,6 +4,7 @@
 #include <bit>
 #include <cmath>
 #include <string>
+#include <string_view>
 
 #include "engine/core/Error.h"
 #include "engine/io/ByteReader.h"
@@ -15,6 +16,7 @@
 namespace gdl::game {
 namespace {
 constexpr s32 kDreamcastActorRow = 4;
+constexpr std::string_view kDreamcastDeathIcon = "DEATH_ICON";
 } // namespace
 
 void LegendsSceneAdapter::bindDreamcastContainer(RenderDevice& device,
@@ -89,6 +91,7 @@ void LegendsSceneAdapter::bindDreamcastContainer(RenderDevice& device,
         }
     }
 
+    const bool chest = definition->kind == LegendsContainerDefinition::Kind::Chest;
     for (const auto key : m_dreamcastLoot.outcomes(contents)) {
         const auto& row = m_dreamcastLoot.definition(key);
         ContainerPresentation::Outcome outcome;
@@ -103,6 +106,9 @@ void LegendsSceneAdapter::bindDreamcastContainer(RenderDevice& device,
                 definition->interactive = false;
                 warn("Dreamcast container Death is unavailable: " + row.name);
                 continue;
+            }
+            if (chest) {
+                outcome.xray = placeXraySource(device, kDreamcastDeathIcon, definition->position);
             }
             binding.outcomes.push_back(outcome);
             continue;
@@ -171,10 +177,16 @@ void LegendsSceneAdapter::bindDreamcastContainer(RenderDevice& device,
         outcome.pickup = m_pickups.size();
         m_pickups.push_back(std::move(*pickup));
         m_pickupFigures.push_back(pickupFigure);
+        if (chest && builtInGold) {
+            outcome.xray = placeXraySource(device, row.name, definition->position);
+        } else if (chest) {
+            outcome.xray = pickupFigure;
+        }
         binding.outcomes.push_back(outcome);
     }
     binding.state = LegendsContainer{*definition};
     m_containers.push_back(std::move(binding));
+    bindXray(m_containers.size() - 1);
     stockContainer(m_containers.size() - 1);
 }
 

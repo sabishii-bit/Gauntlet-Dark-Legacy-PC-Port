@@ -58,6 +58,8 @@ inline constexpr f32 kDreamcastSelectionVolume = 100.0f / 255.0f; ///< FUN_8c0db
  * not found or will not decode. */
 std::shared_ptr<StreamSource> openDreamcastSelectionMusic(const std::filesystem::path& nativeRoot);
 
+inline constexpr u32 kDreamcastXraySound = 0x4aU;
+
 /** AudioGate 8c0e0c40 selects realm/subtype from 8c127bcc. */
 u32 dreamcastGateSound(s32 realm, s32 subtype);
 /** AudioBarrelWood/Gas/Explosion: realm tables at 8c12793c..8c1279ac. */

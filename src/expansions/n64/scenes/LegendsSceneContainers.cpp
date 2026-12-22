@@ -248,6 +248,7 @@ void LegendsSceneAdapter::bindN64Container(RenderDevice& device, LegendsN64Conta
         gold.back() = 'G';
         goldOpening = variant(gold, binding.openingFigure);
     }
+    const bool chest = definition.kind == LegendsContainerDefinition::Kind::Chest;
     for (auto choice : choices) {
         choice.position = definition.position;
         ContainerPresentation::Outcome outcome;
@@ -264,6 +265,9 @@ void LegendsSceneAdapter::bindN64Container(RenderDevice& device, LegendsN64Conta
                 outcome.death = bindN64Death(choice, figure, {});
                 if (outcome.death) {
                     m_deaths[*outcome.death].active = false;
+                }
+                if (outcome.death && chest) {
+                    outcome.xray = figure;
                 }
                 m_hiddenFixtures[figure] = true;
             } else {
@@ -312,6 +316,13 @@ void LegendsSceneAdapter::bindN64Container(RenderDevice& device, LegendsN64Conta
                 outcome.pickup = m_pickups.size();
                 m_pickups.push_back(std::move(*pickup));
                 m_pickupFigures.push_back(figure);
+                if (chest && goldFigure) {
+                    outcome.xray = placeXraySource(
+                        device, formats::legendsN64TreeName("POWERUP", choice.sequence),
+                        definition.position);
+                } else if (chest) {
+                    outcome.xray = figure;
+                }
             }
         }
         binding.outcomes.push_back(outcome);
@@ -325,6 +336,7 @@ void LegendsSceneAdapter::bindN64Container(RenderDevice& device, LegendsN64Conta
         binding.brokenFigure = binding.openingFigure;
     }
     m_containers.push_back(std::move(binding));
+    bindXray(m_containers.size() - 1);
     stockContainer(m_containers.size() - 1);
 }
 

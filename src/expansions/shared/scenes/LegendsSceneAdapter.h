@@ -9,6 +9,7 @@
 #include <random>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "engine/assets/ItemArchive.h"
@@ -52,6 +53,7 @@
 #include "expansions/shared/level/LegendsPortalVisitor.h"
 #include "expansions/shared/level/LegendsTowerSections.h"
 #include "game/combat/CombatArenaTarget.h"
+#include "game/level/Chests.h"
 #include "game/level/ImportedActors.h"
 #include "game/level/ImportedGenerators.h"
 #include "game/level/ImportedWorldObject.h"
@@ -212,8 +214,16 @@ public:
         std::vector<usize> pickups;
         usize deaths = 0;
         usize unfilled = 0;
+        std::optional<u16> upcoming;
+        std::optional<u16> revealed;
+        std::optional<u16> given;
+        usize unseen = 0;
+        std::optional<usize> preview;
+        f32 shellOpacity = 1;
     };
     std::vector<ChestContents> chestContents() const;
+    usize seeThrough(std::span<const ChestVisitor> party);
+    const ItemFigure& fixture(usize index) const { return m_fixtures[index]; }
     std::vector<ImportedTarget> deathTargets() const;
     std::vector<Obstacle> deathObstacles() const;
     bool strikeDeath(s32 localId, f32 power);
@@ -428,6 +438,11 @@ private:
     void prepareSelectorPickup(usize pickup);
     void selectFloorOutcome(usize index);
     void stockContainer(usize index);
+    std::optional<usize> placeXraySource(RenderDevice& device, std::string_view name,
+                                         const Vec3& position);
+    void bindXray(usize index);
+    std::optional<usize> upcomingOutcome(usize index) const;
+    void concealXray(usize index);
     void openContainer(usize index);
     void updateContainers();
     void touchContainers(PlayerActor& actor);
@@ -613,6 +628,7 @@ private:
             usize brokenFigure = 0;
             s32 openingSequence = 0;
             s32 brokenSequence = 0;
+            std::optional<usize> xray;
         };
         std::optional<usize> selector = std::nullopt;
         // NOLINTNEXTLINE(readability-redundant-member-init) -- default for partial aggregates
@@ -625,6 +641,8 @@ private:
         s32 openingSequence = 0;
         s32 brokenSequence = 0;
         std::optional<s16> dreamcastContents = std::nullopt;
+        std::optional<usize> xrayFigure = std::nullopt;
+        std::optional<u16> xrayShown = std::nullopt;
     };
     std::vector<ContainerPresentation> m_containers;
     /** Containers take the local target IDs below the first Death statue's. */

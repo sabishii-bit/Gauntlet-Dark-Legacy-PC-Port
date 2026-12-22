@@ -423,6 +423,7 @@ add_executable(tests
     expansions/shared/scenes/LegendsMapCatalogTests.cpp
     expansions/shared/scenes/LegendsSceneAdapterTests.cpp
     expansions/shared/scenes/LegendsChestContentsTests.cpp
+    expansions/shared/scenes/LegendsSceneXrayTests.cpp
     expansions/shared/scenes/LegendsTransportersTests.cpp
     expansions/shared/scenes/LegendsCoinRoomsTests.cpp
     expansions/shared/scenes/LegendsTowerReturnTests.cpp

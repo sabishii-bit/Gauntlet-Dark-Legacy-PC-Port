@@ -711,6 +711,7 @@ void LegendsLevel::updateParty(std::span<PlayerActor*> players, f32 seconds,
                             PowerupEffects::of(actor->save().progress().inventory).levitating()});
     }
     m_world.adapter()->synchronizeProgress(progress);
+    seeIntoChests(players);
     if (platform() == LegendsPlatform::Dreamcast && m_collision) {
         m_world.adapter()->syncCollision(*m_collision);
     }

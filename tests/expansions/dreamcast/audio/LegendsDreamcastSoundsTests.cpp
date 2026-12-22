@@ -352,6 +352,17 @@ TEST_CASE("Dreamcast coin room coins sound their taker's own bronze, silver and 
     }
 }
 
+TEST_CASE("The Dreamcast's X-Ray cue is its own common bank's S_XRAY",
+          "[dreamcast-sounds][xray][assets]") {
+    const auto root = test::dataDirectory().parent_path() / "assets/dreamcast/extracted/native";
+    if (!std::filesystem::is_regular_file(root.parent_path() / "disc/AUDIO/AUD_DATA.ROM")) {
+        SKIP("Dreamcast extraction is not installed");
+    }
+    game::LegendsDreamcastSounds sounds;
+    REQUIRE(sounds.open(root));
+    CHECK(sounds.namedToken("S_XRAY") == kDreamcastXraySound);
+}
+
 TEST_CASE("Dreamcast transporters sound their realm's native cue",
           "[dreamcast-sounds][transporters]") {
     constexpr std::array<std::optional<u32>, 9> kExpected{std::nullopt, 0x23000eU,    std::nullopt,
