@@ -13,7 +13,7 @@
   "src/game/enemies/Enemies.cpp": 3068,
   "src/game/enemies/EnemyMind.cpp": 1085,
   "src/game/enemies/Generators.cpp": 1398,
-  "src/game/enemies/LevelOpponents.cpp": 2411,
+  "src/game/enemies/LevelOpponents.cpp": 2410,
   "src/game/level/LevelFixtures.cpp": 1490,
   "src/game/level/LevelTriggers.cpp": 1147,
   "src/game/level/PlacedItems.cpp": 1366,
