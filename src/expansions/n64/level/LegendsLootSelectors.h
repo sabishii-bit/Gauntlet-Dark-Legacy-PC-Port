@@ -28,6 +28,7 @@ public:
     std::optional<usize> find(u32 nativeIndex, bool contained) const;
     std::span<const Slot> slots() const { return m_slots; }
     std::optional<formats::LegendsN64Fixture> selected(usize slot) const;
+    std::optional<formats::LegendsN64Fixture> upcoming(usize slot) const;
     std::vector<formats::LegendsN64Fixture> outcomes(usize slot) const;
     /** A native query at zero resolves again, without resetting the tick timer. */
     void query(usize slot);
@@ -39,6 +40,7 @@ public:
 private:
     usize indexOf(u16 key, bool nativeFallback = false) const;
     usize resolve(usize index);
+    usize resolveWith(usize index, std::map<u16, s32>& cursors) const;
     formats::LegendsN64Fixture choice(const Slot& slot, usize index) const;
     std::vector<formats::LegendsN64Fixture> m_templates;
     std::map<u32, std::vector<u16>> m_groups;

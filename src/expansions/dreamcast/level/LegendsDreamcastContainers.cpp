@@ -134,11 +134,18 @@ std::vector<s16> LegendsDreamcastLoot::outcomes(s16 root) const {
 }
 
 std::optional<s16> LegendsDreamcastLoot::select(s16 root, u32 instanceIndex) {
+    return choose(root, instanceIndex, m_seed);
+}
+
+std::optional<s16> LegendsDreamcastLoot::upcoming(s16 root, u32 instanceIndex) const {
+    u32 seed = m_seed;
+    return choose(root, instanceIndex, seed);
+}
+
+std::optional<s16> LegendsDreamcastLoot::choose(s16 root, u32 instanceIndex, u32& seed) const {
     if (root < 0) {
         return std::nullopt;
     }
-    // Validate the graph before consuming any cursor state. Duplicate choices
-    // retain their authored weighting, although prebound leaves are unique.
     (void)outcomes(root);
     s16 index = root;
     for (usize depth = 0; depth <= 64; ++depth) {
@@ -146,10 +153,8 @@ std::optional<s16> LegendsDreamcastLoot::select(s16 root, u32 instanceIndex) {
         if (row.type != formats::ItemInfoRecord::kChoiceList) {
             return index;
         }
-        // 8c0a7540 uses a logical shift, instance slot, then native modulo;
-        // each nested selector consumes 439, not each leaf or render frame.
-        const usize choice = ((m_seed >> 5U) + instanceIndex) % row.choices.size();
-        m_seed += 439;
+        const usize choice = ((seed >> 5U) + instanceIndex) % row.choices.size();
+        seed += 439;
         index = row.choices[choice];
     }
     throw FormatError("Dreamcast container choice depth exceeds budget");

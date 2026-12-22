@@ -165,6 +165,61 @@ TEST_CASE("Native floor initialization and opening at timer zero resolve the sha
     CHECK(loot.selected(0).value().resolvedTemplateKey == 0x301);
 }
 
+TEST_CASE("Looking at what a native concealed slot would open to moves no shared cursor",
+          "[legends][loot-selectors][xray]") {
+    Tables data;
+    const std::array fixtures{Tables::container(0), Tables::container(1)};
+    LegendsLootSelectors looked(data.powers, data.randoms, fixtures, 1);
+    LegendsLootSelectors unseen(data.powers, data.randoms, fixtures, 1);
+    REQUIRE(looked.upcoming(0));
+    CHECK(looked.upcoming(0)->resolvedTemplateKey == 0);
+    for (s32 i = 0; i < 20; ++i) {
+        CHECK(looked.upcoming(1)->resolvedTemplateKey == looked.selected(1)->resolvedTemplateKey);
+        looked.tick();
+        unseen.tick();
+    }
+    for (s32 look = 0; look < 5; ++look) {
+        CHECK(looked.upcoming(0)->resolvedTemplateKey == 0x401);
+        CHECK(looked.upcoming(1)->resolvedTemplateKey == 0x401);
+    }
+    CHECK(looked.selected(0)->resolvedTemplateKey == 0);
+    CHECK(looked.slots()[0].active);
+    looked.freeze(0);
+    unseen.freeze(0);
+    CHECK(looked.selected(0)->resolvedTemplateKey == 0x401);
+    CHECK(looked.upcoming(0)->resolvedTemplateKey == 0x401);
+    CHECK(looked.upcoming(1)->resolvedTemplateKey == 0x301);
+    for (s32 i = 0; i < 200; ++i) {
+        const auto ahead = looked.upcoming(1)->resolvedTemplateKey;
+        auto opened = unseen;
+        opened.freeze(1);
+        CHECK(opened.selected(1)->resolvedTemplateKey == ahead);
+        looked.tick();
+        unseen.tick();
+        CHECK(looked.selected(1)->resolvedTemplateKey == unseen.selected(1)->resolvedTemplateKey);
+        CHECK(looked.slots()[1].waiting == unseen.slots()[1].waiting);
+    }
+    looked.freeze(1);
+    unseen.freeze(1);
+    CHECK(looked.selected(1)->resolvedTemplateKey == unseen.selected(1)->resolvedTemplateKey);
+}
+
+TEST_CASE("Looking into an unrolled native concealed slot shows the roll opening would make",
+          "[legends][loot-selectors][xray]") {
+    Tables data;
+    auto fixture = Tables::container();
+    fixture.quantity = -1;
+    const std::array fixtures{fixture};
+    LegendsLootSelectors loot(data.powers, data.randoms, fixtures, 1);
+    REQUIRE(loot.upcoming(0));
+    CHECK(loot.upcoming(0)->resolvedTemplateKey == 0x401);
+    CHECK(loot.upcoming(0)->resolvedTemplateKey == 0x401);
+    CHECK_FALSE(loot.selected(0));
+    loot.freeze(0);
+    CHECK(loot.selected(0)->resolvedTemplateKey == 0x401);
+    CHECK(loot.upcoming(0)->resolvedTemplateKey == 0x401);
+}
+
 TEST_CASE("Native nested selectors retain absent-key fallback and reject malformed cycles",
           "[legends][loot-selectors]") {
     Tables data;

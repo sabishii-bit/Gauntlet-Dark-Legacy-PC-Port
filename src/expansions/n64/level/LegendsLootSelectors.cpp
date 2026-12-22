@@ -147,13 +147,17 @@ usize LegendsLootSelectors::indexOf(u16 key, bool nativeFallback) const {
 }
 
 usize LegendsLootSelectors::resolve(usize index) {
+    return resolveWith(index, m_cursors);
+}
+
+usize LegendsLootSelectors::resolveWith(usize index, std::map<u16, s32>& cursors) const {
     std::set<usize> visited;
     while ((m_templates[index].templateKey >> 8U) == 0x22) {
         require(visited.size() < 32 && visited.insert(index).second, "cyclic selector");
         const u16 key = m_templates[index].templateKey;
         const auto group = m_groups.find(m_selectorGroups.at(key));
         require(group != m_groups.end(), "selector group is absent");
-        auto& cursor = m_cursors.at(key);
+        auto& cursor = cursors.at(key);
         require(cursor >= -1, "invalid selector cursor");
         ++cursor;
         if (static_cast<usize>(cursor) >= group->second.size()) {
@@ -195,6 +199,16 @@ std::optional<formats::LegendsN64Fixture> LegendsLootSelectors::selected(usize s
         return {};
     }
     return choice(m_slots[slot], *m_slots[slot].selected);
+}
+
+std::optional<formats::LegendsN64Fixture> LegendsLootSelectors::upcoming(usize slot) const {
+    require(slot < m_slots.size(), "invalid selector slot");
+    const auto& value = m_slots[slot];
+    if (value.selected && !(value.active && value.waiting == 0)) {
+        return choice(value, *value.selected);
+    }
+    auto cursors = m_cursors;
+    return choice(value, resolveWith(indexOf(value.selector), cursors));
 }
 
 std::vector<formats::LegendsN64Fixture> LegendsLootSelectors::outcomes(usize slot) const {

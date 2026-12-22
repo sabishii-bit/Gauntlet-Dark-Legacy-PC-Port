@@ -32,10 +32,12 @@ public:
     const formats::ItemInfoRecord& definition(s16 index) const;
     std::vector<s16> outcomes(s16 root) const;
     std::optional<s16> select(s16 root, u32 instanceIndex);
+    std::optional<s16> upcoming(s16 root, u32 instanceIndex) const;
     void advance(f32 seconds);
     u32 seed() const { return m_seed; }
 
 private:
+    std::optional<s16> choose(s16 root, u32 instanceIndex, u32& seed) const;
     std::vector<formats::ItemInfoRecord> m_definitions;
     u32 m_seed = 0;
     f64 m_fraction = 0;

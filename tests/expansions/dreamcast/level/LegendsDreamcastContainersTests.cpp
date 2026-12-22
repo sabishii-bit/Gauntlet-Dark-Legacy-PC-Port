@@ -155,6 +155,35 @@ TEST_CASE("Dreamcast contents resolve nested choices at opening using a shared n
     CHECK_THROWS_AS(LegendsDreamcastLoot{rows}.outcomes(0), FormatError);
 }
 
+TEST_CASE("Looking at what Dreamcast contents would open to moves no shared native cursor",
+          "[legends][dreamcast-containers][xray]") {
+    std::array<ItemInfoRecord, 5> rows;
+    rows[0].type = rows[2].type = ItemInfoRecord::kChoiceList;
+    rows[0].subtype = rows[2].subtype = 2;
+    rows[0].choices = {1, 2};
+    rows[2].choices = {3, 4};
+    rows[1].type = rows[3].type = rows[4].type = 1;
+    LegendsDreamcastLoot loot{rows, 255};
+    for (s32 tick = 0; tick < 120; ++tick) {
+        for (const u32 instance : {0U, 5U, 19U}) {
+            const auto ahead = loot.upcoming(0, instance);
+            const auto again = loot.upcoming(0, instance);
+            auto opened = loot;
+            CHECK(ahead == again);
+            CHECK(opened.select(0, instance) == ahead);
+        }
+        CHECK(loot.upcoming(1, 5) == 1);
+        CHECK_FALSE(loot.upcoming(-1, 5));
+        CHECK(loot.seed() == 255 + static_cast<u32>(tick));
+        loot.advance(1.0f / 30);
+    }
+    const auto shown = loot.upcoming(0, 0);
+    CHECK(loot.select(0, 0) == shown);
+    rows[2].choices = {0, 4};
+    const LegendsDreamcastLoot cycle{rows, 255};
+    CHECK_THROWS_AS(cycle.upcoming(0, 0), FormatError);
+}
+
 TEST_CASE("Every extracted Dreamcast ordinary container retains a native body and valid loot graph",
           "[legends][dreamcast-containers][assets]") {
     const auto root =
