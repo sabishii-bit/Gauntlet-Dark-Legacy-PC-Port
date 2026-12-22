@@ -224,8 +224,8 @@ TEST_CASE("every guest sees owner growth only on vacant seats with fresh peer nu
          {MatchOwners{1, 3, 2, 0}, MatchOwners{1, 2, 2, 0}, MatchOwners{1, 2, 1, 0}}) {
         auto forged = host.context();
         forged.owners = owners;
-        const auto bytes =
-            MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, forged});
+        const auto bytes = MatchControlPacket::encode(
+            {MatchControlKind::Prepare, MatchStop::None, forged, {}, 0, {}});
         REQUIRE(bytes);
         CHECK(guest.receive(99, *bytes) == Admission::Invalid);
     }

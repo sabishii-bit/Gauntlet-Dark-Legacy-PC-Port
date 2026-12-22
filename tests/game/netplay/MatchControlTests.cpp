@@ -61,7 +61,8 @@ TEST_CASE("Only starts and regular travel admit movie votes", "[netplay][match-s
 
 TEST_CASE("The match control prefix routes even a truncated control but never console traffic",
           "[netplay][match-session]") {
-    const MatchControl prepare{.context = {.epoch = 1, .scene = 1, .owners = {1}, .grants = {1}}};
+    MatchControl prepare;
+    prepare.context = {.epoch = 1, .scene = 1, .owners = {1}, .grants = {1}};
     const auto packet = MatchControlPacket::encode(prepare);
     REQUIRE(packet);
     const std::span<const u8> bytes{*packet};

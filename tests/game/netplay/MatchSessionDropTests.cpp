@@ -499,7 +499,7 @@ TEST_CASE("travel removes all seats of a culled guest without renumbering surviv
     auto& guest = room.sessions[3];
     const auto before = host.context();
     const auto oldReady =
-        MatchControlPacket::encode({MatchControlKind::Ready, MatchStop::None, before});
+        MatchControlPacket::encode({MatchControlKind::Ready, MatchStop::None, before, {}, 0, {}});
     REQUIRE(oldReady);
     const MatchOwners survivors{1, 0, 3, 0};
     REQUIRE(host.disconnected(1));
@@ -518,8 +518,8 @@ TEST_CASE("travel removes all seats of a culled guest without renumbering surviv
     CHECK_FALSE(host.dropped(2));
     CHECK(host.takeDrops().empty());
     CHECK_FALSE(host.drop(2));
-    const auto prepared =
-        MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, host.context()});
+    const auto prepared = MatchControlPacket::encode(
+        {MatchControlKind::Prepare, MatchStop::None, host.context(), {}, 0, {}});
     REQUIRE(prepared);
     CHECK(guest.receive(99, *prepared) == Admission::Invalid);
     host.flush(room.wires[1]);

@@ -42,7 +42,7 @@ inline std::vector<u8> inputMessage(u8 origin, std::span<const InputCommand> fra
     return *encoded;
 }
 inline std::vector<u8> controlBytes(MatchControlKind kind, const MatchContext& context) {
-    const auto encoded = MatchControlPacket::encode({kind, MatchStop::None, context});
+    const auto encoded = MatchControlPacket::encode({kind, MatchStop::None, context, {}, 0, {}});
     REQUIRE(encoded);
     return *encoded;
 }

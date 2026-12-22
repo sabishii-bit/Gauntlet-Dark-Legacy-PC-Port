@@ -52,7 +52,7 @@ TEST_CASE("match control authenticates every supported native startup delay",
         auto invalidContext = context;
         invalidContext.inputLead = unsupported;
         CHECK_FALSE(MatchControlPacket::encode(
-            {MatchControlKind::Prepare, MatchStop::None, invalidContext}));
+            {MatchControlKind::Prepare, MatchStop::None, invalidContext, {}, 0, {}}));
     }
 }
 
@@ -413,9 +413,9 @@ TEST_CASE("native match refuses global pause resume and replicated gameplay stre
     }
     CHECK_FALSE(room->sessions[1].prepare(7, MatchTransition::Resume));
     auto context = room->sessions[1].context();
-    CHECK_FALSE(MatchControlPacket::encode({MatchControlKind::Pause, MatchStop::None, context}));
-    CHECK_FALSE(
-        MatchControlPacket::encode({MatchControlKind::RequestPause, MatchStop::None, context}));
+    for (const auto kind : {MatchControlKind::Pause, MatchControlKind::RequestPause}) {
+        CHECK_FALSE(MatchControlPacket::encode({kind, MatchStop::None, context, {}, 0, {}}));
+    }
     context.transition = MatchTransition::Resume;
     CHECK_FALSE(context.valid());
     for (const std::array<u8, 4> obsolete :

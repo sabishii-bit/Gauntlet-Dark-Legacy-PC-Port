@@ -30,10 +30,14 @@ using Admission = MatchSession::Admission;
 using Room = test::sessions::Room;
 using Wire = test::sessions::Wire;
 
+auto encodeControl(MatchControlKind kind, const MatchContext& context, SeatSet votes = {},
+                   MatchStop stop = MatchStop::None) {
+    return MatchControlPacket::encode({kind, stop, context, votes, 0, {}});
+}
+
 std::vector<u8> message(const MatchSession& session, MatchControlKind kind,
                         MatchStop stop = MatchStop::None, u8 votes = 0) {
-    const auto bytes =
-        MatchControlPacket::encode({kind, stop, session.context(), SeatSet::fromBits(votes)});
+    const auto bytes = encodeControl(kind, session.context(), SeatSet::fromBits(votes), stop);
     REQUIRE(bytes);
     return *bytes;
 }
@@ -190,7 +194,7 @@ TEST_CASE("match control has an exact bounded versioned encoding", "[netplay][ma
     SECTION("zero epoch") {
         context.epoch = 0;
     }
-    CHECK_FALSE(MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, context}));
+    CHECK_FALSE(encodeControl(MatchControlKind::Prepare, context));
 }
 
 TEST_CASE("match control packets keep their byte layout", "[netplay][match-session]") {
@@ -414,22 +418,19 @@ TEST_CASE("secret result flags are bounded host context and secret entries have 
         context.sourceEpoch = transition == MatchTransition::Start ? 0 : 1;
         context.sourceTick = transition == MatchTransition::Start ? 0 : 1;
         context.challengeWon = false;
-        CHECK(MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, context})
-                  .has_value() == (transition != MatchTransition::Resume));
+        CHECK(encodeControl(MatchControlKind::Prepare, context).has_value() ==
+              (transition != MatchTransition::Resume));
         context.challengeWon = true;
-        const auto encoded =
-            MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, context});
+        const auto encoded = encodeControl(MatchControlKind::Prepare, context);
         CHECK(encoded.has_value() == (transition == MatchTransition::SecretReturn));
         context.challengeWon = false;
-        const auto vote = MatchControlPacket::encode(
-            {MatchControlKind::MovieSkipVote, MatchStop::None, context, SeatSet::of(0)});
+        const auto vote = encodeControl(MatchControlKind::MovieSkipVote, context, SeatSet::of(0));
         CHECK(vote.has_value() ==
               (transition == MatchTransition::Start || transition == MatchTransition::Travel));
     }
     context.transition = MatchTransition::SecretReturn;
     context.challengeWon = true;
-    const auto encoded =
-        MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, context});
+    const auto encoded = encodeControl(MatchControlKind::Prepare, context);
     REQUIRE(encoded);
     REQUIRE(encoded->size() == MatchControlPacket::kBytes);
     CHECK((*encoded)[44] == 1);
@@ -475,12 +476,10 @@ TEST_CASE("secret enter and return form fresh authenticated checkpoint epochs wi
     CHECK(guest.context().epoch == startEpoch + 2);
     auto forged = guest.context();
     forged.challengeWon = !won;
-    const auto forgedPrepare =
-        MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, forged});
+    const auto forgedPrepare = encodeControl(MatchControlKind::Prepare, forged);
     REQUIRE(forgedPrepare);
     CHECK(host.receive(1, *forgedPrepare) == Admission::WrongPeer);
-    const auto forgedReady =
-        MatchControlPacket::encode({MatchControlKind::Ready, MatchStop::None, forged});
+    const auto forgedReady = encodeControl(MatchControlKind::Ready, forged);
     REQUIRE(forgedReady);
     CHECK(host.receive(1, *forgedReady) == Admission::Stale);
     CHECK(host.context().challengeWon == won);
@@ -517,8 +516,7 @@ TEST_CASE("secret transitions require running gameplay and cannot leave a shop",
         ++context.epoch;
         context.sourceTick = 0; // Shop has no native scene frame.
         context.transition = transition;
-        const auto packet =
-            MatchControlPacket::encode({MatchControlKind::Prepare, MatchStop::None, context});
+        const auto packet = encodeControl(MatchControlKind::Prepare, context);
         REQUIRE(packet);
         CHECK(guest.receive(99, *packet) == Admission::WrongPhase);
     }
@@ -592,11 +590,10 @@ TEST_CASE("movie skip masks cannot vote for empty seats or another peer's player
     CHECK(host.movieSkipVotes().empty());
     CHECK_FALSE(host.requestMovieSkip(2));
     for (const u8 mask : std::array<u8, 4>{0, 4, 16, 255}) {
-        CHECK_FALSE(MatchControlPacket::encode({MatchControlKind::MovieSkipVote, MatchStop::None,
-                                                host.context(), SeatSet::fromBits(mask)}));
+        CHECK_FALSE(encodeControl(MatchControlKind::MovieSkipVote, host.context(),
+                                  SeatSet::fromBits(mask)));
     }
-    CHECK_FALSE(MatchControlPacket::encode(
-        {MatchControlKind::Ready, MatchStop::None, host.context(), SeatSet::of(0)}));
+    CHECK_FALSE(encodeControl(MatchControlKind::Ready, host.context(), SeatSet::of(0)));
     REQUIRE(host.requestMovieSkip(0));
     REQUIRE(guest.requestMovieSkip(1));
     room.pump();
