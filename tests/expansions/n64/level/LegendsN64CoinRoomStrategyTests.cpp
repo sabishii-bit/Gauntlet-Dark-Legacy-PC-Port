@@ -75,6 +75,32 @@ TEST_CASE("An N64 coin goes to its taker below fifty and unlocks the character a
     CHECK(save.progress().legendsProgress(LegendsPlatform::Dreamcast).coins[3] == 0);
 }
 
+TEST_CASE("An N64 coin room refuses its coin only to a character carrying fifty of it",
+          "[legends][coin-room][carry-limit]") {
+    const LegendsN64CoinRoomStrategy room{0, 54, "tower2"};
+    CharacterSave save;
+    save.character = kKnightClass;
+    auto& coins = save.progress().legendsProgress(LegendsPlatform::N64).coins;
+    LegendsPickup coin;
+    coin.coin = 2;
+    coins[2] = 49;
+    CHECK_FALSE(room.refuses(coin, save));
+    coins[2] = 50;
+    CHECK(room.refuses(coin, save));
+    LegendsPickup other;
+    other.coin = 1;
+    CHECK_FALSE(room.refuses(other, save));
+    LegendsPickup gold;
+    gold.offer = {static_cast<s32>(ItemKind::Gold), 100};
+    CHECK_FALSE(room.refuses(gold, save));
+    LegendsPickup unknown;
+    unknown.coin = 5;
+    CHECK_FALSE(room.refuses(unknown, save));
+    CharacterSave nobody;
+    nobody.character = -1;
+    CHECK_FALSE(room.refuses(coin, nobody));
+}
+
 TEST_CASE("A character already holding fifty of a coin unlocks its class in any N64 coin room",
           "[legends][coin-room]") {
     const LegendsN64CoinRoomStrategy room{0, 54, "tower2"};

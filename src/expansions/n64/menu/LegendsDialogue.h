@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -23,6 +24,17 @@ public:
     /** The topic menu's glyph scale, the frame's width fitted to the canvas's: OptionMenu draws
      * its rows at one scale, so their glyphs cannot take the frame's own proportions. */
     static constexpr f32 kTopicGlyphScale = LegendsN64Frame::kCanvasWidth / LegendsN64Frame::kWidth;
+
+    static constexpr s32 kNativeTicksPerSecond = 150;
+    static constexpr s32 kSceneTicksPerSecond = 60;
+    static constexpr s32 kAdviceFadeTicks = 150;
+    static constexpr s32 kAdviceTicks = 1500;
+
+    static constexpr ScrollStyle advice(s32 color) {
+        return {.hold = kAdviceFadeTicks * kSceneTicksPerSecond / kNativeTicksPerSecond,
+                .lifetime = kAdviceTicks * kSceneTicksPerSecond / kNativeTicksPerSecond,
+                .tint = color};
+    }
 
     LegendsDialogue() = default;
     GDL_NON_COPYABLE_NON_MOVABLE(LegendsDialogue);
@@ -59,6 +71,7 @@ private:
     /** The share of the scroll's width left unpainted at its worse side, over the rows between
      * the shares `top` and `bottom` of its height; a half where nothing is painted at all. */
     f32 unpaintedShare(f32 top, f32 bottom) const;
+    const Texture& scrollOf(s32 tint) const;
 
     /** The first and last columns a row of the scroll's picture paints. */
     struct PaintedRow {
@@ -72,6 +85,7 @@ private:
     std::unique_ptr<Texture> m_fontSheet;
     std::unique_ptr<Texture> m_titleFontSheet;
     std::unique_ptr<Texture> m_scroll;
+    std::array<std::unique_ptr<Texture>, 4> m_tintedScrolls;
     std::vector<PaintedRow> m_scrollPaint; ///< a row of the scroll's picture each
     s32 m_scrollColumns = 0;
     TextPainter m_text;

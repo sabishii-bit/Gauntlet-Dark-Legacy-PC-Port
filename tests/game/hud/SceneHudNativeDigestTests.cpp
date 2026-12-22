@@ -377,9 +377,9 @@ TEST_CASE("native HUD scroll and message digest bytes stay pinned for distinct s
     constexpr std::string_view kHud =
         "cce75eb689b3493c9824210bd474d2c9f0a95a959ad7f8ced2e5386a7b1a3c52";
     constexpr std::string_view kScroll =
-        "d8c5d816df3c17dc3f8c42989ba564713bf03f0e096960fe9081a83806cbee85";
+        "d938b32b7760844742572332089fc7b464d49d06452b185a98cd54a7fbc7a994";
     constexpr std::string_view kMessages =
-        "7fedd9f57df85cc2ecb8bf2747a924320f1021f65686e0c77033191e3ade4260";
+        "76f8f6c57aed4fdd2897d885ad1875d3e87c7a1054def193b6642f90a8aa3c15";
     CHECK(test::hexBytes(liveDigest(hud, none)) == kHud);
     CHECK(test::hexBytes(liveDigest(scroll.box, scroll.resources)) == kScroll);
     CHECK(test::hexBytes(liveDigest(messages, resources)) == kMessages);
@@ -447,8 +447,8 @@ TEST_CASE("native HUD digest bytes stay pinned after their scripts and what they
     // that moved them.
     test::checkPinnedDigests("ScrollBox", liveDigest(scroll.box, scroll.resources),
                              savedDigest(scroll.box, scrollSaved, scroll.resources),
-                             "036f0d1bf389f83e7d41d180095e11263eabb18d534a950ce3d592ba5bb59fd2",
-                             "687153d0e2444a7df290a8e2e0b347e33632a5f43190f3fad484ef03f7d05251");
+                             "522f0e65d6d8f2492247a829bed27afc0492c11e0e743c53ac64d5d474e51658",
+                             "417a7f7e003754a4e9b3add07960824d9e90b70db4119d8f803f11c125327c4e");
     test::checkPinnedDigests("BurnDialogueScroll", liveDigest(burn, scroll.resources),
                              savedDigest(burn, burnSaved, scroll.resources),
                              "c1cadff4205caab94bdba92ed106fdd5200251f7038157cf351ce690356a4851",
@@ -458,12 +458,12 @@ TEST_CASE("native HUD digest bytes stay pinned after their scripts and what they
                              "97c85ce996f0dcb6589737c22cf732b9ca066133648a6cbcfc427d0b67da7f45");
     test::checkPinnedDigests("LevelMessages", liveDigest(messages, resources),
                              savedDigest(messages, messagesSaved, resources),
-                             "0b99586f6480b9dffaf0ed47a73e45dd29cdf0483fea165ddf30d4774fa6e02c",
-                             "b8364bcedee410b365a64a157e83fcf3da342565863d0b76d9be3127d361a35c");
+                             "df741e912447be8f11e4ade4b2c25090727625bd8a2b0d040286da3a6f89c96e",
+                             "00ec9b0704ef9366c64923767dbe2054d22768f0e3b41c669deeb09825f10b9e");
     test::checkPinnedDigests("LevelMessages' ScrollBox", liveDigest(messages.scroll(), resources),
                              savedDigest(messages.scroll(), messageScrollSaved, resources),
-                             "3571d70c1d5e38e1ee8d45e8fd279671ef074b1044892bb2410f82b7939972cb",
-                             "cdee645c60df93d5ecf8a7be480b47b41ebc26524f6fbab6e0a726f30765306c");
+                             "0e2d03e65d6a647faeae141f009e08aa9891501063d7f145da36860acc3139e5",
+                             "a28321c242b48046531a35cc02e9d4dfd60c42811ccff848270aed296d136370");
 }
 
 /** Writes the secret challenge's hourglass art into a fresh directory: its frame, its sand and

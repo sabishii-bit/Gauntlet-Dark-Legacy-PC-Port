@@ -45,6 +45,9 @@ public:
     std::string_view openingVoice() const override {
         return m_stuns ? kShotsStunVoice : kGrabGoldVoice;
     }
+    bool refuses(const LegendsPickup& /*pickup*/, const CharacterSave& /*taker*/) const override {
+        return false;
+    }
     s32 coinsLeft() const { return m_left; }
 
 private:

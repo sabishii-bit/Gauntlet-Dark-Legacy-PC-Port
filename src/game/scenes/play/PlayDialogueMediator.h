@@ -65,8 +65,8 @@ public:
     void drawFigure(RenderDevice& device, const Mat4& clip, f32 blend) {
         m_sumner.draw(device, clip, m_world->lighting(), blend);
     }
-    void openPages(std::span<const std::string> pages) {
-        m_messages.openImported(*m_device, pages, m_level.services().strings);
+    void openPages(std::span<const std::string> pages, ScrollStyle style = {}) {
+        m_messages.openImported(*m_device, pages, m_level.services().strings, style);
     }
     void arrive();
     void loadMessages(RenderDevice& device, TextureSet& textures);

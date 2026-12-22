@@ -25,6 +25,10 @@ constexpr usize kMaximumPending = 32;
 constexpr u32 kRankTables = 0xe007c86cU;
 constexpr u32 kRankTableBytes = 12;
 constexpr u32 kBaseClasses = 0xe004eefcU;
+constexpr u32 kAdviceRows = 0xe00722d0U;
+constexpr u32 kAdviceRowBytes = 24;
+constexpr u32 kDeathAdvice = 8;
+constexpr u32 kCarryLimitAdvice = 10;
 /** The levels past which FUN_e007c730 takes each rank table. */
 constexpr std::array<s32, 4> kRankLevels{9, 24, 49, 74};
 
@@ -68,6 +72,7 @@ bool LegendsSpeech::openN64(const std::filesystem::path& root) {
     m_levelCues.clear();
     m_obeliskCues = {};
     m_deathAdvice.reset();
+    m_carryLimitAdvice.reset();
     m_pending.clear();
     m_bank = {};
     try {
@@ -166,29 +171,45 @@ bool LegendsSpeech::openN64(const std::filesystem::path& root) {
                 readU32BE(program, offset(program, 0xe00722d0U + kAdvice[i] * 24 + 12, 4));
         }
         MortBank bank;
-        // e0065560 calls advice8 after replacing a statue with live Death.
-        // e0071530 uses row+0 as the lowest-party-level ceiling, row+8 as
-        // the caption ID and row+12 as a separate concrete speech phrase.
-        const usize advice = offset(program, 0xe00722d0U + 8 * 24, 24);
+        const usize advice =
+            offset(program, kAdviceRows + kDeathAdvice * kAdviceRowBytes, kAdviceRowBytes);
         if (readU32BE(program, advice) != 10 || readU32BE(program, advice + 4) != 0 ||
             readU32BE(program, advice + 8) != 18 || readU32BE(program, advice + 12) != 0x4028) {
             throw FormatError("unsupported native N64 Death advice");
         }
-        const AssetLocator files{root};
-        if (const auto library = files.find("strlib.wad")) {
-            if (const auto reference = formats::legendsN64StringReference(
-                    readFile(*library), readU32BE(program, advice + 8))) {
-                if (const auto textPath = files.find("english/" + reference->bank + ".wad")) {
-                    const auto pages = formats::decodeLegendsN64Text(readFile(*textPath));
-                    if (reference->index < pages.size() && !pages[reference->index].empty()) {
-                        m_deathAdvice = LegendsDeathAdvice{
-                            static_cast<s32>(readU32BE(program, advice)),
-                            readU32BE(program, advice + 12), pages[reference->index]};
-                    }
-                }
-            }
+        const usize carryLimit =
+            offset(program, kAdviceRows + kCarryLimitAdvice * kAdviceRowBytes, kAdviceRowBytes);
+        if (readU32BE(program, carryLimit) != 0 || readU32BE(program, carryLimit + 4) != 1 ||
+            readU32BE(program, carryLimit + 8) != 9 || readU32BE(program, carryLimit + 12) != 0) {
+            throw FormatError("unsupported native N64 carry-limit advice");
         }
-        // The caption remains available if the optional narration bank is absent.
+        const AssetLocator files{root};
+        const auto library = files.find("strlib.wad");
+        const auto strings = library ? readFile(*library) : std::vector<u8>{};
+        const auto adviceText = [&](usize row) -> std::optional<std::string> {
+            if (strings.empty()) {
+                return std::nullopt;
+            }
+            const auto reference =
+                formats::legendsN64StringReference(strings, readU32BE(program, row + 8));
+            if (!reference) {
+                return std::nullopt;
+            }
+            const auto textPath = files.find("english/" + reference->bank + ".wad");
+            if (!textPath) {
+                return std::nullopt;
+            }
+            const auto pages = formats::decodeLegendsN64Text(readFile(*textPath));
+            if (reference->index >= pages.size() || pages[reference->index].empty()) {
+                return std::nullopt;
+            }
+            return pages[reference->index];
+        };
+        if (const auto text = adviceText(advice)) {
+            m_deathAdvice = LegendsDeathAdvice{static_cast<s32>(readU32BE(program, advice)),
+                                               readU32BE(program, advice + 12), *text};
+        }
+        m_carryLimitAdvice = adviceText(carryLimit);
         if (!bank.open(root / "audio/mort.mdir")) {
             return false;
         }

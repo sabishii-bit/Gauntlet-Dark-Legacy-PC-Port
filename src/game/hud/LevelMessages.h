@@ -69,7 +69,7 @@ public:
               std::optional<usize> page = std::nullopt);
     /** Imported native prose uses this scroll UI without borrowing GC message IDs. */
     bool openImported(RenderDevice& device, std::span<const std::string> text,
-                      const StringTable* strings);
+                      const StringTable* strings, ScrollStyle style = {});
     /** The game's own pages, already broken into lines, drawn as the rom's message `style` is
      * (at its scale); false while a scroll is up, or without that message or a page. */
     bool openStyled(RenderDevice& device, std::string_view style, std::vector<std::string> pages,

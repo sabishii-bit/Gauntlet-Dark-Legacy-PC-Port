@@ -116,9 +116,9 @@ void ImportedPlayMediator::presentImportedPickups(ImportedLevel& imported) {
                     for (const auto& key : receipt.scrollPages) {
                         pages.emplace_back(m_level.services().strings->get(key));
                     }
-                    m_dialogue.openPages(pages);
+                    m_dialogue.openPages(pages, receipt.scrollStyle);
                 } else if (!receipt.scrollKeys) {
-                    m_dialogue.openPages(receipt.scrollPages);
+                    m_dialogue.openPages(receipt.scrollPages, receipt.scrollStyle);
                 }
             }
 

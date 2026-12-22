@@ -272,6 +272,7 @@ private:
     void takeCoin(const LegendsPickup& pickup, ImportedPickup& receipt, const PlayerActor& taker);
     void unlockHeldClasses(std::span<PlayerActor* const> party);
     void startCoinRoom();
+    bool adviseCarryLimit(std::span<PlayerActor* const> players);
     LegendsPreview m_world;
     std::unique_ptr<LegendsCoinRoomStrategy> m_coinRoom;
     std::vector<ImportedClassUnlock> m_classUnlocks;

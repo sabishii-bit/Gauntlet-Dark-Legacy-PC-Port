@@ -631,6 +631,7 @@ void LegendsLevel::updateParty(std::span<PlayerActor*> players, f32 seconds,
         return;
     }
     startCoinRoom();
+    m_advice->play(seconds);
     if (m_dreamcastBoss && m_bossDefeated) {
         std::vector<Vec3> positions;
         for (const auto* actor : players) {
@@ -716,6 +717,9 @@ void LegendsLevel::updateParty(std::span<PlayerActor*> players, f32 seconds,
     m_visitors = visitors;
     updateExitReminder(progress);
     readScroll |= updateSumner(players, seconds, readScroll);
+    if (!readScroll && !m_dialogueOpen) {
+        readScroll = adviseCarryLimit(players);
+    }
     // e0071530 drops calls while its advice modal is occupied without spending
     // the once flag. PlayScene supplies only standing, nondeparted living actors.
     if (m_world.adapter()->takeDeathAdvice() && !readScroll && !m_dialogueOpen &&

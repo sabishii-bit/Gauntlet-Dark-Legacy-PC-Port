@@ -1,4 +1,5 @@
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -11,6 +12,7 @@
 
 #include "FakeRenderDevice.h"
 #include "RecordedDrawChecks.h"
+#include "game/widgets/DialoguePresentation.h"
 #include "game/widgets/ScrollBox.h"
 
 namespace {
@@ -89,6 +91,67 @@ TEST_CASE("a scroll sizes itself to each page and turns pages on a button after 
     // Without a font there is nothing to draw with.
     ScrollBox bare;
     REQUIRE_FALSE(bare.open(device, {"A"}, 1.0f, "A"));
+}
+
+class TintRecorder final : public DialoguePresentation {
+public:
+    explicit TintRecorder(const TextPainter& text) : m_text(text) {}
+    const TextPainter& text() const override { return m_text; }
+    f32 scale() const override { return 1; }
+    s32 textWidth() const override { return 100; }
+    usize linesPerPage() const override { return 4; }
+    DialoguePage layout(std::string_view page, f32 /*scale*/,
+                        std::string_view /*prompt*/) const override {
+        DialoguePage result;
+        result.lines = ScrollBox::splitLines(page);
+        return result;
+    }
+    void draw(Canvas& /*canvas*/, const DialoguePage& page, f32 /*scale*/,
+              std::string_view /*prompt*/, u8 /*promptAlpha*/) const override {
+        tints.push_back(page.tint);
+    }
+    mutable std::vector<s32> tints;
+
+private:
+    const TextPainter& m_text;
+};
+
+TEST_CASE("a styled scroll waits its own hold, closes by itself at its end and wears its tint",
+          "[game][menu][scroll][scroll-style]") {
+    const BitmapFont font = sampleFont();
+    const test::FakeTexture sheet{32, 16};
+    TextPainter painter;
+    painter.setFont(&font, &sheet);
+    test::FakeRenderDevice device;
+    TintRecorder look{painter};
+    ScrollBox box;
+    box.setText(&painter);
+    box.setPresentation(&look);
+    const ScrollStyle style{.hold = 60, .lifetime = 600, .tint = 2};
+    REQUIRE(box.open(device, {"AB"}, 1.0f, "AB", style));
+    box.step(59, 1);
+    CHECK(box.active());
+    box.step(1, 0);
+    box.step(1, 1);
+    CHECK_FALSE(box.active());
+    REQUIRE(box.open(device, {"AB"}, 1.0f, "AB", style));
+    Canvas canvas;
+    canvas.begin(device, Mat4{1.0f});
+    box.draw(canvas);
+    canvas.end();
+    CHECK(look.tints == std::vector<s32>{2});
+    box.step(599, 0);
+    CHECK(box.active());
+    box.step(1, 0);
+    CHECK_FALSE(box.active());
+    REQUIRE(box.open(device, {"AB"}, 1.0f, "AB"));
+    box.step(10000, 0);
+    CHECK(box.active());
+    canvas.begin(device, Mat4{1.0f});
+    box.draw(canvas);
+    canvas.end();
+    CHECK(look.tints == std::vector<s32>{2, -1});
+    CHECK(ScrollBox::kHoldTicks == ScrollStyle{}.hold);
 }
 
 TEST_CASE("the words go before the scroll burns", "[game][menu][scroll]") {

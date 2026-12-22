@@ -17,6 +17,7 @@
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
+#include "expansions/n64/menu/LegendsDialogue.h"
 #include "expansions/shared/formats/LegendsMap.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
 #include "expansions/shared/scenes/LegendsSceneAdapter.h"
@@ -132,7 +133,11 @@ TEST_CASE("Fifty Minotaur coins in one character's count unlock the Minotaur onc
     actor.place(second->position);
     room.level->updateParty(party, 1.0f / 30, true);
     CHECK_FALSE(second->collected);
-    CHECK(room.level->takePickups().empty());
+    const auto refused = room.level->takePickups();
+    REQUIRE(refused.size() == 1);
+    CHECK_FALSE(refused[0].coinCount);
+    CHECK(refused[0].scrollPages ==
+          std::vector<std::string>{"You have all you can carry of this item"});
     CHECK(room.level->takeClassUnlocks().empty());
 }
 
@@ -264,6 +269,38 @@ TEST_CASE("A Dreamcast room's banner voice speaks once, as its level start ends"
     std::array<PlayerActor*, 1> party{&actor};
     castle.level->updateParty(party, 1.0f / 60, true);
     CHECK(castle.level->openingVoice().empty());
+}
+
+TEST_CASE("An N64 character carrying fifty of a room's coins is told so, at most every five "
+          "seconds of play",
+          "[legends][coin-room][n64][carry-limit][assets]") {
+    const Room room(LegendsPlatform::N64, "secret4");
+    CharacterSave save;
+    save.color = 2;
+    save.progress().legendsProgress(LegendsPlatform::N64).coins[0] = 50;
+    const auto& pickups = room.level->adapter().pickups();
+    const auto coin = std::ranges::find_if(
+        pickups, [](const LegendsPickup& pickup) { return pickup.coin.has_value(); });
+    REQUIRE(coin != pickups.end());
+    PlayerActor actor;
+    actor.spawn(0, save, nullptr, coin->position, 0);
+    std::array<PlayerActor*, 1> party{&actor};
+    room.level->updateParty(party, 1.0f / 30, true);
+    CHECK_FALSE(coin->collected);
+    const auto told = room.level->takePickups();
+    REQUIRE(told.size() == 1);
+    CHECK(told[0].player == 0);
+    CHECK(told[0].scrollPages ==
+          std::vector<std::string>{"You have all you can carry of this item"});
+    CHECK_FALSE(told[0].scrollKeys);
+    CHECK(told[0].scrollStyle == LegendsDialogue::advice(2));
+    room.level->updateParty(party, 4.9f, true);
+    CHECK(room.level->takePickups().empty());
+    room.level->updateParty(party, .2f, true);
+    CHECK(room.level->takePickups().size() == 1);
+    actor.place(Vec3{1e4f, 0, 1e4f});
+    room.level->updateParty(party, 6, true);
+    CHECK(room.level->takePickups().empty());
 }
 
 TEST_CASE("An N64 level never unlocks a class by the Dreamcast's level 25",

@@ -1,5 +1,7 @@
 #include <algorithm>
+#include <array>
 #include <format>
+#include <string>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -216,6 +218,28 @@ TEST_CASE("the game's own pages open drawn as a named message of the rom's is",
     CHECK_FALSE(unloaded.openStyled(f.device, "SMALL", {"A"}, &strings));
     CHECK_FALSE(f.messages.active());
     CHECK_FALSE(unloaded.active());
+}
+
+TEST_CASE("an imported page keeps its style's hold and closes by itself at its end",
+          "[game][screens][level-messages][scroll-style]") {
+    Fixture f("level-messages-imported-style");
+    REQUIRE(f.messages.text().ready());
+    const std::array<std::string, 1> page{"AB"};
+    const ScrollStyle style{.hold = 60, .lifetime = 600, .tint = 1};
+    REQUIRE(f.messages.openImported(f.device, page, nullptr, style));
+    f.messages.step(59, 1);
+    CHECK(f.messages.active());
+    f.messages.step(1, 0);
+    f.messages.step(1, 1);
+    CHECK_FALSE(f.messages.active());
+    REQUIRE(f.messages.openImported(f.device, page, nullptr, style));
+    f.messages.step(599, 0);
+    CHECK(f.messages.active());
+    f.messages.step(1, 0);
+    CHECK_FALSE(f.messages.active());
+    REQUIRE(f.messages.openImported(f.device, page, nullptr));
+    f.messages.step(10000, 0);
+    CHECK(f.messages.active());
 }
 
 TEST_CASE("scroll continuation uses plain device independent localized text",

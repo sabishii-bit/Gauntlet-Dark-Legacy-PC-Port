@@ -37,6 +37,7 @@
 #include "game/level/ItemFigure.h"
 #include "game/level/MissileStop.h"
 #include "game/players/ItemPickup.h"
+#include "game/widgets/DialoguePresentation.h"
 
 namespace gdl {
 class StringTable;
@@ -61,6 +62,7 @@ struct ImportedPickup {
     bool scrollKeys = false; ///< explicit localization keys rather than authored document text
     std::optional<ImportedCoinCount> coinCount = std::nullopt;
     std::string helpText;
+    ScrollStyle scrollStyle;
 };
 
 /** Presentation about each departing player's existing feet/orientation.

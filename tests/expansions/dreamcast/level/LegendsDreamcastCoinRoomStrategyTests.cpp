@@ -129,6 +129,7 @@ TEST_CASE("A Dreamcast room counts down the gold placed for the party and unlock
     CHECK(last.help == LegendsDreamcastCoinRoomStrategy::kAllGoldText);
     CHECK(room.coinsLeft() == 0);
     CHECK(room.take(gold(50), 0, taker) == LegendsCoinTaking{});
+    CHECK_FALSE(room.refuses(gold(50), taker));
 }
 
 TEST_CASE("Finding all of a Dreamcast room's gold says so in the Dreamcast's words",

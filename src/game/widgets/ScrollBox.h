@@ -46,7 +46,7 @@ public:
     static constexpr s32 kPromptGap = 8;
     static constexpr s32 kButtonX = 190;
     static constexpr s32 kButtonSize = 20;
-    static constexpr s32 kHoldTicks = 15; ///< before a page takes a button
+    static constexpr s32 kHoldTicks = ScrollStyle{}.hold;
     static constexpr f32 kPromptScale = 0.5f;
     static constexpr s32 kGlowPulseTicks = 40;
     static constexpr s32 kGlowHoldTicks = 5;
@@ -66,6 +66,7 @@ private:
         s32 hold = 0;
         s32 time = 0;
         bool active = false;
+        ScrollStyle style;
     };
 
 public:
@@ -98,7 +99,8 @@ public:
 
     /** Unrolls over `pages`, drawn at `scale`, with `prompt` under each; false without text
      * to draw with or a page to show. */
-    bool open(RenderDevice& device, std::vector<std::string> pages, f32 scale, std::string prompt);
+    bool open(RenderDevice& device, std::vector<std::string> pages, f32 scale, std::string prompt,
+              ScrollStyle style = {});
     void close();
 
     /** Steps the box; `accepted` has a bit per player who pressed their button this tick. */

@@ -130,7 +130,7 @@ std::optional<LevelMessages::Look> LevelMessages::look() const {
 }
 
 bool LevelMessages::openImported(RenderDevice& device, std::span<const std::string> text,
-                                 const StringTable* strings) {
+                                 const StringTable* strings, ScrollStyle style) {
     const auto& painter = m_presentation ? m_presentation->text() : m_text;
     if (!painter.ready() || text.empty() || active()) {
         return false;
@@ -189,9 +189,9 @@ bool LevelMessages::openImported(RenderDevice& device, std::span<const std::stri
     if (pages.empty()) {
         return false;
     }
-    const bool opened =
-        m_scroll.open(device, std::move(pages), scale,
-                      strings ? std::string(strings->get("scroll.pressButton")) : std::string{});
+    const bool opened = m_scroll.open(
+        device, std::move(pages), scale,
+        strings ? std::string(strings->get("scroll.pressButton")) : std::string{}, style);
     if (opened) {
         m_sim.message.reset();
         m_sim.firstPage = 0;

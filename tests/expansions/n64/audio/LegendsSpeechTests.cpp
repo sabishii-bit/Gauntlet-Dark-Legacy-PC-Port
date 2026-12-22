@@ -64,6 +64,7 @@ TEST_CASE("N64 speech is optional and rejects unaudited routing metadata",
     CHECK_FALSE(speech.entryCue("mount1"));
     CHECK_FALSE(speech.obeliskCue(1));
     CHECK_FALSE(speech.deathAdvice());
+    CHECK_FALSE(speech.carryLimitAdvice());
     CHECK_FALSE(speech.enqueue(output, 0x4032));
     speech.update(output, 1);
     speech.stop(output);
@@ -103,6 +104,27 @@ TEST_CASE("Native Death advice resolves its authored low-level caption and concr
     REQUIRE(speech.deathAdvice());
     CHECK(speech.deathAdvice()->text == advice->text);
     CHECK_FALSE(speech.resolve(advice->speech));
+}
+
+TEST_CASE("The N64's carry-limit advice reads permadvice's page as row 10 names it",
+          "[legends][audio][native-speech][carry-limit][assets]") {
+    if (!installed()) {
+        SKIP("Native N64 speech extraction is not installed");
+    }
+    LegendsSpeech speech;
+    REQUIRE(speech.openN64(nativeRoot()));
+    REQUIRE(speech.carryLimitAdvice());
+    CHECK(*speech.carryLimitAdvice() == "You have all you can carry of this item");
+    const auto directory = test::scratchDirectory("legends-carry-limit-no-audio");
+    std::filesystem::create_directories(directory / "_program");
+    std::filesystem::create_directories(directory / "english");
+    writeFile(directory / "_program/game.bin", readFile(nativeRoot() / "_program/game.bin"));
+    writeFile(directory / "strlib.wad", readFile(nativeRoot() / "strlib.wad"));
+    writeFile(directory / "english/permadvice.wad",
+              readFile(nativeRoot() / "english/permadvice.wad"));
+    CHECK_FALSE(speech.openN64(directory));
+    REQUIRE(speech.carryLimitAdvice());
+    CHECK(*speech.carryLimitAdvice() == "You have all you can carry of this item");
 }
 
 TEST_CASE("Native N64 entry narration follows every authored level table route",

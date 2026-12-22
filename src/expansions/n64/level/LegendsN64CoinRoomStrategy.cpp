@@ -62,6 +62,14 @@ u16 LegendsN64CoinRoomStrategy::held(const CharacterSave& member) const {
     return mask;
 }
 
+bool LegendsN64CoinRoomStrategy::refuses(const LegendsPickup& pickup,
+                                         const CharacterSave& taker) const {
+    return pickup.coin && *pickup.coin < kClasses.size() && taker.character >= 0 &&
+           taker.character < kClassCount &&
+           taker.progress().legendsProgress(LegendsPlatform::N64).coins[*pickup.coin] >=
+               LegendsProgress::kCoinLimit;
+}
+
 LegendsCoinTaking LegendsN64CoinRoomStrategy::take(const LegendsPickup& pickup, s32 /*player*/,
                                                    const CharacterSave& taker) {
     if (!pickup.coin || *pickup.coin >= kClasses.size() || taker.character < 0 ||

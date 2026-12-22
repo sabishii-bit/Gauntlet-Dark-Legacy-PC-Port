@@ -1,8 +1,11 @@
 #include "expansions/n64/menu/LegendsDialogue.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <exception>
+#include <string>
+#include <string_view>
 
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
@@ -61,6 +64,7 @@ bool LegendsDialogue::load(RenderDevice& device, const std::filesystem::path& na
     m_fontSheet.reset();
     m_titleFontSheet.reset();
     m_scroll.reset();
+    m_tintedScrolls = {};
     m_scrollPaint.clear();
     m_scrollColumns = 0;
     m_menuTextures = {};
@@ -86,6 +90,18 @@ bool LegendsDialogue::load(RenderDevice& device, const std::filesystem::path& na
         m_scroll = device.createTexture(
             {scroll->width, scroll->height, TextureFilter::Linear, TextureWrap::ClampToEdge},
             scroll->image.pixels);
+        constexpr std::array<std::string_view, 4> kTintedScrolls{
+            "YEL_TEXTSCROLL", "BLU_TEXTSCROLL", "RED_TEXTSCROLL", "GRE_TEXTSCROLL"};
+        for (usize tint = 0; tint < kTintedScrolls.size(); ++tint) {
+            const auto tinted = std::ranges::find(textures, std::string{kTintedScrolls[tint]},
+                                                  &formats::LegendsN64Texture::name);
+            if (tinted != textures.end() && !tinted->image.pixels.empty()) {
+                m_tintedScrolls.at(tint) =
+                    device.createTexture({tinted->width, tinted->height, TextureFilter::Linear,
+                                          TextureWrap::ClampToEdge},
+                                         tinted->image.pixels);
+            }
+        }
         // What each row of the picture paints, for the lists that must stand clear of its torn
         // sides: a texel counts from half strength.
         constexpr u8 kPainted = 128;
@@ -282,7 +298,7 @@ void LegendsDialogue::draw(Canvas& canvas, const DialoguePage& page, f32 scale,
     // The page is the N64's: drawn in its frame, the authored caps eight rows
     // tall and only the rows between stretched to the text.
     const CanvasFrame frame{canvas, LegendsN64Frame::transform()};
-    drawLegendsN64Scroll(canvas, *m_scroll, page.area);
+    drawLegendsN64Scroll(canvas, scrollOf(page.tint), page.area);
     TextStyle ink{.scale = scale, .color = Color::black()};
     const auto left = static_cast<s32>(page.area.x + kTextInset);
     s32 y = page.textTop;
@@ -294,6 +310,14 @@ void LegendsDialogue::draw(Canvas& canvas, const DialoguePage& page, f32 scale,
     ink.color.a = static_cast<u8>(128 + promptAlpha / 2);
     m_text.draw(canvas, -static_cast<s32>(page.area.x + page.area.width * .5f), page.promptY,
                 prompt, ink);
+}
+
+const Texture& LegendsDialogue::scrollOf(s32 tint) const {
+    if (tint >= 0 && static_cast<usize>(tint) < m_tintedScrolls.size() &&
+        m_tintedScrolls.at(static_cast<usize>(tint))) {
+        return *m_tintedScrolls.at(static_cast<usize>(tint));
+    }
+    return *m_scroll;
 }
 
 } // namespace gdl::game

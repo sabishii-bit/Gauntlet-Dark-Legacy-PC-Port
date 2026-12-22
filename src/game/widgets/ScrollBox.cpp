@@ -27,7 +27,7 @@ std::vector<std::string> ScrollBox::splitLines(std::string_view page) {
 }
 
 bool ScrollBox::open(RenderDevice& device, std::vector<std::string> pages, f32 scale,
-                     std::string prompt) {
+                     std::string prompt, ScrollStyle style) {
     close();
     if ((m_presentation ? !m_presentation->text().ready()
                         : m_text == nullptr || !m_text->ready()) ||
@@ -38,6 +38,7 @@ bool ScrollBox::open(RenderDevice& device, std::vector<std::string> pages, f32 s
     m_sim.pages = std::move(pages);
     m_sim.prompt = std::move(prompt);
     m_sim.scale = scale;
+    m_sim.style = style;
     m_sim.active = true;
     m_sim.time = 0;
     showPage(0);
@@ -53,12 +54,11 @@ void ScrollBox::close() {
     m_sim.device = nullptr;
 }
 
-/** Sizes the scroll to the page: the text plus its margins, no narrower than the prompt and
- * no wider than the screen, centred on the box's point. */
 void ScrollBox::showPage(usize page) {
     m_sim.page = page;
     m_sim.layout = layout(m_sim.pages[page], m_sim.scale, m_sim.prompt);
-    m_sim.hold = kHoldTicks;
+    m_sim.layout.tint = m_sim.style.tint;
+    m_sim.hold = m_sim.style.hold;
 }
 
 ScrollBox::PageLayout ScrollBox::layout(std::string_view page, f32 scale,
@@ -97,6 +97,10 @@ void ScrollBox::step(s32 ticks, u32 accepted) {
         if (!m_fire.active()) {
             close();
         }
+        return;
+    }
+    if (m_sim.style.lifetime > 0 && m_sim.time >= m_sim.style.lifetime) {
+        finish();
         return;
     }
     if (m_sim.hold > 0) {
@@ -266,12 +270,12 @@ bool ScrollBox::appendDigest(NativeStateDigest& digest, const LocalSnapshot* sav
     if (m_text) {
         digest.value(*m_text);
     }
-    const auto& [device, pages, layout, prompt, scale, page, hold, time, active] =
+    const auto& [device, pages, layout, prompt, scale, page, hold, time, active, style] =
         saved ? saved->m_state : m_sim;
     // Device presence selects the burn fallback. Its allocation identity and
     // the preloaded/uploaded frames do not affect the simulation.
     digest.flag(device != nullptr);
-    digest.values(pages, layout, prompt, scale, page, hold, time, active);
+    digest.values(pages, layout, prompt, scale, page, hold, time, active, style);
     if (saved) {
         m_fire.appendLocalDigest(digest, saved->m_fire);
     } else {

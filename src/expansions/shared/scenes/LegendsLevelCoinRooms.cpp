@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <memory>
 #include <utility>
 
@@ -6,6 +7,8 @@
 #include "expansions/dreamcast/level/LegendsDreamcastCoinRoomStrategy.h"
 #include "expansions/n64/formats/LegendsN64Portal.h"
 #include "expansions/n64/level/LegendsN64CoinRoomStrategy.h"
+#include "expansions/n64/menu/LegendsDialogue.h"
+#include "expansions/shared/level/LegendsItems.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
 
 namespace gdl::game {
@@ -124,6 +127,31 @@ void LegendsLevel::startCoinRoom() {
     if (m_coinRoom && !std::exchange(m_coinRoomStarted, true)) {
         m_openingVoice = m_coinRoom->openingVoice();
     }
+}
+
+bool LegendsLevel::adviseCarryLimit(std::span<PlayerActor* const> players) {
+    const auto& text = m_speech.carryLimitAdvice();
+    if (!m_coinRoom || !text) {
+        return false;
+    }
+    for (const auto* actor : players) {
+        if (actor == nullptr ||
+            std::ranges::none_of(adapter().pickups(), [&](const LegendsPickup& pickup) {
+                return m_coinRoom->refuses(pickup, actor->save()) &&
+                       touchesLegendsPickup(pickup, actor->followPoint(), actor->reach(),
+                                            actor->height() * .5f);
+            })) {
+            continue;
+        }
+        if (!m_advice->admitCarryLimit()) {
+            return false;
+        }
+        m_pickups.push_back({.player = actor->player(),
+                             .scrollPages = {*text},
+                             .scrollStyle = LegendsDialogue::advice(actor->save().color)});
+        return true;
+    }
+    return false;
 }
 
 void LegendsLevel::takeCoin(const LegendsPickup& pickup, ImportedPickup& receipt,

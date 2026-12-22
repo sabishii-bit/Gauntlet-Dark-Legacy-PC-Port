@@ -50,6 +50,7 @@ public:
     std::optional<u32> entryCue(std::string_view mapName) const;
     std::optional<u32> obeliskCue(u32 nativeIdentity) const;
     const std::optional<LegendsDeathAdvice>& deathAdvice() const { return m_deathAdvice; }
+    const std::optional<std::string>& carryLimitAdvice() const { return m_carryLimitAdvice; }
 
     bool enqueue(SoundPlayer& output, u32 token, s32 priority = 5);
     void update(SoundPlayer& output, f32 seconds, bool paused = false);
@@ -85,6 +86,7 @@ private:
     std::map<std::string, u32, std::less<>> m_levelCues;
     std::array<u32, 3> m_obeliskCues{};
     std::optional<LegendsDeathAdvice> m_deathAdvice;
+    std::optional<std::string> m_carryLimitAdvice;
     std::vector<Pending> m_pending;
     SoundHandle m_handle = kNoSound;
     bool m_paused = false;

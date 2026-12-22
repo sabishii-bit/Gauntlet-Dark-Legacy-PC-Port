@@ -13,16 +13,27 @@
 
 namespace gdl::game {
 
-/** Prepared dialogue geometry, independent of its game's artwork. */
+struct ScrollStyle {
+    template <class Visitor>
+    friend void visitNativeState(Visitor& visitor, const ScrollStyle& value) {
+        visitor.template fields<3>(value);
+    }
+    s32 hold = 15;
+    s32 lifetime = 0;
+    s32 tint = -1;
+    bool operator==(const ScrollStyle&) const = default;
+};
+
 struct DialoguePage {
     template <class Visitor>
     friend void visitNativeState(Visitor& visitor, const DialoguePage& value) {
-        visitor.template fields<4>(value);
+        visitor.template fields<5>(value);
     }
     std::vector<std::string> lines;
     Rect area;
     s32 textTop = 0;
     s32 promptY = 0;
+    s32 tint = -1;
 };
 
 /** Optional native modal skin. Resources are prepared at level load and borrowed

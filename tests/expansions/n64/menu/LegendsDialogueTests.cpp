@@ -421,6 +421,44 @@ TEST_CASE("N64 dialogue draws in the N64's frame, as tall as the video hardware 
           Catch::Approx(static_cast<f32>(page.promptY + 4) - TextPainter::kCellInset));
 }
 
+TEST_CASE("N64 advice takes a button after its fade-in and closes after ten seconds",
+          "[legends][n64-dialogue][carry-limit]") {
+    CHECK(LegendsDialogue::advice(2) == ScrollStyle{.hold = 60, .lifetime = 600, .tint = 2});
+    CHECK(LegendsDialogue::advice(-1) == ScrollStyle{.hold = 60, .lifetime = 600, .tint = -1});
+}
+
+TEST_CASE("N64 advice stands on the scroll of its reader's colour",
+          "[legends][n64-dialogue][carry-limit][assets]") {
+    const auto root = test::dataDirectory().parent_path() / "assets/n64/extracted";
+    if (!std::filesystem::is_regular_file(root / "hud/objects.wad")) {
+        SKIP("Native N64 HUD art is not installed");
+    }
+    test::FakeRenderDevice device;
+    LegendsDialogue style;
+    REQUIRE(style.load(device, root));
+    DialoguePage page = style.layout("You have all you can carry of this item", 1, "");
+    const auto scrollOf = [&](s32 tint) {
+        page.tint = tint;
+        device.draws.clear();
+        Canvas canvas;
+        canvas.begin(device, Mat4{1});
+        style.draw(canvas, page, 1, "", 255);
+        canvas.end();
+        REQUIRE_FALSE(device.draws.empty());
+        return device.draws.front().texture;
+    };
+    const auto* plain = style.menuTextures()->backdrop;
+    CHECK(scrollOf(-1) == plain);
+    CHECK(scrollOf(4) == plain);
+    std::vector<const Texture*> coloured;
+    for (s32 tint = 0; tint < 4; ++tint) {
+        const auto* scroll = scrollOf(tint);
+        CHECK(scroll != plain);
+        CHECK(std::ranges::find(coloured, scroll) == coloured.end());
+        coloured.push_back(scroll);
+    }
+}
+
 TEST_CASE("N64 dialogue breaks a line as the N64 does", "[legends][n64-dialogue]") {
     test::FakeRenderDevice device;
     LegendsDialogue style;
