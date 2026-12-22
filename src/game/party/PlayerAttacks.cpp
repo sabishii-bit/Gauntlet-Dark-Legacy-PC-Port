@@ -18,7 +18,6 @@
 #include "game/level/ImportedLevel.h"
 #include "game/party/AttackTargetId.h"
 #include "game/party/PlayerPowerups.h"
-#include "game/party/PotionEmission.h"
 #include "game/players/MagicPerks.h"
 #include "game/players/PowerupEffects.h"
 namespace gdl::game {
@@ -125,9 +124,8 @@ void PlayerAttacks::forget(usize index, s32 seat) {
     std::erase_if(m_sim.items, release);
     std::erase_if(m_sim.moveAttachments, release);
     std::erase_if(m_sim.shields, release);
-    std::erase_if(m_sim.potions, [seat](const PotionBurst& burst) {
-        return burst.impact.owner == seat;
-    });
+    std::erase_if(m_sim.potions,
+                  [seat](const PotionBurst& burst) { return burst.impact.owner == seat; });
     for (const auto& source : m_sim.strikeSources) {
         if (source.actor == index) {
             m_strikes.stop(source.strike);
