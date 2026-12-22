@@ -22,7 +22,7 @@ public:
     static s32 choose(const PlayScene& scene, u32 hostSeats) {
         const auto& dialogue = scene.dialogue();
         const auto& travel = scene.travel();
-        if (!scene.isOpen() || !scene.world() || scene.world()->imported() ||
+        if (!scene.isOpen() || scene.world() == nullptr || scene.world()->imported() != nullptr ||
             scene.world()->ref().isSecret() || scene.leaving() || dialogue.gateway().active() ||
             scene.gameOver().active() || travel.switchCutscene().active() || scene.spawning() ||
             dialogue.messageActive() || (dialogue.visiting() && dialogue.liveHintReader() < 0) ||
@@ -31,7 +31,7 @@ public:
             return -1;
         }
         const auto priority = [hostSeats](s32 seat) {
-            return (hostSeats & (1u << seat)) ? seat : seat + PlayScene::kPlayerCount;
+            return (hostSeats & (1u << seat)) != 0 ? seat : seat + PlayScene::kPlayerCount;
         };
         const auto visitors = scene.roster().portalVisitors();
         s32 selected = -1;
@@ -62,7 +62,8 @@ bool PlayScene::canRegroup(u32 hostSeats) const {
 }
 
 bool PlayScene::preloadArrivals(std::span<const PartyMember> arrivals) {
-    return isOpen() && world() && !world()->imported() && m_combat->preloadArrivals(arrivals);
+    return isOpen() && world() != nullptr && world()->imported() == nullptr &&
+           m_combat->preloadArrivals(arrivals);
 }
 
 bool PlayScene::admit(std::span<const PartyMember> arrivals, u32 hostSeats) {

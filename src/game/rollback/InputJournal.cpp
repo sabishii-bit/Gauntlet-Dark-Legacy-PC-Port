@@ -40,26 +40,27 @@ constexpr u32 bits(f32 value) {
 
 u8 controls(const InputCommand& command) {
     u8 fields = 0;
-    if (bits(command.direction.x) || bits(command.direction.y) || bits(command.magnitude)) {
+    if (bits(command.direction.x) != 0 || bits(command.direction.y) != 0 ||
+        bits(command.magnitude) != 0) {
         fields |= Move;
     }
     if (command.aimDirection) {
         fields |= Aim;
     }
-    if (command.heldButtons) {
+    if (command.heldButtons != 0) {
         fields |= Held;
     }
-    if (command.pressedButtons) {
+    if (command.pressedButtons != 0) {
         fields |= Pressed;
     }
-    if (command.hintTopic) {
+    if (command.hintTopic != 0) {
         fields |= Hint;
     }
-    if (bits(command.consoleFlight.x) || bits(command.consoleFlight.y) ||
-        bits(command.consoleFlight.z)) {
+    if (bits(command.consoleFlight.x) != 0 || bits(command.consoleFlight.y) != 0 ||
+        bits(command.consoleFlight.z) != 0) {
         fields |= Flight;
     }
-    if (command.shopOrder) {
+    if (command.shopOrder != 0) {
         fields |= Shop;
     }
     if (command.console) {
@@ -86,17 +87,18 @@ bool sameControls(const InputCommand& a, const InputCommand& b) {
 
 usize runBytes(const InputCommand& command) {
     const auto fields = controls(command);
-    return JournalPacket::kRunBytes + ((fields & Move) ? 12U : 0U) + ((fields & Aim) ? 12U : 0U) +
-           ((fields & Held) ? 2U : 0U) + ((fields & Pressed) ? 4U : 0U) +
-           ((fields & Hint) ? 2U : 0U) + ((fields & Flight) ? 12U : 0U) +
-           ((fields & Shop) ? 2U : 0U) + (command.console ? 2 + command.console->line.size() : 0);
+    return JournalPacket::kRunBytes + ((fields & Move) != 0 ? 12U : 0U) +
+           ((fields & Aim) != 0 ? 12U : 0U) + ((fields & Held) != 0 ? 2U : 0U) +
+           ((fields & Pressed) != 0 ? 4U : 0U) + ((fields & Hint) != 0 ? 2U : 0U) +
+           ((fields & Flight) != 0 ? 12U : 0U) + ((fields & Shop) != 0 ? 2U : 0U) +
+           (command.console ? 2 + command.console->line.size() : 0);
 }
 
 void writeControls(ByteWriter& out, const InputCommand& command) {
     const auto fields = controls(command);
     out.writeU32(command.grant);
     out.writeU8(fields);
-    if (fields & Move) {
+    if ((fields & Move) != 0) {
         out.writeF32(command.direction.x);
         out.writeF32(command.direction.y);
         out.writeF32(command.magnitude);
@@ -106,22 +108,22 @@ void writeControls(ByteWriter& out, const InputCommand& command) {
         out.writeF32(command.aimDirection->y);
         out.writeF32(command.aimDirection->z);
     }
-    if (fields & Held) {
+    if ((fields & Held) != 0) {
         out.writeU16(static_cast<u16>(command.heldButtons));
     }
-    if (fields & Pressed) {
+    if ((fields & Pressed) != 0) {
         out.writeU32(command.pressedButtons);
     }
-    if (fields & Hint) {
+    if ((fields & Hint) != 0) {
         out.writeU8(command.hintTopic);
         out.writeU8(command.hintRevision);
     }
-    if (fields & Flight) {
+    if ((fields & Flight) != 0) {
         out.writeF32(command.consoleFlight.x);
         out.writeF32(command.consoleFlight.y);
         out.writeF32(command.consoleFlight.z);
     }
-    if (fields & Shop) {
+    if ((fields & Shop) != 0) {
         out.writeU8(command.shopOrder);
         out.writeU8(command.shopRow);
     }
@@ -139,32 +141,32 @@ InputCommand readControls(ByteReader& reader, u64 epoch, u8 seat, u64 tick) {
     command.tick = tick;
     command.grant = reader.readU32();
     const auto fields = reader.readU8();
-    if (fields & Move) {
+    if ((fields & Move) != 0) {
         command.direction.x = reader.readF32();
         command.direction.y = reader.readF32();
         command.magnitude = reader.readF32();
     }
-    if (fields & Aim) {
+    if ((fields & Aim) != 0) {
         command.aimDirection = Vec3{reader.readF32(), reader.readF32(), reader.readF32()};
     }
-    if (fields & Held) {
+    if ((fields & Held) != 0) {
         command.heldButtons = reader.readU16();
     }
-    if (fields & Pressed) {
+    if ((fields & Pressed) != 0) {
         command.pressedButtons = reader.readU32();
     }
-    if (fields & Hint) {
+    if ((fields & Hint) != 0) {
         command.hintTopic = reader.readU8();
         command.hintRevision = reader.readU8();
     }
-    if (fields & Flight) {
+    if ((fields & Flight) != 0) {
         command.consoleFlight = Vec3{reader.readF32(), reader.readF32(), reader.readF32()};
     }
-    if (fields & Shop) {
+    if ((fields & Shop) != 0) {
         command.shopOrder = reader.readU8();
         command.shopRow = reader.readU8();
     }
-    if (fields & Console) {
+    if ((fields & Console) != 0) {
         const auto length = reader.readU8();
         const auto subject = reader.readU8();
         command.console = ConsoleAction{subject, reader.readString(length)};
@@ -372,7 +374,7 @@ std::optional<JournalPacket::Chunk> JournalPacket::decode(std::span<const u8> by
                 covered = static_cast<u16>(covered + run);
             }
         }
-        if (flags & kDigestFlag) {
+        if ((flags & kDigestFlag) != 0) {
             auto& digest = chunk.digest.emplace();
             std::ranges::copy(reader.readBytes(digest.size()), digest.begin());
         }
