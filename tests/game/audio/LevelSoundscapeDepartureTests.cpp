@@ -47,6 +47,10 @@ struct NarrationFixture {
     }
 
     ~NarrationFixture() { level.close(); }
+    NarrationFixture(const NarrationFixture&) = delete;
+    NarrationFixture& operator=(const NarrationFixture&) = delete;
+    NarrationFixture(NarrationFixture&&) = delete;
+    NarrationFixture& operator=(NarrationFixture&&) = delete;
 
     void name(s32 seat, bool pojo = false) {
         const std::array lines{std::string_view{"LINE"}};

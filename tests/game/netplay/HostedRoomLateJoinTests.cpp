@@ -41,7 +41,7 @@ TEST_CASE("A started lobby rejects a late guest without disturbing the running p
     REQUIRE(trio.host.room()->members.size() == 2);
     REQUIRE_FALSE(trio.second.connected());
     trio.startStage();
-    constexpr auto kPeriod = MatchSession::kNativeAgreementPeriod;
+    constexpr u64 kPeriod = MatchSession::kNativeAgreementPeriod;
     agreeThrough(trio, kPeriod);
     const auto context = trio.host.match().context();
     CHECK(context.owners == MatchOwners{1, 2, 0, 0});

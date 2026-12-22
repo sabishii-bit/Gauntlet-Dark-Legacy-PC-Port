@@ -15,7 +15,7 @@ using namespace gdl::game;
 TEST_CASE("a host can copy an invitation without burning the scroll while there is a free seat",
           "[pause][online-pause][invitation][assets]") {
     test::FakeRenderDevice device;
-    GameConfig config;
+    const GameConfig config;
     StringTable strings;
     REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
     GameServices services;

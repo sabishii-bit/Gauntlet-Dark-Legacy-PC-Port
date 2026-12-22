@@ -84,7 +84,7 @@ struct MeshWire final : PacketTransport {
             wire->incoming.push_back(std::move(event));
         }
     }
-    SendResult send(Connection id, std::span<const u8> bytes, Delivery) override {
+    SendResult send(Connection id, std::span<const u8> bytes, Delivery /*delivery*/) override {
         const auto found = links.find(id);
         if (found == links.end()) {
             return SendResult::Disconnected;

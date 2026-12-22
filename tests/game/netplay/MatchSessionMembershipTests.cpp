@@ -174,11 +174,11 @@ TEST_CASE("a lone host admits a guest with two seats at travel and proves the ne
     CHECK(guest.consoleRevision() == host.consoleRevision());
     CHECK(guest.inputLead() == 2);
     for (u64 tick = 1; tick <= 30; ++tick) {
-        for (u8 peer : {u8{1}, u8{2}}) {
+        for (const u8 peer : {u8{1}, u8{2}}) {
             REQUIRE(room.sample(peer));
         }
         room.pump();
-        for (u8 peer : {u8{1}, u8{2}}) {
+        for (const u8 peer : {u8{1}, u8{2}}) {
             REQUIRE(room.inputs[peer].advance());
             REQUIRE(room.inputs[peer].complete());
         }
@@ -329,7 +329,8 @@ TEST_CASE("lead selection ignores spectators and gives a solo host no delay",
             value.pingMs = connection == 3 ? 175 : 12;
             return value;
         }
-    } wire;
+    };
+    const Pings wire;
     const std::array links{MatchLink{2, 1}, MatchLink{3, 2}, MatchLink{4, 3}};
     CHECK(LeadChoiceStrategy::choose({1, 0, 1, 0}, links, wire) == 0);
     CHECK(LeadChoiceStrategy::choose({1, 2, 2, 0}, links, wire) == 0);

@@ -214,7 +214,8 @@ TEST_CASE("a dropped guest's shop messages never hold up the rest of the shop",
     struct Provider final : PacketTransport {
         usize shopPackets = 0;
         usize refused = 0;
-        SendResult send(Connection connection, std::span<const u8> bytes, Delivery) override {
+        SendResult send(Connection connection, std::span<const u8> bytes,
+                        Delivery /*delivery*/) override {
             if (connection != 2) {
                 ++refused;
                 return SendResult::Disconnected;
@@ -225,8 +226,10 @@ TEST_CASE("a dropped guest's shop messages never hold up the rest of the shop",
             return SendResult::Sent;
         }
         std::vector<Event> poll() override { return {}; }
-        std::optional<Statistics> statistics(Connection) const override { return std::nullopt; }
-        void close(Connection) override {}
+        std::optional<Statistics> statistics(Connection /*connection*/) const override {
+            return std::nullopt;
+        }
+        void close(Connection /*connection*/) override {}
     } provider;
     for (u32 attempt = 0; attempt < 3; ++attempt) {
         host.flush(provider);
