@@ -91,6 +91,10 @@ public:
     static constexpr f32 kTicksPerSecond = 60.0f;
     static constexpr f32 kRockPitch = 0.0523599f; ///< three degrees
     static constexpr f32 kRockYaw = 0.0698132f;   ///< four degrees
+    static constexpr f32 kXrayRange = 10.0f;
+    static constexpr f32 kPreviewScale = 0.65f;
+    static constexpr f32 kXrayShellAlpha = 63.0f / 255.0f;
+    static constexpr std::string_view kXraySound = "S_XRAY";
 
     /** One chest. */
     struct Chest {
@@ -150,6 +154,8 @@ public:
      * within ten units. Returns the number of newly revealed chests for the cue. */
     usize updateXray(RenderDevice& device, const AssetScope& scope, ItemArchive& powerups,
                      std::span<const ChestVisitor> party);
+    static std::vector<bool> xraySight(std::span<const std::optional<Vec3>> shut,
+                                       std::span<const ChestVisitor> party);
     /** Blocking boxes; open pickup and gold chests are passable until emptied. */
     std::vector<Obstacle> obstacles() const;
     /** Magic on a shut chest (fn_8005C1DC): what is in it becomes `record` and it rocks for

@@ -1,7 +1,9 @@
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <set>
 #include <string_view>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -297,6 +299,31 @@ TEST_CASE("a character touches a chest from its whole width off, and no further"
     events = pool.chests.update(0, keyed(22.4f));
     REQUIRE(events.size() == 1);
     CHECK(events[0].kind == ChestEvent::Kind::Collected);
+}
+
+TEST_CASE("each X-Ray wearer sees into the nearest shut chest strictly within ten units",
+          "[chests][xray][xray-sight]") {
+    CHECK(Chests::kXrayRange == 10.0f);
+    CHECK(Chests::kPreviewScale == 0.65f);
+    CHECK(Chests::kXrayShellAlpha == 63.0f / 255.0f);
+    CHECK(Chests::kXraySound == "S_XRAY");
+    const std::array<std::optional<Vec3>, 4> shut{Vec3{0, 0, 0}, std::nullopt, Vec3{4, 0, 0},
+                                                  Vec3{30, 0, 0}};
+    const std::array party{
+        ChestVisitor{Vec3{3, 0, 0}, 1, 0, true}, ChestVisitor{Vec3{-1, 0, 0}, 1, 0, false},
+        ChestVisitor{Vec3{20, 0, 0}, 1, 0, true}, ChestVisitor{Vec3{40, 0, 0}, 1, 0, true}};
+    CHECK(Chests::xraySight(shut, party) == std::vector<bool>{false, false, true, false});
+    const std::array alone{ChestVisitor{Vec3{-1, 0, 0}, 1, 0, true}};
+    CHECK(Chests::xraySight(shut, alone) == std::vector<bool>{true, false, false, false});
+    const std::array beside{ChestVisitor{Vec3{1, 0, 0}, 1, 0, true}};
+    const std::array<std::optional<Vec3>, 4> unseen{Vec3{0, 0, 0}, Vec3{1, 0, 0}, std::nullopt,
+                                                    std::nullopt};
+    CHECK(Chests::xraySight(unseen, beside) == std::vector<bool>{false, true, false, false});
+    const std::array edge{ChestVisitor{Vec3{-10, 0, 0}, 1, 0, true},
+                          ChestVisitor{Vec3{20, 0, 9.9f}, 1, 0, true}};
+    const std::array<std::optional<Vec3>, 2> pair{Vec3{0, 0, 0}, Vec3{20, 0, 0}};
+    CHECK(Chests::xraySight(pair, edge) == std::vector<bool>{false, true});
+    CHECK(Chests::xraySight({}, party).empty());
 }
 
 } // namespace

@@ -13,12 +13,6 @@
 
 namespace gdl::game {
 namespace {
-/** do_see_thru sets the overlay node's scale to 0.65, so everything under it, its particles
- * and facing parts included, rides the shrunken item. */
-constexpr f32 kPreviewScale = 0.65f;
-} // namespace
-
-namespace {
 
 s16 paramS16(const ItemInstance& instance, usize at) {
     s16 value = 0;
@@ -351,47 +345,57 @@ void Chests::hold(usize chest, s32 item) {
     }
 }
 
-usize Chests::updateXray(RenderDevice& device, const AssetScope& scope, ItemArchive& powerups,
-                         std::span<const ChestVisitor> party) {
-    std::vector<bool> selected(m_sim.chests.size(), false);
+std::vector<bool> Chests::xraySight(std::span<const std::optional<Vec3>> shut,
+                                    std::span<const ChestVisitor> party) {
+    std::vector<bool> seen(shut.size(), false);
     for (const auto& visitor : party) {
         if (!visitor.xray) {
             continue;
         }
-        f32 best = 10.0f * 10.0f;
-        usize closest = m_sim.chests.size();
-        for (usize i = 0; i < m_sim.chests.size(); ++i) {
-            const auto& chest = m_sim.chests[i];
-            // ClosestChest checks visibility and action, not the container subtype:
-            // X-Ray also warns about a bomb inside a trapped chest.
-            if (!chest.shown || chest.gone || chest.state != kShut) {
+        f32 best = kXrayRange * kXrayRange;
+        usize closest = shut.size();
+        for (usize i = 0; i < shut.size(); ++i) {
+            if (!shut[i]) {
                 continue;
             }
-            u32 seed = m_sim.seed;
-            const s32 inside =
-                resolveContents(m_infos, chest.contents, static_cast<usize>(chest.instance), seed);
-            if (inside < 0 ||
-                (m_infos[static_cast<usize>(inside)].type != ItemInfo::kPowerup &&
-                 m_infos[static_cast<usize>(inside)].type != ItemInfo::kPlacedEnemy)) {
-                continue;
-            }
-            const Vec3 delta = chest.figure.position() - visitor.position;
+            const Vec3 delta = *shut[i] - visitor.position;
             const f32 distance = glm::dot(delta, delta);
             if (distance < best) {
                 closest = i;
                 best = distance;
             }
         }
-        if (closest < selected.size()) {
-            selected[closest] = true;
+        if (closest < seen.size()) {
+            seen[closest] = true;
         }
     }
+    return seen;
+}
+
+usize Chests::updateXray(RenderDevice& device, const AssetScope& scope, ItemArchive& powerups,
+                         std::span<const ChestVisitor> party) {
+    std::vector<std::optional<Vec3>> shut(m_sim.chests.size());
+    const bool looking = std::ranges::any_of(party, &ChestVisitor::xray);
+    for (usize i = 0; looking && i < m_sim.chests.size(); ++i) {
+        const auto& chest = m_sim.chests[i];
+        if (!chest.shown || chest.gone || chest.state != kShut) {
+            continue;
+        }
+        u32 seed = m_sim.seed;
+        const s32 inside =
+            resolveContents(m_infos, chest.contents, static_cast<usize>(chest.instance), seed);
+        if (inside >= 0 && (m_infos[static_cast<usize>(inside)].type == ItemInfo::kPowerup ||
+                            m_infos[static_cast<usize>(inside)].type == ItemInfo::kPlacedEnemy)) {
+            shut[i] = chest.figure.position();
+        }
+    }
+    const std::vector<bool> selected = xraySight(shut, party);
     usize fresh = 0;
     for (usize i = 0; i < m_sim.chests.size(); ++i) {
         auto& chest = m_sim.chests[i];
         if (selected[i]) {
             fresh += chest.revealed ? 0U : 1U;
-            u32 seed = m_sim.seed; // Looking must not change what opening a random chest produces.
+            u32 seed = m_sim.seed;
             const s32 inside = contentsRecord(
                 m_infos,
                 resolveContents(m_infos, chest.contents, static_cast<usize>(chest.instance), seed),
@@ -475,7 +479,7 @@ void Chests::draw(RenderDevice& device, const Mat4& clip, const WorldLighting& l
                                        presentationAlpha);
                 }
             }
-            chest.figure.draw(device, clip, lighting, chest.revealed ? 63.0f / 255.0f : 1.0f, 1.0f,
+            chest.figure.draw(device, clip, lighting, chest.revealed ? kXrayShellAlpha : 1.0f, 1.0f,
                               camera, TreeModel::Pass::All, presentationAlpha);
         }
     }
