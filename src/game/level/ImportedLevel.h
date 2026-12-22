@@ -40,6 +40,7 @@
 #include "game/widgets/DialoguePresentation.h"
 
 namespace gdl {
+class NativeStateDigest;
 class StringTable;
 }
 
@@ -118,13 +119,27 @@ struct ImportedPromotionStage {
     WorldCamera view;
 };
 
+struct ImportedSoundFrame {
+    virtual ~ImportedSoundFrame() = default;
+    virtual void describe(NativeStateDigest& digest) const = 0;
+    virtual bool matches(const ImportedSoundFrame& other) const = 0;
+};
+
 /** Native level presentation and scenery rules hosted by the ordinary gameplay scene.
  * Character controls, combat, inventory, HUD and pause remain PlayScene responsibilities.
- * Implementations retain their native archive resources for as long as LevelWorld uses them.
- * Imported levels are currently offline; this interface is not a rollback state contract. */
+ * Implementations retain their native archive resources for as long as LevelWorld uses them. */
 class ImportedLevel {
 public:
+    struct Memento {
+        virtual ~Memento() = default;
+    };
     virtual ~ImportedLevel() = default;
+    virtual void saveLocal(std::shared_ptr<Memento>& saved) const { saved.reset(); }
+    virtual bool canRestoreLocal([[maybe_unused]] const Memento& saved) const { return false; }
+    virtual bool restoreLocal([[maybe_unused]] const Memento& saved) { return false; }
+    virtual bool appendImportedDigest([[maybe_unused]] NativeStateDigest& digest) const {
+        return false;
+    }
     /** Advance only a retained departure phrase while results/shop owns the
      * screen. Never resumes the old map's gameplay or ambient loops. */
     virtual void servicePreservedSpeech(f32 /*seconds*/) {}
@@ -325,6 +340,13 @@ public:
         return {};
     }
     virtual void playSounds(SoundPlayer& /*player*/, const Vec3& /*listener*/) {}
+    virtual std::shared_ptr<const ImportedSoundFrame>
+    recordSounds([[maybe_unused]] const Vec3& listener) {
+        return {};
+    }
+    virtual void dispatchSounds([[maybe_unused]] SoundPlayer& output,
+                                [[maybe_unused]] const ImportedSoundFrame& frame) {}
+    virtual void setSoundRecording([[maybe_unused]] bool record) {}
     struct MusicDuck {
         f32 seconds = 0;
         f32 scale = 1;
@@ -338,6 +360,7 @@ public:
     virtual bool playChallengeCue(s32 /*second*/) { return false; }
     virtual bool endChallenge() { return false; }
     virtual std::vector<ImportedClassUnlock> takeClassUnlocks() { return {}; }
+    virtual u16 heldClasses([[maybe_unused]] const CharacterSave& save) const { return 0; }
     virtual bool mayUnlockClasses() const { return false; }
     virtual bool travelRequested() const { return false; }
     /** Failed destination load: retain gameplay and require fresh exit admission. */

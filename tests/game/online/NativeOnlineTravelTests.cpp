@@ -7,17 +7,166 @@
 
 #include "NativeOnlinePlayFixture.h"
 #include "TestSupport.h"
+#include "expansions/shared/app/LegendsGateways.h"
 #include "game/characters/Party.h"
 #include "game/level/LevelCatalog.h"
 #include "game/netplay/OnlinePair.h"
 #include "game/netplay/OnlineParty.h"
+#include "game/online/ExpansionStages.h"
 #include "game/online/NativeOnlinePlay.h"
+#include "game/online/NativeRoom.h"
 #include "game/players/PlayerActor.h"
 #include "game/scenes/AfterLevelScene.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 #include "game/tower/LevelBeaten.h"
 
 namespace {
+TEST_CASE("expansion stage identities admit only installed canonical maps",
+          "[expansion-online][netplay]") {
+    LevelCatalog catalog;
+    for (const u8 world : {u8{0}, u8{1}}) {
+        const auto platform = static_cast<LegendsPlatform>(world);
+        const auto required = static_cast<u8>(1U << world);
+        REQUIRE(ExpansionStages::maps(platform).size() == (world == 0 ? 34 : 41));
+        for (const auto name : ExpansionStages::maps(platform)) {
+            CAPTURE(name);
+            const auto ref = ExpansionStages::resolve(name, platform, required);
+            REQUIRE(ref);
+            CHECK_FALSE(ExpansionStages::resolve(name, {}, 3 ^ required));
+            CHECK_FALSE(ExpansionStages::resolve(name, static_cast<LegendsPlatform>(1 - world), 3));
+            const auto id = NativeOnlinePlay::sceneId(catalog, *ref);
+            REQUIRE(id);
+            CHECK(NativeOnlinePlay::levelOf(catalog, *id) == ref);
+            auto fake = *ref;
+            fake.directory = "another/path";
+            CHECK_FALSE(NativeOnlinePlay::sceneId(catalog, fake));
+        }
+    }
+    CHECK_FALSE(ExpansionStages::resolve("../tower2", {}, 3));
+    CHECK_FALSE(ExpansionStages::levelOf(0xff00));
+    CHECK_FALSE(ExpansionStages::levelOf(0xffff));
+    CHECK_FALSE(ExpansionStages::levelOf(65536));
+}
+
+TEST_CASE("expansion maps travel as a party and return to native play",
+          "[expansion-online][native-online-play][assets]") {
+    const auto root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
+    const auto worlds = legendsGatewayWorlds(root, {}, std::filesystem::current_path(), true);
+    if (ExpansionStages::mask(worlds) != 3) {
+        SKIP("Both optional campaigns are required");
+    }
+    test::NativeRoom room({.expansions = 3});
+    const auto travel = [&](std::string_view command, std::string_view stage) {
+        CAPTURE(command, stage);
+        const auto before = room.epoch();
+        REQUIRE(room.hostMatch().requestConsole({0, std::string{command}}));
+        for (u32 frame = 0; frame < 900 && room.epoch() == before; ++frame) {
+            room.step();
+        }
+        REQUIRE(room.epoch() > before);
+        room.arrive(stage);
+        for (u32 tick = 0; tick < 120; ++tick) {
+            room.stepMoving();
+        }
+        room.synchronize();
+        const auto agreement = room.host().play.stageDigest();
+        REQUIRE(agreement);
+        CHECK(room.machines.back()->play.stageDigest() == agreement);
+        CHECK(room.resyncFrames == 0);
+    };
+    travel("goto n64 tower2", "tower2");
+    travel("goto mount1", "mount1");
+    travel("goto dreamcast levelt1", "levelt1");
+    travel("goto levelb1", "levelb1");
+    travel("goto back", "L1");
+}
+
+TEST_CASE("Dreamcast coin room timeout restores the parked level for both online players",
+          "[expansion-online][coin-room][native-online-play][assets]") {
+    const auto root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
+    const auto worlds = legendsGatewayWorlds(root, {}, std::filesystem::current_path(), true);
+    if ((ExpansionStages::mask(worlds) & 2) == 0) {
+        SKIP("Dreamcast campaign is not installed");
+    }
+    test::NativeRoom room({.expansions = 2});
+    const auto transition = [&](std::string_view name, MatchTransition kind, u32 limit) {
+        const auto previous = room.epoch();
+        for (u32 frame = 0; frame < limit && room.epoch() == previous; ++frame) {
+            room.step();
+        }
+        REQUIRE(room.epoch() > previous);
+        room.arrive(name);
+        REQUIRE(room.hostMatch().context().transition == kind);
+    };
+    REQUIRE(room.hostMatch().requestConsole({0, "goto dreamcast levelb5"}));
+    transition("levelb5", MatchTransition::Travel, 900);
+    const auto* source = room.host().play.scene();
+    constexpr Vec3 kIcon{-39.7f, -15.2f, -65.7f};
+    for (auto& machine : room.machines) {
+        test::NativeRoom::mutableActor(machine->play, 0).place(kIcon);
+    }
+    transition("levels4", MatchTransition::SecretEnter, 900);
+    for (auto& machine : room.machines) {
+        test::NativeRoom::mutableActor(machine->play, 0).save().classUnlock = 0x8;
+    }
+    transition("levelb5", MatchTransition::SecretReturn, 3600);
+    CHECK(room.host().play.scene() == source);
+    REQUIRE(room.host().play.stageReturn());
+    for (auto& machine : room.machines) {
+        CHECK(test::NativeRoom::mutableActor(machine->play, 0).save().classUnlock == 0);
+        CHECK(glm::distance(test::NativeRoom::mutableActor(machine->play, 0).position(), kIcon) <
+              3.0f);
+    }
+    const auto digest = room.host().play.stageDigest();
+    REQUIRE(digest);
+    CHECK(room.machines.back()->play.stageDigest() == digest);
+    CHECK(room.resyncFrames == 0);
+}
+
+TEST_CASE("an online Sumner gateway moves the entire party into the N64 tower",
+          "[expansion-online][gateways][assets]") {
+    const auto root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
+    const auto worlds = legendsGatewayWorlds(root, {}, std::filesystem::current_path(), true);
+    if ((ExpansionStages::mask(worlds) & 1) == 0) {
+        SKIP("N64 campaign is not installed");
+    }
+    test::NativeRoom room({.expansions = 1});
+    for (auto& machine : room.machines) {
+        auto& actor = test::NativeRoom::mutableActor(machine->play, 0);
+        actor.save().progress().relics.addShard(11);
+        actor.place({3.3f, 2.1f, -49.0f});
+    }
+    const auto& menu = room.host().play.scene()->dialogue().hintMenu();
+    for (u32 tick = 0; tick < 600 && !menu.active(); ++tick) {
+        room.step();
+    }
+    REQUIRE(menu.active());
+    REQUIRE(menu.topics().definition().items.size() == 5);
+    const auto press = [&](bool select) {
+        std::array<SessionInputs::Frame, 2> inputs{};
+        inputs[0][0].menu.down = !select;
+        inputs[0][0].menu.select = select;
+        room.step(inputs);
+        for (u32 tick = 0; tick < 4; ++tick) {
+            room.step();
+        }
+    };
+    for (u32 row = 0; row < 4; ++row) {
+        press(false);
+    }
+    press(true);
+    REQUIRE(menu.reading());
+    REQUIRE(menu.page().selection() == 1);
+    const auto original = room.epoch();
+    press(true);
+    for (u32 tick = 0; tick < 600 && room.epoch() == original; ++tick) {
+        room.step();
+    }
+    REQUIRE(room.epoch() > original);
+    room.arrive("tower2");
+    CHECK(room.resyncFrames == 0);
+}
+
 TEST_CASE("native online travel drains the terminal tick and retains the native shop party",
           "[native-online-play][native-travel][native-shop][assets]") {
     const bool autoSave = GENERATE(false, true);

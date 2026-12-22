@@ -7,7 +7,7 @@
 
 namespace gdl::legends_audio_mix {
 
-enum class Source { Music, Effect, Speech };
+enum class Source { Music, Effect, Speech, Departure };
 
 struct Calibration {
     Source kind = Source::Effect;

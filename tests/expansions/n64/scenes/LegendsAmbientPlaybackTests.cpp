@@ -69,6 +69,46 @@ f64 mixTicks(AudioMixer& mixer, SoundPlayer& output, usize ticks) {
 }
 } // namespace
 
+TEST_CASE("Discarded native audio never leaks into a confirmed frame or a late arrival",
+          "[legends][native-ambient][imported-audio][netplay][assets]") {
+    AudioMixer mixer(48000);
+    SoundPlayer output(mixer);
+    AmbientFixture fixture{"mount1"};
+    auto& level = *fixture.level;
+    const Vec3 waterfall{-42.5f, 171.25f, -89.75f};
+    const Vec3 outside = waterfall + Vec3{0, 1000, 0};
+    level.setOnlineSimulation(true);
+    level.setSoundRecording(true);
+    REQUIRE(level.playOpponentSound("S_LOBBER_BOMB", outside));
+    const auto discarded = level.recordSounds(waterfall);
+    REQUIRE(discarded);
+    level.playSounds(output, waterfall);
+    CHECK(output.voiceCount() == 0);
+    const auto quiet = level.recordSounds(outside);
+    REQUIRE(quiet);
+    CHECK_FALSE(quiet->matches(*discarded));
+    level.dispatchSounds(output, *quiet);
+    CHECK(mixTicks(mixer, output, 3) == 0);
+    const auto start = level.recordSounds(waterfall);
+    REQUIRE(start);
+    CHECK_FALSE(start->matches(*discarded));
+    level.dispatchSounds(output, *start);
+    REQUIRE(output.voiceCount() == 1);
+    const auto wrong = level.recordSounds(outside);
+    REQUIRE(wrong);
+    CHECK(wrong->matches(*quiet));
+    CHECK(mixTicks(mixer, output, 4) > .001);
+    const auto kept = level.recordSounds(waterfall);
+    REQUIRE(kept);
+    CHECK(kept->matches(*start));
+    level.dispatchSounds(output, *kept);
+    CHECK(output.voiceCount() == 1);
+    level.dispatchSounds(output, *quiet);
+    mixTicks(mixer, output, 3);
+    CHECK(output.voiceCount() == 0);
+    level.stopSounds();
+}
+
 TEST_CASE("Native level waterfall audio starts once leaves range and stops on teardown",
           "[legends][ambient-playback][native-ambient][audio][assets]") {
     AudioMixer mixer(48000);

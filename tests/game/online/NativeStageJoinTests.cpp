@@ -15,9 +15,11 @@
 #include "FakeGameServices.h"
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
+#include "expansions/shared/app/LegendsGateways.h"
 #include "game/netplay/HostedTrio.h"
 #include "game/online/NativeRoom.h"
 #include "game/scenes/AfterLevelScene.h"
+#include "game/scenes/play/PlayDialogueMediator.h"
 
 namespace {
 using namespace gdl;
@@ -76,21 +78,30 @@ struct Station {
 
 TEST_CASE("A hosted party admits new players mid-level or during fresh travel",
           "[native-online-play][stage-join][assets]") {
-    const u8 mode = GENERATE(as<u8>{}, 1, 2, 3);
-    const bool midLevel = mode == 3;
+    const u8 mode = GENERATE(as<u8>{}, 4, 5, 1, 2, 3);
+    const bool midLevel = mode >= 3;
+    const u8 campaign = mode == 4 ? 1 : mode == 5 ? 2 : 0;
     const u8 arriving = midLevel ? 2 : mode;
-    CAPTURE(arriving);
+    CAPTURE(arriving, campaign);
     const auto root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
     StringTable strings;
     LevelCatalog catalog;
     REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
     REQUIRE(catalog.load(root));
+    const std::string_view target = mode == 4 ? "mount1" : mode == 5 ? "levelb1" : "G1";
+    if (campaign != 0) {
+        const auto worlds = legendsGatewayWorlds(root, {}, std::filesystem::current_path(), true);
+        if ((ExpansionStages::mask(worlds) & campaign) == 0) {
+            SKIP("Optional campaign is not installed");
+        }
+    }
     const auto initial = catalog.byName("G1");
     REQUIRE(initial);
     const auto sceneId = NativeOnlinePlay::sceneId(catalog, *initial);
     REQUIRE(sceneId);
-    auto trio = std::make_unique<Trio>(Trio::SecondGuest::Later, true, arriving, "test",
-                                       "test-runtime", *sceneId);
+    auto trio =
+        std::make_unique<Trio>(Trio::SecondGuest::Later, true, arriving, "test", "test-runtime",
+                               *sceneId, std::array<u8, 3>{campaign, campaign, campaign});
     const std::array peers{&trio->host, &trio->first, &trio->second};
     auto machines = std::make_unique<std::array<Station, 3>>();
     for (usize index = 0; index < peers.size(); ++index) {
@@ -157,6 +168,10 @@ TEST_CASE("A hosted party admits new players mid-level or during fresh travel",
     };
     arrive("G1", 2);
     auto& host = trio->host.match();
+    if (campaign != 0) {
+        REQUIRE(host.requestConsole({0, "goto " + std::string(target)}));
+        arrive(target, 2);
+    }
     REQUIRE(host.requestConsole({0, "god"}));
     REQUIRE(host.requestConsole({0, "get gold 50"}));
     machines->back().follow = true;
@@ -181,8 +196,16 @@ TEST_CASE("A hosted party admits new players mid-level or during fresh travel",
             step(3);
             std::this_thread::sleep_for(std::chrono::milliseconds(3));
         }
+        const auto& current = machines->front().play;
+        REQUIRE(current.scene());
+        const auto* anchor = current.scene()->actor(0);
+        REQUIRE(anchor);
+        CAPTURE(current.confirmedTick(), trio->second.joinProgress(),
+                current.scene()->canRegroup(1), anchor->floorObject(), anchor->floorBase(),
+                anchor->position().y, current.scene()->spawning(),
+                current.scene()->dialogue().messageActive());
         REQUIRE(trio->second.phase() == OnlineSession::Phase::Active);
-        arrive("G1", 3);
+        arrive(target, 3);
         REQUIRE(host.context().transition == MatchTransition::Regroup);
         CHECK(machines->front().play.scene() == original);
         for (usize index = 0; index < peers.size(); ++index) {

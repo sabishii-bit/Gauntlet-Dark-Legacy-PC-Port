@@ -471,6 +471,28 @@ TEST_CASE("a guest confirms another guest's input only as far as the host holds 
     }
 }
 
+TEST_CASE("a late direct-link correction replays before host confirmation",
+          "[expansion-online][rollback-inputs]") {
+    RollbackInputs guest;
+    REQUIRE(guest.open(3, 9, kGuestsLinked, kGuestsLinkedGrants, 0));
+    REQUIRE(guest.observeHostReceipt(2, 0));
+    REQUIRE(guest.sample(std::array{linkedCommand(1, 2, 0.0f)}));
+    REQUIRE(guest.submit(1, std::array{linkedCommand(1, 0, 0.0f)}) == Admission::Accepted);
+    REQUIRE(guest.ready());
+    const auto predicted = guest.advance();
+    REQUIRE(predicted);
+    CHECK(predicted->predictedSeats == 2);
+    REQUIRE(guest.submit(2, std::array{linkedCommand(1, 1, 1.0f)}) == Admission::Accepted);
+    REQUIRE(guest.mismatchTick() == 1);
+    REQUIRE(guest.rewind(1));
+    const auto frame = guest.advance();
+    REQUIRE(frame);
+    CHECK(frame->predictedSeats == 0);
+    CHECK(guest.confirmedTick() == 0);
+    REQUIRE(guest.observeHostReceipt(2, 1));
+    CHECK(guest.confirmedTick() == 1);
+}
+
 TEST_CASE("the startup delay follows the measured round trip", "[netplay][rollback-inputs]") {
     CHECK(RollbackInputs::leadForPing(-1) == 1);
     CHECK(RollbackInputs::leadForPing(0) == 0);

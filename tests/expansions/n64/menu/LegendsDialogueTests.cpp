@@ -2,6 +2,7 @@
 #include <array>
 #include <cstddef>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -456,6 +457,15 @@ TEST_CASE("N64 advice stands on the scroll of its reader's colour",
         CHECK(scroll != plain);
         CHECK(std::ranges::find(coloured, scroll) == coloured.end());
         coloured.push_back(scroll);
+        Image burn;
+        Rect area;
+        REQUIRE(style.burnBackdrop(page, burn, area));
+        const auto* texture = dynamic_cast<const test::FakeTexture*>(scroll);
+        REQUIRE(texture != nullptr);
+        const auto& pixels = texture->pixels;
+        const auto firstRow = burn.row(0);
+        REQUIRE(pixels.size() >= firstRow.size());
+        CHECK(std::ranges::equal(firstRow, std::span{pixels}.first(firstRow.size())));
     }
 }
 
@@ -626,6 +636,15 @@ TEST_CASE("N64 native popup uses its font and three-piece modal through shared p
     // lines and sixteen rows more.
     const auto lines = static_cast<f32>(messages.scroll().lines().size());
     CHECK(messages.scroll().area() == Rect{40, 40, 350, lines * 11 + 16});
+    Image burnImage;
+    Rect burnArea;
+    DialoguePage visible;
+    visible.lines = messages.scroll().lines();
+    visible.area = messages.scroll().area();
+    REQUIRE(style.burnBackdrop(visible, burnImage, burnArea));
+    CHECK(burnImage.width == 64);
+    CHECK(burnImage.height == static_cast<u32>(messages.scroll().area().height));
+    CHECK(burnArea.width == Catch::Approx(350 * LegendsN64Frame::kColumn));
     Canvas canvas;
     canvas.begin(device, Mat4{1});
     messages.draw(canvas);

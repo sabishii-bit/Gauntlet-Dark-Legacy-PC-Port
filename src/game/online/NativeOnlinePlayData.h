@@ -179,6 +179,7 @@ struct NativeOnlinePlay::Data {
     std::optional<ConfirmedTerminal> terminal;
     std::optional<ShopSetup> shopSetup;
     PlayOptions options;
+    ExpansionStages::Arrival arrival;
     OnlineLevelEntry entry;
     OnlineCompletion completion;
     AfterLevelScene shop;

@@ -9,6 +9,7 @@
 #include "engine/core/Types.h"
 
 #include "game/characters/CharacterSave.h"
+#include "game/level/LevelCatalog.h"
 
 namespace gdl::game {
 
@@ -31,15 +32,18 @@ struct GatewayWorld {
     bool operator==(const GatewayWorld&) const = default;
 };
 
-/** The worlds Sumner's gateways lead to, as the expansions built into the game offer them.
- * Nothing is looked for until asked: never as the game starts, and never online, where an open
- * scene is given none. */
 class TowerGateways {
 public:
     virtual ~TowerGateways() = default;
     /** Every world offered, usable on this installation or not, in the order Sumner names them;
      * each ask looks on disk afresh. */
     virtual std::span<const GatewayWorld> worlds() = 0;
+    virtual std::span<const GatewayWorld> onlineWorlds() { return worlds(); }
+    virtual std::optional<LevelRef>
+    resolveMap([[maybe_unused]] std::string_view name,
+               [[maybe_unused]] std::optional<std::string_view> platform) const {
+        return std::nullopt;
+    }
 };
 
 /** Where Sumner's gateways take a party: the campaign's own tower, or a world past them. */
@@ -72,5 +76,6 @@ void greyUnopened(std::span<GatewayWorld> worlds, std::span<const u8> unopened);
  * piece, the battlefield's place in the tower's order (0x80124D14), which BossDeath gives every
  * player standing as he falls (PlayerGiveRune 0x800A2500). */
 bool beatenGarm(const CharacterSave& save);
+bool gatewaysUnlocked(const CharacterSave& save);
 
 } // namespace gdl::game

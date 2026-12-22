@@ -47,6 +47,12 @@ public:
     const std::vector<std::string>& warnings() const { return m_warnings; }
 
 private:
+    friend class LegendsAdapterMemento;
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsWorldMotion& value) {
+        digest.values(value.m_motion, value.m_supportingObjects);
+    }
+
     LegendsSwitches m_motion;
     f32 targetOffset(s32 object, f32 alpha) const;
     f32 collisionOffset(s32 object, f32 alpha = -1) const;

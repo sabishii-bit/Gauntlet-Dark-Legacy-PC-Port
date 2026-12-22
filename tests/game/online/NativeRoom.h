@@ -39,6 +39,7 @@ struct NativeRoomOptions {
     std::string_view initialLevel = "L1";
     bool soloCamera = true;
     u8 inputDelay = 1;
+    u8 expansions = 0;
     PlayOptions play{};
 };
 
@@ -73,6 +74,7 @@ public:
         room.code = "ABCDEFGH";
         room.revision = 1;
         room.settings.camera = options.soloCamera ? 1 : 0;
+        room.settings.expansions = options.expansions;
         for (usize index = 0; index < options.machines; ++index) {
             const std::string peer(32, static_cast<char>('a' + index));
             if (index == 0) {

@@ -54,11 +54,11 @@ public:
                         const std::filesystem::path& root, const StringTable* strings);
     /** Loads hint text independently of artwork (also usable with a text-only scroll). */
     bool loadTexts(const std::filesystem::path& file, const StringTable* strings = nullptr);
+    void bindTopicArt(const MenuTextures& artwork, const DialoguePresentation& presentation);
     /** Reuses resident-menu artwork without borrowing the base campaign's hint rules. */
     bool openTopics(s32 player, const TextPainter& text, const MenuScreen& screen,
-                    HintMenuLabels labels, const MenuTextures* artwork = nullptr,
-                    std::optional<MenuDefinition> nativeStyle = std::nullopt,
-                    const DialoguePresentation* presentation = nullptr);
+                    HintMenuLabels labels,
+                    std::optional<MenuDefinition> nativeStyle = std::nullopt);
     void closeTopics();
     /** `player` has left play: a scroll it holds goes at once, unanswered and unburnt. */
     void release(s32 player);

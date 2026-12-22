@@ -33,7 +33,7 @@ using Play = PlayScene::ConsolePlay;
 using Kind = ConsoleRefusal::Kind;
 using Reach = gdl::Expected<ConsoleReach, ConsoleRefusal>;
 
-constexpr std::string_view kLegendsOffline = "Legends maps are offline only.";
+constexpr std::string_view kLegendsOffline = "Previews and local paths are offline only.";
 
 const SharedConsoleVerb& verbNamed(std::string_view name) {
     const SharedConsoleVerb* verb = sharedConsoleVerb(name);
@@ -129,14 +129,16 @@ TEST_CASE("every peer judges a verb's words alike before they are sent",
     CHECK(reachOf("get gold 5") == ConsoleReach::Shared);
     CHECK(reachOf("get info") == ConsoleReach::Local);
     CHECK(reachOf("get info enemy#3") == ConsoleReach::Local);
-    // goto: its usage, and the Legends maps only offline.
     CHECK(refusalOf("goto") == ConsoleRefusal{.kind = Kind::Usage, .text = sharedGotoUsage()});
     CHECK(refusalOf("goto 1 2") == ConsoleRefusal{.kind = Kind::Usage, .text = sharedGotoUsage()});
     CHECK(refusalOf("goto n64 1 2 3") ==
           ConsoleRefusal{.kind = Kind::Usage, .text = sharedGotoUsage()});
-    CHECK(reachOf("goto lab") == ConsoleReach::OfflineOnly);
-    CHECK(reachOf("goto back") == ConsoleReach::OfflineOnly);
-    CHECK(reachOf("goto n64 castle") == ConsoleReach::OfflineOnly);
+    CHECK(reachOf("goto lab") == ConsoleReach::Shared);
+    CHECK(reachOf("goto back") == ConsoleReach::Shared);
+    CHECK(reachOf("goto n64 castle1") == ConsoleReach::Shared);
+    CHECK(reachOf("goto dc levelb1") == ConsoleReach::Shared);
+    CHECK(reachOf("goto mount1 preview") == ConsoleReach::OfflineOnly);
+    CHECK(reachOf("goto n64 ../tower2") == ConsoleReach::OfflineOnly);
     CHECK(verbNamed("goto").offlineOnlyRefusal() == kLegendsOffline);
     CHECK(reachOf("goto G1") == ConsoleReach::Shared);
     CHECK(reachOf("goto 1 2 3") == ConsoleReach::Shared);

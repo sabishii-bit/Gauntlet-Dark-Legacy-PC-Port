@@ -115,6 +115,10 @@ TEST_CASE("level scroll dismissal reports audio cues only at its boundaries",
         const auto dismissed = f.accept();
         REQUIRE(dismissed.stopVoice);
         REQUIRE(dismissed.burnSound);
+        CHECK(f.messages.suppressButtons(1, false));
+        CHECK_FALSE(f.messages.suppressButtons(2, false));
+        CHECK_FALSE(f.messages.suppressButtons(1, true));
+        CHECK_FALSE(f.messages.suppressButtons(1, false));
         REQUIRE(f.messages.active() == burn);
         if (burn) {
             REQUIRE(f.messages.scroll().burning());

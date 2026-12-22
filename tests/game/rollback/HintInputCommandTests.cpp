@@ -23,7 +23,7 @@ InputCommand topicCommand(u8 topic, u8 revision) {
 
 TEST_CASE("Sumner commands use bounded explicit wire bytes and preserve revision zero",
           "[netplay][protocol][hint-input]") {
-    for (u8 topic = 0; topic <= 4; ++topic) {
+    for (u8 topic = 0; topic <= 8; ++topic) {
         for (u8 const revision : {u8{0}, u8{1}, u8{255}}) {
             CAPTURE(topic, revision);
             const auto command = topicCommand(topic, revision);
@@ -43,14 +43,14 @@ TEST_CASE("Sumner commands use bounded explicit wire bytes and preserve revision
             CHECK(decoded->front().hintRevision == revision);
             CHECK(InputPacket::encode(*decoded) == bytes);
             auto invalid = *bytes;
-            invalid[30] = 5;
+            invalid[30] = 9;
             CHECK_FALSE(InputPacket::decode(invalid));
             invalid = *bytes;
             invalid[4] = 3;
             CHECK_FALSE(InputPacket::decode(invalid));
         }
     }
-    CHECK_FALSE(topicCommand(5, 0).valid());
+    CHECK_FALSE(topicCommand(9, 0).valid());
     CHECK_FALSE(topicCommand(255, 1).valid());
 }
 

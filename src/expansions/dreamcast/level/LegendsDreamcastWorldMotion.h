@@ -68,6 +68,25 @@ public:
     const std::vector<std::string>& warnings() const { return m_warnings; }
 
 private:
+    friend class LegendsAdapterMemento;
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsDreamcastWorldMotion& value) {
+        digest.values(value.m_support);
+        digest.wide(value.m_tracks.size());
+        for (const auto& track : value.m_tracks) {
+            digest.values(track.frame, track.running, track.reverse, track.once);
+        }
+        digest.wide(value.m_targets.size());
+        for (const auto& target : value.m_targets) {
+            digest.values(target.object, target.flags, target.height, target.alpha, target.open,
+                          target.moving, target.animated, target.pressed);
+        }
+        digest.wide(value.m_switches.size());
+        for (const auto& plate : value.m_switches) {
+            digest.values(plate.nativeIndex, plate.target, plate.active, plate.cooldown);
+        }
+    }
+
     struct Track {
         formats::WorldAnimationRecord definition;
         f32 frame = 0;

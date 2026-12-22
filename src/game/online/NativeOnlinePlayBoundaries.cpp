@@ -95,7 +95,7 @@ bool NativeOnlinePlay::Data::prepareBoundary() {
         auto travel = options;
         travel.consoleCheats = consoleCheats;
         if (const auto bytes = TravelOpening::encode(next.sourceEpoch + 1, next.scene, next.members,
-                                                     travel, setup->stopTimeTotal())) {
+                                                     travel, setup->stopTimeTotal(), arrival)) {
             return session->prepareTravel(next.scene, *profiles, next.challengeWon, *bytes);
         }
     }
@@ -118,15 +118,25 @@ bool NativeOnlinePlay::Data::travel() {
         consoleTravel ? std::optional{consoleTravelKind(world.ref(), consoleTravel->destination,
                                                         secretParent)}
                       : std::nullopt;
-    const bool returning = consoleKind ? *consoleKind == ConsoleTravelKind::ReturnToParent
-                                       : scene.secretTravel() && world.ref().isSecret();
-    const bool entering = consoleKind ? *consoleKind == ConsoleTravelKind::EnterChallenge
-                                      : scene.secretTravel() && !returning;
+    const bool returning = consoleKind
+                               ? *consoleKind == ConsoleTravelKind::ReturnToParent
+                               : (scene.secretTravel() && world.ref().isSecret()) ||
+                                     (secretParent && ExpansionStages::parksParent(world.ref()));
     if (returning && (!parent || !secretParent)) {
         fail(Failure::Scene);
         return false;
     }
-    const auto destination = returning ? *secretParent : scene.destination();
+    const auto route =
+        returning ? secretParent
+                  : ExpansionStages::destination(scene, session->room()->settings.expansions);
+    if (!route) {
+        fail(Failure::Scene);
+        return false;
+    }
+    const auto& destination = *route;
+    const bool entering = consoleKind ? *consoleKind == ConsoleTravelKind::EnterChallenge
+                                      : !returning && (scene.secretTravel() ||
+                                                       ExpansionStages::parksParent(destination));
     const auto id = NativeOnlinePlay::sceneId(*services.levels, destination);
     if (!id) {
         fail(Failure::Scene);
@@ -141,7 +151,11 @@ bool NativeOnlinePlay::Data::travel() {
     next.members = scene.party();
     const auto* info = world.level();
     std::optional<LevelBeaten> beaten;
-    if (!consoleTravel && !world.isTower() && !scene.secretTravel()) {
+    const bool completed = !consoleTravel && !scene.gatewayDeparture() &&
+                           world.imported() != nullptr &&
+                           ExpansionStages::complete(scene, next.members);
+    if (!consoleTravel && world.imported() == nullptr && !world.isTower() &&
+        !scene.secretTravel()) {
         const usize recorded =
             recordLevelBeaten(next.members, world.ref().realmId, world.ref().index,
                               info != nullptr ? info->rune : 0, info != nullptr ? info->legend : 0);
@@ -151,8 +165,10 @@ bool NativeOnlinePlay::Data::travel() {
     }
     if (entering || returning) {
         next.transition = entering ? MatchTransition::SecretEnter : MatchTransition::SecretReturn;
-        next.challengeWon = !consoleTravel && returning && scene.challenge().won();
-    } else if (!consoleTravel && !world.isTower() && destination.isTower()) {
+        next.challengeWon =
+            !consoleTravel && returning && world.ref().isSecret() && scene.challenge().won();
+    } else if (completed ||
+               (!consoleTravel && !world.imported() && !world.isTower() && destination.isTower())) {
         const auto source = NativeOnlinePlay::sceneId(*services.levels, world.ref());
         if (!source) {
             fail(Failure::Scene);
@@ -200,6 +216,11 @@ bool NativeOnlinePlay::Data::travel() {
         return false;
     }
     options = {};
+    arrival = {};
+    if ((ExpansionStages::isTower(destination) || ExpansionStages::parksParent(destination)) &&
+        !consoleTravel && !scene.gatewayDeparture()) {
+        arrival = ExpansionStages::arrival(scene, level->opening.members);
+    }
     options.welcome = false;
     options.arriving = true;
     options.arrivalWorld = static_cast<u32>(std::max(world.ref().realmId, 0));
@@ -244,16 +265,19 @@ bool NativeOnlinePlay::Data::loadShop() {
     const auto source = NativeOnlinePlay::levelOf(*services.levels, received->source);
     const auto destination = NativeOnlinePlay::levelOf(*services.levels, received->destination);
     if (!source || !destination || source->isTower() || source->isSecret() ||
-        !destination->isTower() || secretParent) {
+        (!destination->isTower() && !ExpansionStages::sceneId(*destination)) || secretParent) {
         fail(Failure::Scene);
         return false;
     }
     if (completionEpoch != match.context().epoch) {
-        if (!level || level->world.ref() != *source || level->world.level() == nullptr) {
+        if (!level || level->world.ref() != *source ||
+            (level->world.level() == nullptr && !level->world.imported())) {
             fail(Failure::Scene);
             return false;
         }
-        const s32 boss = level->world.level()->bossType;
+        const auto* imported = level->world.imported();
+        const s32 boss =
+            imported ? (imported->importedBoss() ? 0 : -1) : level->world.level()->bossType;
         quiet();
         level.reset();
         entry.close();
@@ -341,8 +365,8 @@ bool NativeOnlinePlay::Data::load(const SessionInputs::Frame& devices) {
             }
         }
         if (entering) {
-            if (!destination->isSecret() || !current || current->isSecret() || secretParent ||
-                parent || !level) {
+            if ((!destination->isSecret() && !ExpansionStages::parksParent(*destination)) ||
+                !current || current->isSecret() || secretParent || parent || !level) {
                 fail(Failure::Scene);
                 return false;
             }
@@ -352,8 +376,8 @@ bool NativeOnlinePlay::Data::load(const SessionInputs::Frame& devices) {
             level->scene.suspendForChallenge();
             parent = std::move(level);
         } else if (returning) {
-            if (!current || !current->isSecret() || !secretParent ||
-                *secretParent != *destination || !parent) {
+            if (!current || (!current->isSecret() && !ExpansionStages::parksParent(*current)) ||
+                !secretParent || *secretParent != *destination || !parent) {
                 fail(Failure::Scene);
                 return false;
             }
@@ -419,6 +443,14 @@ bool NativeOnlinePlay::Data::load(const SessionInputs::Frame& devices) {
         return false;
     }
     if (returning) {
+        for (auto& member : boundary->members) {
+            const auto seat = static_cast<usize>(member.player);
+            if (seat >= profiles->size() || !(*profiles)[seat]) {
+                fail(Failure::Party);
+                return false;
+            }
+            member.save = (*profiles)[seat]->gameplayCopy();
+        }
         level = std::move(parent);
         level->resumed = SecretReturnCommand{
             .members = {members.begin(), members.end()},
@@ -435,10 +467,29 @@ bool NativeOnlinePlay::Data::load(const SessionInputs::Frame& devices) {
         auto candidate = std::make_unique<Level>();
         candidate->opening = StageOpeningBuilder::Opening::capture(
             *destination, members, options, consoleCheats, setup->stopTimeTotal());
+        candidate->opening.arrival = arrival;
         if (!stages.build(candidate->opening, StageOpeningBuilder::Seating::of(session->seats()),
-                          candidate->world, candidate->scene) ||
-            !candidate->scene.nativePresentationReady() || !candidate->bind(match)) {
+                          candidate->world, candidate->scene)) {
+            log::error("Native online stage {} could not open", destination->name);
             fail(Failure::Assets);
+            return false;
+        }
+        if (!candidate->scene.nativePresentationReady()) {
+            log::error("Native online stage {} is missing presentation assets", destination->name);
+            fail(Failure::Assets);
+            return false;
+        }
+        if (!candidate->bind(match)) {
+            PlayScene::NativeDigestProfile profile;
+            const auto digest = candidate->scene.nativeAgreementDigest(&profile);
+            const auto missing = std::ranges::find_if(
+                profile.samples, [](const auto& sample) { return !sample.runningDigest; });
+            log::error("Native online stage {} could not bind: audio epoch {}, digest {}",
+                       destination->name, candidate->scene.recordedAudioEpoch(),
+                       digest                             ? "ready"
+                       : missing == profile.samples.end() ? "unavailable"
+                                                          : missing->owner);
+            fail(Failure::Scene);
             return false;
         }
         if (!applyDrops(*candidate)) {

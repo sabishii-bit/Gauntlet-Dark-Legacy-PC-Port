@@ -63,7 +63,7 @@ bool LegendsDialogue::load(RenderDevice& device, const std::filesystem::path& na
     m_titleText.setFont(nullptr, nullptr);
     m_fontSheet.reset();
     m_titleFontSheet.reset();
-    m_scroll.reset();
+    m_scroll = {};
     m_tintedScrolls = {};
     m_scrollPaint.clear();
     m_scrollColumns = 0;
@@ -87,7 +87,7 @@ bool LegendsDialogue::load(RenderDevice& device, const std::filesystem::path& na
         m_fontSheet = device.createTexture({decoded.atlas.width, decoded.atlas.height,
                                             TextureFilter::Linear, TextureWrap::ClampToEdge},
                                            decoded.atlas.pixels);
-        m_scroll = device.createTexture(
+        m_scroll.texture = device.createTexture(
             {scroll->width, scroll->height, TextureFilter::Linear, TextureWrap::ClampToEdge},
             scroll->image.pixels);
         constexpr std::array<std::string_view, 4> kTintedScrolls{
@@ -95,16 +95,20 @@ bool LegendsDialogue::load(RenderDevice& device, const std::filesystem::path& na
         for (usize tint = 0; tint < kTintedScrolls.size(); ++tint) {
             const auto tinted = std::ranges::find(textures, std::string{kTintedScrolls[tint]},
                                                   &formats::LegendsN64Texture::name);
-            if (tinted != textures.end() && !tinted->image.pixels.empty()) {
-                m_tintedScrolls.at(tint) =
+            if (tinted != textures.end() && !tinted->image.pixels.empty() &&
+                tinted->width == scroll->width && tinted->height == scroll->height) {
+                auto& art = m_tintedScrolls.at(tint);
+                art.texture =
                     device.createTexture({tinted->width, tinted->height, TextureFilter::Linear,
                                           TextureWrap::ClampToEdge},
                                          tinted->image.pixels);
+                art.image = std::move(tinted->image);
             }
         }
         // What each row of the picture paints, for the lists that must stand clear of its torn
         // sides: a texel counts from half strength.
         constexpr u8 kPainted = 128;
+        m_scroll.image = scroll->image;
         m_scrollColumns = scroll->width;
         m_scrollPaint.assign(scroll->height, {});
         for (u32 y = 0; y < scroll->height; ++y) {
@@ -119,7 +123,7 @@ bool LegendsDialogue::load(RenderDevice& device, const std::filesystem::path& na
             }
         }
         m_text.setFont(&m_font, m_fontSheet.get());
-        m_menuTextures.backdrop = m_scroll.get();
+        m_menuTextures.backdrop = m_scroll.texture.get();
     } catch (const std::exception& error) {
         log::warn("N64 dialogue: {}", error.what());
         return false;
@@ -198,7 +202,7 @@ LegendsDialogue::nativeChoices(std::string_view title, std::span<const MenuItem>
 std::optional<MenuDefinition> LegendsDialogue::topicMenu(std::string_view title,
                                                          std::span<const MenuItem> topics,
                                                          bool onPaint) const {
-    if (!m_text.ready() || !m_titleText.ready() || !m_scroll || topics.empty()) {
+    if (!m_text.ready() || !m_titleText.ready() || !m_scroll.texture || topics.empty()) {
         return {};
     }
     // Laid out in the frame's units, the font5 rows measured at 1, and placed
@@ -261,13 +265,13 @@ std::optional<MenuDefinition> LegendsDialogue::topicMenu(std::string_view title,
 
 bool LegendsDialogue::drawTopicsBackdrop(Canvas& canvas, const OptionMenu& menu,
                                          std::string_view title) const {
-    if (!m_scroll || !m_titleText.ready()) {
+    if (!m_scroll.texture || !m_titleText.ready()) {
         return false;
     }
     const Rect area = menu.backdropArea();
     // Native topic menus stretch the entire sheet, unlike the sliced long pages.
     // The title stands the scroll's margin of frame rows under its top.
-    canvas.draw(*m_scroll, area, {0, 0, 1, 1}, Color::white());
+    canvas.draw(*m_scroll.texture, area, {0, 0, 1, 1}, Color::white());
     m_titleText.draw(
         canvas, canvasMiddle(),
         static_cast<s32>(area.y + static_cast<f32>(kMarginRows) * LegendsN64Frame::kRow), title,
@@ -292,13 +296,13 @@ DialoguePage LegendsDialogue::layout(std::string_view page, f32 scale,
 
 void LegendsDialogue::draw(Canvas& canvas, const DialoguePage& page, f32 scale,
                            std::string_view prompt, u8 promptAlpha) const {
-    if (!m_scroll || !m_text.ready()) {
+    if (!m_scroll.texture || !m_text.ready()) {
         return;
     }
     // The page is the N64's: drawn in its frame, the authored caps eight rows
     // tall and only the rows between stretched to the text.
     const CanvasFrame frame{canvas, LegendsN64Frame::transform()};
-    drawLegendsN64Scroll(canvas, scrollOf(page.tint), page.area);
+    drawLegendsN64Scroll(canvas, *scrollOf(page.tint).texture, page.area);
     TextStyle ink{.scale = scale, .color = Color::black()};
     const auto left = static_cast<s32>(page.area.x + kTextInset);
     s32 y = page.textTop;
@@ -312,12 +316,38 @@ void LegendsDialogue::draw(Canvas& canvas, const DialoguePage& page, f32 scale,
                 prompt, ink);
 }
 
-const Texture& LegendsDialogue::scrollOf(s32 tint) const {
+const LegendsDialogue::ScrollArt& LegendsDialogue::scrollOf(s32 tint) const {
     if (tint >= 0 && static_cast<usize>(tint) < m_tintedScrolls.size() &&
-        m_tintedScrolls.at(static_cast<usize>(tint))) {
-        return *m_tintedScrolls.at(static_cast<usize>(tint));
+        m_tintedScrolls.at(static_cast<usize>(tint)).texture) {
+        return m_tintedScrolls.at(static_cast<usize>(tint));
     }
-    return *m_scroll;
+    return m_scroll;
+}
+
+bool LegendsDialogue::burnBackdrop(const DialoguePage& page, Image& image, Rect& area) const {
+    constexpr s32 kCap = LegendsN64Scroll::kCapRows;
+    constexpr auto kMaxRows = static_cast<s32>(LegendsN64Frame::kHeight);
+    const s32 rows = static_cast<s32>(page.area.height);
+    const auto& backdrop = scrollOf(page.tint).image;
+    if (backdrop.pixels.empty() || rows <= 2 * kCap || rows > kMaxRows) {
+        return false;
+    }
+    const Vec2 start = LegendsN64Frame::toCanvas({page.area.x, page.area.y});
+    area = {start.x, start.y, page.area.width * LegendsN64Frame::kColumn,
+            page.area.height * LegendsN64Frame::kRow};
+    image = Image::filled(backdrop.width, static_cast<u32>(rows), Color::white());
+    for (s32 row = 0; row < rows; ++row) {
+        s32 source = row;
+        if (row >= rows - kCap) {
+            source = LegendsN64Scroll::kBottomCapRow + row - (rows - kCap);
+        } else if (row >= kCap) {
+            source = LegendsN64Scroll::kMiddleRow +
+                     (row - kCap) * LegendsN64Scroll::kMiddleRows / (rows - 2 * kCap);
+        }
+        std::ranges::copy(backdrop.row(static_cast<u32>(source)),
+                          image.row(static_cast<u32>(row)).begin());
+    }
+    return true;
 }
 
 } // namespace gdl::game

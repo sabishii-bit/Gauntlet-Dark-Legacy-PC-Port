@@ -314,6 +314,24 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
         case Failure::Connection: status(*run.device, words("netplay.connectionLost")); return;
         case Failure::Version: status(*run.device, words("netplay.versionMismatch")); return;
         case Failure::Assets: status(*run.device, words("netplay.assetMismatch")); return;
+        case Failure::Expansions: {
+            RoomSettings missing;
+            missing.expansions = run.service->missingExpansions();
+            std::string names;
+            for (const auto& world : run.expansions) {
+                if (missing.hasExpansion(world.id)) {
+                    if (!names.empty()) {
+                        names += ", ";
+                    }
+                    names += words(world.label);
+                }
+            }
+            if (!names.empty()) {
+                names += ": ";
+            }
+            status(*run.device, names + words("netplay.assetMismatch"));
+            return;
+        }
         case Failure::Full: status(*run.device, words("netplay.full")); return;
         case Failure::Protocol: status(*run.device, words("netplay.protocolMismatch")); return;
         case Failure::Started:

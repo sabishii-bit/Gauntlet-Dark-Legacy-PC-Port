@@ -73,7 +73,7 @@ void ConsoleStageFacade::requestTravel(const ConsoleTravelRequest& request, s32 
 }
 
 bool ConsoleStageFacade::isTower() const {
-    return m_level.world()->isTower();
+    return m_level.world()->isTower() || m_level.world()->isImportedTower();
 }
 
 const LevelRef& ConsoleStageFacade::level() const {
@@ -88,6 +88,19 @@ std::optional<LevelRef> ConsoleStageFacade::levelNamed(std::string_view name) co
     return levels != nullptr ? levels->byName(name) : std::nullopt;
 }
 
+std::optional<LevelRef>
+ConsoleStageFacade::expansionMap(std::string_view name,
+                                 std::optional<std::string_view> platform) const {
+    if (m_play != PlayOutputFacade::ConsolePlay::Shared || !m_gateways) {
+        return std::nullopt;
+    }
+    return m_gateways->resolveMap(name, platform);
+}
+
+bool ConsoleStageFacade::inExpansion() const {
+    return m_level.world()->imported() != nullptr;
+}
+
 const WorldCollision& ConsoleStageFacade::collision() const {
     return m_level.world()->collision();
 }
@@ -98,6 +111,9 @@ bool ConsoleStageFacade::placeItem(std::string_view name, const Vec3& position) 
 
 bool ConsoleStageFacade::spawnObject(const LevelRef& level, std::string_view name,
                                      const Vec3& position, f32 yaw) {
+    if (level.directory.empty()) {
+        return false;
+    }
     return m_console.spawnObject(level, name, position, yaw);
 }
 

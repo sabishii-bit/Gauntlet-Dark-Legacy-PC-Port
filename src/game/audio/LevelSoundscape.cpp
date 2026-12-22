@@ -1,7 +1,6 @@
 #include "game/audio/LevelSoundscape.h"
 
 #include <algorithm>
-#include <cmath>
 #include <cstddef>
 #include <exception>
 #include <format>
@@ -115,7 +114,7 @@ void LevelSoundscape::recordTo(SceneSoundEvents* events) {
 }
 
 bool LevelSoundscape::canAttachRecorder() const {
-    return m_events == nullptr && !m_announcements && m_openings.empty() && m_voice == kNoSound &&
+    return m_events == nullptr && m_openings.empty() && m_voice == kNoSound &&
            m_narration.backlog() == 0 && m_barks.backlog() == 0;
 }
 

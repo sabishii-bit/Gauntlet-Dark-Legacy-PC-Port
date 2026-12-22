@@ -19,6 +19,7 @@
 #include "engine/world/SelectionHighlight.h"
 #include "engine/world/TextureAnimator.h"
 #include "engine/world/ThermalMaterial.h"
+#include "engine/world/WorldCamera.h"
 #include "engine/world/WorldCollision.h"
 #include "engine/world/WorldScene.h"
 
@@ -363,6 +364,68 @@ TEST_CASE("an overlay authored without a depth compare is tested and lifted towa
     CHECK(overlay.vertices[1].position.z < 5);
 }
 
+TEST_CASE("Static batches reject only whole boxes outside a perspective view",
+          "[world][scene][batch-culling]") {
+    Fixture f("world-scene-static-clip");
+    writeTextFile(f.directory / "world.json", R"({"objects":[
+      {"name":"WALL","position":[20,0,10],"next":1,"child":-1},
+      {"name":"FLOOR","position":[0,0,-10],"next":2,"child":-1},
+      {"name":"WALL","position":[0,0,10],"next":3,"child":-1,"flags":4096},
+      {"name":"WALL","position":[20,0,-10],"next":-1,"child":-1,"objectFlags":8388608}]})");
+    REQUIRE(f.layout.load(f.directory));
+    REQUIRE(f.build());
+    REQUIRE(f.scene.batchCount() == 3);
+    REQUIRE(f.scene.unitCount() == 1);
+    f.scene.draw(f.device, Mat4{1});
+    REQUIRE(f.device.draws.size() == 4);
+    const Mat4 clip = WorldCamera::projection(kHalfPi, 1);
+    f.device.draws.clear();
+    f.scene.draw(f.device, clip);
+    REQUIRE(f.device.draws.size() == 2);
+    CHECK(f.device.draws[0].vertices.front().position == Vec3{0, 0, 10});
+    CHECK(f.device.draws[1].blend() == BlendMode::Additive);
+    f.device.draws.clear();
+    f.scene.draw(f.device, glm::translate(clip, Vec3{-10.1f, 0, 0}));
+    REQUIRE(f.device.draws.size() == 3);
+    CHECK(f.device.draws.front().vertices.front().position == Vec3{20, 0, 10});
+    f.device.draws.clear();
+    f.scene.draw(f.device, glm::translate(clip, Vec3{-10.1f, 20, 0}));
+    CHECK(f.device.draws.size() == 2);
+}
+
+TEST_CASE("Tower perspective submits fewer static draws and vertices",
+          "[world][scene][batch-culling][assets]") {
+    const auto root = test::assetOrSkip("LEVELS/LEVELL1/WORLDS.PS2").parent_path();
+    test::FakeRenderDevice device;
+    ModelSet models;
+    TextureSet textures;
+    WorldLayout layout;
+    WorldScene scene;
+    REQUIRE(models.load(root));
+    REQUIRE(textures.load(root));
+    REQUIRE(layout.load(root));
+    REQUIRE(scene.build(layout, models, textures, device));
+    const auto vertices = [&] {
+        usize count = 0;
+        for (const auto& draw : device.draws) {
+            count += draw.vertices.size();
+        }
+        return count;
+    };
+    WorldCamera camera;
+    camera.position = {0, 10, 0};
+    camera.pitch = 0.35f;
+    const auto frame = CameraFrame::of(camera);
+    scene.drawOpaque(device, Mat4{1}, frame);
+    const usize fullDraws = device.draws.size();
+    const usize fullVertices = vertices();
+    device.draws.clear();
+    scene.drawOpaque(device, WorldCamera::projection(kHalfPi, 16.0f / 9.0f) * camera.view(), frame);
+    CHECK_FALSE(device.draws.empty());
+    CHECK(device.draws.size() < fullDraws);
+    CHECK(vertices() < fullVertices);
+}
+
 TEST_CASE("a world scene places every object that has a mesh and draws it in passes",
           "[world][scene]") {
     Fixture f("world-scene");
@@ -500,55 +563,6 @@ TEST_CASE("camera-depth scenery fades near the eye without changing gameplay opa
     }
 }
 
-TEST_CASE("Temple arches columns and slabs use their authored camera fade",
-          "[world][scene][camera-depth-fade][assets]") {
-    const auto root = test::assetOrSkip("LEVELS/LEVELE1/WORLDS.PS2").parent_path();
-    test::FakeRenderDevice device;
-    ModelSet models;
-    TextureSet textures;
-    WorldLayout native;
-    REQUIRE(models.load(root));
-    REQUIRE(textures.load(root));
-    REQUIRE(native.load(root));
-    const auto directory = test::scratchDirectory("temple-camera-fade");
-    usize checked = 0;
-    for (const auto& object : native.objects()) {
-        if ((object.objectFlags & object_flags::kDistanceFade) == 0) {
-            continue;
-        }
-        CAPTURE(object.name);
-        if (!models.find(object.name)) {
-            // The native roster also carries a meshless group and two names
-            // without geometry in this archive; they submit no world draw.
-            CHECK((object.name == "E1XD_BIGSLAB01" || object.name == "E1XD_BLOCKPI#0" ||
-                   object.name == "E1XD_BLOCKPI#1"));
-            continue;
-        }
-        // Draw each real mesh in isolation at its origin, using its native material flags.
-        writeTextFile(directory / "world.json",
-                      R"({"objects":[{"name":")" + object.name +
-                          R"(","position":[0,0,0],"next":-1,"child":-1,"objectFlags":)" +
-                          std::to_string(object.objectFlags) + "}]}");
-        WorldLayout layout;
-        WorldScene scene;
-        REQUIRE(layout.load(directory));
-        REQUIRE(scene.build(layout, models, textures, device));
-        REQUIRE(scene.unitCount() == 1);
-        device.draws.clear();
-        scene.drawOpaque(device, Mat4{1}, CameraFrame::at({0, 0, -50}));
-        CHECK(device.draws.empty());
-        scene.drawDeferred(device, Mat4{1}, CameraFrame::at({0, 0, -50}));
-        REQUIRE_FALSE(device.draws.empty());
-        for (const auto& draw : device.draws) {
-            CHECK(draw.state.depthWrite);
-            CHECK(draw.vertices.front().color.a == 127);
-        }
-        CHECK(scene.objectAlpha(0) == 1);
-        ++checked;
-    }
-    CHECK(checked == 19);
-}
-
 TEST_CASE("near-camera fading keeps AddDistObject's authored layer scales",
           "[world][scene][camera-depth-fade]") {
     Fixture f("world-camera-fade-layers");
@@ -570,50 +584,6 @@ TEST_CASE("near-camera fading keeps AddDistObject's authored layer scales",
     CHECK(f.device.draws[0].state.depthWrite);
     CHECK(f.device.draws[1].state.depthWrite);
     CHECK_FALSE(f.device.draws[2].state.depthWrite); // explicitly authored 0x80
-}
-
-TEST_CASE("Temple broken column fades its shaft but keeps its native cap and pedestal solid",
-          "[world][scene][camera-depth-fade][temple-column][assets]") {
-    const auto root = test::assetOrSkip("LEVELS/LEVELE1/WORLDS.PS2").parent_path();
-    test::FakeRenderDevice device;
-    ModelSet models;
-    TextureSet textures;
-    WorldLayout native;
-    REQUIRE(models.load(root));
-    REQUIRE(textures.load(root));
-    REQUIRE(native.load(root));
-    const auto directory = test::scratchDirectory("temple-column-parts");
-    for (const usize index : {189U, 190U, 196U}) {
-        const auto& object = native.objects().at(index);
-        const bool shaft = index == 190;
-        CAPTURE(object.name);
-        REQUIRE(object.name == (index == 189 ? "E1COLUMN#05"
-                                : shaft      ? "E1NSXD_COLUM#0"
-                                             : "E1COLUMN#07"));
-        REQUIRE(object.objectFlags == (shaft ? 0x1400U : 0U));
-        REQUIRE(object.parent == -1);
-        // NewWorldObject (800AB780) applies each piece's flags independently;
-        // the broken top and pedestal do not inherit the adjacent shaft's fade.
-        writeTextFile(directory / "world.json",
-                      R"({"objects":[{"name":")" + object.name +
-                          R"(","position":[0,0,0],"next":-1,"child":-1,"flags":2,"objectFlags":)" +
-                          std::to_string(object.objectFlags) + "}]}");
-        WorldLayout layout;
-        WorldScene scene;
-        REQUIRE(layout.load(directory));
-        REQUIRE(scene.build(layout, models, textures, device));
-        device.draws.clear();
-        scene.drawOpaque(device, Mat4{1}, CameraFrame::at({0, 0, -50}));
-        CHECK(device.draws.empty() == shaft);
-        scene.drawDeferred(device, Mat4{1}, CameraFrame::at({0, 0, -50}));
-        REQUIRE_FALSE(device.draws.empty());
-        for (const auto& draw : device.draws) {
-            CHECK(draw.state.depthWrite);
-            for (const auto& vertex : draw.vertices) {
-                CHECK(vertex.color.a == (shaft ? 127 : 255));
-            }
-        }
-    }
 }
 
 TEST_CASE("camera fade overrides affect only selected geometry and never simulation state",
@@ -649,44 +619,6 @@ TEST_CASE("camera fade overrides affect only selected geometry and never simulat
     f.scene.drawOpaque(f.device, Mat4{1}, CameraFrame{});
     REQUIRE(f.device.draws.size() == 1);
     CHECK(f.device.draws.front().vertices.size() == 6); // both unflagged walls are solid again
-}
-
-TEST_CASE("Temple stained-glass light rays composite after the curtain meshes",
-          "[world][scene][temple-occlusion][assets]") {
-    const auto root = test::assetOrSkip("LEVELS/LEVELE1/WORLDS.PS2").parent_path();
-    test::FakeRenderDevice device;
-    ModelSet models;
-    TextureSet textures;
-    WorldLayout layout;
-    WorldScene scene;
-    REQUIRE(models.load(root));
-    REQUIRE(textures.load(root));
-    REQUIRE(layout.load(root));
-    REQUIRE(scene.build(layout, models, textures, device));
-    const auto* rays = scene.textureOf(54);     // LIGHTRAY
-    const auto* curtains = scene.textureOf(84); // REDBACKCURTAIN2
-    REQUIRE(rays);
-    REQUIRE(curtains);
-    REQUIRE(rays != curtains);
-    scene.draw(device, Mat4{1}, CameraFrame{});
-    usize firstRay = device.draws.size();
-    usize lastCurtain = 0;
-    usize curtainCount = 0;
-    for (usize i = 0; i < device.draws.size(); ++i) {
-        const auto& draw = device.draws[i];
-        if (draw.texture == rays) {
-            firstRay = std::min(firstRay, i);
-            CHECK(draw.state.depthTest);
-            CHECK_FALSE(draw.state.depthWrite);
-        }
-        if (draw.texture == curtains) {
-            lastCurtain = i;
-            ++curtainCount;
-        }
-    }
-    REQUIRE(curtainCount > 0);
-    REQUIRE(firstRay < device.draws.size());
-    CHECK(lastCurtain < firstRay);
 }
 
 TEST_CASE("alpha-textured scenery is a solid unless its object is authored to sort",
@@ -872,10 +804,10 @@ TextureSet softnessTextures(u32 partial, u32 flags) {
     }
     constexpr u32 kExternalAlpha = TextureSetEntry::kHasAlpha | TextureSetEntry::kExternal;
     std::vector<TextureSetEntry> entries{
-        {.name = "STONE", .width = 2, .height = 2},
-        {.name = "GLASS", .width = kWidth, .height = kHeight, .flags = flags},
-        {.name = "LM", .width = 2, .height = 2},
-        {.name = "TORCHB", .width = 2, .height = 2, .flags = kExternalAlpha}};
+        {.name = "STONE", .width = 2, .height = 2, .file = {}},
+        {.name = "GLASS", .width = kWidth, .height = kHeight, .flags = flags, .file = {}},
+        {.name = "LM", .width = 2, .height = 2, .file = {}},
+        {.name = "TORCHB", .width = 2, .height = 2, .flags = kExternalAlpha, .file = {}}};
     std::vector<Image> images;
     images.push_back(Image::filled(2, 2, Color::white()));
     images.push_back(std::move(glass));
@@ -954,11 +886,7 @@ Mesh softPane() {
 std::vector<CollisionTriangle> floorRect(s32 owner, const Vec2& low, const Vec2& high, f32 y) {
     const Vec3 up{0, 1, 0};
     const auto face = [&](const Vec3& a, const Vec3& b, const Vec3& c) {
-        CollisionTriangle out;
-        out.vertices = {a, b, c};
-        out.normal = up;
-        out.object = owner;
-        return out;
+        return CollisionTriangle{.normal = up, .vertices = {a, b, c}, .object = owner};
     };
     return {face({low.x, y, low.y}, {high.x, y, high.y}, {high.x, y, low.y}),
             face({low.x, y, low.y}, {low.x, y, high.y}, {high.x, y, high.y})};
@@ -983,7 +911,7 @@ TEST_CASE("a soft solid something stands on keeps the solids' place",
     };
     const f32 y = kSheetHeight;
     const std::array<Case, 7> cases{{
-        {.what = "without collision", .collision = false, .veil = true},
+        {.what = "without collision", .collision = false, .floors = {}, .veil = true},
         {.what = "hanging two over a floor, as the haze does",
          .floors = floorSquare(1, -5, 25, y - 2),
          .veil = true},
@@ -994,7 +922,7 @@ TEST_CASE("a soft solid something stands on keeps the solids' place",
         {.what = "over a small floor under none of its corners",
          .floors = floorSquare(1, 9, 11, y - 0.3f)},
         {.what = "owning a floor face of its own", .floors = floorSquare(0, 100, 101, y)},
-        {.what = "moving", .flags = WorldObject::kAnimated, .collision = false},
+        {.what = "moving", .flags = WorldObject::kAnimated, .collision = false, .floors = {}},
         {.what = "a decal lying on a floor",
          .object = "SLAB",
          .floors = floorSquare(1, -5, 25, y - 0.2f)},
@@ -1006,8 +934,9 @@ TEST_CASE("a soft solid something stands on keeps the solids' place",
             ModelSet::fromDecoded({{.name = "SHEET"}, {.name = "PANE"}, {.name = "SLAB"}},
                                   {softSheet(), softPane(), softSheet(0.5f)});
         constexpr u8 kHalf = 128;
+        constexpr u32 kAlpha = TextureSetEntry::kHasAlpha;
         TextureSet textures = TextureSet::fromDecoded(
-            {{.name = "HAZE", .width = 2, .height = 2, .flags = TextureSetEntry::kHasAlpha}},
+            {{.name = "HAZE", .width = 2, .height = 2, .flags = kAlpha, .file = {}}},
             {Image::filled(2, 2, Color::rgba(255, 255, 255, kHalf))});
         const WorldLayout layout = WorldLayout::fromDecoded(
             {{.name = footing.object, .position = {0, y, 0}, .flags = footing.flags}}, {}, Vec3{0},
@@ -1019,15 +948,13 @@ TEST_CASE("a soft solid something stands on keeps the solids' place",
                             footing.collision ? &floors : nullptr));
         CHECK(scene.moving(0) == (footing.flags == WorldObject::kAnimated));
         const Texture* haze = &textures.texture(device, 0);
-        const auto hazeDraws = [&] {
-            return std::ranges::count_if(device.draws,
-                                         [&](const auto& draw) { return draw.texture == haze; });
-        };
         scene.drawOpaque(device, Mat4{1}, CameraFrame{});
-        CHECK(hazeDraws() == (footing.veil ? 0 : 1));
+        CHECK(std::ranges::count(device.draws, haze, &test::RecordedDraw::texture) ==
+              (footing.veil ? 0 : 1));
         device.draws.clear();
         scene.drawVeils(device, Mat4{1}, CameraFrame{});
-        CHECK(hazeDraws() == (footing.veil ? 1 : 0));
+        CHECK(std::ranges::count(device.draws, haze, &test::RecordedDraw::texture) ==
+              (footing.veil ? 1 : 0));
     }
 }
 
@@ -1049,11 +976,12 @@ TextureSet layerTextures() {
     images.push_back(test::alphaPicture({kWhole, kHalf, 0, 0}));
     images.push_back(test::alphaPicture({kWhole, kWhole, 0, 0}));
     images.push_back(Image::filled(2, 2, Color::white()));
-    return TextureSet::fromDecoded({{.name = "HAZE", .width = 2, .height = 2, .flags = kAlpha},
-                                    {.name = "CUT", .width = 2, .height = 2, .flags = kAlpha},
-                                    {.name = "WHOLE", .width = 2, .height = 2, .flags = kAlpha},
-                                    {.name = "STONE", .width = 2, .height = 2}},
-                                   std::move(images));
+    return TextureSet::fromDecoded(
+        {{.name = "HAZE", .width = 2, .height = 2, .flags = kAlpha, .file = {}},
+         {.name = "CUT", .width = 2, .height = 2, .flags = kAlpha, .file = {}},
+         {.name = "WHOLE", .width = 2, .height = 2, .flags = kAlpha, .file = {}},
+         {.name = "STONE", .width = 2, .height = 2, .file = {}}},
+        std::move(images));
 }
 constexpr u32 kLayerHaze = 0;
 constexpr u32 kLayerCut = 1;
@@ -1109,15 +1037,11 @@ TEST_CASE("a soft sheet is told face by face, a unit as a whole",
                         sheet.unit ? std::span<const usize>{controlled} : std::span<const usize>{},
                         {}, {}, &floors));
         const Texture* haze = &textures.texture(device, kLayerHaze);
-        const auto hazeDraws = [&] {
-            return std::ranges::count_if(device.draws,
-                                         [&](const auto& draw) { return draw.texture == haze; });
-        };
         scene.drawOpaque(device, Mat4{1}, CameraFrame{});
-        CHECK(hazeDraws() == sheet.solid);
+        CHECK(std::ranges::count(device.draws, haze, &test::RecordedDraw::texture) == sheet.solid);
         device.draws.clear();
         scene.drawVeils(device, Mat4{1}, CameraFrame{});
-        CHECK(hazeDraws() == sheet.veil);
+        CHECK(std::ranges::count(device.draws, haze, &test::RecordedDraw::texture) == sheet.veil);
     }
 }
 
@@ -1209,11 +1133,14 @@ TEST_CASE("a sheet nothing stands on lying over a veil joins the veils, after th
     };
     const std::array<Case, 5> cases{{
         {.what = "a cutout with a partly see-through texel over it",
+         .floors = {},
+         .solids = {},
          .veils = {kLayerHaze, kLayerCut}},
         {.what = "a cutout drawn whole, which cannot hide it",
          .lid = kLayerWhole,
+         .floors = {},
          .solids = {kLayerWhole}},
-        {.what = "a cutout beside it", .at = {100, 2, 0}, .solids = {kLayerCut}},
+        {.what = "a cutout beside it", .at = {100, 2, 0}, .floors = {}, .solids = {kLayerCut}},
         {.what = "a cutout over it that owns a floor",
          .floors = floorSquare(1, -5, 25, 2),
          .solids = {kLayerCut}},

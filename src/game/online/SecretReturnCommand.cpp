@@ -4,6 +4,7 @@
 
 #include "engine/core/Types.h"
 
+#include "game/online/ExpansionStages.h"
 #include "game/scenes/PlayScene.h"
 
 namespace gdl::game {
@@ -15,7 +16,9 @@ void SecretReturnCommand::execute(PlayScene& scene, f32& sharedStopTime) const {
             scene.cull(seat);
         }
     }
-    scene.resumeFromChallenge(members);
+    if (!ExpansionStages::resumeParent(scene, members)) {
+        scene.resumeFromChallenge(members);
+    }
     for (usize seat = 0; seat < cheats.size(); ++seat) {
         scene.setCheats(static_cast<s32>(seat), cheats[seat]);
     }

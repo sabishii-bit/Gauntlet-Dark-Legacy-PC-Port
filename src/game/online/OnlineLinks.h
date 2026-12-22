@@ -6,6 +6,7 @@ class Haptics;
 class HudStyles;
 class LevelSoundtracks;
 class PartyStore;
+class TowerGateways;
 
 /** The application's owners an online game answers through: this machine's controllers'
  * rumble, the classes a won challenge grants, the local characters' saves and the looks this
@@ -16,5 +17,6 @@ struct OnlineLinks {
     PartyStore* store = nullptr;
     HudStyles* hudStyles = nullptr;          ///< without them the HUD is Dark Legacy's
     LevelSoundtracks* soundtracks = nullptr; ///< without them the music is Dark Legacy's
+    TowerGateways* gateways = nullptr;
 };
 } // namespace gdl::game

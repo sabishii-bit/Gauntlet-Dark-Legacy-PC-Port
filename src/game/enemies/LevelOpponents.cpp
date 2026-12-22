@@ -86,6 +86,24 @@ bool cloudRealm(const std::string& level) {
     return !level.empty() && (level.front() == 'G' || level.front() == 'K');
 }
 
+void awardCombatLoss(const CombatLoss& loss, std::span<const PlayerRuntime> players,
+                     std::span<f32> experienceOwed, OpponentHost& host) {
+    for (const auto& runtime : players) {
+        const s32 player = runtime.actor.player();
+        if ((loss.player >= 0 && loss.player != player) || player < 0 ||
+            static_cast<usize>(player) >= experienceOwed.size()) {
+            continue;
+        }
+        f32& owed = experienceOwed[static_cast<usize>(player)];
+        owed += loss.experience;
+        const auto whole = static_cast<s32>(std::floor(owed));
+        if (whole > 0 || loss.killed) {
+            owed -= static_cast<f32>(whole);
+            host.award(player, whole, loss.killed);
+        }
+    }
+}
+
 } // namespace
 
 void LevelOpponents::appendFollowupValues(NativeStateDigest& digest, const Simulation& values) {
@@ -140,6 +158,11 @@ bool LevelOpponents::appendNativeFollowupDigest(NativeStateDigest& digest) const
 
 bool LevelOpponents::appendNativeDigest(NativeStateDigest& digest) const {
     digest.string("LevelOpponents.native.3");
+    if (m_resources && m_resources->world.imported()) {
+        digest.string("LevelOpponents.imported/2");
+        digest.value(m_importedGenerators);
+        m_importedActors.appendDigest(digest);
+    }
     return m_generators.appendNativeDigest(digest) && m_enemyMissiles.appendNativeDigest(digest) &&
            m_combatantProjectiles.appendNativeDigest(digest) &&
            m_enemies.appendNativeDigest(digest) && m_placements.appendNativeDigest(digest) &&
@@ -155,6 +178,11 @@ bool LevelOpponents::appendLocalDigest(NativeStateDigest& digest,
         return false;
     }
     digest.string("LevelOpponents.native.3");
+    if (m_resources && m_resources->world.imported()) {
+        digest.string("LevelOpponents.imported/2");
+        digest.value(m_importedGenerators);
+        saved.m_importedActors.appendDigest(digest);
+    }
     return m_generators.appendLocalDigest(digest, saved.m_generators) &&
            m_enemyMissiles.appendLocalDigest(digest, saved.m_missiles) &&
            m_combatantProjectiles.appendLocalDigest(digest, saved.m_projectiles) &&
@@ -702,6 +730,7 @@ bool LevelOpponents::saveLocal(LocalSnapshot& saved) const {
         return false;
     }
     saved.m_values = m_sim;
+    saved.m_importedActors = m_importedActors;
     m_placements.saveLocal(saved.m_placements);
     m_statues.saveLocal(saved.m_statues);
     m_generators.saveLocal(saved.m_generators);
@@ -734,6 +763,7 @@ bool LevelOpponents::restoreLocal(const LocalSnapshot& saved) {
     m_critters.restoreLocal(saved.m_critters);
     m_bosses.restoreLocal(saved.m_bosses);
     m_placements.restoreLocal(saved.m_placements);
+    m_importedActors = saved.m_importedActors;
     m_statues.restoreLocal(saved.m_statues);
     m_generators.restoreLocal(saved.m_generators);
     m_bossMeter.restoreLocal(saved.m_meter);
@@ -746,6 +776,7 @@ bool LevelOpponents::restoreLocal(const LocalSnapshot& saved) {
 
 bool LevelOpponents::equalLocal(const LocalSnapshot& a, const LocalSnapshot& b) const {
     return canRestoreLocal(a) && canRestoreLocal(b) && a.m_values == b.m_values &&
+           a.m_importedActors.equalLocal(b.m_importedActors) &&
            m_placements.equalLocal(a.m_placements, b.m_placements) &&
            m_statues.equalLocal(a.m_statues, b.m_statues) &&
            m_enemies.equalLocal(a.m_enemies, b.m_enemies) &&
@@ -1156,22 +1187,20 @@ void LevelOpponents::refreshBorrowedRoster() {
 }
 
 void LevelOpponents::bindImportedSounds() {
-    if (!m_resources || !m_resources->world.imported()) {
-        return;
-    }
-    if (m_resources->world.imported()->hasEnemyAssets()) {
+    const auto* imported = m_resources ? m_resources->world.imported() : nullptr;
+    if (!imported || imported->hasEnemyAssets()) {
         return;
     }
     std::array<bool, kSwarmKindCount> needed{};
-    for (const auto& actor : m_resources->world.imported()->importedActors()) {
+    for (const auto& actor : imported->importedActors()) {
         if (actor.spawn.kind >= 0 && actor.spawn.kind < kSwarmKindCount) {
             needed[static_cast<usize>(actor.spawn.kind)] = true;
         }
     }
+    const auto definitions = imported->importedGenerators();
     for (const auto& [nativeIndex, pool] : m_importedGenerators) {
         if (pool >= 0) {
             needed[static_cast<usize>(m_generators.kindOf(pool))] = true;
-            const auto definitions = m_resources->world.imported()->importedGenerators();
             const auto definition =
                 std::ranges::find(definitions, nativeIndex, &ImportedGenerator::nativeIndex);
             if (definition != definitions.end() && definition->broodTier != 0) {
@@ -2278,21 +2307,7 @@ void LevelOpponents::awardBossLosses(std::span<const PlayerRuntime> players, Opp
         encounter.fallen(*defeated);
     }
     for (const CombatLoss& loss : m_bosses.takeLosses()) {
-        for (const PlayerRuntime& runtime : players) {
-            const PlayerActor& actor = runtime.actor;
-            const s32 player = actor.player();
-            if ((loss.player >= 0 && loss.player != player) || player < 0 ||
-                static_cast<usize>(player) >= m_sim.critterExperienceOwed.size()) {
-                continue;
-            }
-            f32& owed = m_sim.critterExperienceOwed[static_cast<usize>(player)];
-            owed += loss.experience;
-            const auto whole = static_cast<s32>(std::floor(owed));
-            if (whole > 0 || loss.killed) {
-                owed -= static_cast<f32>(whole);
-                host.award(player, whole, loss.killed);
-            }
-        }
+        awardCombatLoss(loss, players, m_sim.critterExperienceOwed, host);
     }
 }
 
@@ -2385,24 +2400,8 @@ void LevelOpponents::awardCritterLosses(std::span<const PlayerRuntime> players,
     for (const CombatLoss& loss : m_critters.takeLosses()) {
         if (loss.drop) {
             dropCarried(loss, players, host);
-            continue;
-        }
-        for (const PlayerRuntime& runtime : players) {
-            const PlayerActor& actor = runtime.actor;
-            const s32 player = actor.player();
-            if (loss.player >= 0 && loss.player != player) {
-                continue;
-            }
-            if (player < 0 || static_cast<usize>(player) >= m_sim.critterExperienceOwed.size()) {
-                continue;
-            }
-            f32& owed = m_sim.critterExperienceOwed[static_cast<usize>(player)];
-            owed += loss.experience;
-            const auto whole = static_cast<s32>(std::floor(owed));
-            if (whole > 0 || loss.killed) {
-                owed -= static_cast<f32>(whole);
-                host.award(player, whole, loss.killed);
-            }
+        } else {
+            awardCombatLoss(loss, players, m_sim.critterExperienceOwed, host);
         }
     }
 }

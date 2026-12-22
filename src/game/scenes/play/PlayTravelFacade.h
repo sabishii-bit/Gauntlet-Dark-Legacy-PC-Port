@@ -190,12 +190,12 @@ public:
     bool beginChallenge(s32 index, s32 seconds, std::span<const usize> coins) {
         return m_challenge.begin(index, seconds, coins);
     }
-    bool beginChallengeClock(s32 rewardClass, f32 duration) {
-        return m_challenge.beginClock(rewardClass, duration);
+    bool beginChallengeClock(s32 rewardClass, f32 duration, bool countOpening) {
+        return m_challenge.beginClock(rewardClass, duration, countOpening);
     }
     bool collectChallengeCoin(usize item) { return m_challenge.collect(item); }
     auto stepChallenge(f32 seconds) { return m_challenge.step(seconds); }
-    auto chargeChallenge(f32 seconds) { return m_challenge.charge(seconds); }
+    void holdChallenge(f32 seconds) { m_challenge.holdOpening(seconds); }
     const SwitchCutscene& switchCutscene() const { return m_switchCutscene; }
     void clearCutscene() { m_switchCutscene.clear(); }
     void advanceCutscene(s32 ticks) {

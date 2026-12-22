@@ -60,6 +60,13 @@ std::vector<ImportedClassUnlock> LegendsLevel::takeClassUnlocks() {
     return std::exchange(m_classUnlocks, {});
 }
 
+u16 LegendsLevel::heldClasses(const CharacterSave& save) const {
+    if (m_secretClasses) {
+        return LegendsDreamcastSecretClassStrategy::earnedBy(save);
+    }
+    return m_coinRoom ? m_coinRoom->held(save) : 0;
+}
+
 bool LegendsLevel::mayUnlockClasses() const {
     return (m_coinRoom != nullptr && m_coinRoom->unlockable() != 0) ||
            (m_secretClasses && m_secretClasses->mayUnlock());
@@ -147,7 +154,11 @@ bool LegendsLevel::adviseCarryLimit(std::span<PlayerActor* const> players) {
             return false;
         }
         m_pickups.push_back({.player = actor->player(),
+                             .offer = {},
+                             .name = {},
+                             .taking = {},
                              .scrollPages = {*text},
+                             .helpText = {},
                              .scrollStyle = LegendsDialogue::advice(actor->save().color)});
         return true;
     }

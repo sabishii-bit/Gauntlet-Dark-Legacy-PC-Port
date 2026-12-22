@@ -5,10 +5,12 @@
 #include <format>
 
 #include "engine/core/Log.h"
+#include "engine/core/Types.h"
 #include "engine/io/AssetLocator.h"
 #include "engine/io/File.h"
 #include "engine/math/PortableMath.h"
 
+#include "expansions/dreamcast/audio/LegendsDreamcastBossSpeech.h"
 #include "expansions/dreamcast/formats/LegendsDreamcastTexture.h"
 #include "game/widgets/ScrollBox.h"
 
@@ -197,7 +199,8 @@ std::vector<std::string> LegendsDreamcastBossVisit::pages(usize group) const {
     return result;
 }
 
-LegendsDreamcastBossCeremony::Events LegendsDreamcastBossVisit::update(f32 seconds) {
+LegendsDreamcastBossCeremony::Events LegendsDreamcastBossVisit::update(f32 seconds,
+                                                                       std::vector<u32>* recorded) {
     LegendsDreamcastBossCeremony::Events result;
     if (!std::isfinite(seconds) || seconds <= 0 || seconds > 1) {
         return result;
@@ -212,11 +215,22 @@ LegendsDreamcastBossCeremony::Events LegendsDreamcastBossVisit::update(f32 secon
     m_tickFraction += static_cast<f64>(seconds) * 60;
     while (m_tickFraction >= 1) {
         m_tickFraction -= 1;
-        const bool speaking =
-            m_output != nullptr && (!m_voices.empty() || m_output->isPlaying(m_voice));
+        if (m_speechTicks > 0) {
+            --m_speechTicks;
+        }
+        const bool speaking = m_simulationAudio
+                                  ? m_speechTicks > 0
+                                  : m_output && (!m_voices.empty() || m_output->isPlaying(m_voice));
         const auto event = m_state.step(1, pages(m_state.groupIndex()), speaking);
         if (event.voice) {
-            m_voices.push_back(*event.voice);
+            if (recorded) {
+                recorded->push_back(*event.voice);
+            } else {
+                m_voices.push_back(*event.voice);
+            }
+            if (m_simulationAudio) {
+                m_speechTicks += dreamcastBossVoiceTicks(*event.voice);
+            }
         }
         if (event.turnToNextPlayer && !m_players.empty()) {
             m_facingPlayer = (m_facingPlayer + 1) % m_players.size();
@@ -257,11 +271,13 @@ LegendsDreamcastBossCeremony::Events LegendsDreamcastBossVisit::update(f32 secon
     return result;
 }
 
-void LegendsDreamcastBossVisit::playSounds(SoundPlayer& output, LegendsDreamcastSounds& bank) {
+void LegendsDreamcastBossVisit::playSounds(SoundPlayer& output, LegendsDreamcastSounds& bank,
+                                           std::span<const u32> confirmed) {
     if (m_output && m_output != &output) {
         stopSounds();
     }
     m_output = &output;
+    m_voices.insert(m_voices.end(), confirmed.begin(), confirmed.end());
     while (!m_voices.empty() && !output.isPlaying(m_voice)) {
         m_voice = bank.play(output, m_voices.front());
         m_voices.pop_front();

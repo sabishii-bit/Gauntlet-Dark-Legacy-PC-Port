@@ -13,6 +13,7 @@
 
 #include "engine/io/ByteReader.h"
 #include "engine/io/File.h"
+#include "engine/io/NativeStateDigest.h"
 #include "engine/math/PortableMath.h"
 
 #include "TestSupport.h"
@@ -24,6 +25,24 @@ using namespace gdl;
 using namespace gdl::game;
 
 constexpr f32 kTick = 1.0f / 30;
+
+LegendsProgress withRunes(u64 mask) {
+    LegendsProgress progress;
+    progress.runestones = mask;
+    return progress;
+}
+
+LegendsProgress withShards(u64 mask) {
+    LegendsProgress progress;
+    progress.shards = mask;
+    return progress;
+}
+
+LegendsProgress withObelisks(u64 mask) {
+    LegendsProgress progress;
+    progress.obelisks = mask;
+    return progress;
+}
 
 /** Sumner's WIZMOVES headers: REDY loops; rate 16 is a frame an update, ODOR's 32 half. */
 std::vector<LegendsTowerCeremony::Sequence> nativeSequences() {
@@ -121,6 +140,42 @@ TEST_CASE("N64 active podium state dispatches the six-choice Sumner menu with it
         CHECK(word(options + static_cast<u32>(i) * 32 + 4) == kActions[i]);
     }
     CHECK(word(options + 6 * 32) == 0xffffffffU);
+}
+
+TEST_CASE("The same Tower ceremony cut retains different return shots in rollback agreement",
+          "[legends][tower-ceremony][legends-rewind]") {
+    const auto signature = [](const LegendsTowerCeremony& state) {
+        NativeStateDigest digest;
+        digest.value(state);
+        REQUIRE(digest.good());
+        return digest.finish();
+    };
+    const auto after = withObelisks(7);
+    auto left = nativeCeremony();
+    left.begin({}, after);
+    auto right = left;
+    left.start(WorldCamera{.position = {-10, 15, 25}}, {}, {});
+    right.start(WorldCamera{.position = {10, 15, 25}}, {}, {});
+    ticks(left, 2);
+    ticks(right, 2);
+    REQUIRE(left.active());
+    REQUIRE(left.camera() == right.camera());
+    CHECK(signature(left) != signature(right));
+    auto replay = left;
+    for (s32 i = 0; i < 1000 && left.active(); ++i) {
+        left.update(kTick);
+        replay.update(kTick);
+        static_cast<void>(left.takeSounds());
+        static_cast<void>(left.camera(.25f));
+    }
+    REQUIRE_FALSE(left.active());
+    CHECK(signature(left) == signature(replay));
+    ticks(left, 1);
+    ticks(replay, 1);
+    REQUIRE(left.takeLookDown());
+    CHECK(signature(left) != signature(replay));
+    REQUIRE(replay.takeLookDown());
+    CHECK(signature(left) == signature(replay));
 }
 
 TEST_CASE("N64 Tower setup presents one new piece of each kind and leaves the rest for later",
@@ -297,9 +352,7 @@ TEST_CASE("N64 ending ceremony follows the pieces the party brought and lacks no
           "[legends][tower-ceremony][ending]") {
     // With a new stone the dispatcher takes the rune first and the ending last.
     auto value = nativeCeremony();
-    LegendsProgress after;
-    after.runestones = 1;
-    value.begin({}, after);
+    value.begin({}, withRunes(1));
     value.queueEnding();
     REQUIRE(value.entries().size() == 2);
     CHECK(value.entries()[0].kind == LegendsTowerCeremony::Kind::Rune);
@@ -320,9 +373,7 @@ TEST_CASE("N64 ending ceremony follows the pieces the party brought and lacks no
 TEST_CASE("N64 runestone ceremony uses its recorded flight and restores control after its camera",
           "[legends][tower-ceremony][assets]") {
     auto value = ceremony();
-    LegendsProgress now;
-    now.runestones = 1;
-    value.begin({}, now);
+    value.begin({}, withRunes(1));
     WorldCamera original;
     original.position = {20, 30, 40};
     original.pitch = .4f;
@@ -373,9 +424,7 @@ TEST_CASE("N64 runestone ceremony uses its recorded flight and restores control 
 TEST_CASE("N64 runestone ceremony runs e086239c's clock after the dispatcher selects it",
           "[legends][tower-ceremony]") {
     auto value = nativeCeremony();
-    LegendsProgress now;
-    now.runestones = 1;
-    value.begin({}, now);
+    value.begin({}, withRunes(1));
     REQUIRE(value.entries().size() == 1);
     CHECK_FALSE(value.entries()[0].completesRunes);
     // start() is dispatcher case 0 with its pass, REDY held at frame 0; tick n below is the
@@ -430,9 +479,7 @@ TEST_CASE("N64 REDY after MKRU plays once and the ready loop wraps without e0860
     // 175, so 176 selects nothing and 177 plans the return. Frames on 175 to 178:
     const auto readyFrames = [](s32 frames, bool repeats) {
         auto value = nativeCeremony({{"REDY", frames, 1.0f / 30, repeats}});
-        LegendsProgress now;
-        now.runestones = 1;
-        value.begin({}, now);
+        value.begin({}, withRunes(1));
         value.start({}, {}, {});
         ticks(value, 174);
         std::array<f32, 4> shown{};
@@ -454,11 +501,7 @@ TEST_CASE("N64 REDY after MKRU plays once and the ready loop wraps without e0860
 TEST_CASE("N64 runestone completing thirteen returns on the update after it lands",
           "[legends][tower-ceremony]") {
     auto value = nativeCeremony();
-    LegendsProgress before;
-    before.runestones = 0x1ffe;
-    LegendsProgress after;
-    after.runestones = 0x1fff;
-    value.begin(before, after);
+    value.begin(withRunes(0x1ffe), withRunes(0x1fff));
     REQUIRE(value.entries().size() == 1);
     CHECK(value.entries()[0].completesRunes);
     value.start({}, {}, {});
@@ -473,10 +516,8 @@ TEST_CASE("N64 runestone completing thirteen returns on the update after it land
 TEST_CASE("N64 Tower return places only the lowest new runestone and leaves the other undrawn",
           "[legends][tower-ceremony]") {
     auto value = nativeCeremony();
-    LegendsProgress before;
-    before.runestones = 1;
-    LegendsProgress after;
-    after.runestones = 0b111;
+    const auto before = withRunes(1);
+    const auto after = withRunes(0b111);
     value.begin(before, after);
     // e0862220 breaks at the lowest new stone; the dispatcher runs its script once.
     REQUIRE(value.entries().size() == 1);
@@ -501,8 +542,7 @@ TEST_CASE("N64 Tower return places only the lowest new runestone and leaves the 
 TEST_CASE("N64 Tower ceremony views carry the party's Tower pieces and none of its records",
           "[legends][tower-ceremony]") {
     // The adapter takes these views on every update, so they copy only what the Tower draws.
-    LegendsProgress before;
-    before.runestones = 1;
+    const auto before = withRunes(1);
     LegendsProgress after = before;
     after.runestones = 0b11;
     after.shards = 0b10;
@@ -532,10 +572,8 @@ TEST_CASE("N64 Tower ceremony views carry the party's Tower pieces and none of i
 TEST_CASE("N64 thirteen stones made by two new ones open the rune portal as the first settles",
           "[legends][tower-ceremony]") {
     auto value = nativeCeremony();
-    LegendsProgress before;
-    before.runestones = 0x1ffc;
-    LegendsProgress after;
-    after.runestones = 0x1fff;
+    const auto before = withRunes(0x1ffc);
+    const auto after = withRunes(0x1fff);
     value.begin(before, after);
     // e0862220 sets e086af00 from the seen and new stones together.
     REQUIRE(value.entries().size() == 1);
@@ -556,8 +594,7 @@ TEST_CASE("N64 thirteen stones made by two new ones open the rune portal as the 
 
 TEST_CASE("N64 runestone ceremony releases the stone at frame 14 of whatever Sumner plays",
           "[legends][tower-ceremony]") {
-    LegendsProgress now;
-    now.runestones = 1;
+    const auto now = withRunes(1);
     SECTION("MKRU is absent") {
         // e002f708 finds no MKRU on 52 and e0860d1c restarts REDY in that update; e086239c's
         // release test sees REDY's frame 14 on 67, so the flight shows from 68.
@@ -598,9 +635,7 @@ TEST_CASE("N64 runestone ceremony releases the stone at frame 14 of whatever Sum
 
 TEST_CASE("N64 door ceremony runs e0865c98's counts", "[legends][tower-ceremony]") {
     auto value = nativeCeremony();
-    LegendsProgress now;
-    now.obelisks = 7;
-    value.begin({}, now);
+    value.begin({}, withObelisks(7));
     REQUIRE(value.entries().size() == 1);
     value.start({}, {}, {});
     for (s32 tick = 1; tick <= 358; ++tick) {
@@ -643,8 +678,7 @@ TEST_CASE("N64 door ceremony runs e0865c98's counts", "[legends][tower-ceremony]
 
 TEST_CASE("N64 door ceremony lets REDY carry the door past a short or absent ODOR",
           "[legends][tower-ceremony]") {
-    LegendsProgress now;
-    now.obelisks = 7;
+    const auto now = withObelisks(7);
     SECTION("ODOR ends short of frame 19") {
         // An 18-frame ODOR holds at 15, sounds 0x6e and ends at frame 17 on 252. Case 6 reads
         // whatever Sumner plays, so the REDY that e0860d1c starts on 253 holds at 15 and
@@ -707,11 +741,7 @@ TEST_CASE("N64 Tower return opens only the new door e08653bc ranks first",
     for (const auto& visit : kReturns) {
         CAPTURE(visit.after);
         auto value = nativeCeremony();
-        LegendsProgress before;
-        before.obelisks = visit.before;
-        LegendsProgress after;
-        after.obelisks = visit.after;
-        value.begin(before, after);
+        value.begin(withObelisks(visit.before), withObelisks(visit.after));
         // e08653bc's last assignment wins; the doors it does not select get no script.
         REQUIRE(value.entries().size() == 1);
         CHECK(value.entries()[0].kind == LegendsTowerCeremony::Kind::Door);
@@ -720,9 +750,7 @@ TEST_CASE("N64 Tower return opens only the new door e08653bc ranks first",
     }
     // The Castle door opens on a lone door's clock, the other three open throughout.
     auto value = nativeCeremony();
-    LegendsProgress after;
-    after.obelisks = 0xff;
-    value.begin({}, after);
+    value.begin({}, withObelisks(0xff));
     value.start({}, {}, {});
     for (s32 tick = 1; tick <= 358; ++tick) {
         CAPTURE(tick);
@@ -737,12 +765,9 @@ TEST_CASE("N64 ceremonies hand back where retail would wait for a frame no gestu
     SECTION("no gestures are bound") {
         // The rune's release test and the door's case 6 see only an ended gesture and move
         // on at once; the shard's cases wait for no frame.
-        LegendsProgress rune;
-        rune.runestones = 1;
-        LegendsProgress door;
-        door.obelisks = 7;
-        LegendsProgress shard;
-        shard.shards = 1;
+        const auto rune = withRunes(1);
+        const auto door = withObelisks(7);
+        const auto shard = withShards(1);
         struct Visit {
             std::string_view kind;
             LegendsProgress after;
@@ -767,9 +792,7 @@ TEST_CASE("N64 ceremonies hand back where retail would wait for a frame no gestu
         // After an 18-frame ODOR, an 18-frame REDY loop holds at 15, then wraps from 17 on 321
         // without passing 19; 322 sees the wrap and the door goes on 323.
         auto value = nativeCeremony({{"ODOR", 18, 1.0f / 15}, {"REDY", 18, 1.0f / 30, true}});
-        LegendsProgress now;
-        now.obelisks = 7;
-        value.begin({}, now);
+        value.begin({}, withObelisks(7));
         value.start({}, {}, {});
         for (s32 tick = 1; tick <= 422; ++tick) {
             CAPTURE(tick);
@@ -786,9 +809,7 @@ TEST_CASE("N64 ceremonies hand back where retail would wait for a frame no gestu
 TEST_CASE("N64 shard ceremony runs e0863440's counts and keeps REDY cycling",
           "[legends][tower-ceremony]") {
     auto value = nativeCeremony();
-    LegendsProgress now;
-    now.shards = 1;
-    value.begin({}, now);
+    value.begin({}, withShards(1));
     value.start({}, {}, {});
     for (s32 tick = 1; tick <= 260; ++tick) {
         CAPTURE(tick);
@@ -822,10 +843,8 @@ TEST_CASE("N64 shard ceremony runs e0863440's counts and keeps REDY cycling",
 
 TEST_CASE("N64 last shard reveals the window on case 9's counts", "[legends][tower-ceremony]") {
     auto value = nativeCeremony();
-    LegendsProgress before;
-    before.shards = 7;
-    LegendsProgress after;
-    after.shards = 15;
+    const auto before = withShards(7);
+    const auto after = withShards(15);
     value.begin(before, after);
     value.start({}, {}, {});
     CHECK_FALSE(value.cathedralBeamShown());
@@ -845,7 +864,7 @@ TEST_CASE("N64 last shard reveals the window on case 9's counts", "[legends][tow
     }
     CHECK(value.cathedralBeamAlpha() == 1);
     // e0862fc4 leaves a completed window's beam shown through later ceremonies.
-    const LegendsProgress window = after;
+    const LegendsProgress& window = after;
     LegendsProgress rune = window;
     rune.runestones = 1;
     value.begin(window, rune);
@@ -862,8 +881,7 @@ TEST_CASE("N64 last shard reveals the window on case 9's counts", "[legends][tow
 TEST_CASE("N64 Tower return installs only the highest new shard and keeps the other pane hidden",
           "[legends][tower-ceremony]") {
     auto value = nativeCeremony();
-    LegendsProgress after;
-    after.shards = 0b0101;
+    const auto after = withShards(0b0101);
     value.begin({}, after);
     // e0863364 keeps the highest new shard; the dispatcher runs its script once.
     REQUIRE(value.entries().size() == 1);
@@ -884,10 +902,8 @@ TEST_CASE("N64 Tower return installs only the highest new shard and keeps the ot
 TEST_CASE("N64 window made by two new shards still turns to its reveal",
           "[legends][tower-ceremony]") {
     auto value = nativeCeremony();
-    LegendsProgress before;
-    before.shards = 0b0011;
-    LegendsProgress after;
-    after.shards = 0b1111;
+    const auto before = withShards(0b0011);
+    const auto after = withShards(0b1111);
     value.begin(before, after);
     // e0863364 sets e086ae04 from the seen and new shards together.
     REQUIRE(value.entries().size() == 1);
@@ -947,9 +963,7 @@ TEST_CASE("N64 ceremony camera orbits the party's midpoint with Sumner and retur
     // Without the overlay Sumner and the shard point stand at the origin. The views are
     // game.bin's channels (e007cdf0, e007d774) and e007db00's build worked through in float32.
     auto value = nativeCeremony();
-    LegendsProgress now;
-    now.shards = 1;
-    value.begin({}, now);
+    value.begin({}, withShards(1));
     WorldCamera original;
     original.position = {20, 30, 40};
     original.pitch = .4f;
@@ -1013,12 +1027,9 @@ TEST_CASE("N64 ceremony's cut shows on the update a script first steps the camer
     original.position = {20, 30, 40};
     original.pitch = .4f;
     original.yaw = .8f;
-    LegendsProgress rune;
-    rune.runestones = 1;
-    LegendsProgress door;
-    door.obelisks = 7;
-    LegendsProgress shard;
-    shard.shards = 1;
+    const auto rune = withRunes(1);
+    const auto door = withObelisks(7);
+    const auto shard = withShards(1);
     for (const auto& [now, cutTick] :
          {std::pair{rune, 1}, std::pair{door, 1}, std::pair{shard, 2}}) {
         CAPTURE(cutTick);
@@ -1050,9 +1061,7 @@ TEST_CASE("N64 ceremony shots orbit the party's midpoint with Sumner at Tower.bi
     original.yaw = .8f;
     {
         auto value = ceremony();
-        LegendsProgress now;
-        now.runestones = 1;
-        value.begin({}, now);
+        value.begin({}, withRunes(1));
         value.start(original, {}, party);
         ticks(value, 1);
         checkView(value.camera(), {-21.75f, 15, -24.7403793f}, .3546215f, 1.02798545f);
@@ -1067,8 +1076,7 @@ TEST_CASE("N64 ceremony shots orbit the party's midpoint with Sumner at Tower.bi
         }
         return value.camera();
     };
-    LegendsProgress now;
-    now.runestones = 1;
+    const auto now = withRunes(1);
     checkView(settled({}, now), {.75f, 12.6785479f, -38.9392319f}, .144025818f, .0141662396f);
     // Doors in LegendsTowerProgress order: Town, Castle, Ice and Battlefield.
     struct Shot {
@@ -1083,18 +1091,14 @@ TEST_CASE("N64 ceremony shots orbit the party's midpoint with Sumner at Tower.bi
          {{.75f, 12.6785488f, -38.9392319f}, .138238087f, -.00893479772f}}};
     for (usize i = 0; i < doors.size(); ++i) {
         CAPTURE(i);
-        LegendsProgress opened;
-        opened.obelisks = LegendsTowerProgress::kDoorObelisks[i];
+        const auto opened = withObelisks(LegendsTowerProgress::kDoorObelisks[i]);
         checkView(settled({}, opened), doors[i].eye, doors[i].pitch, doors[i].yaw);
     }
-    LegendsProgress shard;
-    shard.shards = 1;
+    const auto shard = withShards(1);
     checkView(settled({}, shard), {.750002563f, 5.20944595f, 17.7942314f}, -.157120496f,
               -3.12945604f);
-    LegendsProgress seen;
-    seen.shards = 7;
-    LegendsProgress window;
-    window.shards = 15;
+    const auto seen = withShards(7);
+    const auto window = withShards(15);
     checkView(settled(seen, window), {.750002861f, 18.9858017f, 21.16716f}, .166997686f,
               -3.13008428f);
 }
@@ -1133,9 +1137,7 @@ TEST_CASE("N64 ceremony's party faces Sumner where Tower.bin stands him",
 TEST_CASE("N64 shard gesture cannot install the piece before its animation completes",
           "[legends][tower-ceremony][assets]") {
     auto value = ceremony();
-    LegendsProgress now;
-    now.shards = 1;
-    value.begin({}, now);
+    value.begin({}, withShards(1));
     value.start({}, {}, {});
     ticks(value, 93);
     CHECK(value.displayedProgress().shards == 0);
@@ -1160,9 +1162,7 @@ TEST_CASE("N64 shard pane fades in through the native wrapped transparency bytes
     LegendsTowerCeremony value;
     value.bindSequences(
         {{"REDY", 50, 1.0f / 30, true}, {"SHD1", 45, 1.0f / 30}, {"SHDR", 30, 1.0f / 30}});
-    LegendsProgress now;
-    now.shards = 1;
-    value.begin({}, now);
+    value.begin({}, withShards(1));
     value.start({}, {}, {});
     ticks(value, 94 + 45); // SHD1 starts on tick 94; its end is read 45 updates on
     REQUIRE(value.displayedProgress().shards == 1);
@@ -1211,11 +1211,7 @@ TEST_CASE("N64 shard pane fades in through the native wrapped transparency bytes
 TEST_CASE("N64 last shard queues the completed window's caption pair after its own",
           "[legends][tower-ceremony][assets]") {
     auto value = ceremony();
-    LegendsProgress old;
-    old.shards = 7;
-    LegendsProgress now = old;
-    now.shards = 15;
-    value.begin(old, now);
+    value.begin(withShards(7), withShards(15));
     value.start({}, {}, {});
     std::vector<u32> shown;
     for (s32 i = 0; i < 2000 && value.active(); ++i) {
@@ -1233,11 +1229,7 @@ TEST_CASE("N64 ceremony captions run e086098c's clock on script and return updat
           "[legends][tower-ceremony][assets]") {
     auto value = ceremony();
     value.bindSequences(nativeSequences());
-    LegendsProgress old;
-    old.shards = 7;
-    LegendsProgress now = old;
-    now.shards = 15;
-    value.begin(old, now);
+    value.begin(withShards(7), withShards(15));
     value.start({}, {}, {});
     CHECK_FALSE(value.caption());
     // Each caption is removed on its 91st update and the next shows from the update after;
@@ -1271,9 +1263,7 @@ TEST_CASE("N64 door ceremony captions run e086098c's clock from the select updat
           "[legends][tower-ceremony][assets]") {
     auto value = ceremony();
     value.bindSequences(nativeSequences());
-    LegendsProgress now;
-    now.obelisks = 7;
-    value.begin({}, now);
+    value.begin({}, withObelisks(7));
     value.start({}, {}, {});
     // e0865c98 queues the door's pair in the select update (tick 1); each caption shows from
     // its first caption update and goes on its 91st.
@@ -1296,9 +1286,7 @@ TEST_CASE("N64 door ceremony captions run e086098c's clock from the select updat
 TEST_CASE("N64 gate animation holds the staff spell before releasing the actual door",
           "[legends][tower-ceremony][assets]") {
     auto value = ceremony();
-    LegendsProgress now;
-    now.obelisks = 7;
-    value.begin({}, now);
+    value.begin({}, withObelisks(7));
     value.start({}, {}, {});
     ticks(value, 48);
     CHECK(value.gesture() == "STRT");
@@ -1430,12 +1418,9 @@ TEST_CASE("N64 Sumner turns toward the party until a shot and then toward its fo
         s32 shot;     ///< the rune's time 20, the door's and shard's case 2 after their opening
         s32 handBack; ///< the update control returns
     };
-    LegendsProgress rune;
-    rune.runestones = 1;
-    LegendsProgress door;
-    door.obelisks = 7;
-    LegendsProgress shard;
-    shard.shards = 1;
+    const auto rune = withRunes(1);
+    const auto door = withObelisks(7);
+    const auto shard = withShards(1);
     const std::array<Visit, 3> visits{
         {{"rune", rune, 21, 232}, {"door", door, 42, 358}, {"shard", shard, 43, 260}}};
     for (const auto& visit : visits) {
@@ -1486,9 +1471,7 @@ TEST_CASE("N64 ceremony holds the party from its cut and gives back each heading
     const Vec3 feet{-3, 0, 4};
     // Nothing is held before a ceremony is queued.
     CHECK_FALSE(value.hold(0, feet, .5f));
-    LegendsProgress now;
-    now.runestones = 1;
-    value.begin({}, now);
+    value.begin({}, withRunes(1));
     // Queued, a seat's first hold keeps the heading it stands at before the cut turns it, its
     // record's +0xa8; the holds after it, the party turned to Sumner already, keep that one.
     CHECK_FALSE(value.hold(0, feet, .5f));
@@ -1534,9 +1517,7 @@ TEST_CASE("N64 Sumner turns to the party and Tower.bin's foci and back onto his 
     constexpr f32 kAngleBits = 1e-6f;
     {
         auto value = ceremony();
-        LegendsProgress now;
-        now.runestones = 1;
-        value.begin({}, now);
+        value.begin({}, withRunes(1));
         CHECK(value.sumnerYaw() == rest);
         value.start({}, {}, party);
         ticks(value, 1);
@@ -1593,12 +1574,10 @@ TEST_CASE("N64 Sumner turns to the party and Tower.bin's foci and back onto his 
     constexpr std::array<f32, 4> kDoors{.958643854f, 4.29416466f, -.803577960f, .112727612f};
     for (usize i = 0; i < kDoors.size(); ++i) {
         CAPTURE(i);
-        LegendsProgress opened;
-        opened.obelisks = LegendsTowerProgress::kDoorObelisks[i];
+        const auto opened = withObelisks(LegendsTowerProgress::kDoorObelisks[i]);
         CHECK(settled(opened) == Catch::Approx(kDoors[i]).margin(kAngleBits * 10));
     }
-    LegendsProgress shard;
-    shard.shards = 1;
+    const auto shard = withShards(1);
     CHECK(settled(shard) == Catch::Approx(2.97644401f).margin(kAngleBits * 10));
 }
 
@@ -1607,9 +1586,7 @@ TEST_CASE("N64 ceremony turns the held party to Tower.bin's foci and back at its
     // Two players at tower2's entrance, held from the visit's opening with the headings they
     // came in at; the facings are Tower.bin's turn in float32 worked apart from this code.
     auto value = ceremony();
-    LegendsProgress now;
-    now.runestones = 1;
-    value.begin({}, now);
+    value.begin({}, withRunes(1));
     const std::array<Vec3, 2> feet{Vec3{-6, 0, -16}, Vec3{-3, 0, -15}};
     constexpr std::array<f32, 2> kArrival{0, .5f};
     for (usize seat = 0; seat < feet.size(); ++seat) {
@@ -1651,9 +1628,7 @@ TEST_CASE("N64 Sumner's staff shrinks away over the second after the hand-back",
     // after the hand-back, thins the staff from the 21st and reaches 1 on the 30th.
     {
         auto value = nativeCeremony();
-        LegendsProgress now;
-        now.runestones = 1;
-        value.begin({}, now);
+        value.begin({}, withRunes(1));
         value.start({}, {}, {});
         ticks(value, 232 + 20);
         CHECK(value.staffScale() == Vec3{1, 1, std::bit_cast<f32>(0x3eaaaaa6U)});
@@ -1675,9 +1650,7 @@ TEST_CASE("N64 Sumner's staff shrinks away over the second after the hand-back",
         CAPTURE(steps);
         auto value = nativeCeremony();
         CHECK_FALSE(value.staffVisible());
-        LegendsProgress now;
-        now.runestones = 1;
-        value.begin({}, now);
+        value.begin({}, withRunes(1));
         value.start({}, {}, {});
         const auto step = [&] {
             for (s32 i = 0; i < steps; ++i) {

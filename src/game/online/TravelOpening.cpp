@@ -18,6 +18,7 @@ constexpr u8 kArriving = 1;
 constexpr u8 kPosition = 2;
 constexpr u8 kYaw = 4;
 constexpr u8 kBeaten = 8;
+constexpr u8 kReturn = 16;
 constexpr u8 kFallen = 1;
 constexpr u8 kCheckpoint = 2;
 constexpr u8 kGod = 4;
@@ -92,10 +93,11 @@ bool readMember(ByteReader& reader, PartyMember& member, ConsoleCheats& cheats) 
 
 std::optional<std::vector<u8>> TravelOpening::encode(u64 epoch, u32 scene,
                                                      std::span<const PartyMember> continuing,
-                                                     const PlayOptions& options,
-                                                     f32 stopTimeTotal) {
+                                                     const PlayOptions& options, f32 stopTimeTotal,
+                                                     const ExpansionStages::Arrival& arrival) {
     if (epoch == 0 || scene == 0 || scene > 65535 || continuing.empty() ||
-        continuing.size() > PlayOptions::kSeats || !valid(options, stopTimeTotal)) {
+        continuing.size() > PlayOptions::kSeats || !valid(options, stopTimeTotal) ||
+        !arrival.validFor(scene)) {
         return std::nullopt;
     }
     std::vector<u8> bytes;
@@ -107,7 +109,15 @@ std::optional<std::vector<u8>> TravelOpening::encode(u64 epoch, u32 scene,
     writer.writeU8(static_cast<u8>(options.arrivalWorld));
     writer.writeU8(static_cast<u8>((options.arriving ? kArriving : 0) |
                                    (options.position ? kPosition : 0) | (options.yaw ? kYaw : 0) |
-                                   (options.beaten ? kBeaten : 0)));
+                                   (options.beaten ? kBeaten : 0) |
+                                   (arrival.from != 0 ? kReturn : 0)));
+    if (arrival.from != 0) {
+        writer.writeU32(arrival.from);
+        writer.writeU64(arrival.obelisks);
+        writer.writeU64(arrival.runestones);
+        writer.writeU64(arrival.shards);
+        writer.writeU8(arrival.ending ? 1 : 0);
+    }
     if (options.position) {
         writer.writeF32(options.position->x);
         writer.writeF32(options.position->y);
@@ -148,8 +158,8 @@ std::optional<std::vector<u8>> TravelOpening::record(const MatchContext& context
     if (!context.valid() || (count && (*count < 1 || *count > 4))) {
         return {};
     }
-    const auto transient =
-        encode(context.epoch, context.scene, opening.members, options, opening.stopTimeTotal);
+    const auto transient = encode(context.epoch, context.scene, opening.members, options,
+                                  opening.stopTimeTotal, opening.arrival);
     if (!transient) {
         return {};
     }
@@ -262,8 +272,21 @@ TravelOpening::decode(std::span<const u8> bytes, const MatchContext& context, u8
         options.welcome = false;
         options.arrivalWorld = reader.readU8();
         const u8 flags = reader.readU8();
-        if (flags > (kArriving | kPosition | kYaw | kBeaten)) {
+        if (flags > (kArriving | kPosition | kYaw | kBeaten | kReturn)) {
             return std::nullopt;
+        }
+        if ((flags & kReturn) != 0) {
+            auto& visit = result.arrival;
+            visit.from = reader.readU32();
+            visit.obelisks = reader.readU64();
+            visit.runestones = reader.readU64();
+            visit.shards = reader.readU64();
+            const u8 ending = reader.readU8();
+            visit.ending = ending != 0;
+            if (visit.from == 0 || ending > 1 || !visit.validFor(context.scene) ||
+                ExpansionStages::sceneId(level) != context.scene) {
+                return std::nullopt;
+            }
         }
         options.arriving = (flags & kArriving) != 0;
         if ((flags & kPosition) != 0) {

@@ -41,6 +41,7 @@ public:
     ~LegendsDialogue() override = default;
     bool load(RenderDevice& device, const std::filesystem::path& nativeRoot);
     const TextPainter& text() const override { return m_text; }
+    bool burnBackdrop(const DialoguePage& page, Image& image, Rect& area) const override;
     const MenuTextures* menuTextures() const override { return &m_menuTextures; }
     std::optional<MenuDefinition> nativeTopics(std::string_view title,
                                                std::span<const MenuItem> topics) const override;
@@ -71,7 +72,11 @@ private:
     /** The share of the scroll's width left unpainted at its worse side, over the rows between
      * the shares `top` and `bottom` of its height; a half where nothing is painted at all. */
     f32 unpaintedShare(f32 top, f32 bottom) const;
-    const Texture& scrollOf(s32 tint) const;
+    struct ScrollArt {
+        std::unique_ptr<Texture> texture;
+        Image image;
+    };
+    const ScrollArt& scrollOf(s32 tint) const;
 
     /** The first and last columns a row of the scroll's picture paints. */
     struct PaintedRow {
@@ -84,8 +89,8 @@ private:
     BitmapFont m_titleFont;
     std::unique_ptr<Texture> m_fontSheet;
     std::unique_ptr<Texture> m_titleFontSheet;
-    std::unique_ptr<Texture> m_scroll;
-    std::array<std::unique_ptr<Texture>, 4> m_tintedScrolls;
+    ScrollArt m_scroll;
+    std::array<ScrollArt, 4> m_tintedScrolls;
     std::vector<PaintedRow> m_scrollPaint; ///< a row of the scroll's picture each
     s32 m_scrollColumns = 0;
     TextPainter m_text;

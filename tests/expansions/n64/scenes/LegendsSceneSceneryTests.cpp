@@ -2,15 +2,17 @@
 #include <array>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <string>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/core/Types.h"
 #include "engine/io/File.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
-#include "expansions/shared/scenes/LegendsLevel.h"
 #include "expansions/shared/scenes/LegendsPreview.h"
 #include "expansions/shared/scenes/LegendsTraversal.h"
 
@@ -87,6 +89,55 @@ TEST_CASE("Dagger Peak shootwalls reveal all three native pressure switches and 
         CHECK(scene->worldObjectOffset(targetIndex).y ==
               Approx(static_cast<f32>(plate.secondEndpoint) * .1f));
     }
+}
+
+TEST_CASE("Desecrated Temple exit artwork and contact descend on the altar lift",
+          "[legends][native-scenery][portals][assets]") {
+    const auto directory =
+        test::dataDirectory().parent_path() / "assets/n64/extracted/levels/boss1";
+    if (!std::filesystem::is_regular_file(directory / "worlds.wad")) {
+        SKIP("Native N64 Legends extraction unavailable");
+    }
+    auto map = nativeMap(directory);
+    test::FakeRenderDevice device;
+    auto scene = LegendsSceneAdapter::load(device, LegendsPlatform::N64, directory, map);
+    const auto portals = scene->portals();
+    const auto exit = std::ranges::find(portals, "boss2", &formats::LegendsN64Portal::map);
+    REQUIRE(exit != portals.end());
+    const auto lift = std::ranges::find(map.objects, "ELEV1_869", &formats::LegendsMapObject::name);
+    REQUIRE(lift != map.objects.end());
+    const auto owner = static_cast<usize>(lift - map.objects.begin());
+    const Vec3 start = exit->position;
+    REQUIRE(start.y == Approx(15.2f));
+    const auto checkExit = [&] {
+        const Vec3 position = start + scene->worldObjectOffset(owner);
+        CHECK(glm::distance(exit->position, position) < .001f);
+        for (usize i = 0; i < scene->fixtureCount(); ++i) {
+            const auto anchor = scene->blendedFixtureAnchor(i);
+            if (anchor && glm::distance(*anchor, position) < .001f) {
+                return true;
+            }
+        }
+        return false;
+    };
+    REQUIRE(checkExit());
+    const std::array visitors{LegendsPortalVisitor{0, Vec3{0, 6.75f, -97.5f}}};
+    scene->touchSwitches(visitors);
+    scene->update(.5f);
+    REQUIRE(scene->worldObjectOffset(owner).y == Approx(-2));
+    CHECK(checkExit());
+    scene->update(1);
+    REQUIRE(scene->worldObjectOffset(owner).y == Approx(-4.5f));
+    CHECK(checkExit());
+    const std::array departing{LegendsPortalVisitor{0, Vec3{.25f, 10.5f, -194.75f}}};
+    std::optional<std::string> destination;
+    for (int tick = 0; tick < 180 && !destination; ++tick) {
+        scene->update(1.0f / 30);
+        destination = scene->tickPortals(departing, 1.0f / 30);
+    }
+    REQUIRE(destination);
+    CHECK(*destination == "boss2");
+    CHECK(checkExit());
 }
 
 TEST_CASE("Native surviving shootwalls submit a transient white material flash",

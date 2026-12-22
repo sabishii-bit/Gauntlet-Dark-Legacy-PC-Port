@@ -1,4 +1,5 @@
 #include <utility>
+#include <variant>
 
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
@@ -6,6 +7,7 @@
 #include "game/netplay/OnlineParty.h"
 #include "game/online/NativeOnlinePlayData.h"
 #include "game/party/PlayInput.h"
+#include "game/scenes/ClassUnlocks.h"
 
 namespace gdl::game {
 
@@ -166,6 +168,20 @@ NativeOnlinePlay::Phase NativeOnlinePlay::Data::updateFrame(const SessionInputs:
     for (const auto& action : result.actions) {
         if (!level->scene.dispatchOutput(action)) {
             return fail(Failure::Scene);
+        }
+        if (level->world.imported()) {
+            const auto* reward = std::get_if<PlayScene::UnlockClassesOutput>(&action.event.payload);
+            if (reward != nullptr) {
+                u16 known = unlocks ? unlocks->unlockedClasses() : 0;
+                for (auto& member : selection->localMembers()) {
+                    known |= member.save.classUnlock;
+                    member.save.classUnlock |= reward->mask;
+                }
+                const auto fresh = static_cast<u16>(reward->mask & ~known);
+                if (unlocks != nullptr && fresh != 0) {
+                    unlocks->unlockClasses(fresh);
+                }
+            }
         }
     }
     keepShopTrades(agreedTick());

@@ -90,6 +90,8 @@ std::string eventDigest(const PlayScene::OutputLedger::Journal& journal) {
                     if (profile) {
                         digest.bytes(*profile);
                     }
+                } else if constexpr (std::is_same_v<Value, play_records::ImportedSoundCommand>) {
+                    value.describe(digest);
                 } else {
                     digest.fields<1>(value);
                 }

@@ -1,18 +1,23 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <memory>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/core/Types.h"
 #include "engine/io/File.h"
+#include "engine/io/NativeStateDigest.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
 #include "expansions/dreamcast/formats/LegendsDreamcastTexture.h"
 #include "expansions/n64/formats/LegendsN64Texture.h"
+#include "expansions/n64/formats/LegendsN64Tower.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
 #include "expansions/shared/scenes/LegendsMapCatalog.h"
 #include "expansions/shared/scenes/LegendsSceneAdapter.h"
+#include "game/level/Chests.h"
 
 namespace {
 using namespace gdl;
@@ -98,6 +103,244 @@ TEST_CASE("Native Legends fixtures bind to the shared engine without exported as
     // A full console path ending in a separator still selects the same library scope.
     scene = LegendsSceneAdapter::load(device, platform, directory / "", map);
     CHECK(scene->fixtureCount() == fixtureCount);
+}
+
+NativeStateDigest::Digest fingerprint(const LegendsSceneAdapter& scene) {
+    NativeStateDigest state;
+    scene.appendSimulationDigest(state);
+    REQUIRE(state.good());
+    return state.finish();
+}
+
+TEST_CASE(
+    "Legends adapter rewind retains pending blasts but not playback and replays the same tick",
+    "[legends][scene-adapter][netplay][legends-rewind][assets]") {
+    const auto assets = test::dataDirectory().parent_path() / "assets";
+    std::filesystem::path directory;
+    LegendsPlatform platform = LegendsPlatform::N64;
+    SECTION("N64 Ice Domain") {
+        directory = assets / "n64/extracted/levels/ice1";
+    }
+    SECTION("Dreamcast Valley of Fire") {
+        directory = assets / "dreamcast/extracted/native/levels/levelb1";
+        platform = LegendsPlatform::Dreamcast;
+    }
+    if (!std::filesystem::is_directory(directory)) {
+        SKIP("native Legends extraction is not installed");
+    }
+    auto map = nativeMap(directory, platform);
+    test::FakeRenderDevice device;
+    auto scene = LegendsSceneAdapter::load(device, platform, directory, map);
+    const auto digest = [&] { return fingerprint(*scene); };
+    const auto targets = scene->containerTargets();
+    const auto barrel = std::ranges::find_if(targets, [](const LegendsContainerTarget& target) {
+        return target.breakable && target.nativeTrap;
+    });
+    REQUIRE(barrel != targets.end());
+    std::shared_ptr<LegendsSceneAdapter::Memento> slot;
+    const auto initial = digest();
+    scene->saveLocal(slot);
+    REQUIRE(slot);
+    REQUIRE(scene->canRestoreLocal(*slot));
+    const auto first = slot;
+    const auto strike = [&] {
+        REQUIRE(scene->strikeContainer(barrel->id, 100, 0, 0));
+        CHECK_FALSE(scene->strikeContainer(barrel->id, 100, 0, 0));
+    };
+    strike();
+    const auto armed = digest();
+    CHECK(armed != initial);
+    scene->saveLocal(slot);
+    REQUIRE(first != slot);
+    REQUIRE_FALSE(scene->takeSounds().empty());
+    const auto advance = [&](bool rendering) {
+        const auto events = scene->takeFixtureEvents();
+        REQUIRE(events.size() == 1);
+        CHECK(events.front().nativeIndex == barrel->nativeIndex);
+        CHECK(scene->takeFixtureEvents().empty());
+        for (s32 tick = 0; tick < 18; ++tick) {
+            scene->capturePresentation();
+            scene->update(1.0f / 60);
+            scene->updateTraps(1.0f / 60, false);
+            if (rendering && tick % 5 == 0) {
+                const auto frame = CameraFrame::of(WorldCamera{});
+                const auto before = digest();
+                scene->draw(device, Mat4{1}, frame, TreeModel::Pass::Opaque, .25f);
+                scene->draw(device, Mat4{1}, frame, TreeModel::Pass::Blended, .25f);
+                CHECK(digest() == before);
+                device.draws.clear();
+            }
+        }
+        return digest();
+    };
+    const auto expected = advance(true);
+    REQUIRE(scene->restoreLocal(*slot));
+    CHECK(digest() == armed);
+    CHECK(scene->takeSounds().empty());
+    CHECK(advance(false) == expected);
+    REQUIRE(scene->restoreLocal(*first));
+    CHECK(digest() == initial);
+    CHECK(scene->takeFixtureEvents().empty());
+    strike();
+    CHECK(advance(false) == expected);
+    const auto* retained = slot.get();
+    scene->saveLocal(slot);
+    CHECK(retained == slot.get());
+    REQUIRE(scene->restoreLocal(*first));
+    REQUIRE(scene->restoreLocal(*slot));
+    CHECK(digest() == expected);
+    auto other = LegendsSceneAdapter::load(device, platform, directory, map);
+    CHECK_FALSE(other->canRestoreLocal(*slot));
+    CHECK_FALSE(other->restoreLocal(*slot));
+}
+
+TEST_CASE("Rewinding a rolling chest restores its X-Ray preview and first-reveal cue",
+          "[legends][scene-adapter][netplay][legends-rewind][xray][assets]") {
+    const auto assets = test::dataDirectory().parent_path() / "assets";
+    std::filesystem::path directory;
+    LegendsPlatform platform = LegendsPlatform::N64;
+    SECTION("N64 Battlefield") {
+        directory = assets / "n64/extracted/levels/battle1";
+    }
+    SECTION("Dreamcast") {
+        directory = assets / "dreamcast/extracted/native/levels/levelc1";
+        platform = LegendsPlatform::Dreamcast;
+    }
+    if (!std::filesystem::is_directory(directory)) {
+        SKIP("native Legends extraction is not installed");
+    }
+    auto map = nativeMap(directory, platform);
+    test::FakeRenderDevice device;
+    auto scene = LegendsSceneAdapter::load(device, platform, directory, map);
+    const auto chests = scene->chestContents();
+    const auto chest = std::ranges::find_if(chests, [](const auto& entry) {
+        return entry.interactive && entry.shown && entry.upcoming &&
+               entry.pickups.size() + entry.deaths >= 2;
+    });
+    REQUIRE(chest != chests.end());
+    const auto index = static_cast<usize>(chest - chests.begin());
+    const auto targets = scene->containerTargets();
+    const auto target =
+        std::ranges::find(targets, chest->nativeIndex, &LegendsContainerTarget::nativeIndex);
+    REQUIRE(target != targets.end());
+    const std::array wearer{ChestVisitor{target->base, 1, 0, true}};
+    std::shared_ptr<LegendsSceneAdapter::Memento> hidden;
+    std::shared_ptr<LegendsSceneAdapter::Memento> shown;
+    scene->saveLocal(hidden);
+    REQUIRE(scene->seeThrough(wearer) == 1);
+    const auto preview = scene->chestContents()[index];
+    REQUIRE(preview.preview);
+    REQUIRE(preview.revealed == chest->upcoming);
+    scene->saveLocal(shown);
+    const auto expected = fingerprint(*scene);
+    for (s32 tick = 0; tick < 60; ++tick) {
+        scene->update(1.0f / 30);
+    }
+    scene->seeThrough({});
+    REQUIRE(scene->restoreLocal(*shown));
+    const auto restored = scene->chestContents()[index];
+    CHECK(restored.shellOpacity == Chests::kXrayShellAlpha);
+    CHECK(restored.preview == preview.preview);
+    CHECK(restored.revealed == preview.revealed);
+    CHECK(scene->seeThrough(wearer) == 0);
+    CHECK(fingerprint(*scene) == expected);
+    REQUIRE(scene->restoreLocal(*hidden));
+    CHECK_FALSE(scene->chestContents()[index].revealed);
+    CHECK(scene->seeThrough(wearer) == 1);
+    CHECK(fingerprint(*scene) == expected);
+}
+
+TEST_CASE("Dreamcast coin room icons return to the level on a corrected contact",
+          "[legends][scene-adapter][netplay][legends-rewind][coin-room][assets]") {
+    const auto directory =
+        test::dataDirectory().parent_path() / "assets/dreamcast/extracted/native/levels/levelb5";
+    if (!std::filesystem::is_directory(directory)) {
+        SKIP("native Dreamcast extraction is not installed");
+    }
+    auto map = nativeMap(directory, LegendsPlatform::Dreamcast);
+    test::FakeRenderDevice device;
+    auto scene = LegendsSceneAdapter::load(device, LegendsPlatform::Dreamcast, directory, map);
+    REQUIRE(scene->secretIcons().size() == 1);
+    const auto position = scene->secretIcons().front().position();
+    const std::array party{LegendsPortalVisitor{.position = position}};
+    std::shared_ptr<LegendsSceneAdapter::Memento> before;
+    scene->saveLocal(before);
+    const auto initial = fingerprint(*scene);
+    const auto first = scene->touchSecretIcons(party);
+    REQUIRE(first);
+    CHECK(first->map == "levels4");
+    CHECK_FALSE(scene->touchSecretIcons(party));
+    const auto after = fingerprint(*scene);
+    CHECK(initial != after);
+    REQUIRE(scene->restoreLocal(*before));
+    CHECK_FALSE(scene->secretIcons().front().used());
+    CHECK(fingerprint(*scene) == initial);
+    const auto replay = scene->touchSecretIcons(party);
+    CHECK(replay == first);
+    CHECK(fingerprint(*scene) == after);
+    CHECK_FALSE(scene->touchSecretIcons(party));
+}
+
+TEST_CASE("N64 Tower restores the ceremony, scrolling textures and door across its unlock tick",
+          "[legends][tower][scene-adapter][netplay][legends-rewind][assets]") {
+    const auto root = test::dataDirectory().parent_path() / "assets/n64/extracted";
+    const auto directory = root / "levels/tower2";
+    if (!std::filesystem::is_regular_file(directory / "worlds.wad")) {
+        SKIP("native N64 Legends extraction is not installed");
+    }
+    auto map = nativeMap(directory, LegendsPlatform::N64);
+    test::FakeRenderDevice device;
+    auto scene = LegendsSceneAdapter::load(device, LegendsPlatform::N64, directory, map);
+    const auto config = formats::decodeLegendsN64Tower(readFile(root / "_program/Tower.bin"));
+    const auto door =
+        std::ranges::find(config.doors, 7, &formats::LegendsN64TowerDoor::requiredObelisks);
+    REQUIRE(door != config.doors.end());
+    const auto closed = [&] {
+        const Vec3 to = door->triggerPosition;
+        const Vec3 from = to + Vec3{door->triggerRadius + 4, 0, 0};
+        return scene->resolveMovement(from, to, 1, 6) != to;
+    };
+    const auto lava =
+        std::ranges::find(map.textures, "LAVAFLOW", &formats::LegendsMapTexture::name);
+    REQUIRE(lava != map.textures.end());
+    const auto slot = static_cast<u32>(lava - map.textures.begin());
+    CharacterSave save;
+    auto& progress = save.progress().legendsProgress(LegendsPlatform::N64);
+    progress.obelisks = 7;
+    const std::array<const CharacterSave*, 1> party{&save};
+    scene->synchronizeProgress(party);
+    scene->queueTowerCeremonies({}, progress);
+    scene->startTowerCeremonies({}, {}, {});
+    REQUIRE(scene->towerCeremony());
+    REQUIRE(scene->towerCeremony()->active());
+    const auto tick = [&] {
+        scene->capturePresentation();
+        scene->update(1.0f / 30);
+        scene->synchronizeProgress(party);
+        return scene->takeSounds();
+    };
+    for (s32 i = 0; i < 258; ++i) {
+        tick();
+    }
+    REQUIRE(closed());
+    const auto before = fingerprint(*scene);
+    const auto offset = scene->texture(slot).offset;
+    std::shared_ptr<LegendsSceneAdapter::Memento> state;
+    scene->saveLocal(state);
+    const auto open = [&] {
+        const auto sounds = tick();
+        CHECK(std::ranges::count(sounds, 0x10U, &LegendsSoundEvent::token) == 1);
+        CHECK_FALSE(closed());
+        CHECK(scene->texture(slot).offset != offset);
+        return fingerprint(*scene);
+    };
+    const auto after = open();
+    REQUIRE(scene->restoreLocal(*state));
+    CHECK(closed());
+    CHECK(scene->texture(slot).offset == offset);
+    CHECK(scene->takeSounds().empty());
+    CHECK(fingerprint(*scene) == before);
+    CHECK(open() == after);
 }
 
 TEST_CASE("Dreamcast tower binds coloured lightmaps additive torches Sumner and its follow camera",

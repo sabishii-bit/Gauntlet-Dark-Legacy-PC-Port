@@ -5,6 +5,7 @@
 #include <array>
 #include <chrono>
 #include <future>
+#include <vector>
 
 #include "game/app/OnlineRun.h"
 #if GDL_ENABLE_NETPLAY
@@ -15,6 +16,7 @@
 #include "game/netplay/HostedRoom.h"
 #include "game/netplay/OnlineParty.h"
 #include "game/online/NativeOnlinePlay.h"
+#include "game/tower/TowerGateways.h"
 #endif
 namespace gdl::game {
 struct OnlineRun::Impl {
@@ -22,6 +24,7 @@ struct OnlineRun::Impl {
     RenderDevice* device = nullptr;
     GameServices services;
     OnlineLinks links;
+    std::vector<GatewayWorld> expansions;
     GameConfig config;
     LevelRef initial;
     PlayOptions options;

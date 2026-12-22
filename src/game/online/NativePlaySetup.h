@@ -21,7 +21,7 @@ namespace gdl::game {
  * config() whose presentation follows this machine's settings. */
 class NativePlaySetup {
 public:
-    static constexpr u32 kDigestVersion = 4;
+    static constexpr u32 kDigestVersion = 5;
     static constexpr u32 kTickRate = 60;
     static constexpr usize kMaxIdentifierBytes = 256;
     static constexpr usize kMaxLanguageBytes = 32;

@@ -62,9 +62,13 @@ void PowerupSelector::focus(const Inventory& inventory, s32 kind, u32 flags) {
 }
 
 bool PowerupSelector::charged(const PowerupSlot& slot) {
+    constexpr u32 kSkorne = powerup::kSkorneHorns | powerup::kSkorneMask | powerup::kLeftGauntlet |
+                            powerup::kRightGauntlet;
     return (slot.kind == powerup::kWeapon &&
             (slot.flags & (damage::kSuperShot | damage::kHammer)) != 0) ||
-           (slot.kind == powerup::kSpecial && (slot.flags & powerup::kBreath) != 0);
+           (slot.kind == powerup::kSpecial &&
+            ((slot.flags & powerup::kBreath) != 0 ||
+             ((slot.flags & kSkorne) != 0 && slot.strength < 0 && slot.charge > 0)));
 }
 
 std::optional<f32> PowerupSelector::remaining(const PowerupSlot& slot) {

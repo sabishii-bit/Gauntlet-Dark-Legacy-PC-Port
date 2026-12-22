@@ -13,6 +13,8 @@ struct RoomSettings {
     u8 friendlyFire = 0; ///< normal, stun, hurt
     u8 camera = 0;       ///< shared (the classic one camera for the party), solo (one each)
     u8 mechanics = 0;    ///< the mechanics the room switches on, a bit each in catalog order
+    u8 expansions = 0;
+    bool hasExpansion(u8 world) const { return world < 8 && (expansions & (1U << world)) != 0; }
     bool valid() const {
         return maxPlayers >= 1 && maxPlayers <= 4 && difficulty <= 2 && friendlyFire <= 2 &&
                camera <= 1;

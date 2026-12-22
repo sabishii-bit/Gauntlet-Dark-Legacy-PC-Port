@@ -170,17 +170,17 @@ std::optional<Vec3> PlayerAttacks::grabDeath(usize index, s32 ticks, bool allowe
             EffectTrees::Setting settings;
             settings.persistent = true;
             settings.depthWrite = false;
-            settings.yaw = actor.yaw();
+            const Vec3 offset = at - actor.position();
+            settings.yaw = portable::hypot(offset.x, offset.z) > 1e-5f
+                               ? portable::atan2(offset.x, offset.z)
+                               : startYaw;
             runtime.deathHeldEffect = m_resources->effects.startSet(
                 m_resources->device, *archive,
                 DeathRules::effect(DeathRules::form(enemies.tierOf(slot))), actor.position(),
                 settings);
         }
     } else {
-
-        m_resources->effects.placeAt(runtime.deathHeldEffect,
-                                     portable::rotate(glm::translate(Mat4{1.0f}, actor.position()),
-                                                      actor.yaw(), Vec3{0.0f, 1.0f, 0.0f}));
+        m_resources->effects.moveTo(runtime.deathHeldEffect, actor.position());
     }
     return at;
 }

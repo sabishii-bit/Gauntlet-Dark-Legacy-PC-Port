@@ -50,6 +50,11 @@ public:
     std::array<Obstacle, 2> frameObstacles() const;
 
 private:
+    template <class Digest> friend void visitNativeState(Digest& digest, const LegendsGate& value) {
+        digest.values(value.m_definition.nativeIndex, value.m_definition.position, value.m_state,
+                      value.m_previousVisitors);
+    }
+
     Obstacle obstacle(Obstacle collider) const;
     LegendsGateDefinition m_definition;
     State m_state = State::Closed;

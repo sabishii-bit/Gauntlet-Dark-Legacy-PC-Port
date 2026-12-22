@@ -41,6 +41,13 @@ std::optional<std::string> platformWord(std::string_view word) {
 }
 } // namespace
 
+bool GotoRequest::offlineOnly() const {
+    constexpr std::string_view kMapCharacters =
+        "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
+    const auto& name = legends ? legends : level;
+    return preview || (name && name->find_first_not_of(kMapCharacters) != std::string::npos);
+}
+
 bool looksLikeMap(std::string_view word) {
     const std::string name = upperArgument(word);
     if (name == "TOWER") {

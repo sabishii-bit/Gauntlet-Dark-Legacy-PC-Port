@@ -182,15 +182,16 @@ void HintMenu::leave(RenderDevice& device) {
 }
 
 bool HintMenu::acceptsTopic(u8 topic, u8 revision) const {
-    return topic != 0 && topic <= 4 && revision == m_sim.revision && m_sim.topics.isOpen() &&
-           !m_sim.topics.closing() && !m_sim.page.isOpen() && !m_fire.active() &&
-           topic <= m_sim.topics.definition().items.size() &&
-           m_sim.topics.definition().items[topic - 1].enabled;
+    const auto& menu = m_sim.page.isOpen() ? m_sim.page : m_sim.topics;
+    return topic != 0 && topic <= 8 && revision == m_sim.revision && menu.isOpen() &&
+           !menu.closing() && !m_fire.active() && topic <= menu.definition().items.size() &&
+           menu.definition().items[topic - 1].enabled;
 }
 
 u8 HintMenu::captureTopic(const MenuInput& input) const {
-    const auto choice = m_sim.topics.pointerChoice(input);
-    if (!choice || *choice >= 4) {
+    const auto& menu = m_sim.page.isOpen() ? m_sim.page : m_sim.topics;
+    const auto choice = menu.pointerChoice(input);
+    if (!choice || *choice >= 8) {
         return 0;
     }
     const auto topic = static_cast<u8>(*choice + 1);
@@ -203,8 +204,11 @@ HintMenuEvent HintMenu::update(RenderDevice& device, const MenuInput& input, s32
     const bool burning = m_fire.active();
     m_fire.step(ticks);
     const MenuInput heard = burning ? MenuInput{} : input;
+    const auto choice = acceptsTopic(topic, revision)
+                            ? std::optional<usize>{static_cast<usize>(topic - 1)}
+                            : std::nullopt;
     if (m_sim.page.isOpen()) {
-        const MenuEvent event = m_sim.page.update(heard, ticks);
+        const MenuEvent event = m_sim.page.update(heard, ticks, choice);
         if (event.action == MenuAction::Back && m_sim.painter != nullptr) {
             // Back to the list where it was left, in the look it opened in, the scroll staying
             // as it is.
@@ -225,9 +229,6 @@ HintMenuEvent HintMenu::update(RenderDevice& device, const MenuInput& input, s32
     if (!m_sim.topics.isOpen()) {
         return {};
     }
-    const auto choice = acceptsTopic(topic, revision)
-                            ? std::optional<usize>{static_cast<usize>(topic - 1)}
-                            : std::nullopt;
     const MenuEvent event = m_sim.topics.update(heard, ticks, choice);
     switch (event.action) {
     case MenuAction::Moved: return HintMenuEvent{HintMenuEvent::Kind::Moved, 0};

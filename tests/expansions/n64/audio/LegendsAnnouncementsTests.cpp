@@ -68,7 +68,7 @@ TEST_CASE("Native announcement adapters are optional and invalidate borrowed sou
     sounds.bindAnnouncements(
         [&](auto names, auto subject) { return announcements.resolve(names, subject); });
     CHECK_FALSE(sounds.canRestoreLocal(before));
-    CHECK_FALSE(sounds.canAttachRecorder());
+    CHECK(sounds.canAttachRecorder());
     sounds.bindAnnouncements({});
     CHECK(sounds.canAttachRecorder());
 
@@ -268,7 +268,7 @@ TEST_CASE("Native announcements reach the shared mixer with one phrase gain and 
         const f64 rms = std::sqrt(square / static_cast<f64>(ticks * actual.size()));
         INFO("Native phrase slider=" << slider << " RMS=" << rms << " peak=" << peak);
         WARN("Native phrase slider=" << slider << " RMS=" << rms << " peak=" << peak);
-        CHECK(rms > .035);
+        CHECK(rms > (slider < 1.f ? .21 : .32));
         CHECK(sounds.narrationBacklog() == 0);
         sounds.holdNarration(true);
         CHECK_FALSE(sounds.announce(unusedCharacter, "MISSING", false, lines, 0,

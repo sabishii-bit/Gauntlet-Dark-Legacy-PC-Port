@@ -364,6 +364,15 @@ std::optional<u32> LegendsSpeech::obeliskCue(u32 identity) const {
 }
 
 bool LegendsSpeech::enqueue(SoundPlayer& output, u32 token, s32 priority) {
+    return enqueue(output, token, priority, legends_audio_mix::Source::Speech);
+}
+
+bool LegendsSpeech::enqueueDeparture(SoundPlayer& output, u32 token) {
+    return enqueue(output, token, 5, legends_audio_mix::Source::Departure);
+}
+
+bool LegendsSpeech::enqueue(SoundPlayer& output, u32 token, s32 priority,
+                            legends_audio_mix::Source mix) {
     const auto cue = resolve(token);
     if (!cue || priority < 0 || priority > 255) {
         return false;
@@ -377,7 +386,7 @@ bool LegendsSpeech::enqueue(SoundPlayer& output, u32 token, s32 priority) {
     // e000e660 orders higher priorities first, retaining FIFO for equal values.
     const auto next = std::ranges::find_if(
         m_pending, [&](const Pending& item) { return item.priority < priority; });
-    m_pending.insert(next, Pending{*cue, priority, 0});
+    m_pending.insert(next, Pending{*cue, priority, 0, mix});
     update(output, 0, m_paused);
     return true;
 }
@@ -399,13 +408,12 @@ void LegendsSpeech::update(SoundPlayer& output, f32 seconds, bool paused) {
     }
     m_handle = kNoSound;
     while (!m_pending.empty()) {
-        auto cue = std::move(m_pending.front().cue);
+        auto pending = std::move(m_pending.front());
         m_pending.erase(m_pending.begin());
-        auto source = m_bank.createRestored(cue.clips);
+        auto source = m_bank.createRestored(pending.cue.clips);
         if (source) {
-            m_handle = output.playStream(
-                legends_audio_mix::prepare(std::move(source), legends_audio_mix::Source::Speech),
-                false, 1, SoundCategory::Effects);
+            m_handle = output.playStream(legends_audio_mix::prepare(std::move(source), pending.mix),
+                                         false, 1, SoundCategory::Effects);
             if (m_handle != kNoSound) {
                 return;
             }

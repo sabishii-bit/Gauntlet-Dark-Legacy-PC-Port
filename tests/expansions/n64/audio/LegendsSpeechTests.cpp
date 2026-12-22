@@ -435,10 +435,10 @@ TEST_CASE("All native obelisk phrases receive one measured speech gain before us
             REQUIRE(calibration->activeRms > .01f);
             REQUIRE(calibration->peak > 0);
             const f32 expectedGain =
-                std::min({.36f / calibration->activeRms, 1.8f / calibration->peak, 8.f});
+                std::min({.48f / calibration->activeRms, 2.4f / calibration->peak, 10.f});
             CHECK(calibration->gain == Catch::Approx(expectedGain));
-            CHECK(calibration->activeRms * calibration->gain <= .36001f);
-            CHECK(calibration->peak * calibration->gain <= 1.80001f);
+            CHECK(calibration->activeRms * calibration->gain <= .48001f);
+            CHECK(calibration->peak * calibration->gain <= 2.40001f);
             AudioMixer mixer(48000);
             AudioMixer referenceMixer(48000);
             SoundPlayer output(mixer);
@@ -468,10 +468,7 @@ TEST_CASE("All native obelisk phrases receive one measured speech gain before us
             CHECK(reference->drained());
             const f64 rms = std::sqrt(energy / static_cast<f64>(chunks * actual.size()));
             CAPTURE(rms);
-            // These full phrases include authored pauses. Pin useful final
-            // mixer output, rather than requiring another multiplier over the
-            // superseded fixed-gain policy (which could drive clipping).
-            CHECK(rms > (volume < 1 ? .11 : .21));
+            CHECK(rms > (volume < 1 ? .145 : .235));
             CHECK_FALSE(speech.playing(output));
         }
     }
@@ -498,9 +495,9 @@ TEST_CASE("Town entry narration has measured presence through the real mixer",
             legends_audio_mix::calibrate(*decoded, legends_audio_mix::Source::Speech);
         REQUIRE(calibration);
         const f32 oldGain =
-            std::min({.30f / calibration->activeRms, 1.4f / calibration->peak, 8.f});
-        const f32 expectedGain =
             std::min({.36f / calibration->activeRms, 1.8f / calibration->peak, 8.f});
+        const f32 expectedGain =
+            std::min({.48f / calibration->activeRms, 2.4f / calibration->peak, 10.f});
         CHECK(calibration->gain == Catch::Approx(expectedGain));
         AudioMixer mixer(48000);
         AudioMixer previousMixer(48000);
@@ -533,7 +530,55 @@ TEST_CASE("Town entry narration has measured presence through the real mixer",
         CHECK_FALSE(speech.playing(output));
         const f64 rms = std::sqrt(energy / static_cast<f64>(chunks * actual.size()));
         CAPTURE(rms, oldEnergy, energy);
-        CHECK(rms > .14);
-        CHECK(energy > oldEnergy * 1.43); // +20% amplitude, without source clipping.
+        CHECK(rms > .18);
+        CHECK(energy > oldEnergy * 1.55);
     }
+}
+
+TEST_CASE("A queued N64 departure warning keeps its own mix after Sumner speaks",
+          "[legends][audio][native-speech][speech-mix][assets]") {
+    if (!installed()) {
+        SKIP("Native N64 speech extraction is not installed");
+    }
+    LegendsSpeech speech;
+    REQUIRE(speech.openN64(nativeRoot()));
+    MortBank bank;
+    REQUIRE(bank.open(nativeRoot() / "audio/mort.mdir"));
+    constexpr u32 kWarning = 0x4057;
+    const auto cue = speech.resolve(kWarning);
+    REQUIRE(cue);
+    auto decoded = bank.createRestored(cue->clips);
+    REQUIRE(decoded);
+    const auto measured =
+        legends_audio_mix::calibrate(*decoded, legends_audio_mix::Source::Departure);
+    REQUIRE(measured);
+    const f32 originalGain = std::min({.36f / measured->activeRms, 1.8f / measured->peak, 8.f});
+    AudioMixer mixer(48000);
+    AudioMixer referenceMixer(48000);
+    SoundPlayer output(mixer);
+    constexpr f32 kVolume = 128.f / 255;
+    output.setCategoryVolume(SoundCategory::Effects, kVolume);
+    auto reference = referenceSpeech(referenceMixer, bank, cue->clips, kVolume, originalGain);
+    speech.update(output, 0, true);
+    REQUIRE(speech.enqueue(output, 0x4032, 6));
+    REQUIRE(speech.enqueueDeparture(output, kWarning));
+    REQUIRE(speech.pendingCount() == 2);
+    speech.update(output, 0);
+    std::array<f32, 1600> actual{};
+    std::array<f32, 1600> expected{};
+    for (usize i = 0; i < 600 && speech.pendingCount() != 0; ++i) {
+        output.update();
+        mixer.mix(actual);
+        speech.update(output, 0);
+    }
+    REQUIRE(speech.pendingCount() == 0);
+    REQUIRE(speech.playing(output));
+    for (usize i = 0; i < 600 && speech.playing(output); ++i) {
+        output.update();
+        mixer.mix(actual);
+        referenceMixer.mix(expected);
+        REQUIRE(actual == expected);
+    }
+    CHECK(reference->drained());
+    CHECK_FALSE(speech.playing(output));
 }

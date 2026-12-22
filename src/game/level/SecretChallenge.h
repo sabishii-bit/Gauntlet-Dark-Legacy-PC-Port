@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <span>
 #include <unordered_set>
 #include <vector>
@@ -21,7 +22,8 @@ public:
     static constexpr f32 kWinExitDelay = 1.0f;
 
     bool begin(s32 levelIndex, s32 seconds, std::span<const usize> coins);
-    bool beginClock(s32 rewardClass, f32 duration);
+    bool beginClock(s32 rewardClass, f32 duration, bool countOpening = false);
+    void holdOpening(f32 seconds);
     void clear();
     bool collect(usize coin);
     std::vector<s32> step(f32 seconds, bool paused = false);
@@ -45,6 +47,7 @@ private:
     s32 m_reward = -1;
     usize m_total = 0;
     std::unordered_set<usize> m_coins;
+    std::optional<f32> m_opening;
 };
 
 void visitNativeState(NativeStateDigest& digest, const SecretChallenge& value);

@@ -61,6 +61,10 @@
 #include "game/level/MissileStop.h"
 #include "game/players/PlayerActor.h"
 
+namespace gdl {
+class NativeStateDigest;
+}
+
 namespace gdl::game {
 
 /** Native Legends presentation bound to the common item/texture animation runtime.
@@ -70,10 +74,15 @@ namespace gdl::game {
 // NOLINTNEXTLINE(clang-analyzer-optin.performance.Padding)
 class LegendsSceneAdapter {
 public:
+    class Memento;
+    void saveLocal(std::shared_ptr<Memento>& saved) const;
+    bool canRestoreLocal(const Memento& saved) const;
+    bool restoreLocal(const Memento& saved);
     static std::unique_ptr<LegendsSceneAdapter> load(RenderDevice& device, LegendsPlatform platform,
                                                      const std::filesystem::path& directory,
                                                      formats::LegendsMap& map, s32 playerCount = 1);
     void update(f32 seconds);
+    void appendSimulationDigest(NativeStateDigest& digest) const;
     void capturePresentation();
     void draw(RenderDevice& device, const Mat4& clip, const CameraFrame& camera,
               TreeModel::Pass pass, f32 presentationAlpha = -1) const;
@@ -316,6 +325,7 @@ public:
     TextureView texture(u32 slot) const;
 
 private:
+    std::shared_ptr<const u8> m_localBinding = std::make_shared<const u8>(0);
     std::optional<usize>
     bindN64Death(const formats::LegendsN64Fixture& fixture, usize figure,
                  std::span<const formats::LegendsMapCollisionTriangle> collision);
@@ -531,6 +541,7 @@ private:
         Vec3 appliedOffset{0};
         std::vector<Figure> figures;
         std::vector<Point> pickups, containers, gates;
+        std::optional<Point> portal;
     };
     std::vector<NativeRider> m_nativeRiders;
     LegendsWorldMotion m_worldMovement;

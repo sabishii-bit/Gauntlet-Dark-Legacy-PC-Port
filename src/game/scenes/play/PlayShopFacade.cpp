@@ -14,8 +14,8 @@ void PlayShopFacade::setCatalog(ShopCatalog catalog) {
 
 bool PlayShopFacade::takesOrders(s32 seat) const {
     const LevelWorld* world = m_level.world();
-    if (m_towerShopRows == 0 || !m_catalog || world == nullptr || !world->isTower() ||
-        world->imported() != nullptr) {
+    if (m_towerShopRows == 0 || !m_catalog || world == nullptr ||
+        (!world->isTower() && !world->isImportedTower())) {
         return false;
     }
     const PlayerRuntime* member = m_party.runtime(seat);

@@ -32,6 +32,7 @@
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
+#include "game/tower/TowerGateways.h"
 
 namespace {
 using namespace gdl;
@@ -497,6 +498,16 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
 
 TEST_CASE("a guest turned away for different game assets is known as such on both sides",
           "[netplay][online-run][assets][serial]") {
+    struct Gateways final : TowerGateways {
+        std::array<GatewayWorld, 2> installed{
+            {{0, "soundtrack.n64", true}, {1, "soundtrack.dreamcast", true}}};
+        std::span<const GatewayWorld> worlds() override { return {}; }
+        std::span<const GatewayWorld> onlineWorlds() override { return installed; }
+    };
+    const auto expansions = GENERATE(false, true);
+    Gateways hostWorlds;
+    Gateways guestWorlds;
+    guestWorlds.installed[1].usable = false;
     REQUIRE(NativeOnlineIdentity::prepareProcessNumeric());
     const auto root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
     const GameConfig config;
@@ -513,8 +524,14 @@ TEST_CASE("a guest turned away for different game assets is known as such on bot
     test::FakeRenderDevice guestDevice;
     OnlineRun host;
     OnlineRun guest;
-    REQUIRE(host.openLobby(hostDevice, context, OnlineRun::Links{}, {}, "test",
-                           std::string(64, 'a'), 1, true));
+    OnlineRun::Links hostLinks;
+    OnlineRun::Links guestLinks;
+    if (expansions) {
+        hostLinks.gateways = &hostWorlds;
+        guestLinks.gateways = &guestWorlds;
+    }
+    REQUIRE(
+        host.openLobby(hostDevice, context, hostLinks, {}, "test", std::string(64, 'a'), 1, true));
     const auto pump = [&](const auto& finished) {
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
         while (!finished() && std::chrono::steady_clock::now() < deadline) {
@@ -526,10 +543,18 @@ TEST_CASE("a guest turned away for different game assets is known as such on bot
     };
     pump([&] { return !host.lobby().invitation.empty(); });
     CHECK_FALSE(host.assetsRefused());
-    REQUIRE(guest.openLobby(guestDevice, context, OnlineRun::Links{}, host.lobby().invitation,
-                            "test", std::string(64, 'b'), 1, true));
-    pump([&] { return guest.assetsRefused() && host.assetsRefused(); });
-    CHECK(guest.status() == "Game assets do not match. Escape exits.");
+    CHECK(host.consoleExpansions() == (expansions ? 3 : 0));
+    CHECK(guest.consoleExpansions() == 0);
+    REQUIRE(guest.openLobby(guestDevice, context, guestLinks, host.lobby().invitation, "test",
+                            std::string(64, expansions ? 'a' : 'b'), 1, true));
+    pump([&] { return guest.lobby().page == NetplayMenu::Page::Finished; });
+    CHECK(guest.assetsRefused() == !expansions);
+    CHECK(host.assetsRefused() == !expansions);
+    const auto* const expected = expansions
+                                     ? "Legends Dreamcast: Game assets do not match. Escape exits."
+                                     : "Game assets do not match. Escape exits.";
+    CHECK(guest.status() == expected);
+    CHECK(host.lobby().players == 1);
     CHECK(guest.lobby().page == NetplayMenu::Page::Finished);
     CHECK(host.lobby().page == NetplayMenu::Page::Host);
 }

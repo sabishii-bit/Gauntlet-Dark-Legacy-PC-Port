@@ -64,6 +64,9 @@ private:
     GLFWcursor* m_cursor = nullptr;
     bool m_cursorHeld = false;
     bool m_cursorHidden = false;
+#ifdef _WIN32
+    bool m_restoreBorderless = false;
+#endif
     Input m_input;
     Gamepads m_gamepads;
     GLFWmonitor* m_desktopMonitor = nullptr;

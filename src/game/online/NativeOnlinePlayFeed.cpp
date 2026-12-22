@@ -159,7 +159,7 @@ bool NativeOnlinePlay::Data::serveFollowers() {
         return std::ranges::find(waiting, entry.first, &OnlineSession::Follower::connection) ==
                waiting.end();
     });
-    if (!level || !level->chain.replayable || level->world.ref().isSecret() ||
+    if (!level || parent || !level->chain.replayable || level->world.ref().isSecret() ||
         !level->chain.active.context.valid() || level->driver.journal().epoch() != epoch ||
         level->chain.retained + level->driver.journal().through() > EpochInputJournal::kMaxFrames) {
         return true;
@@ -204,7 +204,7 @@ bool NativeOnlinePlay::Data::serveFollowers() {
 }
 
 bool NativeOnlinePlay::Data::pressRegroup() {
-    if (requested || !session->host() || feeds.empty() || !level->driver.sampleReady() ||
+    if (requested || parent || !session->host() || feeds.empty() || !level->driver.sampleReady() ||
         !level->scene.canRegroup(
             MatchContext::seatsOf(session->match().context().owners, 1).bits())) {
         return false;

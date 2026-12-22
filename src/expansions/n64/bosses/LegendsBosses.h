@@ -62,6 +62,7 @@ struct LegendsBossRewardMotion {
     Vec3 position{0};
     Vec3 velocity{0};
     f32 elapsed = 0;
+    Vec3 playerStart{0};
 };
 
 /** e08898d8 supplies two positions to e0066864/e0076730, which computes a

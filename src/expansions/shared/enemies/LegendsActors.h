@@ -31,6 +31,8 @@ public:
     /** After the common swarm step (or its floor carry), follow the same lifetime
      * and presentation clock; never bind a recycled slot's replacement. */
     void syncLive(const Enemies& enemies);
+    void appendDigest(NativeStateDigest& digest) const;
+    bool equalLocal(const LegendsActors& other) const;
     void draw(RenderDevice& device, const Mat4& clip, const WorldLighting& lighting,
               const CameraFrame* camera = nullptr, TreeModel::Pass pass = TreeModel::Pass::All,
               f32 presentationAlpha = -1) const;

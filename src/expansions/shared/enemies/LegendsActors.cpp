@@ -6,9 +6,11 @@
 #include <format>
 #include <optional>
 
+#include "engine/io/NativeStateDigest.h"
 #include "engine/math/PortableMath.h"
 
 #include "expansions/n64/critters/LegendsCritters.h"
+#include "game/critters/CritterStatues.h"
 #include "game/enemies/Enemies.h"
 #include "game/enemies/EnemyKinds.h"
 
@@ -23,7 +25,7 @@ const TreeInfo* idleTree(const ImportedActor& actor, ItemArchive& archive) {
         return index ? &archive.trees.tree(*index) : nullptr;
     };
     if (actor.spawn.kind == kGolemEnemyKind) {
-        return find("GOL_STATUE");
+        return find(CritterStatues::kGolemTree);
     }
     if (actor.spawn.kind == kItKind) {
         // Native e005a8e4 and e005ac34 use this same billboard both before
@@ -82,7 +84,7 @@ void LegendsActors::open(RenderDevice& device, std::span<const ImportedActor> ac
         std::optional<u32> sequence;
         if (tree != nullptr) {
             if (descriptor.spawn.kind == kGolemEnemyKind && !tree->sequences.empty()) {
-                sequence = 0; // GDL GOL_STATUE's established dormant pose, not ACTIVE.
+                sequence = CritterStatues::kIdleSequence;
             } else {
                 sequence = tree->findSequence(descriptor.spawn.kind == kItKind ? "WALK" : "READY");
             }
@@ -104,6 +106,30 @@ void LegendsActors::open(RenderDevice& device, std::span<const ImportedActor> ac
         m_actors.push_back(std::move(actor));
     }
     syncFloors();
+}
+
+void LegendsActors::appendDigest(NativeStateDigest& digest) const {
+    digest.wide(m_actors.size());
+    for (const auto& actor : m_actors) {
+        const auto& d = actor.descriptor;
+        digest.values(d.nativeIndex, d.yaw, d.idleYaw, d.costumeRealm, d.minimumPlayers,
+                      d.activationRadius, d.activationHeight, d.floorObject);
+        digest.fields<16>(d.spawn);
+        digest.values(actor.initialPosition, actor.pending, actor.liveSlot, actor.liveInstance);
+        const auto pose = actor.figure.presentation();
+        digest.values(actor.figure.transform(), actor.figure.sequence(), actor.figure.finished(),
+                      pose.poseSequence, pose.poseFrame, pose.meshSequence, pose.meshFrame);
+    }
+}
+
+bool LegendsActors::equalLocal(const LegendsActors& other) const {
+    return m_collision == other.m_collision &&
+           std::ranges::equal(m_actors, other.m_actors, [](const Actor& a, const Actor& b) {
+               return a.descriptor.nativeIndex == b.descriptor.nativeIndex &&
+                      a.descriptor.spawn.position == b.descriptor.spawn.position &&
+                      a.pending == b.pending && a.liveSlot == b.liveSlot &&
+                      a.liveInstance == b.liveInstance && a.figure == b.figure;
+           });
 }
 
 void LegendsActors::clear() {
@@ -145,9 +171,21 @@ void LegendsActors::update(f32 seconds, std::span<const EnemyView> players, bool
     }
     syncFloors();
     for (auto& actor : m_actors) {
-        if (actor.pending && spawn && legendsActorReady(actor.descriptor, players, timeStopped) &&
-            spawn(actor.descriptor)) {
-            actor.pending = false;
+        if (actor.pending && spawn && !timeStopped) {
+            const bool statue =
+                actor.descriptor.spawn.kind == kGolemEnemyKind &&
+                actor.figure.sequenceInfo(CritterStatues::kActiveSequence) != nullptr;
+            const bool rising =
+                statue && actor.figure.sequence() == CritterStatues::kActiveSequence;
+            if (rising || legendsActorReady(actor.descriptor, players, timeStopped)) {
+                if (statue && !rising) {
+                    actor.figure.play(CritterStatues::kActiveSequence, ItemFigure::Playback::Once);
+                    continue;
+                }
+                if ((!rising || actor.figure.finished()) && spawn(actor.descriptor)) {
+                    actor.pending = false;
+                }
+            }
         }
         if ((actor.pending || actor.liveSlot >= 0) && !timeStopped && actor.figure.hasFigure()) {
             actor.figure.update(seconds);

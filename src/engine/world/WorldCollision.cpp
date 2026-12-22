@@ -279,6 +279,15 @@ Vec3 readVec3(const Json& array, usize first) {
                 array.at(first + 2).get<f32>()};
 }
 
+void setMembership(std::vector<s32>& objects, s32 object, bool present) {
+    const auto found = std::ranges::find(objects, object);
+    if (present && found == objects.end()) {
+        objects.push_back(object);
+    } else if (!present && found != objects.end()) {
+        objects.erase(found);
+    }
+}
+
 } // namespace
 
 bool WorldCollision::load(const std::filesystem::path& directory, const WorldLayout& layout) {
@@ -358,6 +367,10 @@ const CanonicalDigestSink::Digest& WorldCollision::geometryDigest() const {
         NativeStateDigest geometry;
         geometry.string("WorldCollision.geometry/2");
         geometry.value(m_objectParents);
+        if (m_playerProbeRadius) {
+            geometry.string("playerProbeRadius");
+            geometry.value(*m_playerProbeRadius);
+        }
         const auto triangles = [&](const auto& values) {
             geometry.wide(values.size());
             for (const auto& value : values) {
@@ -457,8 +470,12 @@ bool WorldCollision::restoreLocal(const LocalSnapshot& saved) {
     return true;
 }
 
-void WorldCollision::build(std::vector<CollisionTriangle> triangles, std::span<const s32> parents) {
+void WorldCollision::build(std::vector<CollisionTriangle> triangles, std::span<const s32> parents,
+                           std::optional<f32> playerProbeRadius) {
     clear();
+    if (playerProbeRadius && std::isfinite(*playerProbeRadius) && *playerProbeRadius > 0) {
+        m_playerProbeRadius = *playerProbeRadius;
+    }
     m_triangles = std::move(triangles);
     m_objectParents.assign(parents.begin(), parents.end());
     index();
@@ -471,13 +488,13 @@ void WorldCollision::append(std::span<const CollisionTriangle> triangles) {
     index();
 }
 
-void WorldCollision::MovingObject::place(const Mat4& world) {
-    place(world, local);
+void WorldCollision::MovingObject::place(const Mat4& worldTransform) {
+    place(worldTransform, local);
 }
 
-void WorldCollision::MovingObject::place(const Mat4& world,
+void WorldCollision::MovingObject::place(const Mat4& worldTransform,
                                          std::span<const CollisionTriangle> source) {
-    this->world = world;
+    world = worldTransform;
     const Mat3 rotation{world};
     bool first = true;
     for (usize i = 0; i < source.size(); ++i) {
@@ -539,21 +556,11 @@ void WorldCollision::setObjectTransform(s32 object, const Mat4& world) {
 }
 
 void WorldCollision::setSolid(s32 object, bool solid) {
-    const auto found = std::ranges::find(m_hidden, object);
-    if (solid && found != m_hidden.end()) {
-        m_hidden.erase(found);
-    } else if (!solid && found == m_hidden.end()) {
-        m_hidden.push_back(object);
-    }
+    setMembership(m_hidden, object, !solid);
 }
 
 void WorldCollision::setFloorExitBlocked(s32 object, bool blocked) {
-    const auto found = std::ranges::find(m_blockedFloorExits, object);
-    if (!blocked && found != m_blockedFloorExits.end()) {
-        m_blockedFloorExits.erase(found);
-    } else if (blocked && object >= 0 && found == m_blockedFloorExits.end()) {
-        m_blockedFloorExits.push_back(object);
-    }
+    setMembership(m_blockedFloorExits, object, blocked && object >= 0);
 }
 
 bool WorldCollision::floorExitBlocked(s32 object) const {
@@ -607,12 +614,7 @@ bool WorldCollision::solid(s32 object, u8 sideMask) const {
 }
 
 void WorldCollision::setPlayerPassThrough(s32 object, bool passes) {
-    const auto found = std::ranges::find(m_playerPassThrough, object);
-    if (!passes && found != m_playerPassThrough.end()) {
-        m_playerPassThrough.erase(found);
-    } else if (passes && object >= 0 && found == m_playerPassThrough.end()) {
-        m_playerPassThrough.push_back(object);
-    }
+    setMembership(m_playerPassThrough, object, passes && object >= 0);
 }
 
 bool WorldCollision::ownPlayerPassThrough(s32 object) const {
@@ -639,13 +641,7 @@ bool WorldCollision::moving(s32 object) const {
 }
 
 void WorldCollision::setContactOnly(s32 object, bool contactOnly) {
-    if (contactOnly) {
-        if (!this->contactOnly(object)) {
-            m_contactOnly.push_back(object);
-        }
-    } else {
-        std::erase(m_contactOnly, object);
-    }
+    setMembership(m_contactOnly, object, contactOnly);
 }
 
 bool WorldCollision::contactOnly(s32 object) const {
@@ -653,8 +649,7 @@ bool WorldCollision::contactOnly(s32 object) const {
 }
 
 std::optional<Mat4> WorldCollision::objectTransform(s32 object) const {
-    const auto found = std::ranges::find_if(
-        m_moving, [&](const MovingObject& mover) { return mover.object == object; });
+    const auto found = std::ranges::find(m_moving, object, &MovingObject::object);
     return found != m_moving.end() ? std::optional<Mat4>{found->world} : std::nullopt;
 }
 
@@ -713,6 +708,7 @@ void WorldCollision::clear() {
     m_localBinding = std::make_shared<const u8>(0);
     m_geometryDigest.reset();
     m_triangles.clear();
+    m_playerProbeRadius.reset();
     m_moving.clear();
     m_objectParents.clear();
     m_hidden.clear();

@@ -661,7 +661,7 @@ bool LegendsTowerCeremony::endingScript() {
 }
 
 void LegendsTowerCeremony::queueEnding() {
-    m_entries.push_back({.kind = Kind::Ending});
+    m_entries.push_back({.kind = Kind::Ending, .captions = {}});
 }
 
 std::optional<LegendsTowerCeremony::Banishment> LegendsTowerCeremony::banishment() const {
@@ -1079,7 +1079,7 @@ void LegendsTowerCeremony::makeRuneFlight(usize index) {
     const auto& final = m_native.runestones[index].placement;
     FlightPose pose{Vec3{final[3]}, {kHalfPi, 0, 0}};
     const Vec3& centre = m_runePoint;
-    pose.angles.y = std::atan2(centre.x - pose.position.x, centre.z - pose.position.z);
+    pose.angles.y = portable::atan2(centre.x - pose.position.x, centre.z - pose.position.z);
     std::minstd_rand random{static_cast<u32>(index + 1)};
     Vec3 spin;
     for (s32 axis = 0; axis < 3; ++axis) {
@@ -1123,9 +1123,9 @@ Mat4 LegendsTowerCeremony::runePlacement() const {
     constexpr auto kLast = static_cast<s32>(kFlightPoses) - 1;
     const auto& pose = m_flight[static_cast<usize>(kLast - std::min(m_flightFrame, kLast))];
     return glm::translate(Mat4{1}, pose.position) *
-           glm::rotate(Mat4{1}, pose.angles.y, Vec3{0, 1, 0}) *
-           glm::rotate(Mat4{1}, -pose.angles.x, Vec3{1, 0, 0}) *
-           glm::rotate(Mat4{1}, -pose.angles.z, Vec3{0, 0, 1}) *
+           portable::rotate(Mat4{1}, pose.angles.y, Vec3{0, 1, 0}) *
+           portable::rotate(Mat4{1}, -pose.angles.x, Vec3{1, 0, 0}) *
+           portable::rotate(Mat4{1}, -pose.angles.z, Vec3{0, 0, 1}) *
            glm::scale(Mat4{1}, Vec3{kRuneFlightScale});
 }
 

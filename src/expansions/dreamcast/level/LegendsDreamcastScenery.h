@@ -29,6 +29,15 @@ public:
     void syncCollision(WorldCollision& collision) const;
 
 private:
+    friend class LegendsAdapterMemento;
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsDreamcastScenery& value) {
+        digest.wide(value.m_walls.size());
+        for (const auto& wall : value.m_walls) {
+            digest.values(wall.object, wall.health, wall.armor);
+        }
+    }
+
     struct Wall {
         usize figure = 0;
         s32 object = -1;

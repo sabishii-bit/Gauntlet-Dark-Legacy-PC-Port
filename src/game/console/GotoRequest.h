@@ -28,14 +28,17 @@ struct GotoRequest {
     static constexpr std::string_view kLegendsUsageNote =
         "list maps names the levels and the Legends maps installed.";
 
-    std::optional<std::string> level; ///< as the catalogue names it, "G1"; "TOWER" the tower
-    std::optional<Vec3> position;
-    std::optional<std::string> legends;  ///< a Legends map, as typed: it names a folder
-    std::optional<std::string> platform; ///< the map's platform when named, "n64" or "dreamcast"
-    bool preview = false;                ///< fly through the Legends map rather than walk it
-    bool back = false;                   ///< leave the Legends map for the level left for it
-    /** A Legends map or the way back from one: this machine's alone, never the shared game's. */
-    bool offlineOnly() const { return back || legends.has_value(); }
+    std::optional<std::string> level =
+        std::nullopt; ///< as the catalogue names it, "G1"; "TOWER" the tower
+    std::optional<Vec3> position = std::nullopt;
+    std::optional<std::string> legends =
+        std::nullopt; ///< a Legends map, as typed: it names a folder
+    std::optional<std::string> platform =
+        std::nullopt;     ///< the map's platform when named, "n64" or "dreamcast"
+    bool preview = false; ///< fly through the Legends map rather than walk it
+    bool back = false;    ///< leave the Legends map for the level left for it
+    bool expansionTravel() const { return back || legends.has_value(); }
+    bool offlineOnly() const;
     bool operator==(const GotoRequest&) const = default;
 };
 

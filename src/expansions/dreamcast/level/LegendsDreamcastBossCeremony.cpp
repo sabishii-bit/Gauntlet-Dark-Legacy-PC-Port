@@ -6,25 +6,55 @@
 #include <limits>
 #include <string_view>
 
+#include "expansions/dreamcast/audio/LegendsDreamcastBossSpeech.h"
+
 namespace gdl::game {
 namespace {
+struct Voice {
+    u32 token = 0;
+    u32 frames = 0;
+};
+
 // AudioGoodWizard, 8c0e13c0: seven bank/sample tokens per boss at 8c127dcc.
 // The two unused boss slots deliberately have no recorded Dreamcast speech.
-constexpr u32 kSilent = 0xffffffffU;
-constexpr std::array<std::array<u32, 7>, 8> kVoices{{
-    {0x27000a, 0x27000b, 0x27000c, 0x27000d, 0x27000e, 0x27000f, 0x270010},
-    {0x280018, 0x280019, 0x28001a, 0x28001b, 0x28001c, 0x28001d, 0x28001e},
-    {0x29000e, 0x29000f, 0x290010, 0x290011, 0x290012, 0x290013, 0x290014},
-    {0x2a0013, 0x2a0014, 0x2a0015, 0x2a0016, 0x2a0017, 0x2a0018, 0x2a0019},
-    {kSilent, kSilent, kSilent, kSilent, kSilent, kSilent, kSilent},
-    {kSilent, kSilent, kSilent, kSilent, kSilent, kSilent, kSilent},
-    {0x2c0015, 0x2c0016, 0x2c0017, kSilent, kSilent, kSilent, kSilent},
-    {0x2e0014, 0x2e0014, kSilent, kSilent, kSilent, kSilent, kSilent},
+constexpr std::array<std::array<Voice, 7>, 8> kVoices{{
+    {{{0x27000a, 48496},
+      {0x27000b, 50360},
+      {0x27000c, 45284},
+      {0x27000d, 41820},
+      {0x27000e, 57390},
+      {0x27000f, 87869},
+      {0x270010, 98457}}},
+    {{{0x280018, 61532},
+      {0x280019, 50360},
+      {0x28001a, 45284},
+      {0x28001b, 41820},
+      {0x28001c, 57390},
+      {0x28001d, 87869},
+      {0x28001e, 98457}}},
+    {{{0x29000e, 52512},
+      {0x29000f, 50360},
+      {0x290010, 45284},
+      {0x290011, 41820},
+      {0x290012, 57390},
+      {0x290013, 87869},
+      {0x290014, 98457}}},
+    {{{0x2a0013, 64598},
+      {0x2a0014, 50360},
+      {0x2a0015, 45284},
+      {0x2a0016, 41820},
+      {0x2a0017, 57390},
+      {0x2a0018, 87869},
+      {0x2a0019, 98457}}},
+    {},
+    {},
+    {{{0x2c0015, 99433}, {0x2c0016, 151849}, {0x2c0017, 216938}}},
+    {{{0x2e0014, 250055}, {0x2e0014, 250055}}},
 }};
 
 std::optional<u32> voice(usize boss, usize group) {
-    const u32 token = kVoices[boss][group];
-    return token == kSilent ? std::nullopt : std::optional{token};
+    const auto& sample = kVoices[boss][group];
+    return sample.frames != 0 ? std::optional{sample.token} : std::nullopt;
 }
 
 std::vector<std::string> keys(std::string_view group, usize pages) {
@@ -36,6 +66,18 @@ std::vector<std::string> keys(std::string_view group, usize pages) {
     return result;
 }
 } // namespace
+
+s32 dreamcastBossVoiceTicks(u32 token) {
+    constexpr u32 kSampleRate = 11025;
+    for (const auto& bank : kVoices) {
+        for (const auto& sample : bank) {
+            if (sample.token == token) {
+                return static_cast<s32>((sample.frames * 60 + kSampleRate - 1) / kSampleRate);
+            }
+        }
+    }
+    return 0;
+}
 
 bool LegendsDreamcastBossCeremony::begin(s32 boss, s32 realm, u64 partyRunes, u64 partyShards) {
     if (running() || boss < 26 || boss > 33) {

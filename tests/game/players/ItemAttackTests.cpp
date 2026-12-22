@@ -28,14 +28,18 @@ TEST_CASE("item attacks retain retail priority and elemental damage", "[game][it
     CHECK(ItemAttack::select(worn)->deed == PlayerDeed::SuperShot);
     worn.special |= powerup::kRightGauntlet;
     CHECK(ItemAttack::select(worn)->deed == PlayerDeed::FireRight);
+    CHECK(ItemAttack::select(worn)->chargeMask == powerup::kRightGauntlet);
     worn.special |= powerup::kLeftGauntlet;
     CHECK(ItemAttack::select(worn)->deed == PlayerDeed::FireLeft);
+    CHECK(ItemAttack::select(worn)->chargeMask == powerup::kLeftGauntlet);
     worn.special |= powerup::kSkorneMask;
     CHECK(ItemAttack::select(worn)->sound == "S_MASK");
+    CHECK(ItemAttack::select(worn)->chargeMask == powerup::kSkorneMask);
     worn.special |= powerup::kSkorneHorns;
     CHECK(ItemAttack::select(worn)->sound == "S_HORNS");
     CHECK(ItemAttack::select(worn)->damage == 50);
-    CHECK(ItemAttack::select(worn)->chargeKind == 0);
+    CHECK(ItemAttack::select(worn)->chargeKind == powerup::kSpecial);
+    CHECK(ItemAttack::select(worn)->chargeMask == powerup::kSkorneHorns);
     constexpr std::array<u32, 3> kBreaths{powerup::kFireBreath, powerup::kAcidBreath,
                                           powerup::kLightningBreath};
     constexpr std::array<u32, 3> kElements{1, 4, 2};

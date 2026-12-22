@@ -296,6 +296,34 @@ TEST_CASE("Losing the new connection between Travel preparation and the opening 
     }
 }
 
+TEST_CASE("The host's campaigns govern both existing peers and drop-ins without changing play",
+          "[netplay][hosted-room][online-join][expansions]") {
+    const auto installed = GENERATE(u8{1}, u8{2}, u8{3});
+    Trio trio(Trio::SecondGuest::Later, true, 1, "test", "test-runtime", 1, {2, 3, installed});
+    start(trio);
+    REQUIRE(trio.first.room());
+    CHECK(trio.host.room()->settings.expansions == 2);
+    CHECK(trio.first.room()->settings == trio.host.room()->settings);
+    CHECK(trio.host.confirmedNativeSetup() == trio.first.confirmedNativeSetup());
+    if (installed == 1) {
+        const auto original = trio.host.match().context();
+        const auto revision = trio.host.room()->revision;
+        trio.dialSecond();
+        trio.pump();
+        REQUIRE(trio.second.phase() == Phase::Failed);
+        CHECK(trio.secondRoom.failure() == HostedRoom::Failure::Expansions);
+        CHECK(trio.secondRoom.missingExpansions() == 2);
+        CHECK(trio.host.pendingJoins() == 0);
+        CHECK(trio.host.followers().empty());
+        CHECK(trio.host.room()->revision == revision);
+        keepPlaying(trio, original);
+    } else {
+        wait(trio);
+        CHECK(trio.second.room()->settings == trio.host.room()->settings);
+        CHECK(trio.host.followers().size() == 1);
+    }
+}
+
 TEST_CASE("A late incompatible build or runtime is refused without interrupting the host",
           "[netplay][hosted-room][online-join]") {
     const bool wrongBuild = GENERATE(true, false);

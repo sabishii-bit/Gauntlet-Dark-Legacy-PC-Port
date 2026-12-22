@@ -28,6 +28,7 @@ public:
     std::span<const formats::LegendsMapDestructible> definitions() const { return m_definitions; }
 
 private:
+    friend class LegendsAdapterMemento;
     std::vector<formats::LegendsMapDestructible> m_definitions;
     std::vector<s32> m_health;
     std::vector<f32> m_flash;

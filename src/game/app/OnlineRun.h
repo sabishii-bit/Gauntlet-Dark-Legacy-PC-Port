@@ -96,6 +96,7 @@ public:
     std::optional<Vec3> cursorAim(s32 device, Vec2 cursor) const;
     bool consoleHost() const;
     bool consoleAllowed() const;
+    u8 consoleExpansions() const;
     bool setConsolePermissions(bool enabled);
     bool consoleCommand(u8 seat, std::string line);
     const PlayScene* consoleScene() const;

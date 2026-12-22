@@ -15,9 +15,18 @@ namespace gdl::game {
  * No HTTP server, public directory, gameplay rules or vendor API lives here. */
 class HostedRoom final : public RoomService {
 public:
-    enum class Failure : u8 { None, Connection, Version, Assets, Full, Started, Protocol };
+    enum class Failure : u8 {
+        None,
+        Connection,
+        Version,
+        Assets,
+        Full,
+        Started,
+        Protocol,
+        Expansions
+    };
     HostedRoom(PacketTransport& wire, bool host, u8 players, std::string build, std::string content,
-               bool admitsStarted = false);
+               bool admitsStarted = false, u8 expansions = 0);
     ~HostedRoom() override;
     HostedRoom(const HostedRoom&) = delete;
     HostedRoom& operator=(const HostedRoom&) = delete;
@@ -31,6 +40,7 @@ public:
         }
     }
     Failure failure() const { return m_failure; }
+    u8 missingExpansions() const { return m_missingExpansions; }
     /** The host's: how many joins it refused for different game assets. */
     u32 assetRefusals() const { return m_assetRefusals; }
     Update poll() override;
@@ -86,6 +96,8 @@ private:
     u8 m_players;
     std::string m_build;
     std::string m_content;
+    u8 m_expansions;
+    u8 m_missingExpansions = 0;
     std::string m_endpointId;
     RoomSnapshot m_room;
     std::map<Connection, Link> m_links;

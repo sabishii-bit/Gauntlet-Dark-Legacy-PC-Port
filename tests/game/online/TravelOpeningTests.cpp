@@ -54,6 +54,30 @@ struct Trip {
     }
 };
 
+TEST_CASE("Legends travel preserves the pre-stage ceremony inventory only for its own tower",
+          "[expansion-online][travel-opening]") {
+    Trip trip;
+    const auto source = ExpansionStages::resolve("mount1", {}, 3);
+    const auto tower = ExpansionStages::resolve("tower2", {}, 3);
+    const auto other = ExpansionStages::resolve("levelt1", {}, 3);
+    REQUIRE(source);
+    REQUIRE(tower);
+    REQUIRE(other);
+    trip.context.scene = ExpansionStages::sceneId(*tower).value();
+    const ExpansionStages::Arrival visit{ExpansionStages::sceneId(*source).value(), 7, 5, 2};
+    auto bytes = TravelOpening::encode(trip.context.epoch, trip.context.scene, trip.incumbents,
+                                       trip.options, 7.25f, visit);
+    REQUIRE(bytes);
+    const auto opened = TravelOpening::decode(*bytes, trip.context, 3, *tower, trip.profiles);
+    REQUIRE(opened);
+    CHECK(opened->arrival == visit);
+    CHECK_FALSE(TravelOpening::decode(*bytes, trip.context, 3, *other, trip.profiles));
+    CHECK_FALSE(TravelOpening::encode(trip.context.epoch, ExpansionStages::sceneId(*other).value(),
+                                      trip.incumbents, trip.options, 7.25f, visit));
+    bytes->pop_back();
+    CHECK_FALSE(TravelOpening::decode(*bytes, trip.context, 3, *tower, trip.profiles));
+}
+
 TEST_CASE("Travel transfers only transient fields and appends new seats in seat order",
           "[native-online-play][travel-opening]") {
     Trip trip;

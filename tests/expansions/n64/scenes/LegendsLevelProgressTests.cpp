@@ -10,13 +10,17 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include "engine/core/Types.h"
 #include "engine/io/File.h"
+#include "engine/io/NativeStateDigest.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
 #include "expansions/n64/formats/LegendsN64Ambient.h"
 #include "expansions/n64/formats/LegendsN64Texture.h"
 #include "expansions/shared/scenes/LegendsLevel.h"
+#include "game/level/LevelTransporters.h"
+#include "game/players/PlayerTransport.h"
 
 namespace {
 using namespace gdl;
@@ -104,6 +108,75 @@ std::array<PartyMember, 3> progressionParty() {
     return party;
 }
 } // namespace
+
+TEST_CASE("N64 Courtyard and Treasury pads pair and rearm only after stepping off",
+          "[legends][n64][teleport][assets]") {
+    const bool treasury = GENERATE(false, true);
+    ProgressFixture fixture{treasury ? "castle4" : "castle1"};
+    LevelTransporters pads;
+    pads.bindImported(fixture.level->transporters());
+    const auto run = [&](const Vec3& source, const Vec3& target) {
+        const auto from = pads.contact(source, .75f, 3);
+        const auto to = pads.contact(target, .75f, 3);
+        REQUIRE(from);
+        REQUIRE(to);
+        REQUIRE(pads.pad(*from).destination == to);
+        REQUIRE(pads.pad(*to).destination == from);
+        PlayerTransport transfer;
+        CHECK_FALSE(fixture.level->destination());
+        REQUIRE(transfer.begin(pads.pad(*to).position));
+        CHECK_FALSE(transfer.update(15));
+        const auto arrival = transfer.update(1);
+        REQUIRE(arrival);
+        CHECK(arrival->x == target.x);
+        CHECK(arrival->z == target.z);
+        CHECK(std::abs(arrival->y - target.y) < 1.1f);
+        transfer.update(14);
+        transfer.observeContact(pads.contact(*arrival, .75f, 3).has_value());
+        CHECK_FALSE(transfer.begin(source));
+        transfer.observeContact(pads.contact(*arrival + Vec3{0, 10, 0}, .75f, 3).has_value());
+        CHECK(transfer.armed());
+        REQUIRE(transfer.begin(pads.pad(*from).position));
+        const auto reverse = transfer.update(16);
+        REQUIRE(reverse);
+        CHECK(reverse->x == source.x);
+        CHECK(reverse->z == source.z);
+        CHECK_FALSE(fixture.level->destination());
+    };
+    if (treasury) {
+        run({-2.5f, 0, -3.25f}, {-10.75f, 0, -.5f});
+        run({-32.5f, 2.75f, 30}, {-32.5f, 6.5f, 39});
+        run({-13.5f, 2.75f, -24}, {-21.75f, 6.5f, -24.5f});
+        run({-57.5f, 11, -48.25f}, {-49.25f, 13.75f, -47});
+    } else {
+        run({-70.75f, 0, 94.25f}, {-64, 0, 94.5f});
+        run({-54.75f, 0, 87}, {-47.75f, 0, 87.25f});
+    }
+}
+
+TEST_CASE("Independent Legends stages agree on live state and detect a damaged shootwall",
+          "[legends][netplay][level-progress][assets]") {
+    ProgressFixture host{"mount2"};
+    ProgressFixture guest{"mount2"};
+    host.level->setOnlineSimulation(true);
+    guest.level->setOnlineSimulation(true);
+    const auto fingerprint = [](const LegendsLevel& level) {
+        NativeStateDigest digest;
+        REQUIRE(level.appendImportedDigest(digest));
+        return digest.finish();
+    };
+    CHECK(fingerprint(*host.level) == fingerprint(*guest.level));
+    for (int tick = 0; tick < 15; ++tick) {
+        host.level->capturePresentation();
+        host.level->update(1.0f / 60, false);
+        guest.level->update(1.0f / 60, false);
+    }
+    CHECK(fingerprint(*host.level) == fingerprint(*guest.level));
+    REQUIRE(host.level->strike(LegendsScenery::kTargetBase, 1, 0, 0));
+    CHECK(fingerprint(*host.level) != fingerprint(*guest.level));
+    REQUIRE(guest.level->strike(LegendsScenery::kTargetBase, 1, 0, 0));
+    CHECK(fingerprint(*host.level) == fingerprint(*guest.level));
+}
 
 TEST_CASE("Native Tower completion exits retain the party while their special transition runs",
           "[legends][level-progress][tower-special-portals][assets]") {

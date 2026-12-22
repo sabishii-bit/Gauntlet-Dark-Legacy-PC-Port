@@ -113,10 +113,19 @@ TEST_CASE("goto takes a Legends map by name or platform, a preview of it, and th
     CHECK(point.error() == sharedGotoUsage());
 }
 
-TEST_CASE("goto's Legends forms never reach the shared game; the rest name a level or a point",
+TEST_CASE("shared goto admits expansion names but not paths or preview flights",
           "[dev-console][commands][online-console]") {
     for (const Args& words : {Args{"back"}, Args{"return"}, Args{"n64", "castle"},
-                              Args{"castle", "preview"}, Args{"MISSING"}, Args{"lab"}}) {
+                              Args{"dc", "levelt1"}, Args{"MISSING"}, Args{"lab"}}) {
+        CAPTURE(words);
+        const auto destination = parseGoto(words);
+        REQUIRE(destination.has_value());
+        CHECK(destination->expansionTravel());
+        CHECK_FALSE(destination->offlineOnly());
+    }
+    for (const Args& words :
+         {Args{"castle", "preview"}, Args{"n64", "mount1", "preview"}, Args{".."},
+          Args{"dc", "..\\levelb1"}, Args{"n64", "C:/map"}, Args{"/root/map", "1", "2", "3"}}) {
         CAPTURE(words);
         const auto destination = parseGoto(words);
         REQUIRE(destination.has_value());
@@ -128,6 +137,7 @@ TEST_CASE("goto's Legends forms never reach the shared game; the rest name a lev
         const auto destination = parseGoto(words);
         REQUIRE(destination.has_value());
         CHECK_FALSE(destination->offlineOnly());
+        CHECK_FALSE(destination->expansionTravel());
         CHECK((destination->level || destination->position));
     }
 }

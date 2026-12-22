@@ -30,6 +30,18 @@ constexpr u64 kNoDepthKey = u64{1} << 41U;
 constexpr u64 kNoDepthTestKey = u64{1} << 42U;
 constexpr u64 kVeilKey = u64{1} << 43U;
 
+bool outsidePerspective(const Mat4& clip, const Vec3& centre, const Vec3& extent) {
+    if (clip[0].w == 0 && clip[1].w == 0 && clip[2].w == 0) {
+        return false;
+    }
+    const Vec4 projected = clip * Vec4{centre, 1};
+    const Vec4 radius =
+        glm::abs(clip[0]) * extent.x + glm::abs(clip[1]) * extent.y + glm::abs(clip[2]) * extent.z;
+    const f32 farthestW = projected.w + radius.w + 0.01f;
+    return farthestW < 0 || std::abs(projected.x) - radius.x > farthestW ||
+           std::abs(projected.y) - radius.y > farthestW;
+}
+
 /** Local TRS interpolation preserves a child's arc about its moving parent. */
 Mat4 blendPlacement(const Mat4& previous, const Mat4& current, f32 alpha) {
     if (alpha >= 1.0f || previous == current) {
@@ -781,9 +793,7 @@ bool WorldScene::build(const WorldLayout& layout, ModelSet& models, TextureSet& 
     }
     std::erase_if(m_batches, [](const Batch& batch) { return batch.geometry.empty(); });
     // The solids first, the glows last so they add onto everything.
-    std::stable_sort(m_batches.begin(), m_batches.end(), [](const Batch& a, const Batch& b) {
-        return static_cast<int>(a.additive) < static_cast<int>(b.additive);
-    });
+    std::ranges::stable_sort(m_batches, {}, &Batch::additive);
     // What wears a translucent texture blends over what lies behind it, so it is drawn in
     // the order the original's scene walk draws it, a batch where its first object stands.
     for (usize b = 0; b < m_batches.size(); ++b) {
@@ -1175,10 +1185,7 @@ const Mat4& WorldScene::localTransform(usize object) const {
 
 const Mat4& WorldScene::worldTransform(usize object) const {
     static const Mat4 kIdentity{1.0f};
-    if (object >= m_placements.size()) {
-        return kIdentity;
-    }
-    return worldOf(object);
+    return object < m_placements.size() ? worldOf(object) : kIdentity;
 }
 
 WorldScene::Unit* WorldScene::unitOf(usize object) {
@@ -1358,42 +1365,29 @@ Vec2 WorldScene::textureOffset(u32 slot) const {
 /** An object's placement composed with every ancestor's, for the frame being drawn: the
  * chain up to the nearest ancestor already composed, then composed back down. */
 const Mat4& WorldScene::worldOf(usize object) const {
-    m_chain.clear();
-    for (auto at = static_cast<s32>(object); at >= 0 && m_worldValid[static_cast<usize>(at)] == 0;
-         at = m_placements[static_cast<usize>(at)].parent) {
-        m_chain.push_back(static_cast<usize>(at));
-    }
-    for (const usize index : m_chain | std::views::reverse) {
-        const Placement& placement = m_placements[index];
-        m_world[index] = placement.parent >= 0
-                             ? m_world[static_cast<usize>(placement.parent)] * placement.local
-                             : placement.local;
-        m_worldValid[index] = 1;
-    }
-    return m_world[object];
+    return presentedWorldOf(object, -1.0f);
 }
 
 const Mat4& WorldScene::presentedWorldOf(usize object, f32 alpha) const {
-    if (alpha < 0.0f) {
-        return worldOf(object);
-    }
+    const bool current = alpha < 0.0f;
+    auto& world = current ? m_world : m_presentedWorld;
+    auto& valid = current ? m_worldValid : m_presentedValid;
     m_chain.clear();
-    for (auto at = static_cast<s32>(object);
-         at >= 0 && m_presentedValid[static_cast<usize>(at)] == 0;
+    for (auto at = static_cast<s32>(object); at >= 0 && valid[static_cast<usize>(at)] == 0;
          at = m_placements[static_cast<usize>(at)].parent) {
         m_chain.push_back(static_cast<usize>(at));
     }
     for (const usize index : m_chain | std::views::reverse) {
         const Placement& placement = m_placements[index];
-        const Mat4 local = placement.moving ? blendPlacement(placement.previous, placement.local,
-                                                             std::clamp(alpha, 0.0f, 1.0f))
-                                            : placement.local;
-        m_presentedWorld[index] =
-            placement.parent >= 0 ? m_presentedWorld[static_cast<usize>(placement.parent)] * local
-                                  : local;
-        m_presentedValid[index] = 1;
+        const Mat4 local = current || !placement.moving
+                               ? placement.local
+                               : blendPlacement(placement.previous, placement.local,
+                                                std::clamp(alpha, 0.0f, 1.0f));
+        world[index] =
+            placement.parent >= 0 ? world[static_cast<usize>(placement.parent)] * local : local;
+        valid[index] = 1;
     }
-    return m_presentedWorld[object];
+    return world[object];
 }
 
 void WorldScene::drawHighlight(RenderDevice& device, const Mat4& clip, usize object,
@@ -1414,6 +1408,11 @@ void WorldScene::drawHighlight(RenderDevice& device, const Mat4& clip, usize obj
 
 void WorldScene::drawBatch(RenderDevice& device, const Batch& batch, const Mat4& clip,
                            std::optional<f32> textureFrameOffset) const {
+    const Vec3 centre = (batch.lowest + batch.highest) * 0.5f;
+    if (!batch.additive && !batch.veil && batch.depthWrite && batch.depthTest &&
+        outsidePerspective(clip, centre, batch.highest - centre)) {
+        return;
+    }
     const Slot& slot = m_slots.at(batch.slot);
     DrawState state;
     state.mipmaps = true;
@@ -1430,7 +1429,6 @@ void WorldScene::drawBatch(RenderDevice& device, const Batch& batch, const Mat4&
     state.depthTest = batch.depthTest;
     state.darken = batch.additive ? 0.0f : m_darken;
     // Where a point light reaches it, a copy with the lights added is drawn instead.
-    const Vec3 centre = (batch.lowest + batch.highest) * 0.5f;
     if (!batch.additive && !m_lighting.points.empty() &&
         m_lighting.pointsReach(centre, glm::distance(centre, batch.highest))) {
         const std::span<const ImmediateVertex> vertices = batch.geometry.triangles();

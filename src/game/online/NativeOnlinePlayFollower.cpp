@@ -200,6 +200,7 @@ bool NativeOnlinePlay::Data::Follower::begin(Data& data) {
                               .stopTimeTotal = &data.setup->stopTimeTotal(),
                               .hudStyles = data.followLinks.hudStyles,
                               .soundtracks = data.followLinks.soundtracks});
+            data.stages.installExpansions(data.session->room()->settings.expansions);
             stage.opening = std::move(*record);
             if (!data.stages.build(stage.opening, {}, stage.world, stage.scene) ||
                 !stage.scene.nativePresentationReady()) {

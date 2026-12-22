@@ -86,7 +86,9 @@ public:
     bool load(const std::filesystem::path& directory, const WorldLayout& layout);
 
     /** Takes world-space triangles and optional immutable world-object parent indices. */
-    void build(std::vector<CollisionTriangle> triangles, std::span<const s32> parents = {});
+    void build(std::vector<CollisionTriangle> triangles, std::span<const s32> parents = {},
+               std::optional<f32> playerProbeRadius = {});
+    f32 playerProbeRadius(f32 classWidth) const { return m_playerProbeRadius.value_or(classWidth); }
     /** Adds independently removable, already world-space item surfaces. Object ids must
      * be disjoint from the level objects. Existing visibility and moving objects survive. */
     void append(std::span<const CollisionTriangle> triangles);
@@ -311,6 +313,7 @@ private:
 
     std::shared_ptr<const u8> m_localBinding = std::make_shared<const u8>(0);
     std::vector<CollisionTriangle> m_triangles;
+    std::optional<f32> m_playerProbeRadius;
     std::vector<MovingObject> m_moving;
     std::vector<s32> m_objectParents; ///< immutable layout, included in the geometry digest
     // Geometry is immutable between build/append/setMovingObjects/clear. Local

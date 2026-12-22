@@ -62,14 +62,23 @@ void PlayerAttacks::useItemAttack(usize index, std::span<PlayerRuntime> players)
     if (!selected || selected->deed != player.figure->animator().itemReleased()) {
         return;
     }
-    if (deedHas(selected->deed, deed_trait::kGauntlet)) {
+    const bool gauntlet = deedHas(selected->deed, deed_trait::kGauntlet);
+    if (selected->chargeKind == powerup::kSpecial && selected->chargeMask != powerup::kBreath) {
+        const auto* slot = inventory.powerup(selected->chargeKind, selected->chargeMask);
+        if (!slot || slot->strength > 0 || slot->charge <= 0) {
+            selected->chargeKind = 0;
+        }
+    }
+    if (gauntlet) {
         m_resources->arsenal.launchGauntlet(player.actor, player.figure.get(),
                                             selected->deed == PlayerDeed::FireLeft);
+    }
+    const bool conserve = m_resources->world.isTower() || m_resources->world.isImportedTower();
+    if (selected->chargeKind != 0 &&
+        !inventory.spendPowerup(selected->chargeKind, selected->chargeMask, conserve)) {
         return;
     }
-    if (selected->chargeKind != 0 &&
-        !inventory.spendPowerup(selected->chargeKind, selected->chargeMask,
-                                m_resources->world.isTower())) {
+    if (gauntlet) {
         return;
     }
     ItemArea area;

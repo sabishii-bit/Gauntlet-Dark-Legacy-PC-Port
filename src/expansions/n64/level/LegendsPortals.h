@@ -54,6 +54,13 @@ public:
     s32 waitingTicks() const { return m_waiting; } ///< native 30Hz ticks
 
 private:
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsPortalMotion& value) {
+        digest.values(value.m_phase, value.m_startingFrames, value.m_generation, value.m_waiting,
+                      value.m_previousOccupants, value.m_hasStarting, value.m_hasClosing,
+                      value.m_accumulator);
+    }
+
     bool tick(u8 occupied, u8 living);
     Phase m_phase = Phase::Idle;
     u32 m_startingFrames = 0;

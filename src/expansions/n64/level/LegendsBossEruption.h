@@ -27,6 +27,7 @@ public:
     usize size() const { return m_fragments.size(); }
 
 private:
+    friend class LegendsAdapterMemento;
     struct Pose {
         f32 height = 0;
         Quat rotation{1, 0, 0, 0};

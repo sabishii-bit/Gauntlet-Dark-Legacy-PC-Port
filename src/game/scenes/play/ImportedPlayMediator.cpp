@@ -76,8 +76,20 @@ bool ImportedPlayMediator::endChallenge() {
 }
 
 void ImportedPlayMediator::awardImportedClasses(ImportedLevel& imported) {
-    u16 announced = m_output.unlockedClasses();
-    for (const auto& unlock : imported.takeClassUnlocks()) {
+    const auto unlocks = imported.takeClassUnlocks();
+    if (unlocks.empty()) {
+        return;
+    }
+    u16 announced = 0;
+    if (m_party.fixedRoster()) {
+        for (const auto& member : m_party.members()) {
+            announced |= imported.heldClasses(member.entrySave);
+            announced |= member.actor.save().classUnlock;
+        }
+    } else {
+        announced = m_output.unlockedClasses();
+    }
+    for (const auto& unlock : unlocks) {
         const auto recipient = std::ranges::find_if(m_party.members(), [&](const auto& player) {
             return player.actor.player() == unlock.player;
         });

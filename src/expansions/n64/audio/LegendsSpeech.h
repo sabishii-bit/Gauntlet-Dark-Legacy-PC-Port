@@ -12,6 +12,7 @@
 #include "engine/audio/SoundPlayer.h"
 #include "engine/audio/StreamSource.h"
 
+#include "expansions/n64/audio/LegendsAudioMix.h"
 #include "expansions/n64/audio/MortBank.h"
 #include "game/audio/AnnouncementSubject.h"
 
@@ -53,6 +54,7 @@ public:
     const std::optional<std::string>& carryLimitAdvice() const { return m_carryLimitAdvice; }
 
     bool enqueue(SoundPlayer& output, u32 token, s32 priority = 5);
+    bool enqueueDeparture(SoundPlayer& output, u32 token);
     void update(SoundPlayer& output, f32 seconds, bool paused = false);
     void stop(SoundPlayer& output);
     SoundHandle handle() const { return m_handle; }
@@ -60,6 +62,7 @@ public:
     bool playing(const SoundPlayer& output) const { return output.isPlaying(m_handle); }
 
 private:
+    bool enqueue(SoundPlayer& output, u32 token, s32 priority, legends_audio_mix::Source mix);
     std::optional<LegendsSpeechCue> resolve(u32 token, const AnnouncementSubject* subject,
                                             std::optional<s32> level) const;
     /** The rank clip of native class `nativeClass` at `level` (FUN_e007c730's -3). */
@@ -74,6 +77,7 @@ private:
         LegendsSpeechCue cue;
         s32 priority = 5;
         f32 age = 0;
+        legends_audio_mix::Source mix = legends_audio_mix::Source::Speech;
     };
     MortBank m_bank;
     std::vector<Entry> m_entries;

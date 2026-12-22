@@ -53,6 +53,21 @@ public:
     std::span<const Switch> switches() const { return m_switches; }
 
 private:
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsSwitches& value) {
+        digest.values(value.m_time);
+        digest.wide(value.m_targets.size());
+        for (const auto& target : value.m_targets) {
+            digest.values(target.name, target.offset, target.activated, target.moving, target.goal,
+                          target.lastMotion, target.occupants, target.requested, target.supported);
+        }
+        digest.wide(value.m_switches.size());
+        for (const auto& plate : value.m_switches) {
+            digest.values(plate.definition.nativeIndex, plate.definition.placementFlags,
+                          plate.target, plate.activated);
+        }
+    }
+
     std::vector<Target> m_targets;
     std::vector<Switch> m_switches;
     f64 m_time = 0;

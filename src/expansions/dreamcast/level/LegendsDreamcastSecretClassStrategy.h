@@ -24,6 +24,11 @@ public:
     std::optional<ImportedClassUnlock> observe(s32 player, const CharacterSave& member);
 
 private:
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsDreamcastSecretClassStrategy& value) {
+        digest.values(value.m_missing, value.m_granted);
+    }
+
     u16 m_missing = 0;
     std::array<u16, LegendsPortalVisitor::kSeats> m_granted{};
 };

@@ -17,12 +17,15 @@
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
+#include "expansions/shared/app/LegendsGateways.h"
 #include "game/enemies/Enemies.h"
 #include "game/enemies/EnemyKinds.h"
+#include "game/online/ExpansionStages.h"
 #include "game/rollback/ConsoleAction.h"
 #include "game/scenes/ConsoleStageFacade.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/play/PlayFixture.h"
+#include "game/scenes/play/PlayPartyFacade.h"
 
 namespace {
 using namespace gdl;
@@ -46,7 +49,7 @@ struct Fixture {
     PlayScene scene;
     u64 tick = 0;
 
-    explicit Fixture(std::string_view levelName) {
+    explicit Fixture(std::string_view levelName, TowerGateways* gateways = nullptr) {
         test::assetOrSkip(std::format("LEVELS/LEVEL{}/WORLDS.PS2", levelName));
         config.timing.tickRate = 60;
         REQUIRE(catalog.load(root));
@@ -69,8 +72,8 @@ struct Fixture {
         }
         PlayOptions options;
         options.welcome = false;
-        REQUIRE(
-            scene.open(device, context, world, party, options, {.stopTimeTotal = &stopTimeTotal}));
+        REQUIRE(scene.open(device, context, world, party, options,
+                           {.stopTimeTotal = &stopTimeTotal, .gateways = gateways}));
     }
 
     /** One tick carrying `line` for `seat`; what the scene answers it. */
@@ -131,6 +134,75 @@ TEST_CASE("console travel names the place, whether it is a challenge, and the wa
           PlayScene::ConsoleTravelRequest{LevelRef::tower(), at, yaw});
     CHECK(tower->scene.destination() == LevelRef::tower());
     CHECK_FALSE(tower->scene.secretTravel());
+}
+
+TEST_CASE("shared Legends travel replays the same destination using the room's worlds",
+          "[native-console][online-console][assets]") {
+    ExpansionStages worlds;
+    worlds.configure(1);
+    auto fixture = std::make_unique<Fixture>("G2", &worlds);
+    auto& scene = fixture->scene;
+    for (const auto* line : {"goto DC levelt1", "goto levelb1", "goto dc mount1",
+                             "goto n64 mount1 preview", "goto n64 ../mount1", "goto back"}) {
+        CAPTURE(line);
+        CHECK(fixture->say(line, 1).outcome == PlayOutcome::Running);
+        CHECK_FALSE(scene.consoleTravelRequest());
+    }
+    PlayScene::LocalSnapshot opened;
+    REQUIRE(scene.saveLocal(opened));
+    const auto mountain = worlds.resolveMap("mount1", std::nullopt);
+    REQUIRE(mountain);
+    CHECK(fixture->say("goto N64 MOUNT1", 1).outcome == PlayOutcome::Travel);
+    CHECK(scene.destination() == *mountain);
+    CHECK(ExpansionStages::destination(scene, 1) == mountain);
+    CHECK_FALSE(ExpansionStages::destination(scene, 2));
+    const auto first = scene.nativeAgreementDigest();
+    REQUIRE(first);
+    REQUIRE(scene.restoreLocal(opened));
+    CHECK(fixture->say("goto mount1", 1).outcome == PlayOutcome::Travel);
+    CHECK(scene.nativeAgreementDigest() == first);
+    REQUIRE(scene.restoreLocal(opened));
+    worlds.configure(2);
+    CHECK(fixture->say("goto dC LEVELt1", 0).outcome == PlayOutcome::Travel);
+    CHECK(scene.destination().name == "levelt1");
+    CHECK(scene.destination().realm == "Dreamcast");
+    CHECK(ExpansionStages::isTower(scene.destination()));
+}
+
+TEST_CASE("Legends towers leave Dark Legacy progress alone and return home before challenges",
+          "[native-console][online-console][assets]") {
+    ExpansionStages worlds;
+    auto fixture = std::make_unique<Fixture>("G2");
+    const auto installed = ExpansionStages::mask(
+        legendsGatewayWorlds(fixture->root, {}, std::filesystem::current_path(), true));
+    if (installed == 0) {
+        SKIP("Requires at least one Legends campaign");
+    }
+    worlds.configure(installed);
+    const auto tower =
+        worlds.resolveMap((installed & 1U) != 0 ? "tower2" : "levelt1", std::nullopt);
+    REQUIRE(tower);
+    auto& scene = fixture->scene;
+    auto party = scene.party();
+    scene.close();
+    PlayOptions options;
+    REQUIRE(
+        worlds.load(fixture->device, fixture->root, *tower, party, fixture->world, options, {}));
+    REQUIRE(scene.open(fixture->device, fixture->context, fixture->world, party, options,
+                       {.stopTimeTotal = &fixture->stopTimeTotal, .gateways = &worlds}));
+    REQUIRE(scene.liveSave(1));
+    const auto unlocked = scene.liveSave(1)->progress().unlocked;
+    for (const auto* line : {"goto S4", "goto S1 4 5 6", "unlock_tower", "suicide"}) {
+        CAPTURE(line);
+        const auto step = fixture->say(line, 1);
+        CHECK(step.outcome == PlayOutcome::Running);
+        CHECK_FALSE(scene.consoleTravelRequest());
+        CHECK_FALSE(scene.roster().fallen(1));
+        CHECK(scene.liveSave(1)->progress().unlocked == unlocked);
+        CHECK_FALSE(step.consoleReplies.front().text.empty());
+    }
+    CHECK(fixture->say("goto back", 1).outcome == PlayOutcome::Travel);
+    CHECK(scene.destination() == LevelRef::tower());
 }
 
 TEST_CASE("The console stage spawns through named operations that need a loaded kind",

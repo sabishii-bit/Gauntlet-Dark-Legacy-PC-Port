@@ -1,5 +1,6 @@
-#include <algorithm>
 #include <stdexcept>
+
+#include "engine/core/Types.h"
 
 #include "expansions/shared/scenes/LegendsSceneAdapter.h"
 
@@ -15,9 +16,11 @@ void LegendsSceneAdapter::bindN64Rider(
     }
     // Switches already retain their supporting owner in LegendsWorldMotion.
     // Do not infer parenthood from proximity or attach unrelated trap effects.
+    const bool carriesPortal =
+        !m_portalPresentation.empty() && m_portalPresentation.back().figures.front() == firstFigure;
     if (!fixture.groundProjected ||
         (firstPickup == m_pickups.size() && firstContainer == m_containers.size() &&
-         firstGate == m_gates.size())) {
+         firstGate == m_gates.size() && !carriesPortal)) {
         return;
     }
     const auto placement = formats::legendsN64FixturePlacement(fixture, collision);
@@ -37,6 +40,9 @@ void LegendsSceneAdapter::bindN64Rider(
     }
     for (usize i = firstGate; i < m_gates.size(); ++i) {
         rider.gates.push_back({i, m_gates[i].state.definition().position});
+    }
+    if (carriesPortal) {
+        rider.portal = NativeRider::Point{m_portals.size() - 1, m_portals.back().position};
     }
     m_nativeRiders.push_back(std::move(rider));
 }
@@ -75,6 +81,9 @@ void LegendsSceneAdapter::updateRiders() {
         }
         for (const auto& gate : rider.gates) {
             m_gates[gate.index].state.placeAt(gate.position + offset);
+        }
+        if (rider.portal) {
+            m_portals[rider.portal->index].position = rider.portal->position + offset;
         }
     }
 }

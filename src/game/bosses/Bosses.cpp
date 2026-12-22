@@ -714,6 +714,20 @@ std::vector<HealthMeterReading> Bosses::healthMeters() const {
             append(*child);
         }
     }
+    const CritterData* body = m_fighter.data();
+    if (m_sim.kind == boss_type::kChimera && body != nullptr && body->rules().portRules != 0 &&
+        !body->meter().shown && readings.size() == m_fighter.childCount()) {
+        f32 capacity = 0;
+        for (const auto& head : readings) {
+            capacity += head.maxHealth;
+        }
+        if (capacity > 0) {
+            const f32 remaining = std::clamp(m_fighter.health() / capacity, 0.0f, 1.0f);
+            for (auto& head : readings) {
+                head.health = std::clamp(head.health, 0.0f, head.maxHealth * remaining);
+            }
+        }
+    }
     return readings;
 }
 

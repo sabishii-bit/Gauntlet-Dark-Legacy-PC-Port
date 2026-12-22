@@ -48,6 +48,13 @@ public:
     std::optional<Vec3> attention() const;
 
 private:
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsCameraRig& value) {
+        digest.template fields<3>(value.m_times);
+        digest.values(value.m_centre, value.m_orbit, value.m_distance, value.m_attention,
+                      value.m_rotation, value.m_view);
+    }
+
     WorldCamera build() const;
 
     Times m_times;

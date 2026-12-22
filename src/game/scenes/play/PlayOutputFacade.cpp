@@ -16,6 +16,18 @@ namespace {
 constexpr u32 kShopNameSpace = 3;
 constexpr u32 kTradeCue = 1;
 constexpr u32 kLeaveCue = 2;
+constexpr u32 kImportedAudioNameSpace = 4;
+}
+
+bool play_records::ImportedSoundCommand::operator==(const ImportedSoundCommand& other) const {
+    return frame == other.frame || (frame && other.frame && frame->matches(*other.frame));
+}
+
+void play_records::ImportedSoundCommand::describe(NativeStateDigest& digest) const {
+    digest.flag(frame != nullptr);
+    if (frame) {
+        frame->describe(digest);
+    }
 }
 
 void PlayOutputFacade::disconnect() {
@@ -59,6 +71,9 @@ bool PlayOutputFacade::beginRecordedAudio(u64 epoch) {
     }
     m_recordedAudio.open(epoch, m_level.services().sounds);
     m_audio.recordTo(&m_recordedAudio);
+    if (m_world && m_world->imported()) {
+        m_world->imported()->setSoundRecording(true);
+    }
     return true;
 }
 
@@ -68,6 +83,9 @@ void PlayOutputFacade::endRecordedAudio() {
     }
     m_recordedAudio.close();
     m_audio.recordTo(nullptr);
+    if (m_world && m_world->imported()) {
+        m_world->imported()->setSoundRecording(false);
+    }
 }
 
 bool PlayOutputFacade::restartRecordedAudio(u64 epoch) {
@@ -95,6 +113,13 @@ void PlayOutputFacade::serviceRecordedAudio(f32 seconds) {
 
 void PlayOutputFacade::gatherRecordedAudio(const SessionInputs::Frame& inputs,
                                            PlayOutcome outcome) {
+    if (m_level.isOpen() && m_world && m_world->imported()) {
+        const Vec3 listener = m_party.empty() ? m_cameras.simulationCamera().position
+                                              : m_party.members().front().actor.position();
+        if (auto frame = m_world->imported()->recordSounds(listener)) {
+            emitOutput(play_records::ImportedSoundCommand{std::move(frame)});
+        }
+    }
     if (!m_level.isOpen() || m_world == nullptr || outcome != PlayOutcome::Running) {
         return;
     }
@@ -166,6 +191,10 @@ void PlayOutputFacade::emitOutput(OutputPayload payload) {
         event.id.emitter.seat = receipt->seat;
         event.id.cue = receipt->leaves ? kLeaveCue : kTradeCue;
         event.policy = OutputLedger::Policy::Confirmed;
+    } else if (std::holds_alternative<play_records::ImportedSoundCommand>(event.payload)) {
+        event.id.emitter.nameSpace = kImportedAudioNameSpace;
+        event.id.cue = 1;
+        event.policy = OutputLedger::Policy::Confirmed;
     } else {
         event.id.emitter.nameSpace = 2;
         event.id.cue = 1;
@@ -199,6 +228,21 @@ bool PlayOutputFacade::dispatchOutput(const OutputLedger::Action& action) const 
     } else if (std::holds_alternative<ShopReceipt>(action.event.payload)) {
         return action.kind == OutputLedger::ActionKind::Commit &&
                action.event.policy == OutputLedger::Policy::Confirmed;
+    } else if (const auto* sounds =
+                   std::get_if<play_records::ImportedSoundCommand>(&action.event.payload)) {
+        if (action.kind != OutputLedger::ActionKind::Commit ||
+            action.event.policy != OutputLedger::Policy::Confirmed ||
+            action.event.id.emitter.nameSpace != kImportedAudioNameSpace ||
+            action.event.id.epoch != m_recordedAudio.epoch() || !sounds->frame || !m_world ||
+            !m_world->imported()) {
+            return false;
+        }
+        if (auto* output = m_level.services().sounds) {
+            m_world->imported()->dispatchSounds(*output, *sounds->frame);
+            if (const auto duck = m_world->imported()->ambientMusicDuck()) {
+                m_audio.duckAmbientMusic(duck->seconds, duck->scale);
+            }
+        }
     }
     return true;
 }

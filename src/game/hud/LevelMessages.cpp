@@ -84,8 +84,7 @@ void LevelMessages::load(RenderDevice& device, TextureSet& textures,
 
 void LevelMessages::clear() {
     m_localBinding = std::make_shared<const u8>(0);
-    m_sim.message.reset();
-    m_sim.firstPage = 0;
+    m_sim = {};
     setPresentation(nullptr);
     m_scroll.close();
     m_scroll.setArt({});
@@ -227,7 +226,11 @@ LevelMessages::Cues LevelMessages::step(s32 ticks, u32 accepted) {
     const bool wasBurning = m_scroll.burning();
     m_scroll.step(ticks, accepted);
     const bool stopVoice = (m_scroll.burning() && !wasBurning) || !m_scroll.active();
-    return {stopVoice, m_presentation == nullptr && stopVoice && !wasBurning};
+    if (stopVoice && !wasBurning) {
+        m_sim.waitForRelease |= accepted;
+    }
+    return {stopVoice,
+            (m_presentation == nullptr || m_scroll.burning()) && stopVoice && !wasBurning};
 }
 
 void LevelMessages::saveLocal(LocalSnapshot& saved) const {
@@ -254,7 +257,7 @@ bool LevelMessages::restoreLocal(const LocalSnapshot& saved) {
 bool LevelMessages::appendDigest(NativeStateDigest& digest, const LocalSnapshot* saved) const {
     digest.string("level-messages-native-v1");
     digest.values(m_font32, m_text, m_scrollText);
-    digest.fields<2>(saved ? saved->m_state : m_sim);
+    digest.fields<3>(saved ? saved->m_state : m_sim);
     if (saved) {
         m_scroll.appendLocalDigest(digest, saved->m_scroll);
     } else {

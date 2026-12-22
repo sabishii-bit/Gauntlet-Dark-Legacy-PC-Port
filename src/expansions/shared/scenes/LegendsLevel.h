@@ -41,6 +41,16 @@ public:
                  const std::filesystem::path& directory, const std::filesystem::path& characterRoot,
                  std::shared_ptr<LegendsAdviceState> advice = {});
     void capturePresentation() override;
+    void saveLocal(std::shared_ptr<ImportedLevel::Memento>& saved) const override;
+    bool canRestoreLocal(const ImportedLevel::Memento& saved) const override;
+    bool restoreLocal(const ImportedLevel::Memento& saved) override;
+    bool appendImportedDigest(NativeStateDigest& digest) const override;
+    void setOnlineSimulation(bool online) {
+        if (online) {
+            m_advice = std::make_shared<LegendsAdviceState>();
+        }
+        m_dreamcastVisit.setSimulationAudio(online ? &m_dreamcastSounds : nullptr);
+    }
     void servicePreservedSpeech(f32 seconds) override;
     void bindStrings(const StringTable* strings) override {
         m_strings = strings;
@@ -131,6 +141,7 @@ public:
     bool entersCoinRoom() const;
     bool returnsFromCoinRoom() const;
     void returnTo(std::string map) { m_coinRoomReturn = std::move(map); }
+    const std::optional<LegendsSecretEntry>& secretEntry() const { return m_secretEntry; }
     std::optional<LegendsSecretEntry> leaveSecretEntry();
     std::optional<ImportedDeparture> departure(f32 alpha = -1) const override;
     std::vector<PointLight> pointLights() const override;
@@ -206,6 +217,9 @@ public:
                    : m_announcements.resolve(lines, subject);
     }
     void playSounds(SoundPlayer& output, const Vec3& listener) override;
+    void setSoundRecording(bool record) override { m_recordSounds = record; }
+    std::shared_ptr<const ImportedSoundFrame> recordSounds(const Vec3& listener) override;
+    void dispatchSounds(SoundPlayer& output, const ImportedSoundFrame& frame) override;
     std::optional<MusicDuck> ambientMusicDuck() const override { return m_ambientMusicDuck; }
     void pauseSounds() override;
     void stopSounds() override;
@@ -218,6 +232,7 @@ public:
     bool playChallengeCue(s32 second) override;
     bool endChallenge() override;
     std::vector<ImportedClassUnlock> takeClassUnlocks() override;
+    u16 heldClasses(const CharacterSave& save) const override;
     bool mayUnlockClasses() const override;
     /** Stops the level's ambience and every sound of its scenery still playing, and leaves
      * its announcer speaking: the screen shown while the next level loads has the rest of
@@ -239,6 +254,11 @@ public:
     const LegendsSceneAdapter& adapter() const { return *m_world.adapter(); }
 
 private:
+    struct LocalState;
+    struct SoundFrame;
+    void clearPendingSounds();
+    SoundFrame collectSounds(const Vec3& listener);
+    void presentSounds(SoundPlayer& output, const SoundFrame& frame);
     std::unique_ptr<CombatantAssets>
     loadN64BossAssets(RenderDevice& device, const std::filesystem::path& commonRoot) const;
     void n64BossDefeated(const Vec3& position, std::span<PlayerActor*> players);
@@ -348,6 +368,10 @@ private:
     bool m_entrySpeechAwaitQueue = false;
     bool m_cameraReady = false;
     SoundPlayer* m_soundOutput = nullptr;
+    bool m_recordSounds = false;
+    f32 m_soundSeconds = 0;
+    bool m_entrySpeechDue = false;
+    std::vector<u32> m_visitVoices;
     std::vector<SoundHandle> m_soundHandles;
     std::vector<u32> m_opponentSounds;
     usize m_xrayReveals = 0;

@@ -68,6 +68,17 @@ public:
     static constexpr f32 kCaptionLineHeight = 20.0f;
 
 private:
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsDreamcastBossCeremony& value) {
+        digest.values(value.m_stage, value.m_boss, value.m_allRunes, value.m_pendingTicks,
+                      value.m_ticksLeft, value.m_transparency, value.m_typeTicks, value.m_holdTicks,
+                      value.m_pageDone, value.m_groupDone);
+        digest.flag(value.m_caption.has_value());
+        if (value.m_caption) {
+            digest.template fields<3>(*value.m_caption);
+        }
+    }
+
     void startGroup(usize group, Events& events);
     bool typePage(std::span<const std::string> pages, Events& events);
     void tick(std::span<const std::string> pages, bool speechPlaying, Events& events);

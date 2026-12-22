@@ -23,6 +23,7 @@ class LevelMessages {
     struct Simulation {
         std::optional<u32> message;
         u32 firstPage = 0;
+        u32 waitForRelease = 0;
     };
 
 public:
@@ -76,6 +77,12 @@ public:
                     const StringTable* strings);
     /** Requests audio at the start/end of dismissal, never on ordinary page turns. */
     Cues step(s32 ticks, u32 accepted);
+    bool suppressButtons(u32 playerBit, bool released) {
+        if (released) {
+            m_sim.waitForRelease &= ~playerBit;
+        }
+        return (m_sim.waitForRelease & playerBit) != 0;
+    }
     void prepare(RenderDevice& device) { m_scroll.prepare(device); }
     void draw(Canvas& canvas) const { m_scroll.draw(canvas); }
 

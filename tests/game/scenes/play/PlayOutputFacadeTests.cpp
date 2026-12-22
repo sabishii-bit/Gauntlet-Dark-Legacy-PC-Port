@@ -1,13 +1,119 @@
+#include <array>
+#include <memory>
 #include <stdexcept>
+#include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/audio/AudioMixer.h"
+#include "engine/audio/SoundPlayer.h"
+
+#include "FakeRenderDevice.h"
 #include "game/scenes/play/PlayFixture.h"
 #include "game/scenes/play/PlayOutputFacade.h"
 
 namespace {
 using namespace gdl;
 using namespace gdl::game;
+
+TEST_CASE("Imported stage audio commits only the corrected branch including the final tick",
+          "[play-parts][imported-audio][netplay]") {
+    struct Frame final : ImportedSoundFrame {
+        explicit Frame(u32 sound) : cue(sound) {}
+        u32 cue;
+        bool matches(const ImportedSoundFrame& other) const override {
+            const auto* sample = dynamic_cast<const Frame*>(&other);
+            return sample != nullptr && sample->cue == cue;
+        }
+        void describe(NativeStateDigest& digest) const override { digest.word(cue); }
+    };
+    struct Level final : ImportedLevel {
+        bool recording = false;
+        u32 pending = 0;
+        std::vector<u32> heard;
+        void capturePresentation() override {}
+        void update([[maybe_unused]] f32 seconds, [[maybe_unused]] bool timeStopped) override {}
+        void draw([[maybe_unused]] RenderDevice& device, [[maybe_unused]] const Mat4& clip,
+                  [[maybe_unused]] const WorldCamera& camera, [[maybe_unused]] TreeModel::Pass pass,
+                  [[maybe_unused]] f32 presentationAlpha) const override {}
+        void setSoundRecording(bool active) override { recording = active; }
+        std::shared_ptr<const ImportedSoundFrame>
+        recordSounds([[maybe_unused]] const Vec3& listener) override {
+            REQUIRE(recording);
+            return std::make_shared<Frame>(std::exchange(pending, 0));
+        }
+        void dispatchSounds([[maybe_unused]] SoundPlayer& output,
+                            const ImportedSoundFrame& frame) override {
+            heard.push_back(dynamic_cast<const Frame&>(frame).cue);
+        }
+        void playSounds([[maybe_unused]] SoundPlayer& output,
+                        [[maybe_unused]] const Vec3& listener) override {
+            FAIL("unconfirmed playback");
+        }
+    };
+    test::FakeRenderDevice device;
+    AudioMixer mixer{48000};
+    SoundPlayer sounds{mixer};
+    GameServices services;
+    services.sounds = &sounds;
+    test::PlayFixture stage;
+    auto imported = std::make_shared<Level>();
+    LevelRef ref;
+    ref.realmId = -1;
+    ref.name = "test";
+    WorldCollision collision;
+    collision.build({{{0, 1, 0}, {Vec3{-20, 0, -20}, Vec3{-20, 0, 20}, Vec3{20, 0, -20}}, 0, 4}});
+    auto layout = WorldLayout::fromDecoded(
+        {}, {{.kind = LocatorKind::Start, .position = {0, 0, 0}}}, {-20, 0, -20}, {20, 10, 20});
+    REQUIRE(stage.world.loadImported(device, {}, ref, std::move(layout), std::move(collision),
+                                     imported));
+    stage.session.bindServices(services);
+    stage.session.markOpen();
+    stage.add(0);
+    REQUIRE(stage.output.beginRecordedAudio(3));
+    using Ledger = PlayOutputFacade::OutputLedger;
+    Ledger ledger;
+    REQUIRE(ledger.reset(3));
+    const auto capture = [&](u64 tick, u32 cue, PlayOutcome outcome = PlayOutcome::Running) {
+        return stage.output.record(3, tick, {}, [&](auto& result) {
+            imported->pending = cue;
+            result.outcome = outcome;
+        });
+    };
+    const auto predicted = capture(1, 21);
+    REQUIRE(predicted.audio);
+    const auto initial = ledger.replace(3, 1, std::array{predicted.journal});
+    REQUIRE(initial);
+    CHECK(initial.actions.empty());
+    const auto speculative = stage.output.reconcileRecordedAudio(1, std::array{*predicted.audio});
+    REQUIRE(speculative);
+    stage.output.dispatchRecordedAudio(speculative);
+    CHECK(imported->heard.empty());
+    REQUIRE(predicted.journal.events.size() == 1);
+    CHECK_FALSE(stage.output.dispatchOutput(
+        {Ledger::ActionKind::Present, predicted.journal.events.front()}));
+    const auto corrected = capture(1, 23);
+    CHECK(corrected.journal == capture(1, 23).journal);
+    CHECK(corrected.journal != predicted.journal);
+    const auto last = capture(2, 29, PlayOutcome::Travel);
+    const auto replaced =
+        ledger.replaceSuffix(3, 1, std::array{corrected.journal, last.journal}, 2);
+    REQUIRE(replaced);
+    CHECK(replaced.actions.empty());
+    CHECK(imported->heard.empty());
+    const auto committed = ledger.confirm(3, 2);
+    REQUIRE(committed);
+    REQUIRE(committed.actions.size() == 2);
+    for (const auto& action : committed.actions) {
+        REQUIRE(stage.output.dispatchOutput(action));
+    }
+    CHECK(imported->heard == std::vector<u32>{23, 29});
+    CHECK(ledger.confirm(3, 2).actions.empty());
+    stage.output.endRecordedAudio();
+    CHECK_FALSE(imported->recording);
+    CHECK_FALSE(stage.output.dispatchOutput(committed.actions.front()));
+}
 
 TEST_CASE("Only a confirmed unlock command reaches the receiver", "[play-parts]") {
     class Unlocks final : public ClassUnlocks {

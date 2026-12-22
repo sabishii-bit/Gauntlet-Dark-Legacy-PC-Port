@@ -94,7 +94,8 @@ Vec3 BodyCollision::resolveMovement(const PlayerActor& player, const Vec3& from,
         // face the player stands behind is air to it (BTriLineCol), so it is never put through
         // a one-sided railing.
         const Vec3 lift{0.0f, contactHeight(player) + PlayerActor::kWallSphereLift, 0.0f};
-        resolved = collision->resolveSphere(resolved + lift, player.reach(), true) - lift;
+        const f32 probe = collision->playerProbeRadius(player.reach());
+        resolved = collision->resolveSphere(resolved + lift, probe, true) - lift;
         const Vec3 itemChecked = holdOff(player, resolved, resolved, generators);
         if (glm::distance(itemChecked, resolved) > 1e-4f) {
             return {from.x, to.y, from.z};

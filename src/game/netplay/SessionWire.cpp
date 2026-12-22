@@ -39,7 +39,7 @@ std::string roomDigest(const RoomSnapshot& room) {
     // Readiness is intentionally excluded: it changes without a new revision.
     std::vector<u8> bytes;
     ByteWriter out(bytes);
-    string(out, "gdl-native-room-v2");
+    string(out, "gdl-native-room-v3");
     string(out, room.code);
     string(out, room.hostEndpointId);
     out.writeU64(room.revision);
@@ -48,6 +48,7 @@ std::string roomDigest(const RoomSnapshot& room) {
     out.writeU8(room.settings.friendlyFire);
     out.writeU8(room.settings.camera);
     out.writeU8(room.settings.mechanics);
+    out.writeU8(room.settings.expansions);
     out.writeU8(static_cast<u8>(room.members.size()));
     for (const auto& row : room.members) {
         string(out, row.endpointId);

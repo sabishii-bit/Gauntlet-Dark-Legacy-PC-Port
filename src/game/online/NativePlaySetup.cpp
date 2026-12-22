@@ -110,6 +110,7 @@ std::unique_ptr<NativePlaySetup> NativePlaySetup::create(const GameConfig& local
     digest.word(room.friendlyFire);
     digest.word(room.camera);
     digest.word(room.mechanics);
+    digest.word(room.expansions);
     digest.word(kTickRate);
     digest.boolean(contract.autoMelee);
     digest.boolean(contract.autoActivateItems);

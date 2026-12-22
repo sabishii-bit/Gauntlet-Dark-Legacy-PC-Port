@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "engine/core/Error.h"
+#include "engine/math/PortableMath.h"
 
 namespace gdl::game {
 namespace {
@@ -281,13 +282,13 @@ void LegendsCamera::advanceIntro(const Vec3& feet, f32 seconds) {
     m_camera.position = m_introPosition.value - orbit.forward() * m_distance;
     m_attention = m_introFocus.value;
     const Vec3 look = m_attention - m_camera.position;
-    const f32 horizontal = std::hypot(look.x, look.z);
+    const f32 horizontal = portable::hypot(look.x, look.z);
     // Native e007db00 looks at a separately animated target; simply lerping
     // yaw/pitch or orbiting marker0 misses the authored opening composition.
     if (horizontal > .0001f || std::abs(look.y) > .0001f) {
-        m_camera.pitch = -std::atan2(look.y, horizontal);
+        m_camera.pitch = -portable::atan2(look.y, horizontal);
         if (horizontal > .0001f) {
-            m_camera.yaw = std::atan2(look.x, look.z);
+            m_camera.yaw = portable::atan2(look.x, look.z);
         }
     }
     if (m_introPosition.done() && m_introFocus.done() && m_introAngles.done()) {
@@ -335,17 +336,17 @@ Vec3 LegendsCamera::target(const Vec3& feet, f32& pitch, f32& yaw) {
         pitch = .05f;
         // e0869a6c normalizes onto a radius20 horizontal ring at height7.
         // The exact origin is singular in retail; retain the last valid yaw.
-        const f32 radial = std::hypot(desired.x, desired.z);
-        yaw = radial > .0001f ? std::atan2(desired.x, desired.z) : m_camera.yaw;
-        return {std::sin(yaw) * 20, 7, std::cos(yaw) * 20};
+        const f32 radial = portable::hypot(desired.x, desired.z);
+        yaw = radial > .0001f ? portable::atan2(desired.x, desired.z) : m_camera.yaw;
+        return {portable::sin(yaw) * 20, 7, portable::cos(yaw) * 20};
     }
     pitch = m_mode == Mode::TowerMiddle ? .1f : .7f;
-    const f32 targetYaw = std::atan2(desired.x, desired.z);
+    const f32 targetYaw = portable::atan2(desired.x, desired.z);
     const Vec3* nearest = nullptr;
     f32 nearestAngle = std::numeric_limits<f32>::max();
     for (const auto& exit : m_data.towerExits) {
         // Native compares raw atan2 outputs here, without shortest-angle wrap.
-        const f32 delta = std::atan2(exit.x, exit.z) - targetYaw;
+        const f32 delta = portable::atan2(exit.x, exit.z) - targetYaw;
         if (delta * delta < nearestAngle) {
             nearestAngle = delta * delta;
             nearest = &exit;
@@ -355,7 +356,7 @@ Vec3 LegendsCamera::target(const Vec3& feet, f32& pitch, f32& yaw) {
     const f32 projection = desired.x * ray.x + desired.z * ray.z;
     desired.x = projection * ray.x;
     desired.z = projection * ray.z;
-    yaw = std::atan2(desired.x, desired.z);
+    yaw = portable::atan2(desired.x, desired.z);
     return desired;
 }
 
@@ -373,8 +374,8 @@ void LegendsCamera::tick(const Vec3& feet) {
     m_camera.yaw =
         turn(m_camera.yaw, desiredYaw, angularCap * (m_data.tower ? 1.5f : 1), m_yawVelocity);
     if (m_mode == Mode::TowerInner) {
-        desired.x = std::sin(m_camera.yaw) * 20;
-        desired.z = std::cos(m_camera.yaw) * 20;
+        desired.x = portable::sin(m_camera.yaw) * 20;
+        desired.z = portable::cos(m_camera.yaw) * 20;
     }
     if (angle(m_camera.yaw - desiredYaw) == 0 &&
         (m_mode != Mode::TowerInner || desired == m_attention)) {
@@ -440,7 +441,7 @@ f32 LegendsCamera::followDistance() const {
     // focus with a .95 outer margin and .7 inner hysteresis. Use the engine's
     // standard gameplay projection; video representation remains local.
     const CameraView projection;
-    const f32 horizontal = std::tan(projection.horizontalFov * .5f) * .95f;
+    const f32 horizontal = portable::tan(projection.horizontalFov * .5f) * .95f;
     const f32 vertical = horizontal / projection.aspect;
     const Vec3 eye = m_attention - m_camera.forward() * m_distance;
     bool outside = false;

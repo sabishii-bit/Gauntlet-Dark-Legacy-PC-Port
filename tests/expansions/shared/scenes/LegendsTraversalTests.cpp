@@ -343,6 +343,7 @@ TEST_CASE("N64 body barriers keep characters in bounds without stopping projecti
     auto map = floorMap();
     appendWall(map, 3);
     bool native = true;
+    bool dreamcast = false;
     u32 channels = 0x200;
     bool blocksShot = false;
     SECTION("native body-only ravine") {}
@@ -358,8 +359,13 @@ TEST_CASE("N64 body barriers keep characters in bounds without stopping projecti
         native = false;
         blocksShot = true;
     }
+    SECTION("Dreamcast native draw state does not select N64 collision") {
+        dreamcast = true;
+        blocksShot = true;
+    }
     map.objects.resize(4);
     map.objects.front().hasNativeDrawState = native;
+    map.objects.front().dreamcastDrawState = dreamcast;
     for (auto& triangle : map.collision) {
         if (triangle.wall) {
             triangle.flags = channels;
@@ -367,6 +373,7 @@ TEST_CASE("N64 body barriers keep characters in bounds without stopping projecti
     }
     LegendsTraversal traversal;
     traversal.open(map, 0, CharacterSave{});
+    CHECK(traversal.collision().playerProbeRadius(1.5f) == (native && !dreamcast ? 1.2f : 1.5f));
     const Vec3 from{0, 5, 0};
     const Vec3 to{0, 5, 6};
     CHECK(traversal.collision().sweepSphere(from, to, .25f).has_value());

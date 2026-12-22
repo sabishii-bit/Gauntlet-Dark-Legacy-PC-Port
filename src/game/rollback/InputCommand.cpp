@@ -87,7 +87,7 @@ bool InputCommand::valid() const {
            magnitude <= 1 && lengthSquared <= 1.00001f &&
            (magnitude == 0 || lengthSquared >= 0.99999f) && (heldButtons & ~kHeldMask) == 0 &&
            (pressedButtons & ~kPressMask) == 0 && (!aimDirection || validAim(*aimDirection)) &&
-           hintTopic <= 4 && (hintTopic != 0 || hintRevision == 0) &&
+           hintTopic <= 8 && (hintTopic != 0 || hintRevision == 0) &&
            validShopOrder(shopOrder, shopRow) && (!console || console->valid()) &&
            std::isfinite(consoleFlight.x) && std::isfinite(consoleFlight.y) &&
            std::isfinite(consoleFlight.z) &&

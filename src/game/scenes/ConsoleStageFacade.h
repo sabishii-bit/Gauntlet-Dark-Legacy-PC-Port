@@ -23,6 +23,7 @@
 #include "game/scenes/play/PlayOpponentFacade.h"
 #include "game/scenes/play/PlayOutputFacade.h"
 #include "game/scenes/play/PlayPartyFacade.h"
+#include "game/tower/TowerGateways.h"
 
 namespace gdl::game {
 class ConsoleStageFacade {
@@ -62,6 +63,9 @@ public:
     const LevelRef& level() const;
 
     std::optional<LevelRef> levelNamed(std::string_view name) const;
+    std::optional<LevelRef> expansionMap(std::string_view name,
+                                         std::optional<std::string_view> platform) const;
+    bool inExpansion() const;
     const WorldCollision& collision() const;
 
     bool placeItem(std::string_view name, const Vec3& position);
@@ -98,9 +102,11 @@ public:
     ConsoleStageFacade(const PlayLevelContext& levelRef, PlayPartyFacade& party,
                        PlayCombatFacade& combat, PlayConsoleFacade& console,
                        PlayCameraFacade& cameras, PlayEncounterMediator& encounter,
-                       PlayTravelFacade& travel, PlayOutputFacade::ConsolePlay play)
+                       PlayTravelFacade& travel, PlayOutputFacade::ConsolePlay play,
+                       const TowerGateways* gateways = nullptr)
         : m_level(levelRef), m_party(party), m_combat(combat), m_console(console),
-          m_cameras(cameras), m_encounter(encounter), m_travel(travel), m_play(play) {}
+          m_cameras(cameras), m_encounter(encounter), m_travel(travel), m_play(play),
+          m_gateways(gateways) {}
     std::string apply(const ConsoleAction& action);
 
 private:
@@ -112,6 +118,7 @@ private:
     PlayEncounterMediator& m_encounter;
     PlayTravelFacade& m_travel;
     PlayOutputFacade::ConsolePlay m_play;
+    const TowerGateways* m_gateways;
 };
 
 }

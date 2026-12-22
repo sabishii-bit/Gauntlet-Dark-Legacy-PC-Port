@@ -2,6 +2,7 @@
 
 #include <algorithm>
 
+#include "game/characters/ClassData.h"
 #include "game/level/LevelCatalog.h"
 #include "game/level/TowerAccess.h"
 
@@ -30,6 +31,10 @@ void greyUnopened(std::span<GatewayWorld> worlds, std::span<const u8> unopened) 
 
 bool beatenGarm(const CharacterSave& save) {
     return save.progress().relics.hasShard(LevelRef::orderOf(TowerAccess::kBattlefieldWorld));
+}
+
+bool gatewaysUnlocked(const CharacterSave& save) {
+    return save.character == kSumnerClass || beatenGarm(save);
 }
 
 } // namespace gdl::game

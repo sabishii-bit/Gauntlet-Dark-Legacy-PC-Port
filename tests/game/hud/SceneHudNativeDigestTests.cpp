@@ -379,7 +379,7 @@ TEST_CASE("native HUD scroll and message digest bytes stay pinned for distinct s
     constexpr std::string_view kScroll =
         "d938b32b7760844742572332089fc7b464d49d06452b185a98cd54a7fbc7a994";
     constexpr std::string_view kMessages =
-        "76f8f6c57aed4fdd2897d885ad1875d3e87c7a1054def193b6642f90a8aa3c15";
+        "8e6d3ba3b12d56126fa0d8907e29606671335e559281fe38e460b453e69766a3";
     CHECK(test::hexBytes(liveDigest(hud, none)) == kHud);
     CHECK(test::hexBytes(liveDigest(scroll.box, scroll.resources)) == kScroll);
     CHECK(test::hexBytes(liveDigest(messages, resources)) == kMessages);
@@ -458,8 +458,8 @@ TEST_CASE("native HUD digest bytes stay pinned after their scripts and what they
                              "97c85ce996f0dcb6589737c22cf732b9ca066133648a6cbcfc427d0b67da7f45");
     test::checkPinnedDigests("LevelMessages", liveDigest(messages, resources),
                              savedDigest(messages, messagesSaved, resources),
-                             "df741e912447be8f11e4ade4b2c25090727625bd8a2b0d040286da3a6f89c96e",
-                             "00ec9b0704ef9366c64923767dbe2054d22768f0e3b41c669deeb09825f10b9e");
+                             "7ce2ded1b4acb49c14a1b942026208072b96eb63c33d8a256014e824c3337331",
+                             "da87f4809d1acd0d199c0c40d0bd6a5ec5407c2120bc0bc136e595cbb945ec46");
     test::checkPinnedDigests("LevelMessages' ScrollBox", liveDigest(messages.scroll(), resources),
                              savedDigest(messages.scroll(), messageScrollSaved, resources),
                              "0e2d03e65d6a647faeae141f009e08aa9891501063d7f145da36860acc3139e5",

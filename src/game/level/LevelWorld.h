@@ -15,6 +15,7 @@
 #include "engine/assets/WorldData.h"
 #include "engine/assets/WorldLayout.h"
 #include "engine/core/Types.h"
+#include "engine/io/CanonicalDigestSink.h"
 #include "engine/math/Math.h"
 #include "engine/render/RenderDevice.h"
 #include "engine/world/ParticleField.h"
@@ -87,6 +88,8 @@ public:
         LevelTriggers::LocalSnapshot m_triggers;
         Rotators::LocalSnapshot m_rotators;
         TextureAnimator::Clock m_textures;
+        std::shared_ptr<ImportedLevel::Memento> m_imported;
+        std::optional<CanonicalDigestSink::Digest> m_importedDigest;
         const LevelWorld* m_owner = nullptr;
         std::weak_ptr<const u8> m_binding;
     };

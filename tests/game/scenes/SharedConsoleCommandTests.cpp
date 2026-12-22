@@ -28,7 +28,7 @@ namespace {
 using namespace gdl;
 using namespace gdl::game;
 
-constexpr std::string_view kLegendsOffline = "Legends maps are offline only.";
+constexpr std::string_view kLegendsOffline = "Previews and local paths are offline only.";
 constexpr std::string_view kRequested = "Command requested for the shared game.";
 
 // What get, goto and spawn answer words they cannot read, word for word.
@@ -57,8 +57,8 @@ constexpr std::string_view kSpawnUsage =
 constexpr std::array<std::string_view, 2> kPreviewWords{"help", "goto"};
 
 const ConsoleSession kOffline{};
-const ConsoleSession kGuest{.role = ConsoleRole::Guest};
-const ConsoleSession kHost{.role = ConsoleRole::Host};
+const ConsoleSession kGuest{.role = ConsoleRole::Guest, .modal = {}};
+const ConsoleSession kHost{.role = ConsoleRole::Host, .modal = {}};
 
 /** A sink of the test's own: it keeps the lines it is given and answers each as told. */
 class RecordingSink final : public ConsoleActionSink {
@@ -111,9 +111,10 @@ struct Console {
         local("party_count", ConsoleReach::OfflineOnly);
         console.addForm("goto", std::make_unique<LambdaForm>(
                                     ConsoleReach::OfflineOnly, std::string{kLegendsOffline},
-                                    [](DevConsole::Arguments arguments) {
+                                    [this](DevConsole::Arguments arguments) {
                                         const auto destination = parseGoto(arguments);
-                                        return destination && destination->offlineOnly();
+                                        return console.session().role == ConsoleRole::Offline &&
+                                               destination && destination->expansionTravel();
                                     },
                                     [this](DevConsole&, DevConsole::Arguments arguments) {
                                         legends.push_back(arguments.front());
@@ -219,10 +220,8 @@ TEST_CASE("online the shared game is asked only for the words it can read",
         CHECK(fixture.say("noclip 1", session) == "Usage: noclip");
         CHECK(fixture.say("suicide x", session) == "Usage: suicide");
         CHECK(fixture.say("unlock_tower please", session) == "Usage: unlock_tower");
-        CHECK(fixture.say("goto lab", session) == kLegendsOffline);
-        CHECK(fixture.say("goto back", session) == kLegendsOffline);
-        CHECK(fixture.say("goto n64 castle", session) == kLegendsOffline);
-        CHECK(fixture.say("goto ZZ9", session) == kLegendsOffline);
+        CHECK(fixture.say("goto lab preview", session) == kLegendsOffline);
+        CHECK(fixture.say("goto n64 ../castle", session) == kLegendsOffline);
         CHECK(fixture.say("goto", session) == shownAs(kGotoUsage));
         CHECK(fixture.say("goto 1 2", session) == shownAs(kGotoUsage));
         CHECK(fixture.say("goto n64 1 2 3", session) == shownAs(kGotoUsage));
@@ -255,7 +254,7 @@ TEST_CASE("offline the shared verbs take the words they read none of, to refuse 
     CHECK(fixture.sink.take().empty());
 }
 
-TEST_CASE("get info and the Legends maps are answered by their forms, never sent",
+TEST_CASE("get info and offline Legends travel are answered by local forms",
           "[dev-console][online-console]") {
     Console fixture;
     for (const ConsoleSession& session : {kOffline, kGuest, kHost}) {
@@ -268,9 +267,9 @@ TEST_CASE("get info and the Legends maps are answered by their forms, never sent
     CHECK(fixture.say("goto back").empty());
     CHECK(fixture.say("goto n64 castle").empty());
     CHECK(fixture.legends == std::vector<std::string>{"lab", "back", "n64"});
-    CHECK(fixture.say("goto lab", kGuest) == kLegendsOffline);
+    CHECK(fixture.say("goto lab", kGuest).empty());
     CHECK(fixture.legends.size() == 3);
-    CHECK(fixture.sink.take().empty());
+    CHECK(fixture.sink.take() == std::vector<std::string>{"goto lab"});
 }
 
 TEST_CASE("a parked scene takes no shared words, though help and the usage still offer them",
@@ -383,7 +382,7 @@ TEST_CASE("the console's session says which game its lines run in",
     CHECK(consolePlayOf({.hold = SceneHold::Parked, .modal = kPreviewWords}) == Play::Offline);
     CHECK(consolePlayOf(kHost) == Play::Shared);
     CHECK(consolePlayOf(kGuest) == Play::Shared);
-    CHECK(consolePlayOf({.role = ConsoleRole::NetplayMenus}) == Play::Shared);
+    CHECK(consolePlayOf({.role = ConsoleRole::NetplayMenus, .modal = {}}) == Play::Shared);
 }
 
 } // namespace

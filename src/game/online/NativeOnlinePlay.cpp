@@ -102,6 +102,9 @@ void NativeOnlinePlay::Data::Level::detach() {
 }
 
 NativeOnlinePlay::Data::Level::~Level() {
+    if (auto* native = world.imported()) {
+        native->stopSounds();
+    }
     unbind();
     scene.close();
 }
@@ -230,6 +233,7 @@ void NativeOnlinePlay::Data::close() {
     unlocks = nullptr;
     store = nullptr;
     options = {};
+    arrival = {};
     phase = Phase::Closed;
     failure = Failure::None;
     failureDetail.clear();
@@ -279,6 +283,9 @@ NativeOnlinePlay::~NativeOnlinePlay() {
 }
 
 std::optional<u32> NativeOnlinePlay::sceneId(const LevelCatalog& catalog, const LevelRef& level) {
+    if (level.realmId == -1) {
+        return ExpansionStages::sceneId(level);
+    }
     if (level.isTower()) {
         return level.name == "L1" && (level == LevelRef::tower() || catalog.byName("L1") == level)
                    ? std::optional<u32>{14 * 256 + 1}
@@ -291,6 +298,9 @@ std::optional<u32> NativeOnlinePlay::sceneId(const LevelCatalog& catalog, const 
     return static_cast<u32>((level.realmId + 1) * 256 + level.index + 1);
 }
 std::optional<LevelRef> NativeOnlinePlay::levelOf(const LevelCatalog& catalog, u32 scene) {
+    if (scene >= 0xfe00) {
+        return ExpansionStages::levelOf(scene);
+    }
     if (scene == 14 * 256 + 1) {
         return LevelRef::tower();
     }
@@ -369,6 +379,7 @@ bool NativeOnlinePlay::open(RenderDevice& device, const GameServices& services,
     data.selection = &selection;
     if (data.joining) {
         data.options = data.joining->options;
+        data.arrival = data.joining->arrival;
         data.consoleCheats = data.options.consoleCheats;
         setup->stopTimeTotal() = data.joining->stopTimeTotal;
     } else if (!joining) {
@@ -386,6 +397,7 @@ bool NativeOnlinePlay::open(RenderDevice& device, const GameServices& services,
                       .stopTimeTotal = &data.setup->stopTimeTotal(),
                       .hudStyles = links.hudStyles,
                       .soundtracks = links.soundtracks});
+    data.stages.installExpansions(session.room()->settings.expansions);
     data.phase = Phase::Loading;
     return true;
 }

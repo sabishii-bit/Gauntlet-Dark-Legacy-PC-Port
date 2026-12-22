@@ -5,8 +5,36 @@
 #include "engine/core/Error.h"
 
 #include "expansions/shared/scenes/LegendsSceneAdapter.h"
+#include "game/players/PlayerActor.h"
 
 namespace gdl::game {
+namespace {
+Vec3 accessibleShardLanding(const WorldCollision& collision, Vec3 start, Vec3 landing) {
+    const auto entrance = collision.floorAt(start, PlayerActor::kStepUp, 12);
+    if (!entrance) {
+        return landing;
+    }
+    start.y = entrance->y;
+    Vec3 last = start;
+    const Vec3 centre{0, PlayerActor::kDefaultFollowHeight + PlayerActor::kWallSphereLift, 0};
+    const f32 distance = glm::length(Vec2{landing.x - start.x, landing.z - start.z});
+    const auto steps = static_cast<s32>(std::clamp(std::ceil(distance), 1.0f, 256.0f));
+    for (s32 i = 1; i <= steps; ++i) {
+        Vec3 probe = glm::mix(start, landing, static_cast<f32>(i) / static_cast<f32>(steps));
+        probe.y = last.y;
+        const auto floor = collision.floorAt(probe, PlayerActor::kStepUp, PlayerActor::kDrop);
+        if (!floor) {
+            break;
+        }
+        probe.y = floor->y;
+        if (collision.sweepSphere(last + centre, probe + centre, PlayerActor::kDefaultWidth)) {
+            break;
+        }
+        last = probe;
+    }
+    return last + Vec3{0, 1.2f, 0};
+}
+} // namespace
 
 void LegendsSceneAdapter::bindN64BossRewards(RenderDevice& device,
                                              const LegendsBossEncounter& encounter,
@@ -35,7 +63,7 @@ void LegendsSceneAdapter::bindN64BossRewards(RenderDevice& device,
         }
         pickup->active = false;
         m_hiddenFixtures[figure] = true;
-        m_bossRewards.push_back({encounter.rewards[i], m_pickups.size(), figure});
+        m_bossRewards.push_back({encounter.rewards[i], m_pickups.size(), figure, {}});
         m_pickups.push_back(std::move(*pickup));
         m_pickupFigures.push_back(figure);
     }
@@ -109,6 +137,10 @@ void LegendsSceneAdapter::updateBossRewards(f32 seconds, const WorldCollision& c
                 }
                 if (resting) {
                     next.y = resting->y + 1.2f;
+                }
+                if (pickup.award && pickup.award->kind == LegendsRelic::Shard &&
+                    pickup.award->index == 2) {
+                    next = accessibleShardLanding(collision, reward.motion.playerStart, next);
                 }
                 reward.flying = false;
                 reward.motion.velocity = Vec3{0};

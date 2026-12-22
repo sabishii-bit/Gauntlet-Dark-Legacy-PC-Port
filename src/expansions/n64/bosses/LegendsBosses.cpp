@@ -304,7 +304,8 @@ legendsBossRewardMotion(const LegendsBossReward& reward, Vec3 deathPosition, Vec
     if (!std::isfinite(duration) || duration <= 0) {
         return std::nullopt;
     }
-    return LegendsBossRewardMotion{origin, travel / duration + Vec3{0, 32 * duration, 0}};
+    return LegendsBossRewardMotion{origin, travel / duration + Vec3{0, 32 * duration, 0}, 0,
+                                   playerStart};
 }
 
 Vec3 legendsN64BossFocus(const LegendsBossCamera& type, const Vec3& floorAnchor) {

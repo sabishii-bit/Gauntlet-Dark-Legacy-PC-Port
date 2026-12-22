@@ -92,6 +92,7 @@ if(GDL_ENABLE_NETPLAY)
     add_executable(netplayplaytests game/netplay/OnlinePartyTests.cpp
         engine/assets/AssetScopeTests.cpp
         engine/world/WorldSceneTests.cpp
+        engine/world/WorldSceneTempleTests.cpp
         engine/world/TreeModelTests.cpp
         game/rollback/ShotIdentityTests.cpp
         game/party/PlayerArsenalTests.cpp
@@ -245,6 +246,7 @@ if(GDL_ENABLE_NETPLAY)
         game/rollback/LoadTimingCommandTests.cpp
         game/online/NativeOnlinePlaySecretTests.cpp
         game/online/NativeOnlineInputTests.cpp
+        game/online/ExpansionRollbackTests.cpp
         game/online/NativeOnlineTravelTests.cpp
         game/online/TowerShopTests.cpp game/online/TowerShopSavePointTests.cpp
         game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp
@@ -258,6 +260,7 @@ if(GDL_ENABLE_NETPLAY)
         engine/io/Sha256Tests.cpp game/rollback/CanonicalDigestSinkTests.cpp
         engine/world/WorldCollisionTests.cpp engine/world/WorldAnimatorTests.cpp
         engine/world/WorldSceneTests.cpp
+        engine/world/WorldSceneTempleTests.cpp
         game/party/PlayerNativeStateTests.cpp
         game/enemies/EnemyMissilesNativeDigestTests.cpp
         game/critters/CombatantProjectilesNativeDigestTests.cpp
@@ -389,6 +392,7 @@ if(GDL_ENABLE_NETPLAY)
         game/online/StageFollowerSecretTests.cpp
         game/online/NativeOnlinePlaySecretTests.cpp
         game/online/NativeOnlineInputTests.cpp
+        game/online/ExpansionRollbackTests.cpp
         game/online/NativeOnlineTravelTests.cpp game/online/TowerShopTests.cpp
         game/online/TowerShopSavePointTests.cpp
         game/app/OnlineRunTests.cpp
@@ -462,6 +466,7 @@ target_sources(tests PRIVATE engine/io/Sha256Tests.cpp game/netplay/AssetDigestT
     game/online/StageFollowerSecretTests.cpp
     game/online/NativeOnlinePlaySecretTests.cpp
     game/online/NativeOnlineInputTests.cpp
+    game/online/ExpansionRollbackTests.cpp
     game/online/NativeOnlineTravelTests.cpp
     game/online/TowerShopTests.cpp game/online/TowerShopSavePointTests.cpp
     game/app/NativeOnlineIdentityTests.cpp game/app/NumericWitnessTests.cpp game/audio/SpeechTimingTests.cpp)

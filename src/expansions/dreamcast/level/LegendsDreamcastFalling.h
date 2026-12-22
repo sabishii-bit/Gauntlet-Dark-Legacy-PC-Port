@@ -33,6 +33,15 @@ public:
     bool visible(usize figure) const;
 
 private:
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsDreamcastFalling& value) {
+        digest.values(value.m_bottom, value.m_remainder);
+        digest.wide(value.m_pieces.size());
+        for (const auto& piece : value.m_pieces) {
+            digest.template fields<6>(piece);
+        }
+    }
+
     std::vector<Piece> m_pieces;
     f32 m_bottom = -FallingPiece::kDiscardDepth;
     f32 m_remainder = 0;

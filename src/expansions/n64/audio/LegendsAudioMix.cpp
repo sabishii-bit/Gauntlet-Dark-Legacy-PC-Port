@@ -25,10 +25,8 @@ std::optional<Profile> profile(Source kind) {
     // native tracks near .15, without discarding their transient headroom.
     case Source::Music: return Profile{.30f, 1.8f, 4.f, 30};
     case Source::Effect: return Profile{.32f, 1.8f, 16.f, 8};
-    // Narration needs a little more presence than the effects bed. Town1/2
-    // entry phrases already reached the old .30 target; a common +20% speech
-    // target raises them without map-specific boosts or bypassing user volume.
-    case Source::Speech: return Profile{.36f, 1.8f, 8.f, 30};
+    case Source::Speech: return Profile{.48f, 2.4f, 10.f, 30};
+    case Source::Departure: return Profile{.36f, 1.8f, 8.f, 30};
     }
     return {};
 }

@@ -204,6 +204,32 @@ void Gauntlet::startLegendsMusic(const std::filesystem::path& levelDirectory,
     }
 }
 
+void Gauntlet::updateOnlineSoundtrack() {
+    const auto* world = m_online && m_online->playing() ? m_online->consoleWorld() : nullptr;
+    const auto* stage = world ? dynamic_cast<const LegendsLevel*>(world->imported()) : nullptr;
+    if (!stage) {
+        if (!m_onlineTrack.empty()) {
+            if (m_legendsSounds) {
+                m_legendsSounds->stopAll();
+                m_legendsSounds.reset();
+            }
+            m_legendsMusic.clear();
+            m_onlineTrack.clear();
+        }
+        return;
+    }
+    if (m_onlineTrack != stage->directory()) {
+        m_onlineTrack = stage->directory();
+        startLegendsMusic(m_onlineTrack, stage->platform(), m_console);
+    }
+    if (m_legendsSounds) {
+        m_legendsSounds->setMasterVolume(m_config.audio.masterVolume);
+        m_legendsSounds->setCategoryVolume(SoundCategory::Music, m_config.audio.musicVolume);
+        followLegendsSoundtrack();
+        m_legendsSounds->update();
+    }
+}
+
 void Gauntlet::followLegendsSoundtrack() {
     if (m_legendsSounds && m_legendsMusic.playing()) {
         m_legendsMusic.choose(*m_legendsSounds,

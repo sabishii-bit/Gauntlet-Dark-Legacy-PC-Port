@@ -53,6 +53,7 @@ struct LegendsConsoleAccess {
     std::function<bool()> walkingNative;
     /** Opens the native world's own tower to the party. */
     std::function<void(DevConsole& console)> unlockTower;
+    std::function<std::optional<u8>()> roomExpansions;
 };
 
 /**

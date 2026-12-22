@@ -28,7 +28,7 @@ using namespace gdl;
 using namespace gdl::game;
 using Words = std::vector<std::string>;
 
-constexpr std::string_view kLegendsOffline = "Legends maps are offline only.";
+constexpr std::string_view kLegendsOffline = "Previews and local paths are offline only.";
 
 /** What goto's usage says while a Legends map is installed or visited: every form, the note. */
 constexpr std::string_view kGotoUsage =
@@ -98,6 +98,7 @@ struct Console {
     DevConsole console;
     Asked asked;
     bool walkingNative = false;
+    std::optional<u8> room;
 
     explicit Console(Maps where) : maps(where) {
         REQUIRE(levels.load(syntheticRealms()));
@@ -130,7 +131,8 @@ struct Console {
                  },
              .close = [this](DevConsole& /*shown*/) { asked.closed += 1; },
              .walkingNative = [this] { return walkingNative; },
-             .unlockTower = [this](DevConsole& /*shown*/) { asked.unlocked += 1; }});
+             .unlockTower = [this](DevConsole&) { asked.unlocked += 1; },
+             .roomExpansions = [this] { return room; }});
     }
 
     std::string say(std::string_view line, const ConsoleSession& session = {}) {
@@ -213,7 +215,7 @@ TEST_CASE("with no Legends map installed, goto names none of their words",
     CHECK(help.contains(test::shownAs(std::format("{:<12}  {}", "goto", kBaseGotoSummary))));
     CHECK_FALSE(help.contains("legends"));
     for (const ConsoleSession& session :
-         {ConsoleSession{}, ConsoleSession{.role = ConsoleRole::Guest}}) {
+         {ConsoleSession{}, ConsoleSession{.role = ConsoleRole::Guest, .modal = {}}}) {
         CHECK(fixture.say("goto", session) == test::shownAs(kBaseGotoUsage));
         CHECK(fixture.say("goto n64 1 2 3", session) == test::shownAs(kBaseGotoUsage));
     }
@@ -233,10 +235,11 @@ TEST_CASE("with no Legends map installed, goto names none of their words",
     CHECK(fixture.say("goto n64 C:/x/castle1").empty());
     CHECK(fixture.say("goto dc C:/x/castle1 preview").empty());
     CHECK(fixture.asked.opened == Words{"N64 C:/x/castle1 walk", "Dreamcast C:/x/castle1 preview"});
-    for (const std::string_view line : {"goto castle", "goto back", "goto n64 C:/x/castle1"}) {
+    for (const std::string_view line : {"goto castle preview", "goto dc levelt1 preview",
+                                        "goto n64 C:/x/castle1", "goto ../tower2"}) {
         CAPTURE(line);
-        CHECK(fixture.say(line, {.role = ConsoleRole::Guest}) == kLegendsOffline);
-        CHECK(fixture.say(line, {.role = ConsoleRole::Host}) == kLegendsOffline);
+        CHECK(fixture.say(line, {.role = ConsoleRole::Guest, .modal = {}}) == kLegendsOffline);
+        CHECK(fixture.say(line, {.role = ConsoleRole::Host, .modal = {}}) == kLegendsOffline);
     }
     CHECK(fixture.asked.closed == 1);
     CHECK(fixture.asked.opened.size() == 2);
@@ -244,6 +247,57 @@ TEST_CASE("with no Legends map installed, goto names none of their words",
     // Neither the claims, the words nor help walked the disk again; list maps did, once.
     CHECK(fixture.asked.rescans == 1);
     CHECK(fixture.asked.looks > 0);
+}
+
+TEST_CASE("online Legends travel submits one shared command and never opens a local world",
+          "[legends][online-console]") {
+    Console fixture{Maps::Installed};
+    for (const ConsoleRole role : {ConsoleRole::Guest, ConsoleRole::Host}) {
+        for (const std::string_view line : {"goto tower2", "goto n64 town1", "goto DC levelb1",
+                                            "goto dreamcast levelt1", "goto back", "goto return"}) {
+            CAPTURE(role, line);
+            CHECK(fixture.say(line, {.role = role, .modal = {}}).empty());
+            CHECK(fixture.sink.lines == Words{std::string(line)});
+            fixture.sink.lines.clear();
+            CHECK(fixture.say(line, {.role = role, .access = ConsoleAccess::Closed, .modal = {}}) ==
+                  ConsolePolicy::kRefused);
+            CHECK(fixture.say(line, {.role = role, .hold = SceneHold::Parked, .modal = {}}) ==
+                  ConsolePolicy::kRefused);
+            CHECK(fixture.sink.lines.empty());
+        }
+    }
+    CHECK(fixture.asked.opened.empty());
+    CHECK(fixture.asked.closed == 0);
+    CHECK(fixture.asked.rescans == 0);
+}
+
+TEST_CASE("online map help and suggestions use the room inventory instead of the local install",
+          "[legends][online-console]") {
+    Console fixture{Maps::Installed};
+    const ConsoleSession guest{.role = ConsoleRole::Guest, .modal = {}};
+    fixture.room = 0;
+    CHECK(fixture.say("list maps", guest).empty());
+    CHECK(fixture.go().summary() == kBaseGotoSummary);
+    CHECK(fixture.go().usage() == kBaseGotoUsage);
+    CHECK(fixture.words({"n64", "m"}).empty());
+    fixture.room = 2;
+    const auto list = fixture.say("list maps", guest);
+    CHECK(list.contains("levelb1"));
+    CHECK_FALSE(list.contains("tower2"));
+    CHECK_FALSE(fixture.go().summary().contains("preview"));
+    CHECK(fixture.go().usage().contains("Dark Legacy Tower"));
+    CHECK(fixture.words({"n64", "m"}).empty());
+    CHECK(fixture.suggestion("goto dc levelb") == "1");
+    CHECK(fixture.suggestion("goto levelt1 p").empty());
+    fixture.room = 1;
+    CHECK(fixture.words({"dc", "l"}).empty());
+    CHECK(fixture.suggestion("goto n64 mount") == "1");
+    CHECK(fixture.asked.rescans == 0);
+    CHECK(fixture.asked.looks == 0);
+    fixture.room.reset();
+    CHECK(fixture.go().summary() == kGotoSummary);
+    CHECK(fixture.go().usage() == kGotoUsage);
+    CHECK(fixture.words({"x", "p"}) == Words{"preview"});
 }
 
 TEST_CASE("a Legends map visited offers the way back and its preview with none installed",

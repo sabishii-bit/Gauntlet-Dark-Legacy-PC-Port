@@ -4,6 +4,8 @@
 #include <cmath>
 #include <limits>
 
+#include "engine/math/PortableMath.h"
+
 namespace gdl::game {
 namespace {
 constexpr f32 kStep = 1.0f / 30.0f;
@@ -96,8 +98,8 @@ void LegendsDreamcastTowerCamera::step(std::span<const CameraSubject> subjects, 
     const Vec2 templeDelta{target.x + 14.0f, target.z + 44.0f};
     m_sumnerBlend = blendPhase(m_sumnerBlend, nearSumner, snap);
     m_templeBlend = blendPhase(m_templeBlend, glm::dot(templeDelta, templeDelta) < 70.0f, snap);
-    const f32 sumnerLift = .5f - .5f * std::cos(m_sumnerBlend);
-    const f32 templeApproach = .5f - .5f * std::cos(m_templeBlend);
+    const f32 sumnerLift = .5f - .5f * portable::cos(m_sumnerBlend);
+    const f32 templeApproach = .5f - .5f * portable::cos(m_templeBlend);
     Vec3 eye = m_hub;
     eye.y += std::max((radius - 12.0f) * .7f, 0.0f) + sumnerLift;
     eye.z -= 15.0f * templeApproach;
@@ -119,11 +121,11 @@ void LegendsDreamcastTowerCamera::step(std::span<const CameraSubject> subjects, 
     m_attention = target;
     m_camera.position = snap ? eye : glm::mix(m_camera.position, eye, 1.0f / 3.0f);
     direction = m_attention - m_camera.position;
-    const f32 horizontal = std::hypot(direction.x, direction.z);
+    const f32 horizontal = portable::hypot(direction.x, direction.z);
     if (glm::length(direction) > .001f) {
-        m_camera.pitch = std::atan2(-direction.y, horizontal);
+        m_camera.pitch = portable::atan2(-direction.y, horizontal);
         if (horizontal > .001f) {
-            m_camera.yaw = std::atan2(direction.x, direction.z);
+            m_camera.yaw = portable::atan2(direction.x, direction.z);
         }
     }
     m_initialized = true;
@@ -346,11 +348,11 @@ void LegendsDreamcastLevelCamera::focusOn(Vec3 attention) {
 
 void LegendsDreamcastLevelCamera::aim() {
     const Vec3 direction = m_attention - m_camera.position;
-    const f32 horizontal = std::hypot(direction.x, direction.z);
+    const f32 horizontal = portable::hypot(direction.x, direction.z);
     if (glm::length(direction) > .001f) {
-        m_camera.pitch = std::atan2(-direction.y, horizontal);
+        m_camera.pitch = portable::atan2(-direction.y, horizontal);
         if (horizontal > .001f) {
-            m_camera.yaw = std::atan2(direction.x, direction.z);
+            m_camera.yaw = portable::atan2(direction.x, direction.z);
         }
     }
 }

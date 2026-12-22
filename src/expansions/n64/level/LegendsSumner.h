@@ -66,6 +66,11 @@ public:
                               bool blocked = false);
 
 private:
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsSumner& value) {
+        digest.values(value.m_sincePrompt);
+    }
+
     struct Rule {
         u32 kind = 0;
         u32 identity = 0;

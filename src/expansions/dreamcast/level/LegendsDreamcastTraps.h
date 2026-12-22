@@ -31,6 +31,14 @@ public:
     u32 contactSound(s32 realm) const;
 
 private:
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsDreamcastTrap& value) {
+        digest.values(value.m_nativeIndex, value.m_contact, value.m_position, value.m_damage,
+                      value.m_properties, value.m_subtype, value.m_durations, value.m_cooldowns,
+                      value.m_random, value.m_ticks, value.m_off, value.m_action, value.m_wait,
+                      value.m_generation, value.m_stopped);
+    }
+
     s32 rest();
     u32 m_nativeIndex = 0;
     Obstacle m_contact;

@@ -408,6 +408,18 @@ constexpr std::array<HudMember, 2> kWarriorAndWizard{{
     {.seat = 1, .classIndex = kWizardClass, .color = 1},
 }};
 
+// Loads `look` from `files`; the warnings it wrote. The look must outlive the draws read
+// from it, as they point at its pictures.
+std::vector<std::string> loadWarnings(LegendsN64HudPainter& look, const Fixture& files,
+                                      RenderDevice& device, DarkLegacyHudArt& art) {
+    bool loaded = false;
+    auto run =
+        test::logWhile([&] { loaded = look.load(device, files.root(), art, kWarriorAndWizard); });
+    REQUIRE_FALSE(run.failure);
+    CHECK(loaded);
+    return std::move(run.warnings);
+}
+
 /** The lines `font` wrote through frames of their own, as a plaque writes each of its lines:
  * each frame, in turn, with what it wrote in its units. */
 std::vector<std::pair<Mat4, std::vector<Line>>> framedLinesOf(std::span<const Quad> quads,
@@ -976,24 +988,16 @@ TEST_CASE("a missing class bank never stops the N64 look, a missing or truncated
         const Fixture files("n64-hud-load-no-warrior");
         std::filesystem::remove(files.root() / Fixture::kWarriorBank);
         LegendsN64HudPainter look;
-        bool loaded = false;
-        const auto run = test::logWhile(
-            [&] { loaded = look.load(device, files.root(), art, kWarriorAndWizard); });
-        CHECK(loaded);
-        CHECK(run.warnings.empty());
+        CHECK(loadWarnings(look, files, device, art).empty());
         CHECK(portraitsOf(look) == Names{"WIZ_P1", "WIZ_P2"});
     }
     SECTION("a class bank cut short") {
         const Fixture files("n64-hud-load-short-warrior");
         files.truncate(Fixture::kWarriorBank);
         LegendsN64HudPainter look;
-        bool loaded = false;
-        const auto run = test::logWhile(
-            [&] { loaded = look.load(device, files.root(), art, kWarriorAndWizard); });
-        REQUIRE_FALSE(run.failure);
-        CHECK(loaded);
-        REQUIRE(run.warnings.size() == 1);
-        CHECK(run.warnings.front().find("hud/warf/objects.wad") != std::string::npos);
+        const auto warnings = loadWarnings(look, files, device, art);
+        REQUIRE(warnings.size() == 1);
+        CHECK(warnings.front().find("hud/warf/objects.wad") != std::string::npos);
         // The warrior's portrait area shows the panel's background.
         CHECK(portraitsOf(look) == Names{"WIZ_P1", "WIZ_P2"});
     }
@@ -1292,15 +1296,11 @@ TEST_CASE("without its timer art the N64 look draws Dark Legacy's hourglass",
     };
     const std::vector<test::RecordedDraw> expected = drawsOf(darkLegacy);
     REQUIRE(expected.size() == 3);
-    const auto check = [&](const Fixture& files, usize warnings) {
+    const auto check = [&](const Fixture& files, usize expectedWarnings) {
         LegendsN64HudPainter look;
-        bool loaded = false;
-        const auto run = test::logWhile(
-            [&] { loaded = look.load(device, files.root(), darkLegacy, kWarriorAndWizard); });
-        REQUIRE_FALSE(run.failure);
-        CHECK(loaded);
-        REQUIRE(run.warnings.size() == warnings);
-        for (const std::string& warning : run.warnings) {
+        const auto warnings = loadWarnings(look, files, device, darkLegacy);
+        REQUIRE(warnings.size() == expectedWarnings);
+        for (const std::string& warning : warnings) {
             CHECK(warning.find(LegendsN64HudPainter::kTimerBank) != std::string::npos);
         }
         const std::vector<test::RecordedDraw> drawn = drawsOf(look);
@@ -1309,7 +1309,7 @@ TEST_CASE("without its timer art the N64 look draws Dark Legacy's hourglass",
             CAPTURE(index);
             test::checkRecordedDraw(drawn[index], expected[index]);
         }
-        return run;
+        return warnings;
     };
     SECTION("no timer bank") {
         const Fixture files("n64-hud-no-timer");
@@ -1330,8 +1330,8 @@ TEST_CASE("without its timer art the N64 look draws Dark Legacy's hourglass",
             }
         }
         files.writeBank(LegendsN64HudPainter::kTimerBank, pictures);
-        const auto run = check(files, 1);
-        CHECK(run.warnings.front().find("SAND_ANIM03") != std::string::npos);
+        const auto warnings = check(files, 1);
+        CHECK(warnings.front().find("SAND_ANIM03") != std::string::npos);
     }
 }
 
@@ -1991,6 +1991,12 @@ TEST_CASE("the carousel shows the selection between its neighbours, dims what is
     CHECK_FALSE(legendsN64CarouselCount(timed(-1, true)).has_value());
     CHECK_FALSE(legendsN64CarouselCount(timed(0, true)).has_value());
     CHECK(legendsN64CarouselCount(timed(123456, true)) == 9999);
+    for (const u32 mask : {powerup::kSkorneHorns, powerup::kSkorneMask, powerup::kLeftGauntlet,
+                           powerup::kRightGauntlet}) {
+        CHECK(legendsN64CarouselCount(PowerupSlot{-1, powerup::kSpecial, 50, mask, false}) == 50);
+        CHECK(legendsN64CarouselCount(PowerupSlot{20, powerup::kSpecial, 0, mask, true}) == 20);
+        CHECK_FALSE(legendsN64CarouselCount(PowerupSlot{-1, powerup::kSpecial, 0, mask, true}));
+    }
     CHECK(legendsN64CarouselCount(PowerupSlot{-1, powerup::kWeapon, 3, damage::kHammer, true}) ==
           3);
     CHECK_FALSE(
@@ -2634,21 +2640,11 @@ TEST_CASE("a missing or unreadable level-name bank or title font never stops the
         CHECK(titles[0].second ==
               std::vector<Line>{{kFirstGlyph.x, kFirstGlyph.y, "CASTLE COURTYARD"}});
     };
-    // Loads `look` from `files`; the warnings it wrote. The look must outlive the draws read
-    // from it, as they point at its pictures.
-    const auto loadFrom = [&](LegendsN64HudPainter& look, const Fixture& files) {
-        bool loaded = false;
-        auto run = test::logWhile(
-            [&] { loaded = look.load(device, files.root(), art, kWarriorAndWizard); });
-        REQUIRE_FALSE(run.failure);
-        CHECK(loaded);
-        return std::move(run.warnings);
-    };
 
     SECTION("everything there") {
         const Fixture files("n64-hud-plaques-whole");
         LegendsN64HudPainter look;
-        CHECK(loadFrom(look, files).empty());
+        CHECK(loadWarnings(look, files, device, art).empty());
         const std::vector<Quad> plaques = plaquesOf(look);
         CHECK(pictureOrder(plaques, 0) == Names{"LNAME_0101"});
         CHECK(pictureOrder(plaques, 1) == Names{"LNAME_0701"});
@@ -2660,7 +2656,7 @@ TEST_CASE("a missing or unreadable level-name bank or title font never stops the
         REQUIRE(std::filesystem::remove(files.root() / Fixture::kTownPlaqueBank));
         REQUIRE(std::filesystem::remove(files.root() / Fixture::kCastlePlaqueBank));
         LegendsN64HudPainter look;
-        CHECK(loadFrom(look, files).empty());
+        CHECK(loadWarnings(look, files, device, art).empty());
         // The N64's exits show nothing; Dark Legacy's still the port's.
         const std::vector<Quad> plaques = plaquesOf(look);
         CHECK(pictureOrder(plaques, 0).empty());
@@ -2673,7 +2669,7 @@ TEST_CASE("a missing or unreadable level-name bank or title font never stops the
         LegendsN64HudPainter look;
         // The castle's exits lose theirs, with one warning naming its bank; the town's keep
         // theirs.
-        const std::vector<std::string> warnings = loadFrom(look, files);
+        const auto warnings = loadWarnings(look, files, device, art);
         REQUIRE(warnings.size() == 1);
         CHECK(warnings.front().find(Fixture::kCastlePlaqueBank) != std::string::npos);
         const std::vector<Quad> plaques = plaquesOf(look);
@@ -2685,7 +2681,7 @@ TEST_CASE("a missing or unreadable level-name bank or title font never stops the
         const Fixture files("n64-hud-plaques-no-title");
         REQUIRE(std::filesystem::remove(files.root() / Fixture::kTitleFont.file));
         LegendsN64HudPainter look;
-        CHECK(loadFrom(look, files).empty());
+        CHECK(loadWarnings(look, files, device, art).empty());
         const std::vector<Quad> plaques = plaquesOf(look);
         CHECK(framedLinesOf(plaques, Fixture::kTitleFont).empty());
         checkTitle(plaques, Fixture::kNameFont);
@@ -2694,7 +2690,7 @@ TEST_CASE("a missing or unreadable level-name bank or title font never stops the
         const Fixture files("n64-hud-plaques-short-title");
         files.truncate(Fixture::kTitleFont.file);
         LegendsN64HudPainter look;
-        const std::vector<std::string> warnings = loadFrom(look, files);
+        const auto warnings = loadWarnings(look, files, device, art);
         REQUIRE(warnings.size() == 1);
         CHECK(warnings.front().find(Fixture::kTitleFont.file) != std::string::npos);
         const std::vector<Quad> plaques = plaquesOf(look);

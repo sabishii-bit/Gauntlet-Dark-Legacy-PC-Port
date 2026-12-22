@@ -93,6 +93,12 @@ public:
     u32 generation() const { return m_generation; }
 
 private:
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsDreamcastPortalMotion& value) {
+        digest.values(value.m_sequenceTicks, value.m_phase, value.m_ticks, value.m_generation,
+                      value.m_remainder, value.m_departed);
+    }
+
     void enter(Phase phase);
     bool tick(u8 occupants, u8 living);
     std::array<s32, 5> m_sequenceTicks{};

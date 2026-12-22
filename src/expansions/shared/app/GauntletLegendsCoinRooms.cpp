@@ -1,5 +1,4 @@
 #include <memory>
-#include <utility>
 
 #include "engine/core/Log.h"
 #include "engine/platform/Paths.h"

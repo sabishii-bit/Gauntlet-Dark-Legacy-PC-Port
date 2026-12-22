@@ -31,6 +31,7 @@ public:
 
     /** Whether these words, the command's name left out, are this form's to answer. */
     virtual bool claims(Arguments arguments) const = 0;
+    virtual bool deferToSharedCommand() const { return false; }
     virtual ConsoleReach reach() const = 0;
     virtual void run(DevConsole& console, Arguments arguments) = 0;
     /** What the command's summary says of this form, such as "<legends map> [preview]". */

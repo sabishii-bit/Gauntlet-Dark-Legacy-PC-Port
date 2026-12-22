@@ -52,6 +52,11 @@ void StageOpeningBuilder::bind(RenderDevice& device, const GameServices& service
     m_towerCatalog.reset();
 }
 
+void StageOpeningBuilder::installExpansions(u8 installed) {
+    m_expansions.configure(installed);
+    m_links.gateways = installed != 0 ? &m_expansions : nullptr;
+}
+
 void StageOpeningBuilder::clear() {
     m_device = nullptr;
     m_services = nullptr;
@@ -65,9 +70,15 @@ bool StageOpeningBuilder::build(const Opening& opening, const Seating& seating, 
         return false;
     }
     *m_links.stopTimeTotal = opening.stopTimeTotal;
-    if (opening.members.empty() ||
-        !world.load(*m_device, m_services->unpackedRoot, opening.stage) ||
-        !scene.open(*m_device, *m_services, world, opening.members, opening.options, m_links)) {
+    if (opening.members.empty()) {
+        return false;
+    }
+    auto options = opening.options;
+    const bool loaded = opening.stage.realmId == -1
+                            ? m_expansions.load(*m_device, m_services->unpackedRoot, opening.stage,
+                                                opening.members, world, options, opening.arrival)
+                            : world.load(*m_device, m_services->unpackedRoot, opening.stage);
+    if (!loaded || !scene.open(*m_device, *m_services, world, opening.members, options, m_links)) {
         return false;
     }
     scene.setLocalSeats(seating.localSeats);
@@ -80,7 +91,7 @@ bool StageOpeningBuilder::build(const Opening& opening, const Seating& seating, 
 }
 
 bool StageOpeningBuilder::offerTowerShop(const LevelWorld& world, PlayScene& scene) {
-    if (!world.isTower()) {
+    if (!world.isTower() && !world.isImportedTower()) {
         return true;
     }
     if (!m_towerCatalog) {

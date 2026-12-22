@@ -269,7 +269,23 @@ TEST_CASE("imported Sumner topics keep six choices and release borrowed native a
     test::FakeTexture scroll{32, 32};
     MenuTextures artwork;
     artwork.backdrop = &scroll;
-    REQUIRE(f.visit.openTopics(2, f.text, {}, labels, &artwork, definition, &native));
+    f.visit.bindTopicArt(artwork, native);
+    SumnerVisit::LocalSnapshot idle;
+    f.visit.saveLocal(idle);
+    const auto idleDigest = test::liveDigest(f.visit);
+    REQUIRE(f.visit.openTopics(2, f.text, {}, labels, definition));
+    const auto openDigest = test::liveDigest(f.visit);
+    SumnerVisit::LocalSnapshot open;
+    f.visit.saveLocal(open);
+    f.visit.closeTopics();
+    REQUIRE(f.visit.openTopics(0, f.text, {}, labels, definition));
+    REQUIRE(f.visit.restoreLocal(open));
+    CHECK(test::liveDigest(f.visit) == openDigest);
+    REQUIRE(f.visit.restoreLocal(idle));
+    CHECK_FALSE(f.visit.active());
+    CHECK(test::liveDigest(f.visit) == idleDigest);
+    REQUIRE(f.visit.openTopics(2, f.text, {}, labels, definition));
+    CHECK(test::liveDigest(f.visit) == openDigest);
     CHECK(f.visit.owner() == 2);
     CHECK(f.visit.menu().topics().definition().title.empty());
     const auto draw = [&] {
@@ -311,6 +327,9 @@ TEST_CASE("imported Sumner topics keep six choices and release borrowed native a
     }
     SumnerVisit::LocalSnapshot borrowed;
     f.visit.saveLocal(borrowed);
+    SumnerVisit otherVisit;
+    otherVisit.bindTopicArt(artwork, native);
+    CHECK_FALSE(otherVisit.restoreLocal(borrowed));
     f.visit.clear();
     CHECK_FALSE(f.visit.restoreLocal(borrowed));
     CHECK_FALSE(f.visit.active());

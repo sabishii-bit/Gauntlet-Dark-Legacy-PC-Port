@@ -354,6 +354,7 @@ add_executable(tests
     engine/world/AmbientDimmerTests.cpp
     engine/world/WorldCameraTests.cpp
     engine/world/WorldSceneTests.cpp
+    engine/world/WorldSceneTempleTests.cpp
     engine/world/ThermalMaterialTests.cpp
     engine/world/TextureAnimatorTests.cpp
     engine/world/WorldAnimatorTests.cpp

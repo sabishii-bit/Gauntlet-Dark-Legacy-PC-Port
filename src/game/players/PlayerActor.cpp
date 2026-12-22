@@ -134,7 +134,7 @@ PlayerActor::StepAnswer PlayerActor::travel(const Vec3& offset, const WorldColli
     // it (SlideAlongWall); a second wall against the first stops it. The player's probes pass
     // through what a moving lift opens to players.
     constexpr auto kPlayer = WorldCollision::Prober::Player;
-    const f32 width = reach();
+    const f32 width = collision->playerProbeRadius(reach());
     const Vec3 centre = m_position + Vec3{0.0f, m_followHeight + kWallSphereLift, 0.0f};
     bool walled = false;
     if (const auto wall = collision->sweepSphere(centre, centre + dpos, width,
@@ -323,8 +323,9 @@ bool PlayerActor::fall(f32 seconds, const WorldCollision& collision) {
     // original ever leaves a body below its floor.
     constexpr auto kPlayer = WorldCollision::Prober::Player;
     const f32 depth = kFloorProbe + m_height * 0.5f;
-    const auto floor = collision.floorUnder(m_position + Vec3{0.0f, m_followHeight, 0.0f}, depth,
-                                            reach(), kPlayer);
+    const f32 probe = collision.playerProbeRadius(reach());
+    const auto floor =
+        collision.floorUnder(m_position + Vec3{0.0f, m_followHeight, 0.0f}, depth, probe, kPlayer);
     if (floor) {
         if (collision.floorExitBlocked(m_floorObject) && floor->object != m_floorObject) {
             // A lift that holds its riders keeps this one at its height (PlayerCollideFloor
@@ -340,7 +341,7 @@ bool PlayerActor::fall(f32 seconds, const WorldCollision& collision) {
         // held by its lift still
     } else {
         // Nothing within reach: it sinks, never through whatever floor is far below.
-        const auto far = collision.floorAt(m_position, m_followHeight, kFallReach, reach(),
+        const auto far = collision.floorAt(m_position, m_followHeight, kFallReach, probe,
                                            WorldCollision::kPlayerSide, kPlayer);
         m_floorBase = far ? far->y : m_position.y - kFallReach;
         m_floorObject = -1;
@@ -391,7 +392,8 @@ bool PlayerActor::correctSceneryStep(const PlayerActor& before, const Vec3& corr
     const Vec3 centre = before.followPoint() + Vec3{0, kWallSphereLift, 0};
     const Vec3 horizontal{offset.x, 0, offset.y};
 
-    if (collision.sweepSphere(centre, centre + horizontal, before.reach())) {
+    const f32 probe = collision.playerProbeRadius(before.reach());
+    if (collision.sweepSphere(centre, centre + horizontal, probe)) {
         return refuse();
     }
     PlayerActor candidate = before;
@@ -419,8 +421,8 @@ bool PlayerActor::correctSceneryStep(const PlayerActor& before, const Vec3& corr
     candidate.fall(seconds, collision);
     const Vec3 endCentre = candidate.followPoint() + Vec3{0, kWallSphereLift, 0};
     if (!WorldCollision::inBounds(candidate.position()) ||
-        collision.sweepSphere(centre, endCentre, candidate.reach()) ||
-        glm::distance(collision.resolveSphere(endCentre, candidate.reach()), endCentre) > kMargin) {
+        collision.sweepSphere(centre, endCentre, probe) ||
+        glm::distance(collision.resolveSphere(endCentre, probe), endCentre) > kMargin) {
         return refuse();
     }
     *this = std::move(candidate);

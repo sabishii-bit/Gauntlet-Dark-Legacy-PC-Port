@@ -156,6 +156,8 @@ TEST_CASE("Native floor initialization and opening at timer zero resolve the sha
     for (s32 i = 0; i < 19; ++i) {
         loot.tick();
     }
+    CHECK(loot.upcoming(1).value().resolvedTemplateKey == 0x401);
+    CHECK(loot.upcoming(1).value().resolvedTemplateKey == 0x401);
     loot.freeze(1); // zero timer resolves now, without waiting for the next update
     CHECK(loot.selected(1).value().resolvedTemplateKey == 0x401);
     loot.disable(0);

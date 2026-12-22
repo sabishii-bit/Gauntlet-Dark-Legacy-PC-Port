@@ -525,7 +525,7 @@ legendsN64FixturePlacement(const LegendsN64Fixture& fixture,
     floors.reserve(16);
     const Vec2 point{fixture.position.x, fixture.position.z};
     for (const auto& triangle : collision) {
-        if (!triangle.floor) {
+        if (!triangle.floor || triangle.normal.y <= 0) {
             continue;
         }
         const auto& vertices = triangle.vertices;

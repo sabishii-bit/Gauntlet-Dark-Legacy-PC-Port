@@ -12,7 +12,7 @@ namespace gdl::game {
 namespace {
 // Match checkpoint capabilities at admission, including development builds that
 // share a semver but cannot safely consume one another's replay envelopes.
-constexpr u8 kProtocol = 40;
+constexpr u8 kProtocol = 41;
 constexpr usize kPending = 16;
 constexpr usize kCardLimit = 1024;
 enum class Kind : u8 { Game, Join, Roster, Ready, Reject, Card, Hello };
@@ -47,9 +47,10 @@ bool contentHash(const std::string& text) {
 } // namespace
 
 HostedRoom::HostedRoom(PacketTransport& wire, bool host, u8 players, std::string build,
-                       std::string content, bool admitsStarted)
+                       std::string content, bool admitsStarted, u8 expansions)
     : m_wire(wire), m_host(host), m_admitsStarted(host && admitsStarted), m_players(players),
-      m_build(std::move(build)), m_content(std::move(content)), m_transport(*this) {
+      m_build(std::move(build)), m_content(std::move(content)), m_expansions(expansions),
+      m_transport(*this) {
     if (players == 0 || players > 4 || m_build.empty() || m_build.size() > 128 ||
         !contentHash(m_content)) {
         fail(Failure::Protocol);
@@ -62,6 +63,7 @@ HostedRoom::HostedRoom(PacketTransport& wire, bool host, u8 players, std::string
             member.seats.push_back(seat);
         }
         m_room = {"HOSTROOM", m_endpointId, 1, false, {std::move(member)}};
+        m_room.settings.expansions = m_expansions;
         m_dirty = true;
     }
 }
@@ -112,6 +114,7 @@ void HostedRoom::changed(bool membership) {
         out.writeU8(m_room.settings.friendlyFire);
         out.writeU8(m_room.settings.camera);
         out.writeU8(m_room.settings.mechanics);
+        out.writeU8(m_room.settings.expansions);
         out.writeU8(static_cast<u8>(m_room.members.size()));
         for (const auto& member : m_room.members) {
             string(out, member.endpointId);
@@ -216,6 +219,7 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
             const auto players = reader.readU8();
             const auto build = string(reader);
             const auto content = string(reader);
+            const auto expansions = reader.readU8();
             const auto where = card(reader);
             if (!reader.atEnd() || players == 0 || players > 4) {
                 disconnect(id);
@@ -236,12 +240,18 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
             } else if (content != m_content) {
                 failure = Failure::Assets;
                 ++m_assetRefusals;
+            } else if ((expansions & m_expansions) != m_expansions) {
+                failure = Failure::Expansions;
             } else if (players > free) {
                 failure = Failure::Full;
             }
             if (failure != Failure::None) {
                 auto rejection = packet(Kind::Reject);
-                ByteWriter(rejection).writeU8(static_cast<u8>(failure));
+                ByteWriter out(rejection);
+                out.writeU8(static_cast<u8>(failure));
+                if (failure == Failure::Expansions) {
+                    out.writeU8(static_cast<u8>(m_expansions & ~expansions));
+                }
                 queue(id, std::move(rejection));
                 link.rejected = true;
                 return;
@@ -265,8 +275,8 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
             const auto peer = string(reader);
             RoomSnapshot room{"HOSTROOM", peerId(1), reader.readU64(), false, {}};
             const auto started = reader.readU8();
-            room.settings = {reader.readU8(), reader.readU8(), reader.readU8(), reader.readU8(),
-                             reader.readU8()};
+            room.settings = {reader.readU8(), reader.readU8(), reader.readU8(),
+                             reader.readU8(), reader.readU8(), reader.readU8()};
             const auto count = reader.readU8();
             if (started > 1 || count == 0 || count > 4 || !room.settings.valid()) {
                 disconnect(id);
@@ -291,8 +301,15 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
                 member.seats.assign(values.begin(), values.end());
                 room.members.push_back(std::move(member));
             }
-            if (!reader.atEnd() || (!m_endpointId.empty() && peer != m_endpointId)) {
+            if (!reader.atEnd() || (!m_endpointId.empty() &&
+                                    (peer != m_endpointId ||
+                                     room.settings.expansions != m_room.settings.expansions))) {
                 disconnect(id);
+                return;
+            }
+            if ((room.settings.expansions & m_expansions) != room.settings.expansions) {
+                m_missingExpansions = static_cast<u8>(room.settings.expansions & ~m_expansions);
+                fail(Failure::Expansions);
                 return;
             }
             m_endpointId = peer;
@@ -344,8 +361,18 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
                 member->ready = value != 0;
                 changed(false);
             }
-        } else if (kind == Kind::Reject && !m_host && m_endpointId.empty()) {
+        } else if (kind == Kind::Reject && !m_host && id == m_hostLink && m_endpointId.empty()) {
             const auto reason = reader.readU8();
+            if (reason == static_cast<u8>(Failure::Expansions)) {
+                const auto missing = reader.readU8();
+                if (!reader.atEnd() || missing == 0 || (missing & m_expansions) != 0) {
+                    fail(Failure::Protocol);
+                } else {
+                    m_missingExpansions = missing;
+                    fail(Failure::Expansions);
+                }
+                return;
+            }
             if (!reader.atEnd() || reason < static_cast<u8>(Failure::Version) ||
                 reason > static_cast<u8>(Failure::Protocol)) {
                 fail(Failure::Protocol);
@@ -389,6 +416,7 @@ RoomService::Update HostedRoom::poll() {
                     out.writeU8(m_players);
                     string(out, m_build);
                     string(out, m_content);
+                    out.writeU8(m_expansions);
                     card(out, m_wire.address());
                     queue(event.connection, std::move(bytes));
                 } else if (!m_host) {
@@ -432,7 +460,8 @@ RoomService::Update HostedRoom::poll() {
         switch (m_failure) {
         case Failure::Connection: update.error = "Connection to the room was lost"; break;
         case Failure::Version: update.error = "Game versions do not match"; break;
-        case Failure::Assets: update.error = "Game assets do not match"; break;
+        case Failure::Assets:
+        case Failure::Expansions: update.error = "Game assets do not match"; break;
         case Failure::Full: update.error = "Room has no free player slots"; break;
         case Failure::Started: update.error = "Game has already started"; break;
         case Failure::Protocol: update.error = "Room protocol does not match"; break;
@@ -515,8 +544,10 @@ bool HostedRoom::settings(const RoomSettings& value) {
     if (players > value.maxPlayers) {
         return false;
     }
-    if (m_room.settings != value) {
-        m_room.settings = value;
+    auto updated = value;
+    updated.expansions = m_expansions;
+    if (m_room.settings != updated) {
+        m_room.settings = updated;
         changed(true);
     }
     return true;

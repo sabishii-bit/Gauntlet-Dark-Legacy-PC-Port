@@ -139,10 +139,12 @@ struct Trio {
     enum class SecondGuest { AtStart, Later, HostAlone };
     explicit Trio(SecondGuest when = SecondGuest::AtStart, bool admitsStarted = false,
                   u8 secondPlayers = 1, const std::string& secondBuild = "test",
-                  const std::string& secondRuntime = "test-runtime", u32 startupScene = 1)
-        : hostRoom(a, true, 1, "test", std::string(64, 'a'), admitsStarted),
-          firstRoom(b, false, 1, "test", std::string(64, 'a')),
-          secondRoom(c, false, secondPlayers, secondBuild, std::string(64, 'a')),
+                  const std::string& secondRuntime = "test-runtime", u32 startupScene = 1,
+                  std::array<u8, 3> expansions = {})
+        : hostRoom(a, true, 1, "test", std::string(64, 'a'), admitsStarted, expansions[0]),
+          firstRoom(b, false, 1, "test", std::string(64, 'a'), false, expansions[1]),
+          secondRoom(c, false, secondPlayers, secondBuild, std::string(64, 'a'), false,
+                     expansions[2]),
           host(hostRoom, hostRoom.transport(), true, 1),
           first(firstRoom, firstRoom.transport(), false, 1),
           second(secondRoom, secondRoom.transport(), false, secondPlayers) {

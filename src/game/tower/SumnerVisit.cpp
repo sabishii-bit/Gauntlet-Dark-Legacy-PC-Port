@@ -116,16 +116,16 @@ bool SumnerVisit::loadTexts(const std::filesystem::path& file, const StringTable
     return true;
 }
 
+void SumnerVisit::bindTopicArt(const MenuTextures& artwork,
+                               const DialoguePresentation& presentation) {
+    HintMenuArt art;
+    art.textures = artwork;
+    art.presentation = &presentation;
+    m_menu.setArt(std::move(art));
+}
+
 bool SumnerVisit::openTopics(s32 player, const TextPainter& text, const MenuScreen& screen,
-                             HintMenuLabels labels, const MenuTextures* artwork,
-                             std::optional<MenuDefinition> nativeStyle,
-                             const DialoguePresentation* presentation) {
-    if (artwork) {
-        HintMenuArt art;
-        art.textures = *artwork;
-        art.presentation = presentation;
-        m_menu.setArt(std::move(art));
-    }
+                             HintMenuLabels labels, std::optional<MenuDefinition> nativeStyle) {
     if (!m_menu.open(text, screen, std::move(labels), std::move(nativeStyle))) {
         return false;
     }

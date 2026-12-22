@@ -130,10 +130,11 @@ TEST_CASE("every shared verb answers with its words today", "[native-console][as
     CHECK(fixture->say("goto 0 1e7 0") == "Coordinates must be finite and within +/-1000000.");
     CHECK(fixture->say("goto Z9") == "No map named Z9");
 
-    CHECK(fixture->say("goto ZZ9") == kLegendsOffline);
-    CHECK(fixture->say("goto lab") == kLegendsOffline);
-    CHECK(fixture->say("goto back") == kLegendsOffline);
-    CHECK(fixture->say("goto n64 castle") == kLegendsOffline);
+    CHECK(fixture->say("goto ZZ9") == "Legends map ZZ9 is not available in this room.");
+    CHECK(fixture->say("goto tower2") == "Legends map tower2 is not available in this room.");
+    CHECK(fixture->say("goto back") == "The party is not visiting a Legends map.");
+    CHECK(fixture->say("goto n64 castle1 preview") == kLegendsOffline);
+    CHECK(fixture->say("goto dc ../levelt1") == kLegendsOffline);
     CHECK(fixture->say("goto") == kGotoUsage);
     CHECK(fixture->say("goto 1 2") == kGotoUsage);
     CHECK_FALSE(scene.consoleTravelRequest());

@@ -1,6 +1,5 @@
 #include <format>
 #include <optional>
-#include <string>
 #include <utility>
 
 #include "engine/core/Error.h"

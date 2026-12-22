@@ -175,8 +175,6 @@ public:
     }
 };
 
-/** goto: the party to a point here, or on to a level and a point there. The words that name a
- * Legends map are read, to be refused: the shared game never goes to one. */
 class GotoVerb final : public SharedConsoleVerb {
 public:
     std::string_view name() const override { return "goto"; }
@@ -210,9 +208,24 @@ public:
         if (!destination) {
             return destination.error();
         }
-        // Every peer refuses alike what the shared game cannot go to.
         if (destination->offlineOnly()) {
             return std::string(offlineOnlyRefusal());
+        }
+        if (destination->back) {
+            if (stage.play() != ConsolePlay::Shared || !stage.inExpansion()) {
+                return "The party is not visiting a Legends map.";
+            }
+            stage.requestTravel({LevelRef::tower(), std::nullopt, std::nullopt}, seat);
+            return "Returning to the Dark Legacy Tower.";
+        }
+        if (destination->legends) {
+            const auto level = stage.expansionMap(*destination->legends, destination->platform);
+            if (!level) {
+                return std::format("Legends map {} is not available in this room.",
+                                   *destination->legends);
+            }
+            stage.requestTravel({*level, std::nullopt, std::nullopt}, seat);
+            return std::format("Going to {} ({})", level->name, level->realm);
         }
         if (destination->position && !consolePointInRange(*destination->position)) {
             return "Coordinates must be finite and within +/-1000000.";
@@ -228,11 +241,14 @@ public:
         if (!level) {
             return unknownMapReply(stage.play(), *destination->level);
         }
+        if (stage.play() == ConsolePlay::Shared && stage.inExpansion() && level->isSecret()) {
+            return "Return to the Dark Legacy Tower with goto back before entering a challenge.";
+        }
         stage.requestTravel({*level, destination->position, std::nullopt}, seat);
         return std::format("Going to {} ({})", level->name, level->title);
     }
     std::string_view offlineOnlyRefusal() const override {
-        return "Legends maps are offline only.";
+        return "Previews and local paths are offline only.";
     }
 };
 
@@ -425,6 +441,9 @@ public:
     std::string apply(ConsoleStageFacade& stage, s32 seat, Arguments arguments) const override {
         if (!arguments.empty()) {
             return "unlock_tower takes no arguments.";
+        }
+        if (stage.play() == ConsolePlay::Shared && stage.inExpansion()) {
+            return "Return to Dark Legacy before using unlock_tower.";
         }
         const s32 opened = stage.unlockTower();
         if (opened == 0 && stage.play() == ConsolePlay::Offline) {

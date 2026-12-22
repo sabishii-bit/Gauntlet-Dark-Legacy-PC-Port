@@ -21,12 +21,13 @@
 #include "game/party/PlayerHealth.h"
 #include "game/scenes/play/PlayRecords.h"
 #include "game/tower/GameOver.h"
+#include "game/tower/GatewayDeparture.h"
 #include "game/tower/TowerWelcome.h"
 
 namespace gdl::game {
 struct PlayControlState {
     friend void visitNativeState(NativeStateDigest& digest, const PlayControlState& value) {
-        digest.fields<31>(value);
+        digest.fields<32>(value);
     }
     BossCamera bossCamera;
     GameOver gameOver;
@@ -47,6 +48,7 @@ struct PlayControlState {
     f32 towerNoticeSeconds = 0.0f;
     CameraShake shake;
     TowerWelcome welcome;
+    GatewayDeparture gateway;
     bool leaving = false;
     bool opponentsAdvanced = false;
     bool projectilesAdvanced = false;

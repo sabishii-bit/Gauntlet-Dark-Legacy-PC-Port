@@ -54,9 +54,6 @@ public:
 
 private:
     void beginImportedChallenge(const ImportedLevel& imported);
-    bool m_countsLevelStart = false;
-    bool m_controlled = false;
-    f32 m_openingSeconds = 0;
     LevelSoundscape& m_audio;
     const PlayLevelContext& m_level;
     PlayPartyFacade& m_party;

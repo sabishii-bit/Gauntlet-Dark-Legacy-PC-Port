@@ -129,6 +129,8 @@ TEST_CASE("Dreamcast contents resolve nested choices at opening using a shared n
     rows[1].type = rows[3].type = rows[4].type = 1;
     LegendsDreamcastLoot loot{rows, 255};
     CHECK(loot.outcomes(0) == std::vector<s16>{1, 3, 4});
+    CHECK(loot.upcoming(0, 0) == 4);
+    CHECK(loot.upcoming(0, 0) == 4);
     CHECK(loot.seed() == 255);
     CHECK(loot.select(0, 0) == 4); // 7%2 -> nested row; 21%2 -> final leaf.
     CHECK(loot.seed() == 255 + 439 * 2);

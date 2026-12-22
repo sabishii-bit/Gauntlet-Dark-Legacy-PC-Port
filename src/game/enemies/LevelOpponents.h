@@ -533,6 +533,7 @@ public:
         friend class LevelOpponents;
         Simulation m_values;
         PlacedEnemies::LocalSnapshot m_placements;
+        LegendsActors m_importedActors;
         CritterStatues::LocalSnapshot m_statues;
         Enemies::LocalSnapshot m_enemies;
         Generators::LocalSnapshot m_generators;

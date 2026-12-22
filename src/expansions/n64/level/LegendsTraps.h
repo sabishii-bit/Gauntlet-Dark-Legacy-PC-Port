@@ -35,6 +35,14 @@ public:
     Obstacle contact() const;
 
 private:
+    template <class Digest> friend void visitNativeState(Digest& digest, const LegendsTrap& value) {
+        digest.values(value.m_definition.nativeIndex, value.m_definition.position, value.m_scale,
+                      value.m_activeFrames, value.m_startingFrames, value.m_hasEnding,
+                      value.m_stopped, value.m_phase, value.m_accumulator, value.m_waiting,
+                      value.m_hazardTicks, value.m_random, value.m_generation, value.m_hitPlayers,
+                      value.m_nodeContact);
+    }
+
     void begin();
     void recover();
     formats::LegendsN64Trap m_definition;

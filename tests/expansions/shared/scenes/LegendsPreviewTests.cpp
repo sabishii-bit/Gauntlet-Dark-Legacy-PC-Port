@@ -449,7 +449,7 @@ TEST_CASE("Legends preview rejects malformed replacements without losing its cur
         map.objects.clear();
     }
     SECTION("invalid texture byte count") {
-        map.textures.push_back({.image = {.width = 4, .height = 4, .pixels = {255}}});
+        map.textures.push_back({.image = {.width = 4, .height = 4, .pixels = {255}}, .name = {}});
     }
     SECTION("singular billboard placement") {
         map.objects[0].nativeDrawFlags = 0x01000000;
@@ -488,7 +488,8 @@ TEST_CASE(
     test::FakeRenderDevice device;
     LegendsPreview preview;
     auto map = triangleMap();
-    map.textures.push_back({.image = Image::filled(2, 2, Color::white()), .clampU = true});
+    map.textures.push_back(
+        {.image = Image::filled(2, 2, Color::white()), .clampU = true, .name = {}});
     auto& image = map.textures[0].image;
     SECTION("opaque") {}
     SECTION("binary alpha") {
@@ -517,7 +518,8 @@ TEST_CASE("N64 soft scenery preserves authored depth writes after opaque actors"
           "[legends][preview][world-presentation]") {
     auto map = triangleMap();
     map.objects.front().hasNativeDrawState = true;
-    map.textures.push_back({.image = Image::filled(2, 2, Color::rgba(100, 150, 200, 128))});
+    map.textures.push_back(
+        {.image = Image::filled(2, 2, Color::rgba(100, 150, 200, 128)), .name = {}});
     bool writesDepth = true;
     SECTION("native waterfall default") {}
     SECTION("explicit no-Z-update") {
@@ -633,8 +635,11 @@ TEST_CASE("Native Mountain Valley water and mist retain depth-tested translucent
     const auto objects = readFile(directory / "objects.wad");
     auto map = formats::LegendsMap::parseN64(readFile(directory / "worlds.wad"), objects);
     for (auto& texture : formats::decodeLegendsN64Textures(objects)) {
-        map.textures.push_back(
-            {std::move(texture.image), texture.clampU, texture.clampV, texture.hasTransparency});
+        map.textures.push_back({std::move(texture.image),
+                                texture.clampU,
+                                texture.clampV,
+                                texture.hasTransparency,
+                                {}});
     }
     for (const auto& object : map.objects) {
         REQUIRE(object.hasNativeDrawState);
@@ -683,7 +688,8 @@ TEST_CASE("Native decal submission separates a coplanar surface but retains near
     object.flags = 0x18000001;
     object.nativeDrawFlags = 0x08001800;
     object.hasNativeDrawState = true;
-    map.textures.push_back({.image = Image::filled(2, 2, Color::rgba(100, 150, 200, 128))});
+    map.textures.push_back(
+        {.image = Image::filled(2, 2, Color::rgba(100, 150, 200, 128)), .name = {}});
     const auto originalMesh = object.mesh;
     const auto originalTransform = object.transform;
     test::FakeRenderDevice device;
@@ -737,10 +743,11 @@ TEST_CASE("Native decal submission separates a coplanar surface but retains near
 TEST_CASE("Native Skorne cracked floors and window projections retain their authored decal policy",
           "[legends][preview][world-presentation][native-decals][native-assets]") {
     const auto root = test::dataDirectory().parent_path() / "assets/n64/extracted/levels";
-    const std::array<std::pair<const char*, const char*>, 3> objects{{
+    const std::array<std::pair<const char*, const char*>, 4> objects{{
         {"boss2", "XS_CRACKEDOVERLAY__DC05"},
         {"boss1", "NSXS_WINDOWFLOOR__DC_4_693"},
         {"boss1", "NSXS_WINDOWLIGHT17__NC_695"},
+        {"boss1", "NSXS_WINDOWBEAM__NC_8_673"},
     }};
     for (const auto& [level, name] : objects) {
         CAPTURE(level, name);
@@ -749,7 +756,8 @@ TEST_CASE("Native Skorne cracked floors and window projections retain their auth
                                         [&](const auto& object) { return object.name == name; });
         REQUIRE(found != map.objects.end());
         const bool decal = (found->flags & 0x10000000) != 0;
-        CHECK(decal == (std::string_view{name} != "NSXS_WINDOWLIGHT17__NC_695"));
+        const bool cracks = std::string_view{level} == "boss2";
+        CHECK(decal == (cracks || std::string_view{name}.starts_with("NSXS_WINDOWFLOOR")));
         CHECK(found->hasNativeDrawState);
         const auto object = *found;
         map.objects = {object};
@@ -767,7 +775,7 @@ TEST_CASE("Native Skorne cracked floors and window projections retain their auth
             REQUIRE_FALSE(device.draws.empty());
             for (const auto& draw : device.draws) {
                 CHECK(draw.state.depthTest);
-                CHECK(draw.state.depthWrite);
+                CHECK(draw.state.depthWrite == cracks);
                 const Vec3 delta{draw.transform[3]};
                 CHECK(glm::dot(delta, view.forward()) == Approx(decal ? -1.5f : 0).margin(.001f));
                 for (const auto& vertex : draw.vertices) {
@@ -860,8 +868,11 @@ TEST_CASE("native Legends maps reach the renderer without conversion or GameCube
                            : formats::LegendsMap::parseDreamcast(readFile(world), modelBytes);
             if (n64) {
                 for (auto& texture : formats::decodeLegendsN64Textures(modelBytes)) {
-                    map.textures.push_back({std::move(texture.image), texture.clampU,
-                                            texture.clampV, texture.hasTransparency});
+                    map.textures.push_back({std::move(texture.image),
+                                            texture.clampU,
+                                            texture.clampV,
+                                            texture.hasTransparency,
+                                            {}});
                 }
             }
             if (!n64) {

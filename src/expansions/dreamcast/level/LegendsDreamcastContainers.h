@@ -37,6 +37,12 @@ public:
     u32 seed() const { return m_seed; }
 
 private:
+    friend class LegendsAdapterMemento;
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsDreamcastLoot& value) {
+        digest.values(value.m_seed, value.m_fraction);
+    }
+
     std::optional<s16> choose(s16 root, u32 instanceIndex, u32& seed) const;
     std::vector<formats::ItemInfoRecord> m_definitions;
     u32 m_seed = 0;

@@ -127,7 +127,7 @@ PlayScene::RecordedStep PlayScene::advanceStep(u64 epoch, u64 tick, f64 deltaSec
     return m_output->record(epoch, tick, inputs, [&](RecordedStep& result) {
         for (const auto& action : actions) {
             ConsoleStageFacade stage(*m_level, *m_party, *m_combat, *m_console, *m_cameras,
-                                     *m_encounter, *m_travel, play);
+                                     *m_encounter, *m_travel, play, m_dialogue->gateways());
             result.consoleReplies.push_back({action.seat, stage.apply(action)});
         }
         m_shop->applyOrders(epoch, tick, inputs);
@@ -136,6 +136,7 @@ PlayScene::RecordedStep PlayScene::advanceStep(u64 epoch, u64 tick, f64 deltaSec
         } else {
             m_console->advanceConsoleFlight(deltaSeconds, inputs);
             Inputs gameplayInputs = inputs;
+            m_dialogue->filterDismissal(gameplayInputs);
             for (s32 seat = 0; seat < kPlayerCount; ++seat) {
                 if (m_party->cheats(seat).noclip) {
                     gameplayInputs[static_cast<usize>(seat)] = {};

@@ -38,6 +38,17 @@ public:
     void tick();
 
 private:
+    friend class LegendsAdapterMemento;
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsLootSelectors& value) {
+        digest.values(value.m_cursors, value.m_fraction);
+        digest.wide(value.m_slots.size());
+        for (const auto& slot : value.m_slots) {
+            digest.values(slot.placement.nativeIndex, slot.contained, slot.active, slot.selector,
+                          slot.selected, slot.waiting);
+        }
+    }
+
     usize indexOf(u16 key, bool nativeFallback = false) const;
     usize resolve(usize index);
     usize resolveWith(usize index, std::map<u16, s32>& cursors) const;

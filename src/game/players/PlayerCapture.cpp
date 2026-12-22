@@ -65,7 +65,7 @@ std::optional<f32> PlayerCapture::update(f32 seconds, PlayerActor& actor,
                                          dt;
         const Vec3 lift{
             0.0f, actor.followPoint().y - actor.position().y + PlayerActor::kWallSphereLift, 0.0f};
-        to = collision.resolveSphere(to + lift, actor.reach()) - lift;
+        to = collision.resolveSphere(to + lift, collision.playerProbeRadius(actor.reach())) - lift;
         // Parenting bypasses floor collision. Skorne's wrist carries the body below
         // the altar before releasing it, so a foot-only downward probe would never
         // see the platform again. Retain the pre-grab support envelope while finding

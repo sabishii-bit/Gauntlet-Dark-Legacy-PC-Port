@@ -8,11 +8,15 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/core/Types.h"
 #include "engine/io/File.h"
+#include "engine/io/NativeStateDigest.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
+#include "expansions/n64/level/LegendsScenery.h"
 #include "expansions/n64/level/LegendsWorldMotion.h"
+#include "expansions/shared/scenes/LegendsTraversal.h"
 #include "game/level/LevelWorld.h"
 #include "game/party/FloorRiding.h"
 
@@ -88,6 +92,25 @@ public:
     }
 };
 } // namespace
+
+TEST_CASE("N64 motion agreement includes the next plate's support contacts",
+          "[legends][legends-world-motion][legends-rewind]") {
+    const auto signature = [](const LegendsWorldMotion& motion) {
+        NativeStateDigest digest;
+        digest.value(motion);
+        REQUIRE(digest.good());
+        return digest.finish();
+    };
+    LegendsWorldMotion motion{motionMap(), std::array{lift()}};
+    const auto empty = signature(motion);
+    motion.support(std::array<s32, 1>{0});
+    const auto occupied = signature(motion);
+    CHECK(occupied != empty);
+    motion.capturePresentation();
+    CHECK(signature(motion) == occupied);
+    motion.support({});
+    CHECK(signature(motion) == empty);
+}
 
 TEST_CASE("Native moving worlds share collision and common rider tick placement",
           "[legends][legends-world-motion]") {
@@ -284,6 +307,81 @@ TEST_CASE("Native target lookup prefers exact names then the first authored subt
     const LegendsWorldMotion duplicate{map, std::array{plate}};
     CHECK(duplicate.offset(0) == Vec3{0});
     CHECK(duplicate.offset(1).y == -4);
+}
+
+TEST_CASE("N64 Cave admits players through the broken wall to the exit switch",
+          "[legends][legends-world-motion][cave][assets]") {
+    const auto root = test::dataDirectory().parent_path() / "assets/n64/extracted";
+    const auto directory = root / "levels/mount4";
+    if (!std::filesystem::exists(directory / "worlds.wad")) {
+        SKIP("N64 Legends extraction is not installed");
+    }
+    const auto map = formats::LegendsMap::parseN64(readFile(directory / "worlds.wad"),
+                                                   readFile(directory / "objects.wad"),
+                                                   readFile(directory / "ipr.rom"));
+    const auto definitions = formats::decodeLegendsN64Switches(
+        readFile(directory / "ipr.rom"), readFile(root / "items/generic/ptrap.rom"));
+    LegendsWorldMotion motion{map, definitions.switches};
+    LegendsScenery scenery{map.destructibles, 1, map.collision};
+    LegendsTraversal traversal;
+    traversal.open(map, 0, CharacterSave{});
+    auto collision = traversal.collision();
+    motion.bindCollision(collision);
+    REQUIRE(map.destructibles.size() > 3);
+    REQUIRE(map.objects[map.destructibles[3].object].name == "SHOOTWALL_06");
+    auto& actor = traversal.actor();
+    CHECK(actor.reach() == PlayerActor::kDefaultWidth);
+    const Vec3 start{-50, 1.75f, -70.625f};
+    const auto walk = [&](Vec2 input, int frames) {
+        for (int tick = 0; tick < frames; ++tick) {
+            actor.update({input, 1}, 0, 1.0f / 60, &collision);
+            actor.fall(1.0f / 60, collision);
+        }
+    };
+    actor.place(start);
+    walk({-1, 0}, 204);
+    CHECK(actor.position().x > -58);
+    REQUIRE(scenery.strike(LegendsScenery::kTargetBase + 3, 100, 0));
+    scenery.syncCollision(collision);
+    actor.place(start);
+    walk({-1, 0}, 204);
+    REQUIRE(actor.position().x < -66);
+    walk({0, -1}, 340);
+    walk({1, 0}, 261);
+    walk({0, -1}, 66);
+    const std::array visitors{LegendsPortalVisitor{0, actor.position(), true}};
+    motion.touch(visitors);
+    REQUIRE(motion.activated(1));
+    motion.update(2);
+    CHECK(motion.supportingOffset(125).y == Approx(-6));
+}
+
+TEST_CASE("N64 Spire exit plates remain on the floor after their covering spikes descend",
+          "[legends][legends-world-motion][spire][assets]") {
+    const auto root = test::dataDirectory().parent_path() / "assets/n64/extracted";
+    const auto directory = root / "levels/town3";
+    if (!std::filesystem::exists(directory / "worlds.wad")) {
+        SKIP("N64 Legends extraction is not installed");
+    }
+    const auto map = formats::LegendsMap::parseN64(readFile(directory / "worlds.wad"),
+                                                   readFile(directory / "objects.wad"));
+    const auto definitions = formats::decodeLegendsN64Switches(
+        readFile(directory / "ipr.rom"), readFile(root / "items/generic/ptrap.rom"));
+    LegendsWorldMotion motion{map, definitions.switches};
+    const auto depress = [&](u32 index, s32 owner) {
+        const auto position = motion.platePosition(index);
+        REQUIRE(position);
+        CHECK(position->y == Approx(100.2f));
+        const std::array visitors{LegendsPortalVisitor{0, *position, true}};
+        motion.touch(visitors);
+        REQUIRE(motion.activated(index));
+        motion.update(4);
+        CHECK(motion.supportingOffset(owner).y <= -12.0f);
+    };
+    depress(9, 331);
+    depress(11, 332);
+    depress(10, 333);
+    depress(8, 392);
 }
 
 TEST_CASE("Native Mountain lift collision follows the normalized drawable displacement",

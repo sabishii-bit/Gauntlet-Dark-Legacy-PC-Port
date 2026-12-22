@@ -5,9 +5,15 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/audio/AudioMixer.h"
+#include "engine/audio/SoundPlayer.h"
+#include "engine/core/Types.h"
+#include "engine/io/NativeStateDigest.h"
+
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
 #include "expansions/dreamcast/assets/LegendsDreamcastArchive.h"
+#include "expansions/dreamcast/audio/LegendsDreamcastBossSpeech.h"
 #include "expansions/dreamcast/bosses/LegendsDreamcastBossVisit.h"
 #include "game/widgets/ScrollBox.h"
 
@@ -90,6 +96,71 @@ TEST_CASE("Dreamcast boss apparition uses the realm wizard and does not advance 
     visit.draw(device, Mat4{1}, WorldCamera{}, TreeModel::Pass::All, .5f);
     CHECK(device.draws.size() == 2 * calls);
     CHECK(visit.state().stage() == stage);
+}
+
+TEST_CASE("Dreamcast victory timing agrees with every authored voice duration",
+          "[dreamcast-boss-visit][netplay][assets]") {
+    const auto root = test::dataDirectory().parent_path() / "assets/dreamcast/extracted/native";
+    LegendsDreamcastSounds bank;
+    if (!bank.open(root)) {
+        SKIP("Dreamcast sound banks are not installed");
+    }
+    for (const s32 boss : {26, 27, 28, 29, 32, 33}) {
+        for (const u64 runes : {0U, 1U, 3U, 0xfffU}) {
+            CAPTURE(boss, runes);
+            LegendsDreamcastBossCeremony ceremony;
+            REQUIRE(ceremony.begin(boss, 1, runes, runes ? 0x1e : 0));
+            for (const auto& group : ceremony.groups()) {
+                if (!group.voice) {
+                    continue;
+                }
+                CAPTURE(*group.voice);
+                const auto sequence = bank.sequence(*group.voice);
+                REQUIRE(sequence);
+                REQUIRE(sequence->steps.size() == 1);
+                REQUIRE(sequence->steps.front().clip);
+                const auto ticks = std::ceil(sequence->steps.front().clip->seconds() * 60);
+                CHECK(dreamcastBossVoiceTicks(*group.voice) == static_cast<s32>(ticks));
+            }
+        }
+    }
+}
+
+TEST_CASE("Online Dreamcast victory leaves on the same tick with a stalled or absent mixer",
+          "[dreamcast-boss-visit][netplay][assets]") {
+    const auto root = test::dataDirectory().parent_path() / "assets/dreamcast/extracted/native";
+    if (!std::filesystem::is_regular_file(root.parent_path() / "disc/AUDIO/AUD_DATA.ROM")) {
+        SKIP("Dreamcast extraction is not installed");
+    }
+    LegendsDreamcastSounds bank;
+    REQUIRE(bank.open(root));
+    AudioMixer mixer{48000};
+    SoundPlayer output{mixer};
+    LegendsDreamcastBossVisit stalled;
+    LegendsDreamcastBossVisit silent;
+    LegendsDreamcastSounds unavailable;
+    stalled.setSimulationAudio(&bank);
+    silent.setSimulationAudio(&unavailable);
+    const std::array<Vec3, 1> party{Vec3{0}};
+    for (auto* visit : {&stalled, &silent}) {
+        REQUIRE(visit->begin(26, 2, 0, 0, Vec3{0}, party));
+    }
+    const auto voice = stalled.state().groups().front().voice;
+    REQUIRE(voice);
+    REQUIRE(bank.sequence(*voice));
+    for (int tick = 0; tick < 30 * 90 && !stalled.state().finished(); ++tick) {
+        stalled.update(1.0f / 30);
+        stalled.playSounds(output, bank);
+        silent.update(1.0f / 30);
+        NativeStateDigest host;
+        NativeStateDigest guest;
+        host.value(stalled);
+        guest.value(silent);
+        REQUIRE(host.finish() == guest.finish());
+    }
+    CHECK(stalled.state().finished());
+    CHECK(silent.state().finished());
+    stalled.stopSounds();
 }
 
 TEST_CASE("Dreamcast apparition follows live players with native angular slew",

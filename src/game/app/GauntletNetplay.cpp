@@ -63,6 +63,7 @@ void Gauntlet::leaveNetplay() {
     m_select.close();
     m_pause.releaseArt();
     m_online.reset();
+    updateOnlineSoundtrack();
     m_nativeTree.stop(); // an unfinished check would read the whole tree under offline play
     m_netplay.reset();
     m_onlineMenu = {};
@@ -204,6 +205,7 @@ bool Gauntlet::stepOnlineGame(f64 deltaSeconds, const SceneInput& sceneInput, bo
         m_online->updateShops(deltaSeconds, shopMenus);
     }
     m_online->update(frame, roomMenu, !blanked);
+    updateOnlineSoundtrack();
     const u32 shopReleased = hold.shopDevices & ~m_online->shopDevices();
     for (usize device = 0; device < kInputSlots; ++device) {
         if ((shopReleased & (1U << device)) != 0) {

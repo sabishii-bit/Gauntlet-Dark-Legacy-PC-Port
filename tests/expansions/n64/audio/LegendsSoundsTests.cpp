@@ -5,6 +5,7 @@
 #include <future>
 #include <limits>
 #include <set>
+#include <span>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -38,7 +39,8 @@ public:
     bool read(std::vector<f32>& output, usize frames) override {
         constexpr std::array<f32, 4> kPcm{.8f, -.8f, .25f, -.25f};
         const usize count = std::min(frames, kPcm.size() - m_cursor);
-        output.insert(output.end(), kPcm.begin() + m_cursor, kPcm.begin() + m_cursor + count);
+        const auto block = std::span{kPcm}.subspan(m_cursor, count);
+        output.insert(output.end(), block.begin(), block.end());
         m_cursor += count;
         // StreamSource signals whether this call produced a block, not whether
         // another block follows. SoundPlayer must receive the final samples.
@@ -599,7 +601,8 @@ TEST_CASE("All native PCM categories share one non-cumulative playback boundary"
           "[legends][audio][native-mix][fixture-calibration]") {
     using Source = legends_audio_mix::Source;
     constexpr std::array kCases{std::pair{Source::Music, .30f}, std::pair{Source::Effect, .32f},
-                                std::pair{Source::Speech, .36f}};
+                                std::pair{Source::Speech, .48f},
+                                std::pair{Source::Departure, .36f}};
     for (const auto& [kind, target] : kCases) {
         CAPTURE(kind);
         MixSource reference;

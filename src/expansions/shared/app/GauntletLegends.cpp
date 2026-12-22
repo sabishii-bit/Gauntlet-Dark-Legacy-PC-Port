@@ -15,14 +15,13 @@
 #include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 
-#include "expansions/dreamcast/formats/LegendsDreamcastTexture.h"
 #include "expansions/dreamcast/scenes/LegendsDreamcastMovies.h"
-#include "expansions/n64/formats/LegendsN64Texture.h"
 #include "expansions/n64/level/LegendsUnlocks.h"
 #include "expansions/n64/scenes/LegendsN64Music.h"
 #include "expansions/shared/app/LegendsCompletion.h"
 #include "expansions/shared/app/LegendsConsoleWords.h"
 #include "expansions/shared/app/LegendsGateways.h"
+#include "expansions/shared/app/LegendsStageMap.h"
 #include "expansions/shared/app/LegendsTravel.h"
 #include "expansions/shared/characters/LegendsVisit.h"
 #include "expansions/shared/formats/LegendsMap.h"
@@ -48,11 +47,19 @@ const std::vector<LegendsMapEntry>& Gauntlet::foundLegendsMaps(LegendsPlatform p
 }
 
 std::span<const GatewayWorld> Gauntlet::GatewayRouting::worlds() {
+    return scan(false);
+}
+
+std::span<const GatewayWorld> Gauntlet::GatewayRouting::onlineWorlds() {
+    return scan(true);
+}
+
+std::span<const GatewayWorld> Gauntlet::GatewayRouting::scan(bool online) {
     // Searched from where the console's maps are, so both find the same extraction.
     std::error_code error;
     const auto working = std::filesystem::current_path(error); // none when it cannot be read
     m_worlds = legendsGatewayWorlds(m_game.m_options.unpackedDirectory,
-                                    paths::executableDirectory(), working);
+                                    paths::executableDirectory(), working, online);
     greyUnopened(m_worlds, m_unopened);
     return m_worlds;
 }
@@ -212,7 +219,10 @@ void Gauntlet::registerLegendsConsole(ConsoleHost& host, ConsoleListings& listin
                  return m_online == nullptr &&
                         dynamic_cast<const LegendsLevel*>(m_play->world.imported()) != nullptr;
              },
-         .unlockTower = [this](DevConsole& console) { consoleLegendsUnlockTower(console); }});
+         .unlockTower = [this](DevConsole& console) { consoleLegendsUnlockTower(console); },
+         .roomExpansions = [this]() -> std::optional<u8> {
+             return m_online ? std::optional{m_online->consoleExpansions()} : std::nullopt;
+         }});
 }
 
 void Gauntlet::consoleLegendsUnlockTower(DevConsole& console) {
@@ -341,34 +351,11 @@ bool Gauntlet::openLegendsMap(DevConsole& console, LegendsOpening opening) {
             return refuse("Enter an offline level before opening a Legends map.");
         }
         const AssetLocator files{opening.directory};
-        const auto world = files.find(n64 ? "worlds.wad" : "worlds.rom");
-        const auto models = files.find(n64 ? "objects.wad" : "objects.rom");
-        if (!world || !models) {
+        auto decoded = readLegendsStage(files, opening.platform);
+        if (!decoded) {
             return refuse("The directory must contain the native worlds and objects files.");
         }
-        const auto worldBytes = readFile(*world);
-        const auto modelBytes = readFile(*models);
-        const auto placements = files.find("ipr.rom");
-        const auto placementBytes = n64 && placements ? readFile(*placements) : std::vector<u8>{};
-        auto map = n64 ? formats::LegendsMap::parseN64(worldBytes, modelBytes, placementBytes)
-                       : formats::LegendsMap::parseDreamcast(worldBytes, modelBytes);
-        if (n64) {
-            const auto dynamic = files.find("texdyn.rom");
-            const auto dynamicBytes = dynamic ? readFile(*dynamic) : std::vector<u8>{};
-            for (auto& texture : formats::decodeLegendsN64Textures(modelBytes, dynamicBytes)) {
-                map.textures.push_back({std::move(texture.image), texture.clampU, texture.clampV,
-                                        texture.hasTransparency, std::move(texture.name),
-                                        texture.external, texture.width, texture.height});
-            }
-        }
-        if (!n64) {
-            if (const auto pixels = files.find("textures.rom")) {
-                map.textures =
-                    formats::decodeLegendsDreamcastTextures(modelBytes, readFile(*pixels));
-            } else {
-                map.warnings.emplace_back("textures.rom is missing; showing untextured geometry.");
-            }
-        }
+        auto& map = *decoded;
         auto adapter = LegendsSceneAdapter::load(
             renderDevice(), opening.platform, files.root(), map,
             opening.playable ? static_cast<s32>(opening.party ? opening.party->size()

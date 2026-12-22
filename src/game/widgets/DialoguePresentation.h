@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "engine/core/Types.h"
+#include "engine/render/Image.h"
 #include "engine/ui/TextPainter.h"
 
 #include "game/widgets/OptionMenu.h"
@@ -42,6 +43,10 @@ class DialoguePresentation {
 public:
     virtual ~DialoguePresentation() = default;
     virtual const TextPainter& text() const = 0;
+    virtual bool burnBackdrop([[maybe_unused]] const DialoguePage& page,
+                              [[maybe_unused]] Image& image, [[maybe_unused]] Rect& area) const {
+        return false;
+    }
     /** Optional matching art for resident-topic menus; pause/settings keep their usual skin. */
     virtual const MenuTextures* menuTextures() const { return nullptr; }
     virtual const TextPainter& menuText() const { return text(); }

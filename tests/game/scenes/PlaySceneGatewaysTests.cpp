@@ -222,6 +222,29 @@ void checkCalledOff(PlayScene& scene, f64 step, bool tower) {
 
 }
 
+TEST_CASE("a mouse click on the displayed tower scroll opens the gateway list",
+          "[gateways][hint-input][assets]") {
+    GatewayTower tower;
+    constexpr f64 kStep = 1.0 / 60.0;
+    visitSumner(tower, std::vector{PartyMember{0, toldOfGateways()}}, kStep);
+    auto& scene = tower.scene;
+    const auto projection = makeLetterboxProjection(640, 480, 1280, 720);
+    scene.render(tower.device, projection, 640, 480);
+    const auto transform =
+        makeVirtualScreenTransform(projection, static_cast<f32>(tower.config.display.virtualWidth),
+                                   static_cast<f32>(tower.config.display.virtualHeight), 640, 480);
+    const auto& scroll = scene.dialogue().hintMenu();
+    const Rect row = scroll.topics().itemArea(4);
+    const Vec4 point = transform * Vec4{row.x + row.width / 2, row.y + row.height / 2, .5f, 1};
+    PlayScene::Inputs inputs{};
+    inputs[0].menu.pointer = Vec2{point} / point.w * .5f + Vec2{.5f};
+    inputs[0].menu.pointerNormalized = true;
+    inputs[0].menu.pointerPressed = true;
+    scene.update(kStep, inputs);
+    REQUIRE(scroll.reading());
+    CHECK(labels(scroll.page()) == kPlaces);
+}
+
 TEST_CASE("past Garm, Dark Legacy's Sumner lists where his gateways lead, greying the unopened",
           "[game][screens][gateways][assets]") {
     const f64 step = GENERATE(1.0 / 30.0, 1.0 / 60.0);
@@ -483,11 +506,14 @@ struct ResidentTower {
 
     /** Opens the scene offline or as online, with the party in play, until its resident's
      * menu is up, `step` an update. */
-    void talk(f64 step, bool offline) {
+    void talk(f64 step, bool offline, bool withGuest = false) {
         PlayOptions options;
         options.welcome = false;
         options.position = Vec3{0};
-        const std::array party{PartyMember{0, CharacterSave{}}};
+        std::vector party{PartyMember{0, CharacterSave{}}};
+        if (withGuest) {
+            party.push_back(PartyMember{1, CharacterSave{}});
+        }
         scene.close();
         REQUIRE(scene.open(device, context, world, party, options,
                            offline ? PlayScene::Links{.gateways = &gateways} : PlayScene::Links{}));
@@ -518,6 +544,22 @@ struct ResidentTower {
 };
 
 } // namespace
+
+TEST_CASE("only the departing reader dismisses the imported tower resident",
+          "[game][screens][gateways][imported-play][assets]") {
+    ResidentTower tower;
+    tower.talk(1.0 / 60.0, false, true);
+    REQUIRE(tower.scene.hintScrollOwner() == 0);
+    REQUIRE(tower.scene.cull(1));
+    CHECK(tower.scene.hintScrollOwner() == 0);
+    CHECK(tower.resident->dismissals == 0);
+    REQUIRE(tower.scene.cull(0));
+    CHECK(tower.scene.hintScrollOwner() == -1);
+    CHECK(tower.resident->dismissals == 1);
+    REQUIRE(tower.scene.cull(0));
+    CHECK(tower.resident->dismissals == 1);
+    tower.scene.close();
+}
 
 TEST_CASE("a tower past the gateways lists them where its resident says, greying its own world",
           "[game][screens][gateways][imported-play][assets]") {

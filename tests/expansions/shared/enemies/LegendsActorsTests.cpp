@@ -1,7 +1,6 @@
 #include <array>
 #include <filesystem>
 #include <format>
-#include <limits>
 #include <map>
 #include <set>
 
@@ -78,7 +77,7 @@ std::unique_ptr<LegendsSceneAdapter> itScene(test::FakeRenderDevice& device,
 }
 } // namespace
 
-TEST_CASE("Native pending actors keep idle art until proximity and successful live allocation",
+TEST_CASE("An imported golem rises once before allocation, even if its visitor retreats",
           "[legends][legends-actors]") {
     test::FakeRenderDevice device;
     ItemArchive archive;
@@ -110,13 +109,24 @@ TEST_CASE("Native pending actors keep idle art until proximity and successful li
     actors.update(1.0f / 60, players, true, spawn);
     CHECK(attempts == 0);
     actors.update(1.0f / 60, players, false, spawn);
+    CHECK(attempts == 0);
+    REQUIRE(actors.figure(0).sequence() == 1);
+    REQUIRE_FALSE(actors.figure(0).finished());
+    actors.update(1, {}, true, spawn);
+    CHECK_FALSE(actors.figure(0).finished());
+    for (int frame = 0; frame < 60 && !actors.figure(0).finished(); ++frame) {
+        actors.update(1.0f / 60, {}, false, spawn);
+        CHECK(attempts == 0);
+    }
+    REQUIRE(actors.figure(0).finished());
+    actors.update(1.0f / 60, {}, false, spawn);
     CHECK(attempts == 1);
     CHECK(actors.pending(0)); // pool full, do not lose the native placement
     accept = true;
     actors.update(1.0f / 60, players, false, spawn);
     CHECK(attempts == 2);
     CHECK_FALSE(actors.pending(0));
-    CHECK(actors.figure(0).sequence() == 0); // no invented ACTIVE delay
+    CHECK(actors.figure(0).sequence() == 1);
     device.draws.clear();
     actors.draw(device, Mat4{1}, WorldLighting{});
     CHECK(device.draws.empty());
@@ -209,9 +219,16 @@ TEST_CASE("Native pending golems use actual GDL counterpart statues before enter
         CHECK(combat.targets().empty());
         const std::array players{
             EnemyView{.player = 0, .position = actor.spawn.position + Vec3{0, 0, 10}}};
-        actors.update(1.0f / 60, players, false, [&](const ImportedActor& ready) {
+        const auto spawn = [&](const ImportedActor& ready) {
             return combat.spawnGolem(ready.spawn.position, ready.yaw).has_value();
-        });
+        };
+        actors.update(1.0f / 60, players, false, spawn);
+        REQUIRE(actors.pending(0));
+        CHECK(actors.figure(0).sequence() == 1);
+        CHECK(combat.count() == 0);
+        for (int frame = 0; frame < 600 && actors.pending(0); ++frame) {
+            actors.update(1.0f / 60, players, false, spawn);
+        }
         CHECK_FALSE(actors.pending(0));
         CHECK(combat.count() == 1);
         CHECK_FALSE(combat.targets().empty());

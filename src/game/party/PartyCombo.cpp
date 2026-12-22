@@ -221,8 +221,8 @@ void PartyCombo::fly(std::span<PlayerRuntime> players, usize flier, s32 ticks, f
     const Vec3 meant = before + actor.facing() * (ComboMove::kFlightSpeed * seconds);
     const Vec3 lift{0.0f, actor.followPoint().y - actor.position().y + PlayerActor::kWallSphereLift,
                     0.0f};
-    Vec3 to =
-        collision.loaded() ? collision.resolveSphere(meant + lift, actor.reach()) - lift : meant;
+    const f32 probe = collision.playerProbeRadius(actor.reach());
+    Vec3 to = collision.loaded() ? collision.resolveSphere(meant + lift, probe) - lift : meant;
     const Vec3 pushed{to.x - meant.x, 0.0f, to.z - meant.z};
     const bool wall = portable::hypot(pushed.x, pushed.z) > PartyCollision::kCoincident;
     const Vec3 worldResolved = to;

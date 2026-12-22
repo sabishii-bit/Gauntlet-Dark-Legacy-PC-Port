@@ -775,10 +775,10 @@ PlayPartyFacade::Transfer PlayPartyFacade::transport(usize i, s32 ticks,
         }
         return Transfer::None;
     }
+    const bool entering = runtime.figure != nullptr && runtime.figure->animator().entering();
     const auto source = gates.contact(actor.position(), actor.radius(), actor.height());
     transport.observeContact(source.has_value());
-    if (!source || !transport.armed() ||
-        (runtime.figure != nullptr && runtime.figure->animator().entering())) {
+    if (!source || !transport.armed() || entering) {
         return Transfer::None;
     }
     if (const auto destination = gates.landing(*source, actor.radius(), m_world->collision(),

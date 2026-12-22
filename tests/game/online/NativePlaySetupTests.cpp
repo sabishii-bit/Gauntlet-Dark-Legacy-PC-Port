@@ -237,6 +237,9 @@ TEST_CASE("native setup digest distinguishes every agreed contract field",
     SECTION("a mechanic's rule") {
         room.mechanics = 1;
     }
+    SECTION("required expansions") {
+        room.expansions = 1;
+    }
     SECTION("text language") {
         config.text.language = "fr";
     }

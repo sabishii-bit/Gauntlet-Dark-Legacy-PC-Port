@@ -41,6 +41,7 @@ std::string joinDigest(const RoomSettings& settings,
     out.writeU8(settings.friendlyFire);
     out.writeU8(settings.camera);
     out.writeU8(settings.mechanics);
+    out.writeU8(settings.expansions);
     out.writeBytes(nativeBytes(NativeKind::Offer, {}, contract));
     return hash(bytes);
 }

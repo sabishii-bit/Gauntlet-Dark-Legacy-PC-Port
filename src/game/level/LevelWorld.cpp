@@ -58,10 +58,22 @@ void makeMoltenBallsContactOnly(const WorldLayout& layout, WorldCollision& colli
 
 bool LevelWorld::appendDigest(NativeStateDigest& digest, const LocalSnapshot* saved) const {
     if (m_imported) {
-        // Native presentation/trigger state has no rollback contract yet. Never
-        // authenticate a partial imported world as an ordinary network stage.
-        digest.invalidate();
-        return false;
+        digest.string("LevelWorld.imported/2");
+        digest.values(m_ref.name, m_ref.index, saved ? saved->m_state : m_sim);
+        const bool collision = saved ? m_collision.appendLocalDigest(digest, saved->m_collision)
+                                     : m_collision.appendNativeDigest(digest);
+        NativeStateDigest state;
+        if (!collision || (!saved && !m_imported->appendImportedDigest(state))) {
+            digest.invalidate();
+            return false;
+        }
+        const auto signature = saved ? saved->m_importedDigest : state.checkedFinish();
+        if (!signature) {
+            digest.invalidate();
+            return false;
+        }
+        digest.value(*signature);
+        return digest.good();
     }
     digest.string("LevelWorld/2");
     digest.value(m_ref);
@@ -110,8 +122,8 @@ bool LevelWorld::appendNativeDigest(NativeStateDigest& digest) const {
 bool LevelWorld::appendLocalDigest(NativeStateDigest& digest, const LocalSnapshot& saved) const {
     // Guard the native snapshot roster too; owner/epoch are admission, not peer state.
     [[maybe_unused]] const auto& [state, scene, animator, collision, items, arena, falling, walls,
-                                  destruction, triggers, rotators, textures, owner, binding] =
-        saved;
+                                  destruction, triggers, rotators, textures, imported,
+                                  importedDigest, owner, binding] = saved;
     if (!canRestoreLocal(saved)) {
         digest.invalidate();
         return false;
@@ -120,6 +132,12 @@ bool LevelWorld::appendLocalDigest(NativeStateDigest& digest, const LocalSnapsho
 }
 
 bool LevelWorld::registerNativeResources(NativeStateResources& resources) const {
+    if (m_imported) {
+        const auto* legend = m_imported->bossLegendArchive();
+        if (legend && !resources.registerArchive(*legend, "imported/boss-legend")) {
+            return false;
+        }
+    }
     return resources.refreshTextures(m_textures) &&
            (!m_powerups.loaded() || resources.refreshArchive(m_powerups)) &&
            m_placedItems.registerNativeResources(resources) &&
@@ -131,6 +149,16 @@ void LevelWorld::saveLocal(LocalSnapshot& saved) const {
     saved.m_owner = this;
     saved.m_binding = m_checkpointBinding;
     saved.m_state = m_sim;
+    if (m_imported) {
+        m_collision.saveLocal(saved.m_collision);
+        m_imported->saveLocal(saved.m_imported);
+        NativeStateDigest digest;
+        saved.m_importedDigest =
+            m_imported->appendImportedDigest(digest) ? digest.checkedFinish() : std::nullopt;
+        return;
+    }
+    saved.m_imported.reset();
+    saved.m_importedDigest.reset();
     saved.m_textures = m_textureAnimator.clock();
     m_scene.saveLocal(saved.m_scene);
     m_worldAnimator.saveLocal(saved.m_worldAnimator);
@@ -146,8 +174,15 @@ void LevelWorld::saveLocal(LocalSnapshot& saved) const {
 
 bool LevelWorld::canRestoreLocal(const LocalSnapshot& saved) const {
     const auto binding = saved.m_binding.lock();
-    return !m_imported && saved.m_owner == this && binding && binding == m_checkpointBinding &&
-           m_scene.canRestoreLocal(saved.m_scene) &&
+    if (saved.m_owner != this || !binding || binding != m_checkpointBinding) {
+        return false;
+    }
+    if (m_imported) {
+        return saved.m_imported && saved.m_importedDigest &&
+               m_collision.canRestoreLocal(saved.m_collision) &&
+               m_imported->canRestoreLocal(*saved.m_imported);
+    }
+    return !saved.m_imported && m_scene.canRestoreLocal(saved.m_scene) &&
            m_worldAnimator.canRestoreLocal(saved.m_worldAnimator) &&
            m_collision.canRestoreLocal(saved.m_collision) &&
            m_placedItems.canRestoreLocal(saved.m_placedItems) &&
@@ -160,6 +195,11 @@ bool LevelWorld::canRestoreLocal(const LocalSnapshot& saved) const {
 }
 
 bool LevelWorld::equalLocal(const LocalSnapshot& left, const LocalSnapshot& right) const {
+    if (m_imported) {
+        return canRestoreLocal(left) && canRestoreLocal(right) && left.m_state == right.m_state &&
+               left.m_importedDigest == right.m_importedDigest &&
+               m_collision.equalLocal(left.m_collision, right.m_collision);
+    }
     return canRestoreLocal(left) && canRestoreLocal(right) && left.m_state == right.m_state &&
            left.m_textures == right.m_textures && m_scene.equalLocal(left.m_scene, right.m_scene) &&
            m_worldAnimator.equalLocal(left.m_worldAnimator, right.m_worldAnimator) &&
@@ -180,6 +220,10 @@ bool LevelWorld::restoreLocal(const LocalSnapshot& saved) {
     // Validate the bound stage before touching any child. Restores only copy native
     // values or rebuild derived collision/draw caches; they never fire gameplay events.
     m_sim = saved.m_state;
+    if (m_imported) {
+        return m_collision.restoreLocal(saved.m_collision) &&
+               m_imported->restoreLocal(*saved.m_imported);
+    }
     m_textureAnimator.restoreClock(saved.m_textures);
     m_scene.restoreLocal(saved.m_scene);
     m_worldAnimator.restoreLocal(saved.m_worldAnimator);

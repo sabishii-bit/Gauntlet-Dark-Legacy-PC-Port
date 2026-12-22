@@ -94,7 +94,7 @@ bool LegendsLevel::setDeathContact(bool active) {
         return false;
     }
     m_deathDrainContact = active;
-    if (!active && m_soundOutput) {
+    if (!m_recordSounds && !active && m_soundOutput) {
         m_soundOutput->stop(m_deathDrainSound);
         m_deathDrainSound = kNoSound;
     }

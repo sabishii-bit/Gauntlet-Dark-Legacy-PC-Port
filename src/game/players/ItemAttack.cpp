@@ -24,27 +24,34 @@ std::optional<ItemAttack> ItemAttack::select(const PowerupEffects& worn) {
     // PlayerMotion's forced-attack priority precedes its close-combat selector.
     constexpr f32 kBreathDot = 0.866f;
     if ((worn.special & (powerup::kSkorneHorns | powerup::kSkorneMask)) != 0) {
+        const bool horns = (worn.special & powerup::kSkorneHorns) != 0;
         return ItemAttack{PlayerDeed::Breathe,
                           "BOSS_BREATHE",
-                          (worn.special & powerup::kSkorneHorns) != 0 ? "S_HORNS" : "S_MASK",
+                          horns ? "S_HORNS" : "S_MASK",
                           50,
                           20,
                           0,
                           kBreathDot,
                           33,
-                          0,
-                          0,
+                          powerup::kSpecial,
+                          horns ? powerup::kSkorneHorns : powerup::kSkorneMask,
                           true};
     }
     if ((worn.special & powerup::kLeftGauntlet) != 0) {
-        return ItemAttack{
-            .deed = PlayerDeed::FireLeft, .tree = "BOSSG_ELEC", .sound = "S_GAUNTLET1", .flags = 2};
+        return ItemAttack{.deed = PlayerDeed::FireLeft,
+                          .tree = "BOSSG_ELEC",
+                          .sound = "S_GAUNTLET1",
+                          .flags = 2,
+                          .chargeKind = powerup::kSpecial,
+                          .chargeMask = powerup::kLeftGauntlet};
     }
     if ((worn.special & powerup::kRightGauntlet) != 0) {
         return ItemAttack{.deed = PlayerDeed::FireRight,
                           .tree = "BOSSG_ACID",
                           .sound = "S_GAUNTLET2",
-                          .flags = 4};
+                          .flags = 4,
+                          .chargeKind = powerup::kSpecial,
+                          .chargeMask = powerup::kRightGauntlet};
     }
     if ((worn.weapon & damage::kSuperShot) != 0) {
         return ItemAttack{.deed = PlayerDeed::SuperShot, .tree = "SUPERARROW", .sound = {}};

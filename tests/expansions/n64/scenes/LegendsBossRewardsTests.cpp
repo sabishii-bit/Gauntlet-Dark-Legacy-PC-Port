@@ -1,4 +1,3 @@
-#include <algorithm>
 #include <array>
 #include <cmath>
 #include <filesystem>
@@ -116,6 +115,41 @@ TEST_CASE("native boss rewards are prebound hidden and released once without GPU
         }
         CHECK(device.texturesCreated == textures);
     }
+}
+
+TEST_CASE("Chimera shard can be taken on foot even when the throw hits the high platform",
+          "[legends][bosses][boss-rewards][native-chimera][assets]") {
+    const auto root = rootOrSkip();
+    const auto directory = root / "levels/castle5";
+    auto map = mapAt(directory);
+    REQUIRE_FALSE(map.starts.empty());
+    LegendsTraversal traversal;
+    const CharacterSave initial;
+    traversal.open(map, 0, initial);
+    test::FakeRenderDevice device;
+    auto scene = LegendsSceneAdapter::load(device, LegendsPlatform::N64, directory, map, 1);
+    const auto indices = rewards(*scene);
+    REQUIRE(indices.size() == 1);
+    scene->spawnBossRewards({0, 28, -90}, map.starts.front().position);
+    for (s32 tick = 0; tick < 360; ++tick) {
+        scene->updateBossRewards(1.0f / 60, traversal.collision());
+    }
+    const auto& shard = scene->pickups()[indices.front()];
+    REQUIRE(shard.active);
+    REQUIRE_FALSE(shard.collected);
+    const auto foot = traversal.collision().floorAt(shard.position, 0, 2);
+    REQUIRE(foot);
+    CHECK(foot->y < PlayerActor::kStepUp);
+    CHECK(shard.position.y == foot->y + 1.2f);
+    PlayerActor player;
+    player.spawn(0, initial, nullptr, {shard.position.x, foot->y, shard.position.z}, 0);
+    const auto centre = player.followPoint() + Vec3{0, PlayerActor::kWallSphereLift, 0};
+    CHECK(glm::distance(centre, traversal.collision().resolveSphere(centre, player.reach())) <
+          0.01f);
+    std::array recipients{&player.save()};
+    scene->collect(player, 1, true, {}, recipients);
+    CHECK(shard.collected);
+    CHECK(player.save().progress().legendsProgress(LegendsPlatform::N64).shards == 4);
 }
 
 TEST_CASE("native boss drops use ordinary physical collection and share shards only",

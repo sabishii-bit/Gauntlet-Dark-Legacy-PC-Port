@@ -16,7 +16,8 @@ public:
     static constexpr usize kMaxBytes = 960;
     static std::optional<std::vector<u8>> encode(u64 epoch, u32 scene,
                                                  std::span<const PartyMember> continuing,
-                                                 const PlayOptions& options, f32 stopTimeTotal);
+                                                 const PlayOptions& options, f32 stopTimeTotal,
+                                                 const ExpansionStages::Arrival& arrival = {});
 
     static std::optional<StageOpeningBuilder::Opening> decode(std::span<const u8> bytes,
                                                               const MatchContext& context,

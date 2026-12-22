@@ -142,7 +142,7 @@ void LegendsPreview::open(RenderDevice& device, const formats::LegendsMap& map,
         triangleCount += batch.vertexCount() / 3;
         const auto [objectIndex, textureIndex, cullBack, lightmap] = identity;
         batches.push_back(
-            {std::move(batch), textureIndex, objectIndex, (batchLow + batchHigh) * 0.5f});
+            {std::move(batch), textureIndex, objectIndex, (batchLow + batchHigh) * 0.5f, {}});
         auto& built = batches.back();
         built.cullBack = cullBack;
         built.lightmap = lightmap;
@@ -168,6 +168,12 @@ void LegendsPreview::open(RenderDevice& device, const formats::LegendsMap& map,
         } else {
             built.presentation = LegendsWorldPresentation::n64(
                 object.nativeDrawFlags, object.hasNativeDrawState ? object.flags : 0);
+            if (object.hasNativeDrawState && built.presentation.sortable &&
+                (object.name.starts_with("NSXS_WINDOWBEAM__NC") ||
+                 object.name.starts_with("NSXS_WINDOWLIGHT") ||
+                 object.name.starts_with("NSXS_WINDOWFLOOR__DC"))) {
+                built.presentation.depthWrite = false;
+            }
         }
         if (built.dreamcastFacing != 0) {
             // Native effects can have a zero-thickness axis or a collapsed

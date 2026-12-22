@@ -14,6 +14,7 @@
 #include "engine/audio/AudioMixer.h"
 #include "engine/audio/SoundPlayer.h"
 #include "engine/io/File.h"
+#include "engine/io/NativeStateDigest.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
@@ -61,6 +62,8 @@ TEST_CASE("a Dreamcast level holds health to the Dreamcast game's own limit",
         formats::decodeLegendsDreamcastTextures(objects, readFile(directory / "textures.rom"));
     auto adapter = LegendsSceneAdapter::load(device, LegendsPlatform::Dreamcast, directory, map);
     const LegendsLevel level(device, map, std::move(adapter), directory, test::dataDirectory());
+    CHECK(level.horizontalFov(kPi / 3) == 80.0f * kPi / 180.0f);
+    CHECK(level.horizontalFov(kPi / 2) == kPi / 2);
     for (const s32 characterLevel : {1, 10, 99}) {
         CAPTURE(characterLevel);
         CHECK(level.healthLimit(characterLevel) == kLegendsDreamcastHealthLimit);
@@ -263,13 +266,15 @@ TEST_CASE("the N64 Tower's shop keeps the Tower's song playing under the N64 loo
     if (!legendsHudRoot(LegendsPlatform::N64, roots)) {
         SKIP("Native N64 extraction is not installed");
     }
-    const auto tower = openLegendsShopSounds(
-        kLegendsN64HudStyle, {.visit = ShopVisit::Shop, .worldGame = imported.hudStyleId()}, roots);
+    ShopSoundsSetup shop{};
+    shop.visit = ShopVisit::Shop;
+    shop.worldGame = imported.hudStyleId();
+    const auto tower = openLegendsShopSounds(kLegendsN64HudStyle, shop, roots);
     REQUIRE(tower != nullptr);
     CHECK(tower->keepsWorldMusic());
     // From Dark Legacy's own world the N64 look plays a song of its own.
-    const auto elsewhere =
-        openLegendsShopSounds(kLegendsN64HudStyle, {.visit = ShopVisit::Shop}, roots);
+    shop.worldGame = {};
+    const auto elsewhere = openLegendsShopSounds(kLegendsN64HudStyle, shop, roots);
     REQUIRE(elsewhere != nullptr);
     CHECK_FALSE(elsewhere->keepsWorldMusic());
 }
@@ -440,6 +445,138 @@ TEST_CASE("an N64 level answers its exits for the HUD", "[legends][n64][hud-styl
         CHECK(under->code == second.destination);
         CHECK_FALSE(under->waiting);
     }
+}
+
+TEST_CASE("Legends rewind snapshots own the advice value and belong to one load",
+          "[legends][rollback]") {
+    const auto missing = test::scratchDirectory("legends-advice-rewind");
+    test::FakeRenderDevice device;
+    formats::LegendsMap map;
+    formats::LegendsMapObject object;
+    object.mesh.vertices = {{{0, 0, 0}}, {{1, 0, 0}}, {{0, 0, 1}}};
+    object.mesh.parts.push_back({0, 0, {0, 1, 2}});
+    map.objects.push_back(std::move(object));
+    const auto open = [&](const std::shared_ptr<LegendsAdviceState>& advice) {
+        return std::make_unique<LegendsLevel>(device, map, std::make_unique<LegendsSceneAdapter>(),
+                                              missing / "levels/ice1", missing, advice);
+    };
+    auto advice = std::make_shared<LegendsAdviceState>();
+    auto first = open(advice);
+    std::shared_ptr<ImportedLevel::Memento> slot;
+    first->saveLocal(slot);
+    REQUIRE(slot);
+    REQUIRE(first->canRestoreLocal(*slot));
+    const auto before = slot;
+    REQUIRE(advice->admitDeath(1, 5));
+    first->saveLocal(slot);
+    REQUIRE(slot);
+    REQUIRE(slot != before);
+    REQUIRE(first->restoreLocal(*before));
+    CHECK_FALSE(advice->deathShown);
+    REQUIRE(first->restoreLocal(*slot));
+    CHECK(advice->deathShown);
+    auto otherAdvice = std::make_shared<LegendsAdviceState>();
+    auto other = open(otherAdvice);
+    CHECK_FALSE(other->canRestoreLocal(*slot));
+    CHECK_FALSE(other->restoreLocal(*slot));
+    CHECK_FALSE(otherAdvice->deathShown);
+    first->setOnlineSimulation(true);
+    REQUIRE_FALSE(first->restoreLocal(*before));
+    first->saveLocal(slot);
+    REQUIRE(first->restoreLocal(*slot));
+    CHECK(advice->deathShown);
+}
+
+TEST_CASE("Legends portal rollback restores party waits, charge and canceled departures",
+          "[legends][rollback][portal][assets]") {
+    const auto assets = test::dataDirectory().parent_path() / "assets";
+    std::filesystem::path directory;
+    formats::LegendsMap map;
+    LegendsPlatform platform = LegendsPlatform::N64;
+    SECTION("N64") {
+        directory = assets / "n64/extracted/levels/tower2";
+        if (!std::filesystem::is_regular_file(directory / "worlds.wad")) {
+            SKIP("Native N64 extraction is not installed");
+        }
+        map = formats::LegendsMap::parseN64(readFile(directory / "worlds.wad"),
+                                            readFile(directory / "objects.wad"),
+                                            readFile(directory / "ipr.rom"));
+    }
+    SECTION("Dreamcast") {
+        platform = LegendsPlatform::Dreamcast;
+        directory = assets / "dreamcast/extracted/native/levels/levelt1";
+        if (!std::filesystem::is_regular_file(directory / "worlds.rom")) {
+            SKIP("Dreamcast extraction is not installed");
+        }
+        const auto objects = readFile(directory / "objects.rom");
+        map = formats::LegendsMap::parseDreamcast(readFile(directory / "worlds.rom"), objects);
+        map.textures =
+            formats::decodeLegendsDreamcastTextures(objects, readFile(directory / "textures.rom"));
+    }
+    test::FakeRenderDevice device;
+    auto adapter = LegendsSceneAdapter::load(device, platform, directory, map, 2);
+    REQUIRE(adapter);
+    Vec3 pad{0};
+    const std::string destination = platform == LegendsPlatform::N64 ? "mount1" : "levelb1";
+    if (platform == LegendsPlatform::N64) {
+        const auto pads = adapter->portals();
+        const auto found = std::ranges::find(pads, destination, &formats::LegendsN64Portal::map);
+        REQUIRE(found != pads.end());
+        pad = found->position;
+    } else {
+        const auto pads = adapter->dreamcastPortals();
+        const auto found = std::ranges::find(pads, destination, &LegendsDreamcastPortal::map);
+        REQUIRE(found != pads.end());
+        pad = found->position;
+    }
+    LegendsLevel level(device, map, std::move(adapter), directory, test::dataDirectory());
+    level.setOnlineSimulation(true);
+    const auto digest = [&] {
+        NativeStateDigest hash;
+        REQUIRE(level.appendImportedDigest(hash));
+        return hash.finish();
+    };
+    PlayerActor on;
+    PlayerActor off;
+    on.spawn(0, CharacterSave{}, nullptr, pad, 0);
+    off.spawn(1, CharacterSave{}, nullptr, pad + Vec3{12, 0, 0}, 0);
+    std::array<PlayerActor*, 2> party{&on, &off};
+    const auto tick = [&] {
+        level.capturePresentation();
+        level.update(1.0f / 60, false);
+        level.updateParty(party, 1.0f / 60, false);
+    };
+    tick();
+    REQUIRE(level.exitUnder(0));
+    REQUIRE(level.exitUnder(0)->waiting);
+    const auto waiting = digest();
+    std::shared_ptr<ImportedLevel::Memento> saved;
+    level.saveLocal(saved);
+    REQUIRE(saved);
+    off.place(pad);
+    const auto depart = [&] {
+        s32 ticks = 0;
+        while (!level.travelRequested() && ticks < 300) {
+            tick();
+            ++ticks;
+        }
+        REQUIRE(level.destination() == destination);
+        return ticks;
+    };
+    const auto elapsed = depart();
+    REQUIRE(elapsed > 0);
+    const auto departed = digest();
+    CHECK(departed != waiting);
+    REQUIRE(level.cancelDeparture());
+    tick();
+    REQUIRE_FALSE(level.travelRequested());
+    REQUIRE(level.restoreLocal(*saved));
+    REQUIRE_FALSE(level.travelRequested());
+    REQUIRE(level.exitUnder(0));
+    CHECK(level.exitUnder(0)->waiting);
+    CHECK(digest() == waiting);
+    CHECK(depart() == elapsed);
+    CHECK(digest() == departed);
 }
 
 } // namespace

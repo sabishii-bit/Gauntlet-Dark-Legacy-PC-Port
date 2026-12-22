@@ -75,6 +75,13 @@ public:
     Obstacle obstacle() const;
 
 private:
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsContainer& value) {
+        digest.values(value.m_definition.nativeIndex, value.m_definition.position,
+                      value.m_definition.kind, value.m_definition.hazard, value.m_state,
+                      value.m_health);
+    }
+
     LegendsContainerDefinition m_definition;
     State m_state = State::Closed;
     s32 m_health = 0;

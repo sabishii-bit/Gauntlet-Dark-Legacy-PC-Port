@@ -29,10 +29,12 @@ public:
     void presentCanvas(const Mat4& projection) { m_presentedCanvas = projection; }
     void clearCanvas() { m_presentedCanvas.reset(); }
     void bindGateways(TowerGateways* gateways) { m_gateways = gateways; }
+    const TowerGateways* gateways() const { return m_gateways; }
     void updateSumnerVisit(f32 seconds);
     void updateHints(const SessionInputs::Frame& inputs, s32 ticks);
     PlayInput captureNativeInput(s32 player, PlayInput input) const;
     void advanceScroll(s32 ticks, const SessionInputs::Frame& inputs);
+    void filterDismissal(SessionInputs::Frame& inputs);
     bool openMessage(std::string_view name, usize page);
     bool hintScrollShown() const;
     s32 liveHintReader() const;
@@ -57,7 +59,7 @@ public:
     }
     void clearMessages() { m_messages.clear(); }
     void clearFigure() { m_sumner.clear(); }
-    void releaseReader(s32 seat) { m_sumnerVisit.release(seat); }
+    void releaseReader(s32 seat);
     void capture() { m_sumner.capturePresentation(); }
     void animate(f32 seconds) { m_sumner.update(seconds); }
     void drawMessages(Canvas& canvas) const { m_messages.draw(canvas); }
@@ -125,6 +127,7 @@ private:
     bool offersGateways() const;
     void openGatewayChoices();
     bool takeGatewayChoice(s32 code);
+    MenuInput menuInput(MenuInput input) const;
     void updateImportedDialogue(const SessionInputs::Frame& inputs, s32 ticks);
 };
 }

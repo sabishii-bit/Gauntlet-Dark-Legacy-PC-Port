@@ -126,10 +126,9 @@ void Gauntlet::onInit() {
     // A saved exclusive resolution may no longer exist after moving displays.
     m_config.display.windowMode = window().windowMode();
     applyWindowIcon();
-    if (const auto cursor = GameCursor::load(m_options.unpackedDirectory)) {
-        if (!window().setCursor(cursor->image, cursor->hotX, cursor->hotY)) {
-            log::warn("Custom mouse cursor unavailable; retaining the system pointer");
-        }
+    if (const auto cursor = GameCursor::load(m_options.unpackedDirectory);
+        cursor && !window().setCursor(cursor->image, cursor->hotX, cursor->hotY)) {
+        log::warn("Custom mouse cursor unavailable; retaining the system pointer");
     }
     m_buildLabel.load(renderDevice());
     setUpConsole();
@@ -166,7 +165,8 @@ void Gauntlet::onInit() {
                 !m_online->open(renderDevice(), game, onlineLinks(), m_options.netplayTest,
                                 m_options.netplayRoom, m_version, m_options.netplayContent,
                                 scenario.partyMembers(), *level, scenario.tower,
-                                m_options.netplayAutoStart, m_options.netplayInvite, m_options.netplayDropIn)) {
+                                m_options.netplayAutoStart, m_options.netplayInvite,
+                                m_options.netplayDropIn)) {
                 log::error("Online scene test could not start");
                 requestQuit();
             }
@@ -202,10 +202,9 @@ void Gauntlet::onInit() {
         }
         return;
     }
-    if (m_options.startAtTitle && startTitleScreen()) {
-        return;
+    if (!m_options.startAtTitle || !startTitleScreen()) {
+        startNextAttractScreen();
     }
-    startNextAttractScreen();
 }
 
 /** Opens the tower onto the start a scenario file describes; false (with the reason logged)
@@ -315,7 +314,8 @@ OnlineRun::Links Gauntlet::onlineLinks() {
             .unlocks = &m_unlocks,
             .store = &m_partyStore,
             .hudStyles = &m_hudStyles,
-            .soundtracks = &m_soundtracks};
+            .soundtracks = &m_soundtracks,
+            .gateways = &m_gateways};
 }
 
 void Gauntlet::RumbleRouting::vibrate(s32 player, s32 frames, ControlFeedback cue) {

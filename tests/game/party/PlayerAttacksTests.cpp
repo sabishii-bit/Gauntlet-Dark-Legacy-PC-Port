@@ -1684,6 +1684,12 @@ TEST_CASE("native wizard particle chains emit visible particles from both hands"
     }
 }
 
+s32 spawnGrunt(Enemies& enemies, const Vec3& position) {
+    const auto id = enemies.spawn({.kind = kGruntKind, .position = position, .placed = true}, {});
+    REQUIRE(id);
+    return *id;
+}
+
 TEST_CASE("a charge throws down the enemy it runs into, and not again at once",
           "[game][screens][player-attacks][charge]") {
     const auto root = turboAssets();
@@ -1695,18 +1701,9 @@ TEST_CASE("a charge throws down the enemy it runs into, and not again at once",
     auto& enemies = f.opponents.enemies();
     enemies.open(f.device, root, nullptr, 8, scales, 1);
     REQUIRE(enemies.loadKind(kGruntKind));
-    const auto spawnAt = [&](const Vec3& position) {
-        EnemySpawn spawn;
-        spawn.kind = kGruntKind;
-        spawn.placed = true;
-        spawn.position = position;
-        const auto id = enemies.spawn(spawn, {});
-        REQUIRE(id);
-        return *id;
-    };
-    const s32 against = spawnAt(Vec3{0, 0, 1.5f});
-    const s32 afar = spawnAt(Vec3{0, 0, 20});
-    const s32 twin = spawnAt(Vec3{20, 0, 20});
+    const s32 against = spawnGrunt(enemies, {0, 0, 1.5f});
+    const s32 afar = spawnGrunt(enemies, {0, 0, 20});
+    const s32 twin = spawnGrunt(enemies, {20, 0, 20});
     const f32 whole = enemies.healthOf(against);
     REQUIRE(enemies.healthOf(twin) == whole);
     PlayerAttacksTestPeer::charge(f.attacks, 0, f.players, f.targets);
@@ -1746,17 +1743,8 @@ TEST_CASE("a charge deals the original's 3, twice that grown, and still throws d
     auto& enemies = f.opponents.enemies();
     enemies.open(f.device, root, nullptr, 8, scales, 1);
     REQUIRE(enemies.loadKind(kGruntKind));
-    const auto spawnAt = [&](const Vec3& position) {
-        EnemySpawn spawn;
-        spawn.kind = kGruntKind;
-        spawn.placed = true;
-        spawn.position = position;
-        const auto id = enemies.spawn(spawn, {});
-        REQUIRE(id);
-        return *id;
-    };
-    const s32 against = spawnAt(Vec3{0, 0, 1.5f});
-    const s32 twin = spawnAt(Vec3{20, 0, 20});
+    const s32 against = spawnGrunt(enemies, {0, 0, 1.5f});
+    const s32 twin = spawnGrunt(enemies, {20, 0, 20});
     const f32 whole = enemies.healthOf(against);
     REQUIRE(enemies.healthOf(twin) == whole);
     PlayerActor& actor = f.players[0].actor;
@@ -1829,16 +1817,13 @@ TEST_CASE("a charge throws down only the creature ahead of it, one a frame",
     Fixture f;
     REQUIRE(f.classes.load(root / "pdata"));
     f.opponents.open({f.device, f.world, f.weapons, f.effects, f.audio, root, 1}, f.players);
-    EnemyScales scales;
-    scales.health = 100;
     auto& enemies = f.opponents.enemies();
-    enemies.open(f.device, root, nullptr, 8, scales, 1);
+    enemies.open(f.device, root, nullptr, 8, EnemyScales{.health = 100}, 1);
     REQUIRE(enemies.loadKind(kGruntKind));
     std::vector<s32> ids;
+    ids.reserve(grunts.size());
     for (const Vec3& at : grunts) {
-        const auto id = enemies.spawn({.kind = kGruntKind, .position = at, .placed = true}, {});
-        REQUIRE(id);
-        ids.push_back(*id);
+        ids.push_back(spawnGrunt(enemies, at));
     }
     const f32 whole = enemies.healthOf(ids.front());
     auto& bosses = f.opponents.bosses();
@@ -2159,17 +2144,8 @@ TEST_CASE("a charger and a pinball throw down the bodies they run into and pass 
     auto& enemies = f.opponents.enemies();
     enemies.open(f.device, root, nullptr, 8, scales, 1);
     REQUIRE(enemies.loadKind(kGruntKind));
-    const auto spawnAt = [&](const Vec3& position) {
-        EnemySpawn spawn;
-        spawn.kind = kGruntKind;
-        spawn.placed = true;
-        spawn.position = position;
-        const auto id = enemies.spawn(spawn, {});
-        REQUIRE(id);
-        return *id;
-    };
-    const s32 against = spawnAt(Vec3{0, 0, 2.5f});
-    const s32 afar = spawnAt(Vec3{0, 0, 20});
+    const s32 against = spawnGrunt(enemies, {0, 0, 2.5f});
+    const s32 afar = spawnGrunt(enemies, {0, 0, 20});
     const f32 whole = enemies.healthOf(against);
     ComboState& combo = f.players[0].combo;
     combo.role = ComboRole::Thrown;
@@ -2625,15 +2601,9 @@ TEST_CASE("a pinball's or a ride's blow throws one of the swarm up as the charge
     auto& enemies = f.opponents.enemies();
     enemies.open(f.device, root, nullptr, 8, EnemyScales{.health = 100}, 1);
     REQUIRE(enemies.loadKind(kGruntKind));
-    const auto spawnAt = [&](const Vec3& position) {
-        const auto id =
-            enemies.spawn({.kind = kGruntKind, .position = position, .placed = true}, {});
-        REQUIRE(id);
-        return *id;
-    };
-    const s32 met = spawnAt({0, 0, 2.5f});
-    const s32 lifted = spawnAt({40, 0, 40});
-    const s32 flat = spawnAt({-40, 0, 40});
+    const s32 met = spawnGrunt(enemies, {0, 0, 2.5f});
+    const s32 lifted = spawnGrunt(enemies, {40, 0, 40});
+    const s32 flat = spawnGrunt(enemies, {-40, 0, 40});
     throwFlier(f, pinball);
     const f32 blow = pinball ? ComboMove::kWarriorBlow : ComboMove::kDwarfBlow;
     const f32 dealt = pinball ? ComboMove::kWarriorBlow : ComboMove::kChargerBodyBlow;
@@ -3754,7 +3724,8 @@ TEST_CASE("retail item attacks play authored effects and spend one charge on the
     const auto root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
     test::assetOrSkip("PLAYERS/WAR/ANIM/ANIM.PS2");
     for (const u32 mask : {powerup::kFireBreath, powerup::kAcidBreath, powerup::kLightningBreath,
-                           powerup::kSkorneHorns, powerup::kSkorneMask, damage::kHammer}) {
+                           powerup::kSkorneHorns, powerup::kSkorneMask, powerup::kLeftGauntlet,
+                           powerup::kRightGauntlet, damage::kHammer}) {
         Fixture f;
         std::vector<s32> impacts;
         PlayerAttacks::Resources resources{f.device,  f.classes, f.world, f.weapons,
@@ -3794,12 +3765,17 @@ TEST_CASE("retail item attacks play authored effects and spend one charge on the
         if (hammer) {
             CHECK(glm::length(f.shake.offset()) == Approx(0.3f));
         }
+        const auto* slot = inventory.powerup(kind, mask);
+        REQUIRE(slot);
+        CHECK(slot->charge == 1);
+        if (mask == powerup::kLeftGauntlet || mask == powerup::kRightGauntlet) {
+            REQUIRE(f.arsenal.missiles().count() == 1);
+            CHECK(f.arsenal.missiles().missile(0).spec->model == item->tree);
+            continue;
+        }
         REQUIRE(f.effects.count() == 1);
         CHECK(f.effects.effect(0).name == item->tree);
         CHECK(f.effects.effect(0).attachment.has_value());
-        const auto* slot = inventory.powerup(kind, mask);
-        REQUIRE(slot);
-        CHECK(slot->charge == (item->chargeKind != 0 ? 1 : 2));
         for (s32 frame = 0; frame < 20; ++frame) {
             player.figure->animate(0, 2, 1.0f / 30);
             f.attacks.useItemAttack(0, f.players);
@@ -5224,9 +5200,13 @@ TEST_CASE("a halo wearer drains Death only while touching the nearest target ahe
     CHECK(f.players[0].deathHeld == *death);
     CHECK(f.players[0].deathHaloHeard);
     CHECK(sounds.voiceCount() == 1);
-    CHECK(f.effects.count() == 1); // his drain, about the one holding him
+    REQUIRE(f.effects.count() == 1);
+    const Mat4 heldTransform = f.effects.effect(0).transform();
     for (s32 frame = 0; frame < 9; ++frame) {
-        REQUIRE(f.attacks.grabDeath(0, 2, true, actor.yaw(), f.players, f.targets).has_value());
+        actor.turnTo((frame % 2 == 0) ? 0.6f : -0.6f);
+        REQUIRE(f.attacks.grabDeath(0, 2, true, 0.0f, f.players, f.targets).has_value());
+        REQUIRE(f.effects.count() == 1);
+        CHECK(f.effects.effect(0).transform() == heldTransform);
     }
     CHECK(enemies.healthOf(*death) == full - 10); // a point a 30 Hz frame
     const auto cues = enemies.takeDeathEvents();

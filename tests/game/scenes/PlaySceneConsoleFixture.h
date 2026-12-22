@@ -41,7 +41,8 @@ using namespace gdl::game;
 [[maybe_unused]] constexpr usize kLongLine = ConsoleAction::kMaxLine + 10;
 [[maybe_unused]] constexpr std::string_view kOnItsWay = "The party is already on its way.";
 [[maybe_unused]] constexpr std::string_view kNoScene = "No active scene for that console command.";
-[[maybe_unused]] constexpr std::string_view kLegendsOffline = "Legends maps are offline only.";
+[[maybe_unused]] constexpr std::string_view kLegendsOffline =
+    "Previews and local paths are offline only.";
 [[maybe_unused]] constexpr std::string_view kNotInParty = "That player is no longer in the party.";
 [[maybe_unused]] constexpr std::string_view kOutOfRange =
     "Coordinates must be finite and within +/-1000000.";

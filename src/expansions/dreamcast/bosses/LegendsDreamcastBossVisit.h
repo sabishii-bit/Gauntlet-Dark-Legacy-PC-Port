@@ -1,6 +1,8 @@
 #pragma once
 
 #include <deque>
+#include <span>
+#include <vector>
 
 #include "engine/assets/ItemArchive.h"
 #include "engine/assets/StringTable.h"
@@ -24,13 +26,15 @@ public:
     void load(RenderDevice& device, ItemArchive* wizard);
     bool loadSkins(RenderDevice& device, const std::filesystem::path& nativeRoot);
     void bindStrings(const StringTable* strings) { m_strings = strings; }
+    void setSimulationAudio(LegendsDreamcastSounds* bank) { m_simulationAudio = bank; }
     bool begin(s32 boss, s32 realm, u64 runes, u64 shards, const Vec3& anchor,
                std::span<const Vec3> players, std::optional<Vec3> rewardPosition = {});
     /** Current admitted, living players; a corrupt sample leaves the last valid one intact. */
     void updatePlayers(std::span<const Vec3> players);
     void capturePresentation();
-    LegendsDreamcastBossCeremony::Events update(f32 seconds);
-    void playSounds(SoundPlayer& output, LegendsDreamcastSounds& bank);
+    LegendsDreamcastBossCeremony::Events update(f32 seconds, std::vector<u32>* recorded = nullptr);
+    void playSounds(SoundPlayer& output, LegendsDreamcastSounds& bank,
+                    std::span<const u32> confirmed = {});
     void stopSounds();
     void draw(RenderDevice& device, const Mat4& clip, const WorldCamera& camera,
               TreeModel::Pass pass, f32 alpha) const;
@@ -44,6 +48,13 @@ public:
     const EffectTrees& rewards() const { return m_rewards; }
 
 private:
+    friend class LegendsLevel;
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsDreamcastBossVisit& value) {
+        digest.values(value.m_state, value.m_tickFraction, value.m_speechTicks, value.m_anchor,
+                      value.m_position, value.m_players, value.m_facingPlayer);
+    }
+
     std::vector<std::string> pages(usize group) const;
     void facePlayer(f32 seconds, bool snap = false);
     LegendsDreamcastBossCeremony m_state;
@@ -73,6 +84,8 @@ private:
     std::vector<Vec3> m_players;
     usize m_facingPlayer = 0;
     f64 m_tickFraction = 0;
+    LegendsDreamcastSounds* m_simulationAudio = nullptr;
+    s32 m_speechTicks = 0;
     SoundPlayer* m_output = nullptr;
     SoundHandle m_voice = kNoSound;
     std::deque<u32> m_voices;

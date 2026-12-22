@@ -5,7 +5,9 @@
 
 #include "engine/io/File.h"
 #if GDL_ENABLE_NETPLAY
+#include "game/online/ExpansionStages.h"
 #include "game/online/LivePresentation.h"
+#include "game/tower/TowerGateways.h"
 #endif
 #include "engine/core/Types.h"
 
@@ -113,6 +115,10 @@ bool OnlineRun::connect(RenderDevice& device, const GameServices& services, cons
     next->identityResult = std::async(std::launch::async, [inputs = *next->identityInputs] {
         return NativeOnlineIdentity::capture(inputs);
     });
+    if (links.gateways != nullptr) {
+        const auto worlds = links.gateways->onlineWorlds();
+        next->expansions.assign(worlds.begin(), worlds.end());
+    }
     std::string error;
     next->transport = openSessionTransport({localOnly, invitation}, error);
     if (!next->transport) {
@@ -121,7 +127,8 @@ bool OnlineRun::connect(RenderDevice& device, const GameServices& services, cons
     }
     next->dropIn = dropIn && invitation.empty();
     next->service = std::make_unique<HostedRoom>(*next->transport, invitation.empty(), localPlayers,
-                                                 build, content, next->dropIn);
+                                                 build, content, next->dropIn,
+                                                 ExpansionStages::mask(next->expansions));
     next->session = std::make_unique<OnlineSession>(*next->service, next->service->transport(),
                                                     invitation.empty(), localPlayers);
     if (invitation.empty()) {
@@ -356,6 +363,19 @@ bool OnlineRun::consoleAllowed() const {
 #else
     return false;
 #endif
+}
+u8 OnlineRun::consoleExpansions() const {
+#if GDL_ENABLE_NETPLAY
+    if (m_impl && m_impl->session) {
+        if (m_impl->session->host()) {
+            return ExpansionStages::mask(m_impl->expansions);
+        }
+        if (const auto* room = m_impl->session->room()) {
+            return room->settings.expansions;
+        }
+    }
+#endif
+    return 0;
 }
 bool OnlineRun::setConsolePermissions(bool enabled) {
 #if GDL_ENABLE_NETPLAY

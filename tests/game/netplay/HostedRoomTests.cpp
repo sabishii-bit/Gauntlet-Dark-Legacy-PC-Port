@@ -103,7 +103,7 @@ TEST_CASE("peers missing replay capabilities cannot join even with the same buil
     for (const u8 oldProtocol :
          {u8{1},  u8{13}, u8{14}, u8{15}, u8{16}, u8{17}, u8{18}, u8{19}, u8{20}, u8{21},
           u8{22}, u8{23}, u8{24}, u8{25}, u8{26}, u8{27}, u8{28}, u8{29}, u8{30}, u8{31},
-          u8{32}, u8{33}, u8{34}, u8{35}, u8{36}, u8{37}, u8{38}, u8{39}}) {
+          u8{32}, u8{33}, u8{34}, u8{35}, u8{36}, u8{37}, u8{38}, u8{39}, u8{40}}) {
         Pair pair;
         pair.guest.update(0);
         bool rewrote = false;
@@ -499,6 +499,92 @@ struct RecordingWire final : PacketTransport {
 };
 } // namespace
 
+TEST_CASE("both the lobby and running game require only the host's expansions",
+          "[netplay][hosted-room][expansions]") {
+    using EventType = PacketTransport::EventType;
+    const bool started = GENERATE(false, true);
+    const u8 required = GENERATE(u8{0}, u8{1}, u8{2}, u8{3});
+    const u8 installed = GENERATE(u8{0}, u8{1}, u8{2}, u8{3});
+    CAPTURE(started, required, installed);
+    RecordingWire hostWire;
+    RecordingWire guestWire;
+    const std::string content(64, 'a');
+    HostedRoom host(hostWire, true, 1, "test", content, true, required);
+    HostedRoom guest(guestWire, false, 1, "test", content, false, installed);
+    REQUIRE(host.settings({2, 2, 1, 1, 0, installed}));
+    const auto opened = host.poll();
+    REQUIRE(opened.room);
+    CHECK(opened.room->settings.expansions == required);
+    REQUIRE(host.ready(opened.room->revision));
+    if (started) {
+        REQUIRE(host.start(opened.room->revision));
+    }
+    REQUIRE(host.poll().room);
+    guestWire.incoming.push_back({EventType::Connected, 7, {}, {}});
+    guest.poll();
+    hostWire.incoming.push_back({EventType::Connected, 7, {}, {}});
+    guestWire.deliver(7, hostWire, 7);
+    const auto admitted = host.poll();
+    hostWire.deliver(7, guestWire, 7);
+    const auto answer = guest.poll();
+    CHECK(host.failure() == HostedRoom::Failure::None);
+    CHECK(host.assetRefusals() == 0);
+    const u8 missing = static_cast<u8>(required & ~installed);
+    if (missing != 0) {
+        CHECK_FALSE(admitted.room);
+        CHECK_FALSE(answer.room);
+        CHECK(guest.failure() == HostedRoom::Failure::Expansions);
+        CHECK(guest.missingExpansions() == missing);
+        RecordingWire retryWire;
+        HostedRoom retry(retryWire, false, 1, "test", content, false, required);
+        retryWire.incoming.push_back({EventType::Connected, 8, {}, {}});
+        retry.poll();
+        hostWire.incoming.push_back({EventType::Connected, 8, {}, {}});
+        retryWire.deliver(8, hostWire, 8);
+        const auto corrected = host.poll();
+        REQUIRE(corrected.room);
+        CHECK(corrected.room->revision == opened.room->revision + 1);
+        REQUIRE(corrected.room->members.size() == 2);
+        CHECK(corrected.room->members.back().seats == std::vector<u8>{1});
+        return;
+    }
+    REQUIRE(admitted.room);
+    REQUIRE(answer.room);
+    CHECK(guest.failure() == HostedRoom::Failure::None);
+    CHECK(guest.missingExpansions() == 0);
+    CHECK(answer.room->settings == opened.room->settings);
+    CHECK(answer.room->started == started);
+    CHECK(answer.room->members == admitted.room->members);
+    REQUIRE(answer.room->members.size() == 2);
+    CHECK(answer.room->members.back().state ==
+          (started ? RoomRosterState::Joining : RoomRosterState::Playing));
+}
+
+TEST_CASE("a guest checks the required expansions even when a host admits it",
+          "[netplay][hosted-room][expansions]") {
+    using EventType = PacketTransport::EventType;
+    RecordingWire hostWire;
+    RecordingWire guestWire;
+    const std::string content(64, 'a');
+    HostedRoom host(hostWire, true, 1, "test", content, true, 3);
+    HostedRoom guest(guestWire, false, 1, "test", content, false, 1);
+    guestWire.incoming.push_back({EventType::Connected, 7, {}, {}});
+    guest.poll();
+    auto messages = guestWire.take(7);
+    REQUIRE(messages.size() == 1);
+    auto& request = messages.front();
+    REQUIRE(request.size() >= 3);
+    REQUIRE(request[request.size() - 3] == 1);
+    request[request.size() - 3] = 3;
+    hostWire.incoming.push_back({EventType::Connected, 7, {}, {}});
+    hostWire.incoming.push_back({EventType::Message, 7, request, {}});
+    host.poll();
+    hostWire.deliver(7, guestWire, 7);
+    CHECK_FALSE(guest.poll().room);
+    CHECK(guest.failure() == HostedRoom::Failure::Expansions);
+    CHECK(guest.missingExpansions() == 2);
+}
+
 TEST_CASE("hosted room packets keep their byte layout", "[netplay][hosted-room]") {
     using EventType = PacketTransport::EventType;
     RecordingWire hostWire;
@@ -519,13 +605,14 @@ TEST_CASE("hosted room packets keep their byte layout", "[netplay][hosted-room]"
     const auto join = firstWire.take(7);
     REQUIRE(join.size() == 1);
     constexpr std::string_view kJoin =
-        "0128"
+        "0129"
         "02"                                                               // players
         "04"                                                               // build length
         "74657374"                                                         // "test"
         "40"                                                               // content length
         "6161616161616161616161616161616161616161616161616161616161616161" // content
         "6161616161616161616161616161616161616161616161616161616161616161"
+        "00"
         "0a00"                  // card length
         "636172643a6669727374"; // "card:first"
     CHECK(test::hexBytes(join[0]) == kJoin);
@@ -535,12 +622,12 @@ TEST_CASE("hosted room packets keep their byte layout", "[netplay][hosted-room]"
     const auto welcome = hostWire.take(7);
     REQUIRE(welcome.size() == 2);
     constexpr std::string_view kRoster =
-        "0228"
+        "0229"
         "20"                                                               // peer length
         "3030303030303030303030303030303030303030303030303030303030303038" // the guest itself
         "0200000000000000"                                                 // revision
         "00"                                                               // started
-        "0401000000"                                                       // settings
+        "040100000000"
         "02"                                                               // members
         "20"                                                               // peer length
         "3030303030303030303030303030303030303030303030303030303030303031" // the host
@@ -554,7 +641,7 @@ TEST_CASE("hosted room packets keep their byte layout", "[netplay][hosted-room]"
         "0102"; // seats
     CHECK(test::hexBytes(welcome[0]) == kRoster);
     constexpr std::string_view kCard =
-        "0528"
+        "0529"
         "20"                                                               // peer length
         "3030303030303030303030303030303030303030303030303030303030303031" // the host
         "0900"                                                             // card length
@@ -569,7 +656,7 @@ TEST_CASE("hosted room packets keep their byte layout", "[netplay][hosted-room]"
     first.poll();
     const auto ready = firstWire.take(7);
     REQUIRE(ready.size() == 1);
-    constexpr std::string_view kReady = "0328"
+    constexpr std::string_view kReady = "0329"
                                         "0200000000000000" // revision
                                         "01";              // ready
     CHECK(test::hexBytes(ready[0]) == kReady);
@@ -581,7 +668,7 @@ TEST_CASE("hosted room packets keep their byte layout", "[netplay][hosted-room]"
     host.poll();
     const auto rejection = hostWire.take(9);
     REQUIRE(rejection.size() == 1);
-    constexpr std::string_view kReject = "0428"
+    constexpr std::string_view kReject = "0429"
                                          "02"; // versions differ
     CHECK(test::hexBytes(rejection[0]) == kReject);
 
@@ -602,7 +689,7 @@ TEST_CASE("hosted room packets keep their byte layout", "[netplay][hosted-room]"
     const auto hello = firstWire.take(50);
     REQUIRE(hello.size() == 1);
     constexpr std::string_view kHello =
-        "0628"
+        "0629"
         "20"                                                                // peer length
         "3030303030303030303030303030303030303030303030303030303030303038"; // the dialling guest
     CHECK(test::hexBytes(hello[0]) == kHello);

@@ -24,6 +24,7 @@
 #include "game/tower/TowerGateways.h"
 
 namespace gdl::game {
+struct ImportedSoundFrame;
 struct DroppedItem {
     std::string name;
     Vec3 position{0.0f, 0.0f, 0.0f};
@@ -119,7 +120,13 @@ struct ShopReceipt {
     CharacterProfile profile;
     bool operator==(const ShopReceipt&) const = default;
 };
-using OutputPayload = std::variant<RumbleCommand, UnlockClassesCommand, ShopReceipt>;
+struct ImportedSoundCommand {
+    std::shared_ptr<const ImportedSoundFrame> frame;
+    bool operator==(const ImportedSoundCommand& other) const;
+    void describe(NativeStateDigest& digest) const;
+};
+using OutputPayload =
+    std::variant<RumbleCommand, UnlockClassesCommand, ShopReceipt, ImportedSoundCommand>;
 using OutputLedger = FrameEventLedger<OutputPayload>;
 struct ConsoleReply {
     u8 seat = 0;

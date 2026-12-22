@@ -40,6 +40,12 @@ public:
     bool departed() const { return m_departed; }
 
 private:
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsTowerPortalMotion& value) {
+        digest.values(value.m_kind, value.m_charge, value.m_dwell, value.m_occupied,
+                      value.m_departed, value.m_fireCreated, value.m_fireHeight);
+    }
+
     LegendsTowerPortalKind m_kind;
     LegendsTowerPortalDefinition m_definition;
     f64 m_charge = 0;

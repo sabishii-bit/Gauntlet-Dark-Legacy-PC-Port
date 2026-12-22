@@ -5,6 +5,8 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/io/NativeStateDigest.h"
+
 #include "expansions/n64/level/LegendsTowerPortals.h"
 
 namespace {
@@ -66,6 +68,29 @@ TEST_CASE("Tower shard portal charges for one player but waits for the whole par
     CHECK_FALSE(portal.advance(10, visitors, true));
     CHECK_FALSE(portal.advance(1, visitors, false));
     CHECK(portal.departed());
+}
+
+TEST_CASE("Tower portal agreement distinguishes dwell clocks with the same visible progress",
+          "[legends][tower][portal][legends-rewind]") {
+    const auto signature = [](const LegendsTowerPortalMotion& motion) {
+        NativeStateDigest digest;
+        digest.value(motion);
+        REQUIRE(digest.good());
+        return digest.finish();
+    };
+    LegendsTowerPortalMotion first{Kind::Shards};
+    const std::array visitors{LegendsPortalVisitor{0, first.definition().position}};
+    REQUIRE_FALSE(first.advance(2, visitors, true));
+    REQUIRE_FALSE(first.advance(1, visitors, true));
+    auto second = first;
+    REQUIRE_FALSE(second.advance(1e-8f, visitors, true));
+    REQUIRE(first.dwell() == second.dwell());
+    CHECK(signature(first) != signature(second));
+    const auto beforeCapture = signature(second);
+    second.capturePresentation();
+    CHECK(signature(second) == beforeCapture);
+    CHECK_FALSE(first.advance(.5f, visitors, true));
+    CHECK(second.advance(.5f, visitors, true));
 }
 
 TEST_CASE("Tower runestone portal requires everyone for charging and resets interrupted dwell",

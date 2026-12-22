@@ -178,11 +178,16 @@ void LegendsLevel::update(f32 seconds, bool timeStopped) {
         m_entranceSeconds =
             std::min(m_entranceSeconds + seconds, LegendsDreamcastEntrance::kDurationTicks / 60.0);
     }
-    if (m_soundOutput != nullptr) {
+    if (m_recordSounds) {
+        if (std::isfinite(seconds) && seconds > 0) {
+            m_soundSeconds += seconds;
+        }
+    } else if (m_soundOutput != nullptr) {
         m_speech.update(*m_soundOutput, seconds);
     }
     if (m_dreamcastBoss && m_bossDefeated && !m_departureFailed) {
-        const auto event = m_dreamcastVisit.update(seconds);
+        const auto event =
+            m_dreamcastVisit.update(seconds, m_recordSounds ? &m_visitVoices : nullptr);
         if (event.appeared && m_dreamcastBoss->nativeKind < 32) {
             if (m_dreamcastArenaCamera) {
                 m_dreamcastArenaCamera->focusOn(m_dreamcastVisit.attention());
@@ -322,6 +327,7 @@ bool LegendsLevel::cancelDeparture() {
         return false;
     }
     m_destination.reset();
+    m_secretEntry.reset();
     m_departureFailed = true;
     m_departureSeconds = m_previousDepartureSeconds = 0;
     m_exitSpeechPlayed = false;
@@ -531,7 +537,7 @@ std::optional<Vec3> LegendsLevel::cameraAttention() const {
 }
 
 f32 LegendsLevel::horizontalFov(f32 preferred) const {
-    return platform() == LegendsPlatform::Dreamcast && adapter().isTower()
+    return platform() == LegendsPlatform::Dreamcast && !m_dreamcastArenaCamera
                ? std::max(preferred, LegendsDreamcastTowerCamera::kHorizontalFov)
                : preferred;
 }
@@ -597,7 +603,7 @@ LegendsLevel::towerArrival(std::span<const formats::LegendsMapStart> starts, std
 }
 
 void LegendsLevel::completeTravel(std::span<PartyMember> party) const {
-    if (!m_destination || adapter().isTower()) {
+    if (!m_destination || adapter().isTower() || returnsFromCoinRoom()) {
         return;
     }
     if (platform() == LegendsPlatform::N64 || (m_dreamcastBoss && m_bossDefeated)) {
@@ -700,8 +706,15 @@ void LegendsLevel::updateParty(std::span<PlayerActor*> players, f32 seconds,
                         m_opponentSounds.push_back(0x24); // Native S_PICKUPRUNE.
                         presentation.sound = {};
                     }
-                    m_pickups.push_back({actor->player(), pickup.award ? ItemOffer{} : pickup.offer,
-                                         pickup.name, presentation, pickup.scrollPages});
+                    m_pickups.push_back({actor->player(),
+                                         pickup.award ? ItemOffer{} : pickup.offer,
+                                         pickup.name,
+                                         presentation,
+                                         pickup.scrollPages,
+                                         false,
+                                         std::nullopt,
+                                         {},
+                                         {}});
                     takeCoin(pickup, m_pickups.back(), *actor);
                 },
                 recipients);
@@ -735,8 +748,15 @@ void LegendsLevel::updateParty(std::span<PlayerActor*> players, f32 seconds,
                                  m_speech.deathAdvice()->maximumLevel)) {
             // Native advice8 opens an authored parchment and voices 4028.
             // Keep the actual input seat, never the party-vector index.
-            m_pickups.push_back(
-                {(*recipient)->player(), {}, {}, {}, {m_speech.deathAdvice()->text}});
+            m_pickups.push_back({(*recipient)->player(),
+                                 {},
+                                 {},
+                                 {},
+                                 {m_speech.deathAdvice()->text},
+                                 false,
+                                 std::nullopt,
+                                 {},
+                                 {}});
             m_deathAdviceSpeechPending = true;
             readScroll = true;
         }

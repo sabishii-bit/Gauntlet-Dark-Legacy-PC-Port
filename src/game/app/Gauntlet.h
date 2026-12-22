@@ -126,12 +126,14 @@ private:
     public:
         explicit GatewayRouting(Gauntlet& game) : m_game(game) {}
         std::span<const GatewayWorld> worlds() override;
+        std::span<const GatewayWorld> onlineWorlds() override;
         /** Takes the party where the scene's departure through the gateways is bound, once it
          * covers the view; false, with a log line, when that place does not open. A world
          * that does not open is greyed until the game starts again. */
         bool depart(const GatewayDestination& destination);
 
     private:
+        std::span<const GatewayWorld> scan(bool online);
         Gauntlet& m_game;
         std::vector<GatewayWorld> m_worlds; ///< what the last ask found
         std::vector<u8> m_unopened;         ///< the worlds whose towers would not open
@@ -488,6 +490,8 @@ private:
                            DevConsole& console, std::optional<u16> song = std::nullopt);
     /** Has the soundtrack now chosen for the Legends world walked heard, when that changed. */
     void followLegendsSoundtrack();
+    void updateOnlineSoundtrack();
+    std::filesystem::path m_onlineTrack;
     std::unique_ptr<AssetLocator> m_assets;
     AttractSequencer m_attract;
     AttractScene m_demo;

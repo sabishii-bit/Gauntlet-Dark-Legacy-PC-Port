@@ -10,6 +10,7 @@
 
 #include "game/characters/Party.h"
 #include "game/level/LevelCatalog.h"
+#include "game/online/ExpansionStages.h"
 #include "game/scenes/play/PlayRecords.h"
 
 namespace gdl {
@@ -28,6 +29,7 @@ public:
         std::vector<PartyMember> members;
         PlayOptions options;
         f32 stopTimeTotal = 0;
+        ExpansionStages::Arrival arrival{};
 
         static Opening capture(const LevelRef& stage, std::span<const PartyMember> members,
                                PlayOptions options,
@@ -45,6 +47,7 @@ public:
     void bind(RenderDevice& device, const GameServices& services, const PlaySceneLinks& links);
     void bind(RenderDevice&, const GameServices&&, const PlaySceneLinks&) = delete;
     void clear();
+    void installExpansions(u8 installed);
     bool build(const Opening& opening, const Seating& seating, LevelWorld& world, PlayScene& scene);
 
 private:
@@ -53,6 +56,7 @@ private:
     RenderDevice* m_device = nullptr;
     const GameServices* m_services = nullptr;
     PlaySceneLinks m_links;
+    ExpansionStages m_expansions;
     std::optional<ShopCatalog> m_towerCatalog;
 };
 }

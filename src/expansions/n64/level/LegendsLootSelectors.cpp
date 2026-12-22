@@ -204,7 +204,7 @@ std::optional<formats::LegendsN64Fixture> LegendsLootSelectors::selected(usize s
 std::optional<formats::LegendsN64Fixture> LegendsLootSelectors::upcoming(usize slot) const {
     require(slot < m_slots.size(), "invalid selector slot");
     const auto& value = m_slots[slot];
-    if (value.selected && !(value.active && value.waiting == 0)) {
+    if (value.selected && (!value.active || value.waiting != 0)) {
         return choice(value, *value.selected);
     }
     auto cursors = m_cursors;

@@ -12,8 +12,12 @@ namespace gdl::game {
 
 void visitNativeState(NativeStateDigest& digest, const SecretChallenge& value) {
     digest.string("SecretChallenge");
-    const auto& [state, remaining, duration, reward, total, coins] = value;
+    const auto& [state, remaining, duration, reward, total, coins, opening] = value;
     digest.values(state, remaining, duration, reward, total, coins);
+    if (opening) {
+        digest.string("Opening");
+        digest.value(*opening);
+    }
 }
 
 s32 SecretChallenge::classFor(s32 levelIndex) {
@@ -30,6 +34,7 @@ void SecretChallenge::clear() {
     m_reward = -1;
     m_total = 0;
     m_coins.clear();
+    m_opening.reset();
 }
 
 bool SecretChallenge::begin(s32 levelIndex, s32 seconds, std::span<const usize> coins) {
@@ -55,16 +60,25 @@ bool SecretChallenge::collect(usize coin) {
     return true;
 }
 
-bool SecretChallenge::beginClock(s32 rewardClass, f32 duration) {
+bool SecretChallenge::beginClock(s32 rewardClass, f32 duration, bool countOpening) {
     clear();
     if (!std::isfinite(duration) || duration <= 0) {
         return false;
     }
     m_reward = rewardClass;
+    if (countOpening) {
+        m_opening = 0;
+    }
     m_duration = duration;
     m_remaining = duration;
     m_state = State::Collecting;
     return true;
+}
+
+void SecretChallenge::holdOpening(f32 seconds) {
+    if (m_opening && std::isfinite(seconds) && seconds > 0) {
+        *m_opening += seconds;
+    }
 }
 
 std::vector<s32> SecretChallenge::lower(f32 seconds) {
@@ -88,7 +102,13 @@ std::vector<s32> SecretChallenge::step(f32 seconds, bool paused) {
     if (paused) {
         return {};
     }
-    auto cues = lower(seconds);
+    std::vector<s32> cues;
+    if (m_opening) {
+        cues = charge(*m_opening);
+        m_opening.reset();
+    }
+    const auto elapsed = lower(seconds);
+    cues.insert(cues.end(), elapsed.begin(), elapsed.end());
     if ((m_state == State::Collecting || m_state == State::Won) && m_remaining <= 0) {
         m_state = State::Returning;
     }

@@ -171,6 +171,32 @@ public:
     static f32 turnSumner(f32 yaw, const Vec3& sumner, const Vec3& target);
 
 private:
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsTowerCeremony& value) {
+        digest.values(value.m_owned, value.m_withheld, value.m_unrevealed, value.m_next,
+                      value.m_started, value.m_remainder, value.m_dispatch, value.m_count,
+                      value.m_doorCase, value.m_doorHold, value.m_doorBolt, value.m_shardCase,
+                      value.m_runeTime, value.m_runeStage, value.m_spellAt, value.m_flightStart,
+                      value.m_settledAt, value.m_readySuppressed, value.m_endingTime,
+                      value.m_banishing, value.m_headings, value.m_party);
+        digest.wide(value.m_entries.size());
+        for (const auto& entry : value.m_entries) {
+            digest.template fields<5>(entry);
+        }
+        digest.template fields<11>(value.m_gesture);
+        digest.template fields<11>(value.m_garm);
+        digest.values(value.m_sumnerYaw, value.m_sumnerTarget, value.m_partyTarget, value.m_staff,
+                      value.m_staffSeconds, value.m_lookDown, value.m_garmShown,
+                      value.m_flightFrame, value.m_windowReveal, value.m_beamShown,
+                      value.m_beamTransparency);
+        digest.values(value.m_rig, value.m_camera, value.m_returnCamera, value.m_cameraFocus,
+                      value.m_returnFocus, value.m_reportedFocus);
+        digest.wide(value.m_captions.size());
+        for (const auto& caption : value.m_captions) {
+            digest.template fields<5>(caption);
+        }
+    }
+
     /** e086736c's case for the next tick. */
     enum class Dispatch { Select, Script, PlanReturn, Return, HandBack };
     /** e086239c's stage counter (e086ac78). */

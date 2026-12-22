@@ -9,6 +9,10 @@ void OnlineLevelEntry::open(RenderDevice& device, const GameServices& services,
                             const LevelRef& level, std::span<const PartyMember> party,
                             bool transitionOnly) {
     close();
+    if (level.realmId == -1) {
+        m_phase = Phase::Ready;
+        return;
+    }
     m_loading.open(device, services, level, party, transitionOnly);
     m_wantsMovie = LevelLoadingScreen::movieWanted(m_loading.movie(), party);
     m_phase = m_loading.active() ? Phase::Map : Phase::Ready;

@@ -156,6 +156,13 @@ GlfwWindow::GlfwWindow(const WindowDesc& desc) : m_api(desc.api) {
     GDL_VERIFY(SDL_InitSubSystem(SDL_INIT_VIDEO), "SDL window-event initialization failed");
 #endif
     glfwSetWindowUserPointer(m_window, this);
+#ifdef _WIN32
+    glfwSetWindowIconifyCallback(m_window, [](GLFWwindow* window, s32 iconified) {
+        auto* self = static_cast<GlfwWindow*>(glfwGetWindowUserPointer(window));
+        self->m_restoreBorderless =
+            iconified == GLFW_FALSE && self->windowMode() == WindowMode::BorderlessFullscreen;
+    });
+#endif
     glfwSetCharCallback(m_window, &GlfwWindow::charCallback);
     glfwSetKeyCallback(m_window, &GlfwWindow::keyCallback);
     glfwSetWindowFocusCallback(m_window, [](GLFWwindow* window, s32 focused) {
@@ -219,6 +226,15 @@ GlfwWindow::~GlfwWindow() {
 void GlfwWindow::pollEvents() {
     m_input.beginPoll();
     glfwPollEvents();
+#ifdef _WIN32
+    if (m_restoreBorderless && glfwGetWindowAttrib(m_window, GLFW_FOCUSED) == GLFW_TRUE &&
+        glfwGetWindowAttrib(m_window, GLFW_ICONIFIED) == GLFW_FALSE) {
+        m_restoreBorderless = false;
+        if (windowMode() == WindowMode::BorderlessFullscreen) {
+            setDisplayMode(WindowMode::BorderlessFullscreen, displayOptions().desktop);
+        }
+    }
+#endif
     // Monitor removal can return GLFW to windowed mode independently of our menu.
     applyCursorMode();
     pollKeyboard();

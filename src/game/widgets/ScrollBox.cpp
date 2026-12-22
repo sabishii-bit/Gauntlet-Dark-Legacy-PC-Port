@@ -119,14 +119,14 @@ void ScrollBox::step(s32 ticks, u32 accepted) {
 
 /** After the last page the scroll burns away; without the burn art it simply goes. */
 void ScrollBox::finish() {
+    Rect area = m_sim.layout.area;
+    Image native;
+    const Image* image = m_art.backdropImage;
     if (m_presentation) {
-        close();
-        return;
+        image = m_presentation->burnBackdrop(m_sim.layout, native, area) ? &native : nullptr;
     }
-    const bool canBurn = m_sim.device != nullptr && m_art.backdropImage != nullptr &&
-                         !m_art.burnMasks.empty() && !m_art.burnRing.empty();
-    if (!canBurn || !m_fire.start(*m_sim.device, m_sim.layout.area, *m_art.backdropImage,
-                                  m_art.burnMasks, m_art.burnRing)) {
+    if (m_sim.device == nullptr || image == nullptr ||
+        !m_fire.start(*m_sim.device, area, *image, m_art.burnMasks, m_art.burnRing)) {
         close();
     }
 }

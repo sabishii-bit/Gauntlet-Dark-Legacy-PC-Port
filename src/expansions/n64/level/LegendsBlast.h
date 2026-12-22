@@ -31,6 +31,13 @@ public:
     std::vector<s32>& reachedFixtures() { return m_fixtures; }
 
 private:
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsBlast& value) {
+        digest.values(value.m_elapsed, value.m_radius, value.m_physical, value.m_elemental,
+                      value.m_players, value.m_opponents, value.m_fixtures);
+        digest.template fields<12>(value.m_event);
+    }
+
     LegendsFixtureEvent m_event;
     f64 m_elapsed = 0;
     f32 m_radius = 0;

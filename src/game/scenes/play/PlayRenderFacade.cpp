@@ -40,10 +40,12 @@ void PlayRenderFacade::render(RenderDevice& device, const Mat4& frameProjection,
     const GameConfig& config = *m_level.services().config;
     const bool hintsShown = m_dialogue.prepare(device);
     gatherLights();
-    const f32 effectBlend = optionsOpen ? -1.0f : frameBlend;
+    const bool frozen = optionsOpen || m_dialogue.messageActive() ||
+                        (m_dialogue.visiting() && m_dialogue.liveHintReader() < 0);
+    const f32 effectBlend = frozen ? -1.0f : frameBlend;
     const f32 opponentBlend = m_combat.opponentsAdvanced() ? effectBlend : -1.0f;
     const f32 projectileBlend = m_combat.projectilesAdvanced() ? effectBlend : -1.0f;
-    frameBlend = optionsOpen || frameBlend < 0 ? 1.0f : std::clamp(frameBlend, 0.0f, 1.0f);
+    frameBlend = frozen || frameBlend < 0 ? 1.0f : std::clamp(frameBlend, 0.0f, 1.0f);
     const WorldCamera currentCamera = m_cameras.viewCamera();
     const std::optional<WorldCamera>& previousView = m_cameras.previousViewCamera();
     WorldCamera camera = m_cameras.cameraContinuous() && previousView

@@ -283,6 +283,8 @@ bool PlayMementoOriginator::registerNativeDigestResources() {
     }
     if (!archive(m_world->powerups(), "powerups") || !archive(m_combat.weapons(), "weapons") ||
         !resources.registerTextures(m_staticTextures, "static") ||
+        (!m_world->items().loaded() &&
+         !resources.registerTextures(m_world->items().textures, stage + "/empty-items")) ||
         (!m_world->realmItems().loaded() &&
          !resources.registerTextures(m_world->realmItems().textures, stage + "/empty-realm")) ||
         !resources.registerTextures(m_world->textures(), stage + "/textures") ||

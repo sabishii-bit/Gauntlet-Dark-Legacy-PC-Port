@@ -25,7 +25,8 @@ struct LegendsGatewayTower {
  * textures. One campaign's fault never hides the other's tower. */
 std::vector<GatewayWorld> legendsGatewayWorlds(const std::filesystem::path& assetRoot,
                                                const std::filesystem::path& executableDirectory,
-                                               const std::filesystem::path& workingDirectory);
+                                               const std::filesystem::path& workingDirectory,
+                                               bool online = false);
 
 /** The tower of `world` among the worlds legendsGatewayWorlds offers, found as it finds them;
  * none for a world no campaign offers or one whose tower this installation cannot open. */

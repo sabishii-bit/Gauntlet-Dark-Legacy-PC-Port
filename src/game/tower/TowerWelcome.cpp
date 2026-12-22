@@ -61,7 +61,7 @@ bool TowerWelcome::freshParty(std::span<const PartyMember> party) {
 
 bool TowerWelcome::owesGateways(std::span<const PartyMember> party, TowerGateways* gateways) {
     const bool untold = std::ranges::any_of(party, [](const PartyMember& member) {
-        return beatenGarm(member.save) && !member.save.gatewaysAnnounced;
+        return gatewaysUnlocked(member.save) && !member.save.gatewaysAnnounced;
     });
     // Nothing is looked for on disk for a party none of whom is owed it.
     return gateways != nullptr && untold &&
@@ -72,7 +72,7 @@ usize TowerWelcome::tellGateways(std::span<PlayerRuntime> players) {
     usize told = 0;
     for (PlayerRuntime& runtime : players) {
         CharacterSave& save = runtime.actor.save();
-        if (runtime.departed || !beatenGarm(save)) {
+        if (runtime.departed || !gatewaysUnlocked(save)) {
             continue;
         }
         if (!save.gatewaysAnnounced) {

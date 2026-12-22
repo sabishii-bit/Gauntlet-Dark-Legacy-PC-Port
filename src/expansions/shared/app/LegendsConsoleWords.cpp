@@ -16,6 +16,7 @@
 #include "game/console/ConsoleWords.h"
 #include "game/console/DevConsole.h"
 #include "game/console/GotoRequest.h"
+#include "game/online/ExpansionStages.h"
 #include "game/scenes/SharedConsoleVerbs.h"
 
 namespace gdl::game {
@@ -24,24 +25,35 @@ namespace {
 constexpr std::array<LegendsPlatform, 2> kPlatforms{LegendsPlatform::N64,
                                                     LegendsPlatform::Dreamcast};
 
-/**
- * goto's Legends words: every word goto reads as a Legends map or the way back from one, claimed
- * whatever is installed, so their replies never change. Help, the usage and the words show them
- * only while a map is installed or visited. Online the console refuses them in the shared verb's
- * words.
- */
+std::optional<u8> roomWorlds(const LegendsConsoleAccess& access) {
+    return access.roomExpansions ? access.roomExpansions() : std::nullopt;
+}
+
+std::vector<std::string> availableMaps(const LegendsConsoleAccess& access, LegendsPlatform platform,
+                                       std::optional<u8> room) {
+    if (!room) {
+        return access.mapNames(platform);
+    }
+    if ((*room & (1U << static_cast<u8>(platform))) == 0) {
+        return {};
+    }
+    const auto maps = ExpansionStages::maps(platform);
+    return {maps.begin(), maps.end()};
+}
+
 class LegendsGotoForm final : public ConsoleForm {
 public:
     explicit LegendsGotoForm(LegendsConsoleAccess access) : m_access(std::move(access)) {}
 
     bool claims(Arguments arguments) const override {
         const auto request = parseGoto(arguments);
-        return request.has_value() && request->offlineOnly();
+        return request.has_value() && request->expansionTravel();
     }
+    bool deferToSharedCommand() const override { return true; }
     ConsoleReach reach() const override { return ConsoleReach::OfflineOnly; }
     void run(DevConsole& console, Arguments arguments) override {
         const auto request = parseGoto(arguments);
-        GDL_VERIFY(request.has_value() && request->offlineOnly(),
+        GDL_VERIFY(request.has_value() && request->expansionTravel(),
                    "goto's Legends form claims its own words alone");
         if (request->back) {
             m_access.close(console);
@@ -65,8 +77,15 @@ public:
         }
         m_access.open(console, found->first, found->second, !request->preview);
     }
-    std::string_view summaryForm() const override { return "<legends map> [preview]"; }
+    std::string_view summaryForm() const override {
+        return roomWorlds(m_access) ? "<legends map>" : "<legends map> [preview]";
+    }
     std::vector<std::pair<std::string, std::string>> usageRows() const override {
+        if (roomWorlds(m_access)) {
+            return {{"goto <legends map>", "takes the party to a Legends map in this room"},
+                    {"goto n64|dreamcast <map>", "the same, naming the map's platform"},
+                    {"goto back", "returns the party to the Dark Legacy Tower"}};
+        }
         std::vector<std::pair<std::string, std::string>> rows;
         rows.reserve(GotoRequest::kLegendsUsageRows.size());
         for (const auto& [form, what] : GotoRequest::kLegendsUsageRows) {
@@ -74,25 +93,40 @@ public:
         }
         return rows;
     }
-    std::string_view usageNote() const override { return GotoRequest::kLegendsUsageNote; }
+    std::string_view usageNote() const override {
+        return roomWorlds(m_access) ? "list maps names the levels available in this room."
+                                    : GotoRequest::kLegendsUsageNote;
+    }
     std::string_view refusal() const override {
         const SharedConsoleVerb* verb = sharedConsoleVerb("goto");
         return verb != nullptr ? verb->offlineOnlyRefusal() : std::string_view{};
     }
-    /** The way back and the maps installed for the first word; preview after any first. */
     ConsoleWords words(Arguments arguments) const override {
+        const auto room = roomWorlds(m_access);
         if (arguments.size() > 1) {
+            if (room) {
+                const auto platform = legendsPlatformOf(arguments.front());
+                if (arguments.size() == 2 && platform) {
+                    return {.keywords = {}, .names = availableMaps(m_access, *platform, room)};
+                }
+                return {};
+            }
             return arguments.size() == 2 ? ConsoleWords{.keywords = {"preview"}, .names = {}}
                                          : ConsoleWords{};
         }
         ConsoleWords offered{.keywords = {"back"}, .names = {}};
         for (const LegendsPlatform platform : kPlatforms) {
-            const std::vector<std::string> names = m_access.mapNames(platform);
+            const auto names = availableMaps(m_access, platform, room);
             offered.names.insert(offered.names.end(), names.begin(), names.end());
         }
         return offered;
     }
-    bool listed() const override { return m_access.visiting() || m_access.installed(false); }
+    bool listed() const override {
+        if (const auto room = roomWorlds(m_access)) {
+            return *room != 0;
+        }
+        return m_access.visiting() || m_access.installed(false);
+    }
 
 private:
     LegendsConsoleAccess m_access;
@@ -163,16 +197,15 @@ void registerLegendsConsoleWords(ConsoleHost& host, ConsoleListings& listings,
         [unlock = access.unlockTower](DevConsole& console, ConsoleForm::Arguments /*arguments*/) {
             unlock(console);
         });
-    // list maps names the Legends maps installed after the levels, each platform's on a line,
-    // found afresh; nothing is said of a platform without any.
-    auto maps = std::make_unique<LambdaListing>(
-        "maps", std::nullopt,
-        [installed = access.installed,
-         mapNames = access.mapNames](ConsoleListing::Arguments /*rest*/) {
-            installed(true);
+    auto maps =
+        std::make_unique<LambdaListing>("maps", std::nullopt, [access](ConsoleListing::Arguments) {
+            const auto room = roomWorlds(access);
+            if (!room) {
+                access.installed(true);
+            }
             std::vector<std::string> lines;
             for (const LegendsPlatform platform : kPlatforms) {
-                const std::vector<std::string> names = mapNames(platform);
+                const auto names = availableMaps(access, platform, room);
                 const std::vector<std::string> platformLines = legendsMapLines(platform, names);
                 lines.insert(lines.end(), platformLines.begin(), platformLines.end());
             }

@@ -163,7 +163,8 @@ struct Roster {
                        bool walk) { shown.print(walk ? "walked" : "previewed"); },
             .close = [](DevConsole& shown) { shown.print("came back"); },
             .walkingNative = [] { return false; },
-            .unlockTower = [](DevConsole& /*shown*/) {}};
+            .unlockTower = [](DevConsole& /*shown*/) {},
+            .roomExpansions = {}};
         const ConsoleRosterAccess access{
             .online = {.permitGuests = [](bool /*allow*/) { return false; }},
             .view = {.levelDebug = levelDebug,
@@ -277,7 +278,7 @@ TEST_CASE("help lists the commands in the order they are registered",
           helpOf({"help", "debug_info", "hidehud", "freecam", "list", "activate", "unlock", "lock",
                   "goto", "unlock_tower", "get", "spawn", "suicide", "notarget", "god", "noclip",
                   "party_count"}));
-    CHECK(fixture.say("help", {.role = ConsoleRole::Host}) ==
+    CHECK(fixture.say("help", {.role = ConsoleRole::Host, .modal = {}}) ==
           helpOf({"help", "console_permissions", "debug_info", "hidehud", "freecam", "list", "goto",
                   "unlock_tower", "get", "spawn", "suicide", "notarget", "god", "noclip"}));
     // A Legends map's preview runs its own words alone.
@@ -305,12 +306,12 @@ TEST_CASE("a name prefix completes to the first admitted name it begins, whateve
          .rests = {"ctivate", "ebug_info", "reecam", "arty_count", "oto",     "to",     "t",
                    "elp",     "dehud",     "ist",    "ck",         "otarget", "target", "lip",
                    "pawn",    "icide",     "nlock",  "lock",       "_tower",  ""}},
-        {.session = {.role = ConsoleRole::Host},
+        {.session = {.role = ConsoleRole::Host, .modal = {}},
          .rests = {"",      "ebug_info",   "reecam",     "",       "oto",
                    "to",    "t",           "elp",        "dehud",  "ist",
                    "",      "otarget",     "target",     "lip",    "pawn",
                    "icide", "nlock_tower", "lock_tower", "_tower", "onsole_permissions"}},
-        {.session = {.role = ConsoleRole::Guest},
+        {.session = {.role = ConsoleRole::Guest, .modal = {}},
          .rests = {"",     "ebug_info", "reecam",      "",           "oto",     "to",     "t",
                    "elp",  "dehud",     "ist",         "",           "otarget", "target", "lip",
                    "pawn", "icide",     "nlock_tower", "lock_tower", "_tower",  ""}},
@@ -361,13 +362,11 @@ TEST_CASE(
     CHECK(fixture.say("list maps") == "N64 Legends maps (goto <name>):\n"
                                       "  castle: castle1\n"
                                       "  tower:  tower2");
-    // The expansion's goto form answers its own words offline, and is refused online.
     CHECK(fixture.say("goto lab") == "walked");
-    CHECK(fixture.say("goto lab", {.role = ConsoleRole::Guest}) ==
-          "Legends maps are offline only.");
-    CHECK(fixture.sink.lines.empty());
+    CHECK(fixture.say("goto lab", {.role = ConsoleRole::Guest, .modal = {}}).empty());
+    CHECK(fixture.sink.lines == Words{"goto lab"});
     CHECK(fixture.say("god").empty());
-    CHECK(fixture.sink.lines == Words{"god"});
+    CHECK(fixture.sink.lines == Words{"goto lab", "god"});
 }
 
 TEST_CASE("a character's code after lock or unlock is the profile's form", "[dev-console]") {
@@ -384,7 +383,8 @@ TEST_CASE("without a Legends map installed, the console names none of their word
     CHECK(help.contains(test::shownAs(std::format("{:<19}  {}", "goto", kBaseGotoSummary))));
     CHECK_FALSE(help.contains("legends"));
     CHECK(fixture.say("goto") == test::shownAs(kBaseGotoUsage));
-    CHECK(fixture.say("goto 1 2", {.role = ConsoleRole::Guest}) == test::shownAs(kBaseGotoUsage));
+    CHECK(fixture.say("goto 1 2", {.role = ConsoleRole::Guest, .modal = {}}) ==
+          test::shownAs(kBaseGotoUsage));
     const ConsoleRegistry& commands = fixture.console.commands();
     const ConsoleCommand* go = commands.find("goto");
     REQUIRE(go != nullptr);
@@ -398,9 +398,8 @@ TEST_CASE("without a Legends map installed, the console names none of their word
     CHECK(fixture.say("goto back") == "came back");
     CHECK(fixture.say("goto castle") ==
           "No level or Legends map named castle; list maps names them");
-    CHECK(fixture.say("goto castle", {.role = ConsoleRole::Guest}) ==
-          "Legends maps are offline only.");
-    CHECK(fixture.sink.lines.empty());
+    CHECK(fixture.say("goto castle", {.role = ConsoleRole::Guest, .modal = {}}).empty());
+    CHECK(fixture.sink.lines == Words{"goto castle"});
 }
 
 TEST_CASE("goto completes to the catalogue's levels after the tower", "[dev-console][assets]") {

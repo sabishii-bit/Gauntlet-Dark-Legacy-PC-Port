@@ -12,6 +12,7 @@
 namespace gdl::game {
 namespace {
 constexpr f32 kStartProbe = 12.0f;
+constexpr f32 kN64PlayerProbeRadius = 1.2f;
 constexpr f32 kNormalEpsilon = 0.0001f;
 constexpr f32 kLostMargin = 10.0f;
 constexpr usize kMaxTriangles = 1'000'000;
@@ -31,8 +32,9 @@ void LegendsTraversal::open(const formats::LegendsMap& map, s32 player, const Ch
     }
     triangles.reserve(map.collision.size());
 
-    const bool n64 = std::ranges::any_of(
-        map.objects, [](const auto& object) { return object.hasNativeDrawState; });
+    const bool n64 = std::ranges::any_of(map.objects, [](const auto& object) {
+        return object.hasNativeDrawState && !object.dreamcastDrawState;
+    });
     Vec3 low{WorldCollision::kCoordinateLimit};
     Vec3 high{-WorldCollision::kCoordinateLimit};
     for (const auto& source : map.collision) {
@@ -91,7 +93,8 @@ void LegendsTraversal::open(const formats::LegendsMap& map, s32 player, const Ch
         }
     }
     WorldCollision collision;
-    collision.build(std::move(triangles));
+    collision.build(std::move(triangles), {},
+                    n64 ? std::optional{kN64PlayerProbeRadius} : std::nullopt);
     PlayerActor actor;
     actor.spawn(player, save, stats, Vec3{0}, 0);
     const auto standingPoint = [&](const Vec3& requested) -> std::optional<Vec3> {
@@ -102,7 +105,8 @@ void LegendsTraversal::open(const formats::LegendsMap& map, s32 player, const Ch
         const Vec3 feet{requested.x, floor->y, requested.z};
         const Vec3 centre = feet + (actor.followPoint() - actor.position()) +
                             Vec3{0, PlayerActor::kWallSphereLift, 0};
-        if (glm::distance(collision.resolveSphere(centre, actor.reach()), centre) > 0.01f) {
+        const auto radius = collision.playerProbeRadius(actor.reach());
+        if (glm::distance(collision.resolveSphere(centre, radius), centre) > 0.01f) {
             return {};
         }
         return feet;

@@ -20,7 +20,7 @@ bool TowerShop::openFor(RenderDevice& device, const GameServices& services, cons
                         std::span<const u8> localSeats) {
     close(nullptr);
     const LevelWorld* world = stage.world();
-    if (world == nullptr || !world->isTower() || world->imported() != nullptr ||
+    if (world == nullptr || (!world->isTower() && !world->isImportedTower()) ||
         stage.towerShop() == nullptr) {
         return true;
     }

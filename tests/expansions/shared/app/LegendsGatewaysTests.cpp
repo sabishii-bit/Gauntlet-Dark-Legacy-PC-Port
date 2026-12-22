@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <filesystem>
 #include <optional>
@@ -14,8 +15,10 @@
 #include "engine/platform/Paths.h"
 
 #include "TestSupport.h"
+#include "expansions/dreamcast/formats/LegendsDreamcastScene.h"
 #include "expansions/shared/app/LegendsGateways.h"
 #include "expansions/shared/characters/LegendsProgress.h"
+#include "game/online/ExpansionStages.h"
 
 namespace {
 using namespace gdl;
@@ -200,6 +203,84 @@ TEST_CASE("a Legends tower missing what opening it needs is not usable, and hide
     }
     CHECK(usable(worldsOf(install)) == expected);
     checkTowers(install, expected);
+}
+
+TEST_CASE("online gateways require the stage libraries, not just the tower",
+          "[netplay][legends][gateways]") {
+    const auto install = test::scratchDirectory("legends-gateways-netplay");
+    const auto n64 = install / "n64/extracted";
+    const auto dreamcast = install / "dreamcast/extracted/native";
+    const auto online = [&] {
+        return legendsGatewayWorlds(install / "Gauntlet", install / "bin", install / "working",
+                                    true);
+    };
+    n64At(n64);
+    dreamcastAt(dreamcast.parent_path());
+    CHECK(ExpansionStages::mask(worldsOf(install)) == 3);
+    CHECK(ExpansionStages::mask(online()) == 0);
+    for (const auto name : ExpansionStages::maps(LegendsPlatform::N64)) {
+        for (const auto* const file : {"worlds.wad", "objects.wad", "ipr.rom", "ist.rom"}) {
+            fixture(n64 / "levels" / name / file);
+        }
+    }
+    fixture(n64 / "_program/Boss.bin");
+    for (const auto* const table : {"ppow", "pdec", "pgen", "ptrap", "ptel", "pcon", "prnd"}) {
+        fixture(n64 / "items/generic" / (std::string{table} + ".rom"));
+    }
+    constexpr std::array kN64Dialogue{"audio/mort.mdir",           "strlib.wad",
+                                      "english/advisor.wad",       "english/permadvice.wad",
+                                      "english/scroll_mtn.wad",    "english/scroll_town.wad",
+                                      "english/scroll_castle.wad", "english/scroll_battle.wad",
+                                      "english/scroll_ice.wad",    "Font/glfm3.fnt",
+                                      "Font/bigfont.fnt",          "hud/objects.wad"};
+    CHECK(ExpansionStages::mask(online()) == 0);
+    for (const auto* const file : kN64Dialogue) {
+        fixture(n64 / file);
+    }
+    CHECK(ExpansionStages::mask(online()) == 1);
+    for (const auto name : ExpansionStages::maps(LegendsPlatform::Dreamcast)) {
+        for (const auto* const file : {"worlds.rom", "objects.rom", "anim.rom", "textures.rom"}) {
+            fixture(dreamcast / "levels" / name / file);
+        }
+        fixture(dreamcast / formats::dreamcastLegendsWorldDataFile(name));
+        fixture(dreamcast / "items" / name.substr(0, name.size() - 1) / "objects.rom");
+    }
+    for (const auto* const archive : {"generators", "powerups", "weapons"}) {
+        fixture(dreamcast / archive / "objects.rom");
+    }
+    constexpr std::array kDreamcastDialogue{
+        "disc/AUDIO/AUD_DATA.ROM", "disc/AUDIO/ANNOUNCE.BNK",   "native/fonts/8hi_fonts5.fnt",
+        "native/fonts/font32.fnt", "native/static/objects.rom", "native/static/textures.rom"};
+    CHECK(ExpansionStages::mask(online()) == 1);
+    for (const auto* const file : kDreamcastDialogue) {
+        fixture(dreamcast.parent_path() / file);
+    }
+    const auto complete = online();
+    CHECK(ExpansionStages::mask(complete) == 3);
+    StringTable strings;
+    REQUIRE(strings.load(test::dataDirectory() / "text", "en"));
+    REQUIRE(complete.size() == 2);
+    CHECK(strings.get(complete[0].label) == "Legends N64");
+    CHECK(strings.get(complete[1].label) == "Legends Dreamcast");
+    for (const auto* const file : kN64Dialogue) {
+        CAPTURE(file);
+        fixture(n64 / file, "");
+        CHECK(ExpansionStages::mask(online()) == 2);
+        CHECK(ExpansionStages::mask(worldsOf(install)) == 3);
+        fixture(n64 / file);
+    }
+    for (const auto* const file : kDreamcastDialogue) {
+        CAPTURE(file);
+        fixture(dreamcast.parent_path() / file, "");
+        CHECK(ExpansionStages::mask(online()) == 1);
+        CHECK(ExpansionStages::mask(worldsOf(install)) == 3);
+        fixture(dreamcast.parent_path() / file);
+    }
+    fixture(n64 / "levels/boss1/ipr.rom", "");
+    CHECK(ExpansionStages::mask(online()) == 2);
+    fixture(dreamcast / "levels/levelb6/textures.rom", "");
+    CHECK(ExpansionStages::mask(online()) == 0);
+    CHECK(ExpansionStages::mask(worldsOf(install)) == 3);
 }
 
 TEST_CASE("the Legends towers are named in the user's own words", "[legends][gateways]") {

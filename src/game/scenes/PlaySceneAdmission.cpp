@@ -22,7 +22,8 @@ public:
     static s32 choose(const PlayScene& scene, u32 hostSeats) {
         const auto& dialogue = scene.dialogue();
         const auto& travel = scene.travel();
-        if (!scene.isOpen() || scene.world() == nullptr || scene.world()->imported() != nullptr ||
+        if (!scene.isOpen() || scene.world() == nullptr ||
+            (scene.world()->imported() && scene.world()->imported()->travelRequested()) ||
             scene.world()->ref().isSecret() || scene.leaving() || dialogue.gateway().active() ||
             scene.gameOver().active() || travel.switchCutscene().active() || scene.spawning() ||
             dialogue.messageActive() || (dialogue.visiting() && dialogue.liveHintReader() < 0) ||
@@ -41,8 +42,11 @@ public:
             const auto seat = actor.player();
             if (seat < 0 || seat >= PlayScene::kPlayerCount || player.departed ||
                 player.capture.active() || player.combo.active() || player.transport.active() ||
-                player.arrival.active() || actor.floorObject() < 0 ||
+                player.arrival.active() ||
                 std::abs(actor.position().y - actor.floorBase()) > 0.01f ||
+                (actor.floorObject() < 0 &&
+                 (scene.world()->imported() == nullptr ||
+                  !scene.world()->collision().floorAt(actor.position(), 0.01f, 0.01f))) ||
                 player.exitWait.ticks() > 0 || dialogue.liveHintReader() == seat ||
                 (player.figure && player.figure->animator().entering()) ||
                 scene.portals().padUnder(visitor, visitors)) {
@@ -62,8 +66,7 @@ bool PlayScene::canRegroup(u32 hostSeats) const {
 }
 
 bool PlayScene::preloadArrivals(std::span<const PartyMember> arrivals) {
-    return isOpen() && world() != nullptr && world()->imported() == nullptr &&
-           m_combat->preloadArrivals(arrivals);
+    return isOpen() && world() != nullptr && m_combat->preloadArrivals(arrivals);
 }
 
 bool PlayScene::admit(std::span<const PartyMember> arrivals, u32 hostSeats) {
@@ -136,7 +139,8 @@ void PlayPartyFacade::admit(const PartyMember& member, s32 anchor) {
                          source.actor.position(), source.actor.yaw());
     const auto& floor = m_world->collision();
     const auto centre = arriving.actor.followPoint() + Vec3{0, PlayerActor::kWallSphereLift, 0};
-    const auto away = floor.resolveSphere(centre, arriving.actor.reach()) - centre;
+    const auto radius = floor.playerProbeRadius(arriving.actor.reach());
+    const auto away = floor.resolveSphere(centre, radius) - centre;
     arriving.actor.place(source.actor.position() + Vec3{away.x, 0, away.z});
     arriving.actor.settle(floor);
     arriving.floor = source.floor;

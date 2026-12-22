@@ -90,6 +90,27 @@ TEST_CASE("a clock-only challenge runs its exact duration with no coin goal", "[
     CHECK(challenge.rewardMask() == 0);
 }
 
+TEST_CASE("an imported opening counts once even after rewinding the challenge clock",
+          "[secret][legends-rewind]") {
+    SecretChallenge challenge;
+    REQUIRE(challenge.beginClock(9, 5, true));
+    challenge.holdOpening(1.5f);
+    const auto before = challenge;
+    challenge.holdOpening(1);
+    CHECK(challenge.step(0.5f) == std::vector<s32>{4, 3, 2});
+    const auto after = challenge;
+    challenge = before;
+    CHECK(challenge.step(0.5f, true).empty());
+    challenge.holdOpening(1);
+    CHECK(challenge.step(0.5f) == std::vector<s32>{4, 3, 2});
+    CHECK(challenge == after);
+    challenge.holdOpening(20);
+    CHECK(challenge.step(1) == std::vector<s32>{1});
+    REQUIRE(challenge.beginClock(-1, 5));
+    challenge.holdOpening(2);
+    CHECK(challenge.step(1) == std::vector<s32>{4});
+}
+
 TEST_CASE("charging a challenge clock reports its seconds without ending it", "[secret]") {
     SecretChallenge challenge;
     REQUIRE(challenge.beginClock(9, 5));

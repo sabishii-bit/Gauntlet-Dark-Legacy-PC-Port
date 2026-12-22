@@ -17,7 +17,6 @@
 #include "expansions/shared/scenes/LegendsTraversal.h"
 #include "game/combat/DamageTypes.h"
 #include "game/combat/PowerupFlags.h"
-#include "game/enemies/EnemyFeedbackEmission.h"
 #include "game/enemies/EnemyKinds.h"
 #include "game/enemies/LevelOpponents.h"
 #include "game/enemies/ScriptedOpponents.h"
@@ -346,6 +345,14 @@ TEST_CASE("Native N64 authored actors activate through the common opponent owner
     CHECK(pending.pending(0));
     inventory.powerups[0].on = false;
     tick();
+    if (golem) {
+        REQUIRE(pending.pending(0));
+        CHECK(pending.figure(0).sequence() == 1);
+        CHECK(opponents.critters().count() == 0);
+        for (s32 frame = 0; frame < 600 && pending.pending(0); ++frame) {
+            tick();
+        }
+    }
     REQUIRE_FALSE(pending.pending(0));
     device.draws.clear();
     pending.draw(device, Mat4{1}, WorldLighting{});

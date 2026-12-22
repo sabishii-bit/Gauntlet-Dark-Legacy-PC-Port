@@ -128,7 +128,9 @@ void DevConsole::run(std::string_view line) {
         return;
     }
     const Arguments arguments = Arguments{parts}.subspan(1);
-    if (ConsoleForm* form = m_commands.claimant(command->name(), arguments)) {
+    ConsoleForm* form = m_commands.claimant(command->name(), arguments);
+    const bool online = m_session.role == ConsoleRole::Host || m_session.role == ConsoleRole::Guest;
+    if (form && !(online && form->deferToSharedCommand())) {
         if (const auto refused = ConsolePolicy::refusal(m_session, form->reach(), command->name(),
                                                         form->refusal())) {
             print(*refused);

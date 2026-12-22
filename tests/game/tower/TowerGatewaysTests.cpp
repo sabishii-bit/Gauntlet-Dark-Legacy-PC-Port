@@ -9,6 +9,7 @@
 #include "FakeGameServices.h"
 #include "TestSupport.h"
 #include "game/characters/CharacterSave.h"
+#include "game/characters/ClassData.h"
 #include "game/characters/Relics.h"
 #include "game/level/LevelCatalog.h"
 #include "game/level/TowerAccess.h"
@@ -113,6 +114,16 @@ TEST_CASE("Sumner's gateway row and his own tower read as the user worded them",
     for (const s32 retail : {39, 40, 41, 42}) {
         CHECK(kGatewayTopic != retail);
     }
+}
+
+TEST_CASE("Sumner can travel without awarding a Garm defeat to other classes",
+          "[game][tower][gateways]") {
+    CharacterSave save;
+    save.selectClass(kSumnerClass);
+    CHECK_FALSE(beatenGarm(save));
+    CHECK(gatewaysUnlocked(save));
+    save.selectClass(0);
+    CHECK_FALSE(gatewaysUnlocked(save));
 }
 
 TEST_CASE("a character has beaten Garm while the class it plays holds his piece",

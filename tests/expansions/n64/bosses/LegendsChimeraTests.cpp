@@ -179,6 +179,53 @@ TEST_CASE("Native Chimera loops its dormant idle without attacking and wakes at 
     CHECK(bosses.moveName() == "START");
 }
 
+TEST_CASE("Native Chimera meters reflect lethal torso damage without restoring a severed head",
+          "[legends][native-chimera][boss-meter][assets]") {
+    const auto root = nativeRoot();
+    test::FakeRenderDevice device;
+    const auto common = test::assetOrSkip("CRITTER").parent_path();
+    std::vector<std::string> warnings;
+    auto stock = loadLegendsBossAssets(device, root, common, 35,
+                                       readFile(root / "_program/game.bin"), {}, warnings);
+    REQUIRE(stock);
+    Bosses bosses;
+    bosses.open(device, common, nullptr, {}, 'C');
+    REQUIRE(bosses.preload(35, std::move(stock)));
+    REQUIRE(bosses.spawn(35, Vec3{0, 20, -52}, 0));
+    bosses.wake();
+    const auto full = bosses.healthMeters();
+    REQUIRE(full.size() == 3);
+    for (const auto& head : full) {
+        CHECK(head.health == head.maxHealth);
+    }
+    EnemyHit hit;
+    hit.damage = 0.8f * bosses.view().maxHealth;
+    hit.player = 0;
+    REQUIRE(bosses.hurt(hit) > 0);
+    REQUIRE(bosses.view().alive);
+    const auto wounded = bosses.healthMeters();
+    REQUIRE(wounded.size() == 3);
+    f32 shown = 0;
+    for (const auto& head : wounded) {
+        CHECK(head.health > 0);
+        shown += head.health;
+    }
+    CHECK(shown == Approx(bosses.view().health));
+    hit.damage = 100000;
+    bosses.hurt(hit, 2);
+    REQUIRE(bosses.view().alive);
+    const auto severed = bosses.healthMeters();
+    REQUIRE(severed.size() == 3);
+    CHECK(severed[1].health == 0);
+    CHECK(severed[0].health == wounded[0].health);
+    CHECK(severed[2].health == wounded[2].health);
+    bosses.hurt(hit);
+    REQUIRE(bosses.fighter().dying());
+    for (const auto& head : bosses.healthMeters()) {
+        CHECK(head.health == 0);
+    }
+}
+
 TEST_CASE("Native Chimera backs away ten a second through its death throes",
           "[legends][native-chimera][boss-death][boss-movement][assets]") {
     const auto root = nativeRoot();

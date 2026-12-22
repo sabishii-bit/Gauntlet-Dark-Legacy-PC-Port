@@ -47,6 +47,14 @@ public:
     Phase phase() const { return m_phase; }
 
 private:
+    template <class Digest>
+    friend void visitNativeState(Digest& digest, const LegendsCameraChannel& value) {
+        digest.values(value.m_value, value.m_remaining, value.m_goal, value.m_cruiseSpeed,
+                      value.m_speed, value.m_rise, value.m_fall, value.m_clock, value.m_phase,
+                      value.m_angular, value.m_on);
+        digest.template fields<3>(value.m_times);
+    }
+
     void retarget();
 
     Vec3 m_value{0};             ///< +0

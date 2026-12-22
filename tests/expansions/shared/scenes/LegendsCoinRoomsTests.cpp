@@ -9,11 +9,13 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "engine/audio/AudioMixer.h"
 #include "engine/audio/SoundPlayer.h"
 #include "engine/io/AssetLocator.h"
 #include "engine/io/File.h"
+#include "engine/io/NativeStateDigest.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
@@ -190,6 +192,68 @@ TEST_CASE("Each Dreamcast coin room counts the gold placed for the party and unl
     }
 }
 
+TEST_CASE("Legends rewind restores pickups, counts, unlocks and coin room audio",
+          "[legends][coin-room][rollback][assets]") {
+    const auto platform = GENERATE(LegendsPlatform::N64, LegendsPlatform::Dreamcast);
+    const bool n64 = platform == LegendsPlatform::N64;
+    Room room(platform, n64 ? "secret4" : "levels1");
+    auto& level = *room.level;
+    level.setOnlineSimulation(true);
+    level.setSoundRecording(true);
+    if (!n64) {
+        level.returnTo("levelb1");
+    }
+    const auto& pickups = level.adapter().pickups();
+    const auto first = std::ranges::find_if(pickups, [n64](const LegendsPickup& pickup) {
+        return n64 ? pickup.coin.has_value() : pickup.takenWhenFull;
+    });
+    REQUIRE(first != pickups.end());
+    const Vec3 position = first->position;
+    const auto digest = [&] {
+        NativeStateDigest hash;
+        REQUIRE(level.appendImportedDigest(hash));
+        return hash.finish();
+    };
+    const auto collect = [&] {
+        CharacterSave save;
+        if (n64) {
+            save.progress().legendsProgress(platform).coins[0] = 49;
+        }
+        PlayerActor actor;
+        actor.spawn(0, save, nullptr, position, 0);
+        std::array<PlayerActor*, 1> party{&actor};
+        level.updateParty(party, 1.0f / 30, true);
+        const auto receipts = level.takePickups();
+        REQUIRE_FALSE(receipts.empty());
+        REQUIRE(receipts.front().coinCount);
+        CHECK(receipts.front().coinCount->count == (n64 ? 50 : 1));
+        if (n64) {
+            CHECK(level.takeClassUnlocks() == std::vector<ImportedClassUnlock>{{0, 1}});
+        }
+        return level.recordSounds(position);
+    };
+    std::shared_ptr<ImportedLevel::Memento> snapshot;
+    level.saveLocal(snapshot);
+    REQUIRE(snapshot);
+    const auto initial = digest();
+    const auto sounds = collect();
+    REQUIRE(sounds);
+    const auto collected = digest();
+    CHECK(initial != collected);
+    REQUIRE(level.endChallenge());
+    REQUIRE(level.travelRequested());
+    if (!n64) {
+        CHECK(level.returnsFromCoinRoom());
+    }
+    REQUIRE(level.restoreLocal(*snapshot));
+    CHECK_FALSE(level.travelRequested());
+    CHECK(digest() == initial);
+    const auto replay = collect();
+    REQUIRE(replay);
+    CHECK(sounds->matches(*replay));
+    CHECK(digest() == collected);
+}
+
 TEST_CASE("A Dreamcast room's last coin says all the gold is found, once a room for a party",
           "[legends][coin-room][dreamcast][help-lines][assets]") {
     auto advice = std::make_shared<LegendsAdviceState>();
@@ -201,11 +265,11 @@ TEST_CASE("A Dreamcast room's last coin says all the gold is found, once a room 
         std::array<PlayerActor*, 1> party{&actor};
         std::vector<std::string> lines;
         const auto& pickups = room.level->adapter().pickups();
-        for (usize i = 0; i < pickups.size(); ++i) {
-            if (!pickups[i].takenWhenFull || pickups[i].collected) {
+        for (const auto& pickup : pickups) {
+            if (!pickup.takenWhenFull || pickup.collected) {
                 continue;
             }
-            actor.place(pickups[i].position);
+            actor.place(pickup.position);
             room.level->updateParty(party, 1.0f / 60, true);
             for (const auto& receipt : room.level->takePickups()) {
                 CHECK((receipt.helpText.empty() || receipt.player == 0));

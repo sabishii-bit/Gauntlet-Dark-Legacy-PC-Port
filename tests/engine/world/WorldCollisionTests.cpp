@@ -27,11 +27,7 @@ using Catch::Approx;
 
 CollisionTriangle triangle(const Vec3& a, const Vec3& b, const Vec3& c, const Vec3& normal,
                            s32 object = 0) {
-    CollisionTriangle out;
-    out.vertices = {a, b, c};
-    out.normal = normal;
-    out.object = object;
-    return out;
+    return {.normal = normal, .vertices = {a, b, c}, .object = object};
 }
 
 /** A 20x20 floor at y = 0 with a wall along x = 5 facing -x, three units tall. */
@@ -46,20 +42,28 @@ std::vector<CollisionTriangle> room() {
     };
 }
 
+NativeStateDigest::Digest hash(const WorldCollision& collision) {
+    NativeStateDigest digest;
+    REQUIRE(collision.appendNativeDigest(digest));
+    const auto result = digest.checkedFinish();
+    REQUIRE(result);
+    return *result;
+}
+
 TEST_CASE("native collision geometry fingerprints refresh on every geometry binding change",
           "[world][collision][native-immutable-digest]") {
-    const auto hash = [](const WorldCollision& collision) {
-        NativeStateDigest digest;
-        REQUIRE(collision.appendNativeDigest(digest));
-        REQUIRE(digest.checkedFinish());
-        return *digest.checkedFinish();
-    };
     WorldCollision first;
     WorldCollision independent;
     first.build(room());
     independent.build(room());
     const auto original = hash(first);
     CHECK(hash(first) == original); // Warm cache.
+    CHECK(hash(independent) == original);
+    independent.build(room(), {}, 1.2f);
+    CHECK(independent.playerProbeRadius(1.5f) == 1.2f);
+    CHECK(hash(independent) != original);
+    independent.build(room());
+    CHECK(independent.playerProbeRadius(1.5f) == 1.5f);
     CHECK(hash(independent) == original);
     WorldCollision::LocalSnapshot old;
     first.saveLocal(old);
@@ -117,12 +121,6 @@ TEST_CASE("native collision geometry fingerprints refresh on every geometry bind
 
 TEST_CASE("repeated moving collision placement preserves first identity and corrected contact",
           "[world][collision][local-rewind][collision-placement-reuse]") {
-    const auto hash = [](const WorldCollision& collision) {
-        NativeStateDigest digest;
-        REQUIRE(collision.appendNativeDigest(digest));
-        REQUIRE(digest.checkedFinish());
-        return *digest.checkedFinish();
-    };
     WorldCollision collision;
     collision.build(room());
     collision.setMovingObjects(std::array<s32, 2>{0, 1});
@@ -801,13 +799,13 @@ TEST_CASE("wall clearance is local along a sloping rail, not the tallest vertex 
     std::vector<WallContact> contacts;
     // The local rail top is 1.5, below the player's sphere bottom at 2.
     // Its far end reaching 3 must not make its low end a wall.
-    CHECK(collision.sweepWalls({0, 0, -5}, {9, 0, -5}, 0.5f, 0.2f, 4.8f, &contacts, 2).x ==
+    CHECK(collision.sweepWalls({0, 0, -5}, {9, 0, -5}, 0.5f, 0.2f, 4.8f, &contacts, 2.0f).x ==
           Approx(9));
-    CHECK(collision.resolveWalls({4.8f, 0, -5}, 0.5f, 0.2f, 4.8f, &contacts, 2).x == Approx(4.8f));
+    CHECK(collision.resolveWalls({4.8f, 0, -5}, .5f, .2f, 4.8f, &contacts, 2.0f).x == Approx(4.8f));
     CHECK(contacts.empty());
-    CHECK(collision.sweepWalls({0, 0, 5}, {9, 0, 5}, 0.5f, 0.2f, 4.8f, nullptr, 2).x ==
+    CHECK(collision.sweepWalls({0, 0, 5}, {9, 0, 5}, 0.5f, 0.2f, 4.8f, nullptr, 2.0f).x ==
           Approx(4.5f));
-    CHECK(collision.resolveWalls({4.8f, 0, 5}, 0.5f, 0.2f, 4.8f, nullptr, 2).x == Approx(4.5f));
+    CHECK(collision.resolveWalls({4.8f, 0, 5}, 0.5f, 0.2f, 4.8f, nullptr, 2.0f).x == Approx(4.5f));
 }
 
 TEST_CASE("floor edges retain tangential travel without bridging disconnected floors",

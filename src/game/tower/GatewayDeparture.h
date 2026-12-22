@@ -18,6 +18,14 @@ namespace gdl::game {
  */
 class GatewayDeparture {
 public:
+    bool operator==(const GatewayDeparture&) const = default;
+    template <class Visitor>
+    friend void visitNativeState(Visitor& visitor, const GatewayDeparture& value) {
+        visitor.values(value.m_stage, value.m_ticksLeft, value.m_destination.has_value());
+        if (value.m_destination) {
+            visitor.value(value.m_destination->world);
+        }
+    }
     enum class Stage : u8 {
         None,      ///< nobody is going
         Asked,     ///< a place is chosen; the party waits for Sumner's scroll to go
