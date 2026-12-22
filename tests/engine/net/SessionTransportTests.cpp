@@ -321,7 +321,8 @@ TEST_CASE("two provider peers continue playing and regroup with a late third pla
     until(
         [&] {
             return first.match().phase() == MatchSession::Phase::Loading &&
-                   first.match().travelParty() && second.phase() == OnlineSession::Phase::Active &&
+                   first.match().travelParty() != nullptr &&
+                   second.phase() == OnlineSession::Phase::Active &&
                    second.match().phase() == MatchSession::Phase::Loading;
         },
         pump);

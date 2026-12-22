@@ -475,7 +475,7 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
     active[1] = true;
     connect(1);
     REQUIRE(runs[1]->select(std::array{member(2, 2, "BACK")}));
-    const auto returned = "BACK has joined the session.";
+    const std::string returned = "BACK has joined the session.";
     pump([&] { return runs[0]->status() == returned && runs[2]->status() == returned; });
     pump([&] {
         return runs[1]->playing() && runs[1]->confirmedTick() >= 90 &&
