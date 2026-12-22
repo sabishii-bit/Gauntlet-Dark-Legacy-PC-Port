@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <cmath>
+#include <exception>
 #include <format>
+#include <utility>
 
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"

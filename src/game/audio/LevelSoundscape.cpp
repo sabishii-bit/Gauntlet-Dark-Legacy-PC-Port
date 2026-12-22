@@ -7,7 +7,6 @@
 #include <format>
 #include <memory>
 #include <optional>
-#include <stdexcept>
 #include <utility>
 
 #include "engine/core/Log.h"

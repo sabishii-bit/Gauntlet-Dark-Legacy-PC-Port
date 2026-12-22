@@ -10,7 +10,7 @@ TEST_CASE("native workload keeps the offline tick stream and generates four loca
           "[native-probe]") {
     test::ProbeOptions options;
     options.players = 4;
-    test::ProbeWorkloadFactory combat(options);
+    const test::ProbeWorkloadFactory combat(options);
     CHECK_FALSE(combat.frame(360)[0].attack);
     CHECK(combat.frame(361)[0].attackPressed);
     CHECK(combat.frame(481)[0].strongAttack);
@@ -35,7 +35,7 @@ TEST_CASE("native workload keeps the offline tick stream and generates four loca
 TEST_CASE("native mouse workload changes aim even after command quantization", "[native-probe]") {
     test::ProbeOptions options;
     options.aim = "mouse";
-    test::ProbeWorkloadFactory mouse(options);
+    const test::ProbeWorkloadFactory mouse(options);
     auto previous = mouse.journal(1)[0].steadied();
     for (u32 tick = 2; tick <= 720; ++tick) {
         auto current = mouse.journal(tick)[0].steadied();

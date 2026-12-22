@@ -4,6 +4,7 @@
 #include <cmath>
 #include <exception>
 #include <limits>
+#include <optional>
 #include <utility>
 
 #include "engine/core/Log.h"
@@ -269,10 +270,11 @@ SoundCueToken SceneSoundEvents::emit(const SoundSequence& sequence, f32 volume, 
     if (after && after.event == identity) {
         unsupported("sound cue cannot depend on itself");
     }
-    SceneSoundPayload payload{.resource = bindResource(sequence), .volume = volume, .pan = pan};
-    if (hasPredecessor) {
-        payload.after = after;
-    }
+    SceneSoundPayload payload{.resource = bindResource(sequence),
+                              .volume = volume,
+                              .pan = pan,
+                              .after = hasPredecessor ? std::optional{after} : std::nullopt,
+                              .start = {}};
     m_journal.events.push_back({identity, Ledger::Policy::OneShot, std::move(payload), {}});
     m_occurrences.insert_or_assign(*m_scope, occurrence + 1);
     ++m_recorded;
