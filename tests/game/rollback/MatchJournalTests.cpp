@@ -57,7 +57,7 @@ TEST_CASE("terminal divergence removes only the disagreeing guest in either subm
         REQUIRE(host.observeNativeTerminal(epoch, 5, observed(), MatchSession::Time{}));
         pumpAgreement(*room);
     }
-    for (u8 peer : {u8{1}, u8{3}}) {
+    for (const u8 peer : {u8{1}, u8{3}}) {
         auto& session = room->sessions[peer];
         CHECK(session.phase() == Phase::Running);
         CHECK(session.dropped(2));

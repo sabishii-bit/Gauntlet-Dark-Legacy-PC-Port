@@ -330,7 +330,7 @@ TEST_CASE("A solo host admits the first guest at the Tower entry or return after
         REQUIRE(station->play.scene()->actor(1));
         CHECK(station->play.scene()->actor(1)->save().gold == 444);
     }
-    CHECK(host->store.autoSaves == (shop ? 1 : 0));
+    CHECK(host->store.autoSaves == (shop ? 1U : 0U));
     CHECK(guest->store.autoSaves == 0);
     REQUIRE(live.match().nativeAgreement());
     CHECK(live.match().nativeAgreement()->agreedTick() >= 120);

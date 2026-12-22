@@ -397,7 +397,7 @@ TEST_CASE("a three-hour journal replays through bounded windows with per-seat ru
         }
         REQUIRE(replay.through() == end);
     }
-    CHECK(sent < 16 * 1024);
+    CHECK(sent < usize{16} * 1024);
     CHECK(replay.runCount() == journal.runCount());
     for (const u64 tick :
          {1U, 108'000U, 108'001U, 323'999U, 324'000U, 324'001U, 647'999U, 648'000U}) {
