@@ -669,7 +669,7 @@ TEST_CASE("native bootstrap packets keep their byte layout", "[online-native-boo
     const auto scope = std::span{offer}.subspan(8, 64);
     for (const auto& [peer, kind] :
          {std::pair{u8{1}, u8{1}}, std::pair{u8{2}, u8{2}}, std::pair{u8{1}, u8{3}}}) {
-        std::vector<u8> expected{'G', 'D', 'N', 'B', 2, kind, 2, 0};
+        std::vector<u8> expected{'G', 'D', 'N', 'B', 3, kind, 2, 0};
         expected.insert(expected.end(), scope.begin(), scope.end());
         expected.insert(expected.end(), setup.begin(), setup.end());
         CHECK(network->packet(peer, kind) == expected);

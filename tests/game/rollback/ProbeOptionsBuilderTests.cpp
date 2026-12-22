@@ -14,16 +14,17 @@ TEST_CASE("native probe separates journal workloads from offline and network pro
           "[native-probe]") {
     using Options = test::ProbeOptionsBuilder;
     const auto options = Options::parse(std::array{
-        "--record"sv, "chain"sv, "--stage"sv, "Tower"sv, "--ticks"sv, "108000"sv, "--rows"sv,
+        "--record"sv, "chain"sv, "--stage"sv, "Tower"sv, "--ticks"sv, "648000"sv, "--rows"sv,
         "--before"sv, "G1,G2"sv, "--aim"sv, "mouse"sv, "--mechanic"sv, "test"sv});
     CHECK(options.rows);
-    CHECK(options.ticks == 108000);
+    CHECK(options.ticks == 648'000);
     CHECK(options.before.size() == 2);
     CHECK(options.aim == "mouse");
     CHECK(options.mechanics.size() == 1);
     CHECK(Options::stage({}, options.stage) == game::LevelRef::tower());
     CHECK(Options::usage().find("--input-delay 0..4") != std::string_view::npos);
-    CHECK_THROWS_AS(Options::parse(std::array{"--record"sv, "chain"sv, "--ticks"sv, "108001"sv}),
+    CHECK(Options::usage().find("--ticks 1..648000") != std::string_view::npos);
+    CHECK_THROWS_AS(Options::parse(std::array{"--record"sv, "chain"sv, "--ticks"sv, "648001"sv}),
                     std::runtime_error);
     CHECK_THROWS_AS(
         Options::parse(std::array{"--report"sv, "offline.jsonl"sv, "--ticks"sv, "36001"sv}),

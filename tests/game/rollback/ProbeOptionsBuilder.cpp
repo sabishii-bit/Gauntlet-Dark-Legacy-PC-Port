@@ -226,7 +226,7 @@ ProbeOptions ProbeOptionsBuilder::parse(std::span<const std::string_view> args) 
 std::string_view ProbeOptionsBuilder::usage() {
     return "nativeprobe --record directory [--before tower,G1 --before-ticks 360] [--rows] "
            "[--report rows.jsonl] "
-           "[--stage G1 --ticks 1..108000 --players 1..4 --health N --aim keys|mouse --workload "
+           "[--stage G1 --ticks 1..648000 --players 1..4 --health N --aim keys|mouse --workload "
            "idle|combat]\n"
            "nativeprobe --follow directory [--rows] [--report rows.jsonl] [--verify-every N "
            "--window N --adopt-ticks N --digest-profile --fov-offset degrees --render-every "

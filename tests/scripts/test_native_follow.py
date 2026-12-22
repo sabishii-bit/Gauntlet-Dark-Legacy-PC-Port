@@ -51,10 +51,21 @@ class NativeFollowTests(unittest.TestCase):
         write_rows(Path(args[args.index("--report") + 1]), rows)
         return subprocess.CompletedProcess(args, 1 if self.failure == mode else 0)
 
-    def follow(self, chain="g1-tower-g1"):
+    def follow(self, chain="g1-tower-g1", ticks=3):
         with patch("native_determinism.subprocess.run", side_effect=self.launch):
-            return run_follow("probe", self.root, chain=chain, ticks=3, players=1,
+            return run_follow("probe", self.root, chain=chain, ticks=ticks, players=1,
                               workload="idle", render_every=[0, 1], timeout=30)
+
+    def test_three_hour_journal_limit_matches_native_probe(self):
+        with self.assertRaisesRegex(ReportError, "Invalid journal probe workload"):
+            self.follow(ticks=648_001)
+        self.assertEqual(self.calls, [])
+        self.failure = "--record"
+        with self.assertRaisesRegex(ReportError, "leader probe failed"):
+            self.follow(ticks=648_000)
+        self.assertEqual(len(self.calls), 1)
+        command = self.calls[0]
+        self.assertEqual(command[command.index("--ticks") + 1], "648000")
 
     def test_one_leader_then_one_cold_replay_with_immutable_record(self):
         report = self.follow()
