@@ -8,7 +8,6 @@
 #include "game/characters/Progression.h"
 #include "game/combat/DamageTypes.h"
 #include "game/effects/DynamicLights.h"
-#include "game/party/AttackTargetId.h"
 #include "game/party/PartyDamage.h"
 #include "game/party/PlayerAttacks.h"
 #include "game/party/PotionEmission.h"

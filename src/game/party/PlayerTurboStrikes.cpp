@@ -9,7 +9,6 @@
 #include "game/combat/ArmorFlags.h"
 #include "game/combat/DamageTypes.h"
 #include "game/combat/EffectFlags.h"
-#include "game/level/BossKinds.h"
 #include "game/level/ImportedLevel.h"
 #include "game/party/AttackTargetId.h"
 #include "game/party/PlayerAttacks.h"
