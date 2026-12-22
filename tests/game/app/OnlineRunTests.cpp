@@ -29,7 +29,7 @@
 #include "game/context/GameServices.h"
 #include "game/level/LevelWorld.h"
 #include "game/online/TowerShopVisits.h"
-#include "game/rollback/RollbackInputs.h"
+#include "game/rollback/SessionInputs.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/play/PlayDialogueMediator.h"
 
