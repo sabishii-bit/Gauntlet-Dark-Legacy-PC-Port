@@ -57,7 +57,7 @@ struct Trip {
 TEST_CASE("Travel transfers only transient fields and appends new seats in seat order",
           "[native-online-play][travel-opening]") {
     Trip trip;
-    auto bytes = trip.encode();
+    const auto bytes = trip.encode();
     REQUIRE(bytes);
     trip.incumbents[0].slot = 24;
     trip.incumbents[0].save.gold = 9999;
@@ -159,34 +159,34 @@ TEST_CASE("Follower stream preserves four changing inputs per tick across packet
     EpochInputJournal copy;
     REQUIRE(history.open(trip.context.epoch, trip.context.owners));
     REQUIRE(copy.open(trip.context.epoch, trip.context.owners));
-    constexpr u64 end = MatchSession::kNativeAgreementPeriod;
-    for (u64 tick = 1; tick <= end; ++tick) {
+    constexpr u64 kEnd = MatchSession::kNativeAgreementPeriod;
+    for (u64 tick = 1; tick <= kEnd; ++tick) {
         JournalFrame row{};
-        for (u8 seat = 0; seat < row.size(); ++seat) {
+        for (usize seat = 0; seat < row.size(); ++seat) {
             auto& cmd = row[seat];
             cmd.epoch = trip.context.epoch;
-            cmd.seat = seat;
+            cmd.seat = static_cast<u8>(seat);
             cmd.grant = trip.context.grants[seat];
             cmd.tick = tick;
-            cmd.direction = {(tick + seat) % 2 ? -1.0f : 1.0f, 0.0f};
+            cmd.direction = {(tick + seat) % 2 != 0 ? -1.0f : 1.0f, 0.0f};
             cmd.magnitude = 1.0f;
         }
         REQUIRE(history.append(tick, row));
     }
     std::deque<FollowerPacket::Bytes> packets;
-    REQUIRE(FollowerPacket::frames(packets, history, 1, end));
+    REQUIRE(FollowerPacket::frames(packets, history, 1, kEnd));
     REQUIRE(packets.size() > 1);
     for (const auto& bytes : packets) {
         CHECK(bytes.size() + 4 <= PacketTransport::kMaxPacketBytes);
-        auto chunk = FollowerPacket::decode(bytes);
+        const auto chunk = FollowerPacket::decode(bytes);
         REQUIRE(chunk);
         CHECK(chunk->tick == copy.through() + 1);
         CHECK(chunk->kind == FollowerPacket::Kind::Frames);
         REQUIRE(FollowerPacket::append(copy, chunk->body));
         CHECK_FALSE(FollowerPacket::append(copy, chunk->body));
     }
-    REQUIRE(copy.through() == end);
-    for (u64 tick = 1; tick <= end; ++tick) {
+    REQUIRE(copy.through() == kEnd);
+    for (u64 tick = 1; tick <= kEnd; ++tick) {
         const auto actual = copy.frame(tick);
         const auto expected = history.frame(tick);
         REQUIRE(actual);

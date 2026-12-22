@@ -97,7 +97,7 @@ void OnlineSession::abandonJoin(const std::string& endpoint) {
 }
 
 bool OnlineSession::joiningStage() const {
-    return m_joinEpoch && m_match.context().epoch == m_joinEpoch;
+    return m_joinEpoch != 0 && m_match.context().epoch == m_joinEpoch;
 }
 
 std::span<const u8> OnlineSession::joiningOpening() const {
@@ -213,7 +213,7 @@ bool OnlineSession::joinMessage(Connection connection, const std::string& endpoi
     }
     const auto& next = packet->context;
     const auto peer = next.owners[m_seats.front()];
-    for (u8 seat = 0; seat < next.owners.size(); ++seat) {
+    for (usize seat = 0; seat < next.owners.size(); ++seat) {
         if ((next.owners[seat] == peer) != (std::ranges::find(m_seats, seat) != m_seats.end())) {
             return false;
         }
@@ -257,7 +257,7 @@ bool OnlineSession::advanceJoins(f64 seconds) {
             m_partyEpoch = current.epoch;
         }
     }
-    if (!m_host && m_phase == Phase::Active && current.epoch) {
+    if (!m_host && m_phase == Phase::Active && current.epoch != 0) {
         for (const auto& row : m_room->members) {
             const auto link = m_links.find(row.endpointId);
             if (row.state == RoomRosterState::Playing && row.endpointId != m_room->hostEndpointId &&
@@ -267,7 +267,7 @@ bool OnlineSession::advanceJoins(f64 seconds) {
         }
     }
     if ((m_host && m_phase != Phase::Active) ||
-        (!m_host && (m_phase != Phase::Waiting || m_joinEpoch))) {
+        (!m_host && (m_phase != Phase::Waiting || m_joinEpoch != 0))) {
         return true;
     }
     for (const auto& row : m_room->members) {
@@ -371,7 +371,7 @@ bool OnlineSession::prepareMembers(u32 scene, const MatchParty& profiles,
         out.writeU32(kJoinOpening);
         out.writeU8(kVersion);
         out.writeBytes(opening);
-        if (!peer || !m_match.admitPeer(peer, link->second, std::move(bytes))) {
+        if (peer == 0 || !m_match.admitPeer(peer, link->second, std::move(bytes))) {
             continue;
         }
         for (const auto seat : row.seats) {
@@ -446,7 +446,7 @@ bool OnlineSession::sendFeed(Connection connection, std::span<const u8> payload)
 }
 
 bool OnlineSession::reportProgress(f32 progress, std::span<const u8> payload) {
-    if (m_host || !m_room || m_phase != Phase::Waiting || m_joinEpoch) {
+    if (m_host || !m_room || m_phase != Phase::Waiting || m_joinEpoch != 0) {
         return false;
     }
     m_joinProgress = std::clamp(progress, 0.f, 1.f);

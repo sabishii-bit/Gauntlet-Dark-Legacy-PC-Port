@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 
 #include <lz4.h>
 
@@ -16,7 +17,7 @@ constexpr usize kMaxBody = kMaxPayload - kHeader;
 }
 
 FollowerPacket::Bytes FollowerPacket::encode() const {
-    if (!epoch || body.size() > kMaxBody || tick > EpochInputJournal::kMaxFrames) {
+    if (epoch == 0 || body.size() > kMaxBody || tick > EpochInputJournal::kMaxFrames) {
         return {};
     }
     Bytes bytes;
@@ -28,7 +29,7 @@ FollowerPacket::Bytes FollowerPacket::encode() const {
     if (body.size() > 48) {
         std::array<char, kMaxBody> dest{};
         const auto size =
-            LZ4_compress_default(reinterpret_cast<const char*>(body.data()), dest.data(),
+            LZ4_compress_default(std::bit_cast<const char*>(body.data()), dest.data(),
                                  static_cast<int>(body.size()), static_cast<int>(dest.size()));
         if (size > 0 && static_cast<usize>(size) < body.size()) {
             bytes.insert(bytes.end(), dest.begin(), dest.begin() + size);
@@ -54,14 +55,14 @@ std::optional<FollowerPacket> FollowerPacket::decode(std::span<const u8> bytes) 
         length < in.remaining()) {
         return {};
     }
-    auto payload = bytes.subspan(kHeader);
+    const auto payload = bytes.subspan(kHeader);
     if (length == payload.size()) {
         result.body.assign(payload.begin(), payload.end());
     } else {
         result.body.resize(length);
         if (payload.empty() ||
-            LZ4_decompress_safe(reinterpret_cast<const char*>(payload.data()),
-                                reinterpret_cast<char*>(result.body.data()),
+            LZ4_decompress_safe(std::bit_cast<const char*>(payload.data()),
+                                std::bit_cast<char*>(result.body.data()),
                                 static_cast<int>(payload.size()),
                                 static_cast<int>(length)) != static_cast<int>(length)) {
             return {};
@@ -96,7 +97,7 @@ bool FollowerPacket::frames(std::deque<Bytes>& queue, const EpochInputJournal& j
     if (first > through || through - first >= MatchSession::kNativeAgreementPeriod) {
         return false;
     }
-    auto chunks = JournalPacket::chunks(journal, first, through, false);
+    const auto chunks = JournalPacket::chunks(journal, first, through, false);
     for (const auto& chunk : chunks) {
         auto bytes = JournalPacket::encode(chunk);
         if (!bytes || bytes->size() > kMaxBody) {

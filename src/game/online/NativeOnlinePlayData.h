@@ -97,7 +97,7 @@ struct NativeOnlinePlay::Data {
         u8 misses = 0;
         PeerSet dropped;
         std::deque<Packet::Bytes> queued;
-        Clock::time_point updated{}, eligible{};
+        Clock::time_point updated, eligible;
         f64 budget = 0;
         bool fill(const Level& source, const MatchSession& match);
         bool receive(const Packet& packet, const Level& source);
@@ -116,7 +116,7 @@ struct NativeOnlinePlay::Data {
     std::optional<Follower> follower;
     Links followLinks;
     std::map<Connection, Feed> feeds;
-    Clock::time_point verdictDeadline{};
+    Clock::time_point verdictDeadline;
     bool requested = false;
     bool serveFollowers();
     bool pressRegroup();

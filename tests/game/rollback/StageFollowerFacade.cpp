@@ -81,7 +81,8 @@ void advanceJournal(Driver& driver, const EpochInputJournal& journal, u32 adoptT
                     const std::function<void(u64)>& observe, Status expectedLast,
                     ReplayMeasurements& measurements) {
     const auto through = journal.through();
-    ensure(through && driver.nextTick() == 1, "Follower needs an opening and a non-empty journal");
+    ensure(through != 0 && driver.nextTick() == 1,
+           "Follower needs an opening and a non-empty journal");
     const auto window = adoptTicks == 0 ? through : adoptTicks;
     measurements.advances.reserve(static_cast<usize>(through));
     for (u64 from = 1; from <= through; from += window) {
@@ -92,7 +93,7 @@ void advanceJournal(Driver& driver, const EpochInputJournal& journal, u32 adoptT
             std::array<InputCommand, InputCommand::kSeats> commands;
             usize count = 0;
             for (usize seat = 0; seat < frame.size(); ++seat) {
-                if (journal.owners()[seat]) {
+                if (journal.owners()[seat] != 0) {
                     commands[count++] = frame[seat];
                 }
             }
@@ -201,7 +202,7 @@ void StageFollowerFacade::replay(RenderDevice& device, const GameServices& servi
     ensure(context.owners == journal.owners(), "Replay needs a lone host");
     const auto first = *journal.frame(1);
     for (usize i = 0; i < context.owners.size(); ++i) {
-        if (context.owners[i]) {
+        if (context.owners[i] != 0) {
             context.grants[i] = first[i].grant;
         }
     }
@@ -225,7 +226,7 @@ Json StageFollowerFacade::follow(RenderDevice& device, const GameServices& servi
                options.verifyEvery > 0 && options.window > 0,
            "Incompatible stage record");
     const auto ticks = record.at("ticks").get<u64>();
-    ensure(ticks && ticks <= EpochInputJournal::kMaxFrames, "Invalid stage duration");
+    ensure(ticks != 0 && ticks <= EpochInputJournal::kMaxFrames, "Invalid stage duration");
     const auto serialized = readFile(dir / "opening.json");
     ensure(record.at("opening_sha256").get<std::string>() == checksum(serialized),
            "Recorded stage opening changed");
@@ -276,7 +277,7 @@ Json StageFollowerFacade::follow(RenderDevice& device, const GameServices& servi
     const auto path = options.report.empty() || options.rows ? dir / "follow.json" : options.report;
     ensure(!std::filesystem::exists(path), "Follower report exists; choose another path");
     writeTextFile(path, report.dump(2));
-    ensure(!timings.differentLive && !timings.differentSaved,
+    ensure(timings.differentLive == 0 && timings.differentSaved == 0,
            "Replay did not match the host; see " + path.string());
     return report;
 }

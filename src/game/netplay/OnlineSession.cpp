@@ -102,7 +102,7 @@ const OnlineSession::NativeContract* OnlineSession::nativeContract() const {
     return m_native && m_native->contract ? &*m_native->contract : nullptr;
 }
 bool OnlineSession::nativeSetupPending() const {
-    return m_phase == Phase::Starting && party() && nativeContract() != nullptr &&
+    return m_phase == Phase::Starting && party() != nullptr && nativeContract() != nullptr &&
            m_native->localSetup.empty();
 }
 std::string_view OnlineSession::confirmedNativeSetup() const {
@@ -231,7 +231,7 @@ bool OnlineSession::advanceNativeBootstrap() {
         auto initial = *m_room;
         std::erase_if(initial.members,
                       [](const auto& row) { return row.state == RoomRosterState::Joining; });
-        if (!m_native->startRevision) {
+        if (m_native->startRevision == 0) {
             m_native->startRevision = initial.revision;
         }
         initial.revision = m_native->startRevision;
@@ -470,7 +470,7 @@ bool OnlineSession::admit(RoomSnapshot room, const std::string& endpointId) {
     const bool starting = room.started && (!m_room || !m_room->started);
     if ((starting || !room.started) && local->state == RoomRosterState::Joining) {
         m_phase = Phase::Waiting;
-    } else if (starting && m_native && m_room && !m_native->startRevision) {
+    } else if (starting && m_native && m_room && m_native->startRevision == 0) {
         auto active = room;
         std::erase_if(active.members,
                       [](const auto& row) { return row.state == RoomRosterState::Joining; });
@@ -629,7 +629,7 @@ void OnlineSession::event(const PacketTransport::Event& event) {
     }
     if (event.bytes.size() >= 4 && readU32LE(event.bytes, 0) == kFollow) {
         if (m_native &&
-            (m_host ? joiningLink(link->first) : (m_phase == Phase::Waiting && !m_joinEpoch))) {
+            (m_host ? joiningLink(link->first) : (m_phase == Phase::Waiting && m_joinEpoch == 0))) {
             const auto join = m_native->joins.find(event.connection);
             if (join != m_native->joins.end() && join->second.committed && event.bytes.size() > 4 &&
                 event.bytes.size() <= PacketTransport::kMaxPacketBytes) {
@@ -654,7 +654,7 @@ void OnlineSession::event(const PacketTransport::Event& event) {
         }
         return;
     }
-    if (!m_host && m_phase == Phase::Waiting && !m_joinEpoch) {
+    if (!m_host && m_phase == Phase::Waiting && m_joinEpoch == 0) {
         if (!m_native && m_earlyParty.size() < 2 && nativePacket(event.bytes)) {
             m_earlyParty.push_back(event);
         } else if (!joinMessage(event.connection, link->first, event.bytes)) {

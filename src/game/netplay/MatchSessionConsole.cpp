@@ -43,7 +43,7 @@ bool MatchSession::consoleReady() const {
            !m_resync && !m_pendingNativeContext && !m_nativeTerminal;
 }
 bool MatchSession::syncConsole() {
-    if (!m_consoleRevision || m_entering.empty()) {
+    if (m_consoleRevision == 0 || m_entering.empty()) {
         return true;
     }
     if (m_controls.size() + m_entering.count() > kControlBudget) {

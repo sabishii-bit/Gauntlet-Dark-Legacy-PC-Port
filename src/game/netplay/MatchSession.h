@@ -328,7 +328,7 @@ private:
     std::array<PacketTransport::Connection, 5> m_nextDirect{};
     PeerSet m_entering;
     struct RetiredLink {
-        PacketTransport::Connection connection;
+        PacketTransport::Connection connection = 0;
         std::optional<Time> since;
         std::deque<std::vector<u8>> pending;
     };

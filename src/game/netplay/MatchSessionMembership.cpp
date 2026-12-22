@@ -15,7 +15,7 @@ u8 LeadChoiceStrategy::choose(const MatchOwners& owners, std::span<const MatchLi
             continue;
         }
         const auto link = std::ranges::find(links, peer, &MatchLink::peer);
-        const auto statistics = link != links.end() && link->connection
+        const auto statistics = link != links.end() && link->connection != 0
                                     ? transport.statistics(link->connection)
                                     : std::nullopt;
         lead = std::max(lead, RollbackInputs::leadForPing(statistics ? statistics->pingMs : -1));
@@ -82,7 +82,7 @@ bool MatchSession::adoptDirect(u8 peer, PacketTransport::Connection connection) 
     if (m_direct[peer] == connection || m_nextDirect[peer] == connection) {
         return true;
     }
-    if (m_direct[peer] || m_nextDirect[peer] || directPeerOf(connection) ||
+    if (m_direct[peer] != 0 || m_nextDirect[peer] != 0 || directPeerOf(connection) != 0 ||
         std::ranges::find(m_nextDirect, connection) != m_nextDirect.end()) {
         return false;
     }

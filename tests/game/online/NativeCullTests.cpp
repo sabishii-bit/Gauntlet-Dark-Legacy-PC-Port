@@ -55,8 +55,8 @@ TEST_CASE("A mid-charge departure is reversible and keeps the opening world's po
     PlayScene::Inputs controls{};
     controls[1].chargePressed = true;
     const u64 tick = play.simulatedTick() + 1;
-    constexpr f64 step = 1.0 / 60.0;
-    REQUIRE(scene.recordStep(room.epoch(), tick, step, controls).outcome == PlayOutcome::Running);
+    constexpr f64 kStep = 1.0 / 60.0;
+    REQUIRE(scene.recordStep(room.epoch(), tick, kStep, controls).outcome == PlayOutcome::Running);
     REQUIRE(guest.figure->animator().shoving());
     auto saved = std::make_unique<PlayScene::LocalSnapshot>();
     REQUIRE(scene.saveLocal(*saved));
@@ -66,7 +66,7 @@ TEST_CASE("A mid-charge departure is reversible and keeps the opening world's po
     CHECK_FALSE(scene.cull(3));
     REQUIRE(scene.cull(1));
     REQUIRE(scene.cull(1));
-    REQUIRE(scene.recordStep(room.epoch(), tick + 1, step, {}).outcome == PlayOutcome::Running);
+    REQUIRE(scene.recordStep(room.epoch(), tick + 1, kStep, {}).outcome == PlayOutcome::Running);
     REQUIRE(scene.party().size() == 1);
     CHECK(guest.departed);
     CHECK(guest.actor.position() == position);

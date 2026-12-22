@@ -467,7 +467,7 @@ const NativePlaySetup* NativeOnlinePlay::setup() const {
 }
 
 void NativeOnlinePlay::render(RenderDevice& device, const Mat4& projection, f32 width, f32 height,
-                              f64, f32 frameBlend) {
+                              [[maybe_unused]] f64 seconds, f32 frameBlend) {
     auto& data = *m_data;
     if (data.phase == Phase::Closed || data.phase == Phase::Failed) {
         return;

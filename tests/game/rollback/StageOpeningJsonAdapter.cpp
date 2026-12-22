@@ -32,10 +32,10 @@ std::string encodeProfile(const CharacterSave& save) {
     auto profile = CharacterProfile::capture(save);
     check(profile.has_value());
     profile->progress.gold = save.progress().gold;
-    auto packet = CharacterProfilePacket::encode(*profile);
+    const auto packet = CharacterProfilePacket::encode(*profile);
     check(packet.has_value());
     std::string hex;
-    for (u8 byte : *packet) {
+    for (const u8 byte : *packet) {
         hex += kHex[byte >> 4];
         hex += kHex[byte & 15];
     }
@@ -49,10 +49,10 @@ CharacterSave decodeProfile(std::string_view hex) {
     for (usize i = 0; i < hex.size(); i += 2) {
         const auto high = kHex.find(hex[i]);
         const auto low = kHex.find(hex[i + 1]);
-        check(high != kHex.npos && low != kHex.npos);
+        check(high != std::string_view::npos && low != std::string_view::npos);
         packet.push_back(static_cast<u8>(high * 16 + low));
     }
-    auto profile = CharacterProfilePacket::decode(packet);
+    const auto profile = CharacterProfilePacket::decode(packet);
     check(profile.has_value());
     return profile->gameplayCopy();
 }
@@ -164,7 +164,7 @@ PlayOptions optionsOf(const Json& data) {
 }
 
 std::string StageOpeningJsonAdapter::encode(const LevelCatalog& catalog, const Opening& opening) {
-    auto id = NativeOnlinePlay::sceneId(catalog, opening.stage);
+    const auto id = NativeOnlinePlay::sceneId(catalog, opening.stage);
     check(id && !opening.members.empty() && opening.members.size() <= PlayOptions::kSeats);
     Json members = Json::array();
     for (const auto& member : opening.members) {
@@ -182,7 +182,7 @@ StageOpeningJsonAdapter::Opening StageOpeningJsonAdapter::decode(const LevelCata
                                                                  std::string_view bytes) {
     const auto data = Json::parse(bytes);
     check(data.at("schema") == 1);
-    auto stage = NativeOnlinePlay::levelOf(catalog, data.at("scene").get<u32>());
+    const auto stage = NativeOnlinePlay::levelOf(catalog, data.at("scene").get<u32>());
     check(stage.has_value());
     Opening opening;
     opening.stage = *stage;
@@ -190,8 +190,8 @@ StageOpeningJsonAdapter::Opening StageOpeningJsonAdapter::decode(const LevelCata
     check(members.is_array() && !members.empty() && members.size() <= PlayOptions::kSeats);
     std::array<bool, PlayOptions::kSeats> used{};
     for (const auto& node : members) {
-        auto& member = opening.members.emplace_back(memberOf(node));
-        auto seat = static_cast<usize>(member.player);
+        const auto& member = opening.members.emplace_back(memberOf(node));
+        const auto seat = static_cast<usize>(member.player);
         check(seat < used.size() && !used[seat]);
         used[seat] = true;
     }

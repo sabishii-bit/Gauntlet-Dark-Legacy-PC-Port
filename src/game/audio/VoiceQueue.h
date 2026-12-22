@@ -64,8 +64,8 @@ private:
     SoundHandle m_tail = kNoSound;
     std::vector<SoundCueToken> m_cancellations;
     struct NamedLine {
-        usize index;
-        s32 seat;
+        usize index = 0;
+        s32 seat = -1;
         SoundCueToken cue;
         SoundCueToken previous;
         template <class Visitor>

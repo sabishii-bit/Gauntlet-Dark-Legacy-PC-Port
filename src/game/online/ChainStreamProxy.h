@@ -23,7 +23,7 @@ private:
         u64 epoch = 0;
         u64 next = 1;
         u64 through = 0;
-        MatchSession::Time updated{};
+        MatchSession::Time updated;
         f64 budget = 0;
         std::deque<JournalPacket::Chunk> ready;
         std::vector<JournalPacket::Chunk> tail;

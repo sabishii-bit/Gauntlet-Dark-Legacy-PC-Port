@@ -22,12 +22,13 @@ bool NativeOnlinePlay::Data::Follower::accept(Data& data, const Packet& packet) 
             return false;
         }
         ByteReader in(packet.body);
-        auto start = MatchControlPacket::decode(in.readBytes(MatchControlPacket::kBytes));
+        const auto start = MatchControlPacket::decode(in.readBytes(MatchControlPacket::kBytes));
         if (!start || start->kind != MatchControlKind::Prepare ||
             start->context.epoch != packet.epoch) {
             return false;
         }
-        auto destination = NativeOnlinePlay::levelOf(*data.services.levels, start->context.scene);
+        const auto destination =
+            NativeOnlinePlay::levelOf(*data.services.levels, start->context.scene);
         if (!destination || destination->isSecret()) {
             return false;
         }
@@ -141,7 +142,7 @@ bool NativeOnlinePlay::Data::Follower::begin(Data& data) {
             if (seat >= context.owners.size() || context.owners[seat] < 2 || seen.contains(seat)) {
                 return false;
             }
-            auto profile = CharacterProfilePacket::decode(in.readBytes(in.readU16()));
+            const auto profile = CharacterProfilePacket::decode(in.readBytes(in.readU16()));
             if (!profile || !profile->valid()) {
                 return false;
             }
@@ -179,7 +180,7 @@ bool NativeOnlinePlay::Data::Follower::begin(Data& data) {
                                                 context.challengeWon};
             stage.resumed->execute(stage.scene, data.setup->stopTimeTotal());
         } else {
-            MatchParty profiles =
+            const auto profiles =
                 Data::profilesOf(record->members, context.owners).value_or(MatchParty{});
             const auto& contract = *data.session->nativeContract();
             const auto& rules = contract.rules;
@@ -213,14 +214,15 @@ bool NativeOnlinePlay::Data::Follower::begin(Data& data) {
 }
 
 bool NativeOnlinePlay::Data::Follower::advance(Data& data) {
-    if (!context.epoch || !journal.opened() || acknowledged || !through) {
+    if (context.epoch == 0 || !journal.opened() || acknowledged || through == 0) {
         return true;
     }
     auto& stage = *data.level;
     auto& part = stage.chain.active;
     auto& driver = stage.driver;
     if (driver.confirmedTick() < through) {
-        auto result = driver.follow(journal, through, 120, checks, std::chrono::milliseconds{12});
+        const auto result =
+            driver.follow(journal, through, 120, checks, std::chrono::milliseconds{12});
         if (result.status == NativeRollbackDriver::Status::Failed) {
             log::error("Native follower diverged at epoch {} tick {} (failure {})", context.epoch,
                        driver.nextTick(), static_cast<u32>(driver.failure()));
@@ -276,8 +278,8 @@ bool NativeOnlinePlay::follow(RenderDevice& device, const GameServices& services
     }
     auto& follower = *data.follower;
     try {
-        for (auto& event : session.takeFeed()) {
-            auto packet = Data::Packet::decode(event.bytes);
+        for (const auto& event : session.takeFeed()) {
+            const auto packet = Data::Packet::decode(event.bytes);
             if (!packet || !follower.accept(data, *packet)) {
                 log::error("Native follower refused packet at epoch {} through {}",
                            follower.context.epoch, follower.through);

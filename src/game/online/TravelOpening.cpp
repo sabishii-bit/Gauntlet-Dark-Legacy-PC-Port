@@ -148,7 +148,7 @@ std::optional<std::vector<u8>> TravelOpening::record(const MatchContext& context
     if (!context.valid() || (count && (*count < 1 || *count > 4))) {
         return {};
     }
-    auto transient =
+    const auto transient =
         encode(context.epoch, context.scene, opening.members, options, opening.stopTimeTotal);
     if (!transient) {
         return {};
@@ -159,7 +159,7 @@ std::optional<std::vector<u8>> TravelOpening::record(const MatchContext& context
     out.writeU8(gateway ? 1 : 0);
     out.writeU8(static_cast<u8>(count.value_or(0)));
     for (usize seat = 0; seat < context.owners.size(); ++seat) {
-        if (!context.owners[seat]) {
+        if (context.owners[seat] == 0) {
             continue;
         }
         const auto member =
@@ -195,7 +195,7 @@ std::optional<StageOpeningBuilder::Opening> TravelOpening::replay(std::span<cons
         }
         MatchParty profiles;
         for (usize seat = 0; seat < context.owners.size(); ++seat) {
-            if (context.owners[seat]) {
+            if (context.owners[seat] != 0) {
                 profiles[seat] = CharacterProfilePacket::decode(in.readBytes(in.readU16()));
                 if (!profiles[seat]) {
                     return {};
@@ -204,9 +204,10 @@ std::optional<StageOpeningBuilder::Opening> TravelOpening::replay(std::span<cons
         }
         auto result = decode(in.readBytes(in.remaining()), context, 0, level, profiles);
         if (result) {
-            result->options.welcome = welcome ? std::optional<bool>{welcome == 2} : std::nullopt;
+            result->options.welcome =
+                welcome != 0 ? std::optional<bool>{welcome == 2} : std::nullopt;
             result->options.gatewayScroll = gateway != 0;
-            if (count) {
+            if (count != 0) {
                 result->options.partyCount = count;
             }
         }
@@ -239,8 +240,8 @@ std::optional<StageOpeningBuilder::Opening>
 TravelOpening::decode(std::span<const u8> bytes, const MatchContext& context, u8 joiningPeer,
                       const LevelRef& level, const MatchParty& profiles) {
     if (bytes.size() > kMaxBytes || level.isSecret() || !context.valid() ||
-        (joiningPeer && (context.transition != MatchTransition::Travel || joiningPeer <= 1 ||
-                         !MatchContext::belongs(context.owners, joiningPeer)))) {
+        (joiningPeer != 0 && (context.transition != MatchTransition::Travel || joiningPeer <= 1 ||
+                              !MatchContext::belongs(context.owners, joiningPeer)))) {
         return std::nullopt;
     }
     for (usize seat = 0; seat < profiles.size(); ++seat) {
@@ -293,7 +294,7 @@ TravelOpening::decode(std::span<const u8> bytes, const MatchContext& context, u8
             result.members.push_back(std::move(member));
         }
         if (!reader.atEnd() ||
-            !seen.includes(MatchContext::seatsOf(context.owners, joiningPeer ? 1 : 0)) ||
+            !seen.includes(MatchContext::seatsOf(context.owners, joiningPeer != 0 ? 1 : 0)) ||
             !appendArrivals(result.members, profiles)) {
             return std::nullopt;
         }

@@ -404,7 +404,7 @@ struct NativeRollbackDriver::Data {
                     const ConfirmedDigest* check) {
         const u64 tick = inputs.tick();
         for (usize seat = 0; seat < context.owners.size(); ++seat) {
-            if (context.owners[seat] && !inputs.adoptActual(frame[seat])) {
+            if (context.owners[seat] != 0 && !inputs.adoptActual(frame[seat])) {
                 return fail(Failure::Input);
             }
         }
@@ -732,7 +732,7 @@ NativeRollbackDriver::CarryOver NativeRollbackDriver::regroupCarry() const {
     carry.owners = data.context.owners;
     const auto remember = [&](InputCommand command) {
         command.pressedButtons &= ~static_cast<u32>(CommandPress::Regroup);
-        if (command.hintTopic || command.pressedButtons) {
+        if (command.hintTopic != 0 || command.pressedButtons != 0) {
             carry.presses[command.seat].push_back(std::move(command));
         }
     };

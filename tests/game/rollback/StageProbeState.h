@@ -75,7 +75,7 @@ inline game::MatchContext matchFor(const game::LevelCatalog& catalog, const Open
     context.inputLead = 0;
     for (const auto& member : opening.members) {
         const auto seat = static_cast<usize>(member.player);
-        ensure(seat < context.owners.size() && !context.owners[seat], "Invalid stage seating");
+        ensure(seat < context.owners.size() && context.owners[seat] == 0, "Invalid stage seating");
         context.owners[seat] = 1;
         context.grants[seat] = 1;
     }
@@ -122,7 +122,7 @@ struct StageProbeState {
     }
 
     void render(RenderDevice& device, u64 tick, u32 every) {
-        if (every && tick % every == 0) {
+        if (every != 0 && tick % every == 0) {
             ensure(device.beginFrame(), "Headless frame refused");
             scene.render(device, glm::ortho(0.0f, 640.0f, 448.0f, 0.0f, -1.0f, 1.0f), 640, 448,
                          false, 0.5f);

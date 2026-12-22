@@ -145,8 +145,8 @@ TEST_CASE("A waiting guest joins only at a fresh Travel and carries the admitted
     auto profiles = *trio.host.party();
     REQUIRE(profiles[0]);
     profiles[0]->gold = 201;
-    constexpr std::array<u8, 4> opening{9, 8, 7, 6};
-    REQUIRE(trio.host.prepareTravel(2, profiles, false, opening));
+    constexpr std::array<u8, 4> kOpening{9, 8, 7, 6};
+    REQUIRE(trio.host.prepareTravel(2, profiles, false, kOpening));
     auto expected = profiles;
     for (usize i = 0; i < selected.size(); ++i) {
         expected[i + 2] = selected[i];
@@ -171,7 +171,7 @@ TEST_CASE("A waiting guest joins only at a fresh Travel and carries the admitted
     REQUIRE(trio.second.joiningStage());
     CHECK_FALSE(trio.first.joiningStage());
     CHECK_FALSE(trio.host.joiningStage());
-    CHECK(std::ranges::equal(trio.second.joiningOpening(), opening));
+    CHECK(std::ranges::equal(trio.second.joiningOpening(), kOpening));
     CHECK_FALSE(trio.second.confirmedNativeSetup().empty());
     const auto context = trio.host.match().context();
     CHECK(context.epoch == previous.epoch + 1);
@@ -266,8 +266,8 @@ TEST_CASE("Losing the new connection between Travel preparation and the opening 
     finish(trio, false);
     REQUIRE(trio.host.party());
     const auto profiles = *trio.host.party();
-    constexpr std::array<u8, 3> opening{4, 2, 1};
-    REQUIRE(trio.host.prepareTravel(2, profiles, false, opening));
+    constexpr std::array<u8, 3> kOpening{4, 2, 1};
+    REQUIRE(trio.host.prepareTravel(2, profiles, false, kOpening));
     trio.second.leave();
     trio.pump();
     INFO(trio.host.failureDetail());

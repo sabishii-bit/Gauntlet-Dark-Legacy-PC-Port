@@ -163,7 +163,7 @@ bool MatchSession::dropPeer(u8 peer, bool divergent) {
                                     {},
                                     notice.tick,
                                     notice.peers});
-    if (!packet || !m_links[peer]) {
+    if (!packet || m_links[peer] == 0) {
         return false;
     }
     retireLink(m_links[peer], std::move(*packet));
@@ -237,7 +237,7 @@ f64 MatchSession::quietSeconds(Time now) const {
 }
 bool MatchSession::disconnected(PacketTransport::Connection connection) {
     const auto peer = peerOf(connection);
-    const auto pending = std::ranges::find(m_admissions, connection);
+    const decltype(m_admissions)::iterator pending = std::ranges::find(m_admissions, connection);
     if (connection != 0 && pending != m_admissions.end()) {
         m_openings[static_cast<usize>(pending - m_admissions.begin())].clear();
         *pending = 0;

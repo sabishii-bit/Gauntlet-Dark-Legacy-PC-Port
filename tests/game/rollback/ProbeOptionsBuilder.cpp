@@ -158,10 +158,10 @@ ProbeOptions ProbeOptionsBuilder::parse(std::span<const std::string_view> args) 
             "Conflicting probe modes");
     require(!result.rows || stages, "Rows require --record or --follow");
     require(result.before.empty() || !result.record.empty(), "--before requires --record");
-    require(result.beforeTicks && result.beforeTicks <= EpochInputJournal::kMaxFrames,
+    require(result.beforeTicks != 0 && result.beforeTicks <= EpochInputJournal::kMaxFrames,
             "Invalid warmup ticks");
-    require(result.verifyEvery && result.verifyEvery <= EpochInputJournal::kMaxFrames &&
-                result.adoptTicks <= EpochInputJournal::kMaxFrames && result.window &&
+    require(result.verifyEvery != 0 && result.verifyEvery <= EpochInputJournal::kMaxFrames &&
+                result.adoptTicks <= EpochInputJournal::kMaxFrames && result.window != 0 &&
                 result.window <= EpochInputJournal::kMaxFrames,
             "Invalid replay interval");
     require(result.health > 0 && result.health <= 1'000'000, "Invalid initial health");

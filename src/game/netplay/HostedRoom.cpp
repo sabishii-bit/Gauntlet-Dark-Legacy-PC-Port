@@ -281,7 +281,7 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
                 const auto seats = reader.readU8();
                 if (ready > 1 || seats == 0 || seats > 4 ||
                     state > static_cast<u8>(RoomRosterState::Joining) ||
-                    (state != 0 && (i == 0 || ready))) {
+                    (state != 0 && (i == 0 || ready != 0))) {
                     disconnect(id);
                     return;
                 }

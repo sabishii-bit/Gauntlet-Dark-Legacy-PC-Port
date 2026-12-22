@@ -323,14 +323,14 @@ void MatchSession::flush(PacketTransport& transport, Time now) {
     PeerSet stalled;
     for (auto it = m_controls.begin(); it != m_controls.end();) {
         const auto peer = peerOf(it->connection);
-        if (peer && stalled.contains(peer)) {
+        if (peer != 0 && stalled.contains(peer)) {
             ++it;
             continue;
         }
         const auto result =
             transport.send(it->connection, it->bytes, PacketTransport::Delivery::Reliable);
         if (result == PacketTransport::SendResult::Congested) {
-            if (!host() || m_phase != Phase::Loading || !peer) {
+            if (!host() || m_phase != Phase::Loading || peer == 0) {
                 return;
             }
             stalled.insert(peer);
@@ -402,7 +402,7 @@ void MatchSession::flush(PacketTransport& transport, Time now) {
     PeerSet congested;
     for (auto it = m_journalDeliveries.begin(); it != m_journalDeliveries.end();) {
         const auto peer = peerOf(it->connection);
-        if (!peer) {
+        if (peer == 0) {
             it = m_journalDeliveries.erase(it);
             continue;
         }

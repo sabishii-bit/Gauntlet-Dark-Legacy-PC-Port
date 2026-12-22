@@ -50,7 +50,7 @@ bool OnlineParty::admitted(const OnlineSession& session) const {
         const auto& original = session.selections()[local];
         if (seat >= owners.size() || owners[seat] != match.localPeer() || member.player < 0 ||
             member.player >= static_cast<s32>(InputCommand::kSeats) ||
-            (local && m_local[local - 1].player >= member.player) ||
+            (local != 0 && m_local[local - 1].player >= member.player) ||
             original.name != member.save.name || original.character != member.save.character ||
             original.color != member.save.color) {
             return false;
@@ -72,7 +72,7 @@ std::optional<std::vector<PartyMember>> OnlineParty::members(const OnlineSession
     }
     std::vector<PartyMember> result;
     for (usize seat = 0; seat < owners.size(); ++seat) {
-        if (!owners[seat]) {
+        if (owners[seat] == 0) {
             continue;
         }
         const auto& profile = (*profiles)[seat];

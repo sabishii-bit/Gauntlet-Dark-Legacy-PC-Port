@@ -41,7 +41,7 @@ SessionInputs::Frame ProbeWorkloadFactory::frame(u32 tick) const {
         }
         if (m_mouse) {
             const auto angle = glm::radians(static_cast<f32>(2 * (tick % 180) + seat * 90) +
-                                            (tick % 2 ? 0.15f : -0.15f));
+                                            (tick % 2 != 0 ? 0.15f : -0.15f));
             input.aimDirection = Vec3{std::sin(angle), 0, -std::cos(angle)};
             input.freeMove = true;
         }
@@ -57,8 +57,9 @@ SessionInputs::Frame ProbeWorkloadFactory::frame(u32 tick) const {
 std::vector<InputCommand> ProbeWorkloadFactory::journal(u32 tick) const {
     const auto inputs = frame(tick);
     std::vector<InputCommand> commands;
-    for (u8 seat = 0; seat < m_players; ++seat) {
-        commands.push_back(SessionInputs::command(inputs[seat], 1, tick, 1, seat));
+    commands.reserve(m_players);
+    for (u32 seat = 0; seat < m_players; ++seat) {
+        commands.push_back(SessionInputs::command(inputs[seat], 1, tick, 1, static_cast<u8>(seat)));
     }
     return commands;
 }

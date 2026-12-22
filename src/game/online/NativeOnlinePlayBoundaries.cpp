@@ -58,7 +58,7 @@ bool NativeOnlinePlay::Data::Boundary::admit(
         cheats[seat] = {};
     }
     const auto* canonical = selectOwners(continuing);
-    return canonical && sameProfiles(*canonical, previous) &&
+    return canonical != nullptr && sameProfiles(*canonical, previous) &&
            TravelOpening::appendArrivals(members, received);
 }
 
@@ -81,7 +81,7 @@ bool NativeOnlinePlay::Data::prepareBoundary() {
     }
     if (next.transition == MatchTransition::Regroup) {
         for (const auto& player : level->scene.participants()) {
-            if (!player.departed && !owners[static_cast<usize>(player.actor.player())]) {
+            if (!player.departed && owners[static_cast<usize>(player.actor.player())] == 0) {
                 next.verified.clear();
                 break;
             }

@@ -89,7 +89,7 @@ void LoadTimingCommand::execute(const std::filesystem::path& assets,
     writeTextFile(
         report,
         Json{{"schema", 1}, {"headless", true}, {"loaded", loaded}, {"samples", rows}}.dump(2));
-    if (!loaded) {
+    if (loaded == 0) {
         throw std::runtime_error("No requested costume could be opened");
     }
 }

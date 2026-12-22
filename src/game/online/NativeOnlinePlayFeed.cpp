@@ -17,7 +17,7 @@ constexpr auto kGrouping = std::chrono::seconds{2};
 constexpr auto kRetry = std::chrono::seconds{5};
 constexpr u64 kNear = 90;
 constexpr usize kBurst = 8192;
-constexpr usize kRate = 128 * 1024;
+constexpr usize kRate = usize{128} * 1024;
 }
 
 bool NativeOnlinePlay::Data::Feed::fill(const Level& source, const MatchSession& match) {
@@ -82,7 +82,7 @@ bool NativeOnlinePlay::Data::Feed::fill(const Level& source, const MatchSession&
         out.writeU16(static_cast<u16>(opening->size()));
         queued.push_back(Packet{Kind::Segment, epoch, head, std::move(body)}.encode());
         for (usize offset = 0; offset < opening->size(); offset += Packet::kFragment) {
-            auto bytes = std::span{*opening}.subspan(
+            const auto bytes = std::span{*opening}.subspan(
                 offset, std::min(Packet::kFragment, opening->size() - offset));
             queued.push_back(
                 Packet{Kind::Opening, epoch, offset, {bytes.begin(), bytes.end()}}.encode());
@@ -112,7 +112,7 @@ bool NativeOnlinePlay::Data::Feed::fill(const Level& source, const MatchSession&
     const bool ends = part.terminal && head == part.terminal->tick;
     if (sent < limit) {
         const auto through = std::min((sent / kPeriod + 1) * kPeriod, limit);
-        if (through % kPeriod && !(ends && through == head)) {
+        if (through % kPeriod != 0 && (!ends || through != head)) {
             return true;
         }
         if (!Packet::frames(queued, journal, sent + 1, through)) {
@@ -164,19 +164,19 @@ bool NativeOnlinePlay::Data::serveFollowers() {
         level->chain.retained + level->driver.journal().through() > EpochInputJournal::kMaxFrames) {
         return true;
     }
-    auto packets = session->takeFeed();
+    const auto packets = session->takeFeed();
+    const auto firstEpoch =
+        level->chain.previous.empty() ? epoch : level->chain.previous.front().context.epoch;
     const auto now = Clock::now();
     for (const auto& peer : waiting) {
         auto& feed = feeds[peer.connection];
-        if (feed.epoch && feed.epoch < (level->chain.previous.empty()
-                                            ? epoch
-                                            : level->chain.previous.front().context.epoch)) {
+        if (feed.epoch != 0 && feed.epoch < firstEpoch) {
             feed = {};
         }
         feed.selected = peer.selected;
         for (const auto& event : packets) {
             if (event.connection == peer.connection) {
-                if (auto packet = Packet::decode(event.bytes)) {
+                if (const auto packet = Packet::decode(event.bytes)) {
                     feed.receive(*packet, *level);
                 }
             }
@@ -211,13 +211,13 @@ bool NativeOnlinePlay::Data::pressRegroup() {
     }
     const auto now = Clock::now();
     for (auto& [link, feed] : feeds) {
-        if (!feed.selected || feed.misses >= 2 || feed.epoch != epoch || !feed.acknowledged ||
+        if (!feed.selected || feed.misses >= 2 || feed.epoch != epoch || feed.acknowledged == 0 ||
             feed.acknowledged + kNear < level->driver.confirmedTick()) {
             feed.eligible = {};
             continue;
         }
         if (feed.eligible == Clock::time_point{}) {
-            auto profiles = session->joiningProfiles(link);
+            const auto profiles = session->joiningProfiles(link);
             if (!profiles) {
                 continue;
             }
@@ -232,7 +232,7 @@ bool NativeOnlinePlay::Data::pressRegroup() {
             }
             feed.eligible = now;
         }
-        if (now - feed.eligible >= (feed.misses ? kRetry : kGrouping)) {
+        if (now - feed.eligible >= (feed.misses != 0 ? kRetry : kGrouping)) {
             requested = true;
         }
     }
@@ -297,7 +297,7 @@ bool NativeOnlinePlay::Data::Level::changeParty(const MatchContext& context,
     for (const auto& player : scene.participants()) {
         const auto seat = player.actor.player();
         if (!player.departed &&
-            (!context.owners[static_cast<usize>(seat)] ||
+            (context.owners[static_cast<usize>(seat)] == 0 ||
              std::ranges::find(arrivals, seat, &PartyMember::player) != arrivals.end())) {
             scene.cull(seat);
         }
@@ -325,7 +325,7 @@ bool NativeOnlinePlay::Data::enterRegroup(const MatchParty& profiles) {
     std::vector<PartyMember> arrivals;
     auto members = level->scene.party();
     for (usize seat = 0; seat < before.size(); ++seat) {
-        if (!next.owners[seat]) {
+        if (next.owners[seat] == 0) {
             consoleCheats[seat] = {};
         } else if (next.owners[seat] != before[seat]) {
             if (!profiles[seat]) {
@@ -340,7 +340,7 @@ bool NativeOnlinePlay::Data::enterRegroup(const MatchParty& profiles) {
         }
     }
     std::erase_if(members, [&](const PartyMember& member) {
-        return !continuing[static_cast<usize>(member.player)];
+        return continuing[static_cast<usize>(member.player)] == 0;
     });
     const auto local = profilesOf(members, continuing);
     if (!local || !sameProfiles(*local, previous)) {

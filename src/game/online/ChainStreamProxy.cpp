@@ -53,8 +53,9 @@ bool ChainStreamProxy::serve(MatchSession& match, const MatchSession::Resync& pe
     if (journal.epoch() != match.context().epoch || pending.tick > journal.through()) {
         return false;
     }
-    for (u8 peer = 2; peer < m_streams.size(); ++peer) {
-        auto& stream = m_streams[peer];
+    for (usize index = 2; index < m_streams.size(); ++index) {
+        const auto peer = static_cast<u8>(index);
+        auto& stream = m_streams[index];
         if (!pending.peers.contains(peer)) {
             if (stream.epoch != 0) {
                 stream = {};
