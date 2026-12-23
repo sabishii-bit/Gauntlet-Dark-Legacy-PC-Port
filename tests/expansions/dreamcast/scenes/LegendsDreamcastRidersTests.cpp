@@ -47,21 +47,28 @@ TEST_CASE("Dreamcast B1 grounded containers and RUNEB1 stay on floors through Le
     const auto& scene = native->adapter();
     const auto* motion = scene.dreamcastWorldMotion();
     REQUIRE(motion);
-    // These are the exact selected object identities in the player's report,
-    // not guessed native placement indices (hidden chest variants add figures).
-    for (const s32 id : {16777217, 16777235, 16777247}) {
-        const auto object = native->object(id);
+    // Locate the reported barrel, chest and vent by their native placements.
+    // Hidden chest contents share the position and can shift console IDs.
+    for (const usize placement : {1U, 20U, 54U}) {
+        CAPTURE(placement);
+        const auto& placed = records.itemInstances.at(placement);
+        std::optional<ImportedWorldObject> object;
+        for (usize index = 0; index < scene.fixtureCount(); ++index) {
+            const auto id = LegendsSceneAdapter::kFixtureObjectBase + static_cast<s32>(index);
+            const auto figure = native->object(id);
+            if (figure && figure->visible &&
+                glm::length(Vec2{placed.position.x - figure->position.x,
+                                 placed.position.z - figure->position.z}) < .001f) {
+                REQUIRE_FALSE(object);
+                object = figure;
+            }
+        }
         REQUIRE(object);
-        INFO(id << ' ' << object->name << " at " << object->position.x << ',' << object->position.y
-                << ',' << object->position.z);
-        const auto placed = std::ranges::find_if(records.itemInstances, [&](const auto& item) {
-            return glm::length(Vec2{item.position.x - object->position.x,
-                                    item.position.z - object->position.z}) < .001f;
-        });
-        REQUIRE(placed != records.itemInstances.end());
-        const auto floor = world.collision().restingFloorAt(placed->position, 4, 10, 1);
+        INFO(object->id << ' ' << object->name << " at " << object->position.x << ','
+                        << object->position.y << ',' << object->position.z);
+        const auto floor = world.collision().restingFloorAt(placed.position, 4, 10, 1);
         REQUIRE(floor);
-        INFO("Authored Y " << placed->position.y << " floor Y " << floor->y);
+        INFO("Authored Y " << placed.position.y << " floor Y " << floor->y);
         CHECK(std::abs(object->position.y - (floor->y + .1f)) < .002f);
     }
     const auto rune = std::ranges::find(scene.pickups(), 144U, &LegendsPickup::nativeIndex);

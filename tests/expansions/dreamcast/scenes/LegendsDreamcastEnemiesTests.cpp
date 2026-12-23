@@ -193,22 +193,35 @@ TEST_CASE(
     test::FakeRenderDevice device;
     auto scene = LegendsSceneAdapter::load(device, LegendsPlatform::Dreamcast, directory, map, 1);
     REQUIRE(scene);
-    constexpr s32 kReported = 16777265;
-    const auto object = scene->fixtureObject(kReported);
-    REQUIRE(object);
-    REQUIRE(object->name == "GEN_TRO1L1");
-    const auto generator = std::ranges::find_if(scene->generators(), [&](const auto& candidate) {
-        return glm::length(Vec2{candidate.position.x - object->position.x,
-                                candidate.position.z - object->position.z}) < .001f;
-    });
-    REQUIRE(generator != scene->generators().end());
-    REQUIRE(generator->nativeIndex < native.itemInstances.size());
-    CHECK(native.itemInstances[generator->nativeIndex].params[0] == 1);
-    CHECK(generator->tier == 1);
-    CHECK(object->visible);
     auto species = loadLegendsDreamcastArchive(root / "monsters/tro");
     REQUIRE(species);
-    checkGeneratorArtwork(device, *scene, kReported, *species, "GEN_TRO1L1", 28, 32);
+    // All six solo TRO1 placements, including the reported hut (78). Console
+    // IDs shift when other fixtures, e.g. chest previews, add more figures.
+    for (const u32 placement : {66U, 72U, 73U, 78U, 81U, 90U}) {
+        CAPTURE(placement);
+        REQUIRE(placement < native.itemInstances.size());
+        const auto& hut = native.itemInstances[placement];
+        REQUIRE(hut.params[0] == 1);
+        const auto generator =
+            std::ranges::find(scene->generators(), placement, &ImportedGenerator::nativeIndex);
+        REQUIRE(generator != scene->generators().end());
+        CHECK(generator->tier == 1);
+        s32 selected = -1;
+        for (usize index = 0; index < scene->fixtureCount(); ++index) {
+            const auto id = LegendsSceneAdapter::kFixtureObjectBase + static_cast<s32>(index);
+            const auto object = scene->fixtureObject(id);
+            if (object && object->name.starts_with("GEN_TRO") &&
+                glm::length(Vec2{object->position.x - hut.position.x,
+                                 object->position.z - hut.position.z}) < .001f) {
+                REQUIRE(selected < 0);
+                REQUIRE(object->name == "GEN_TRO1L1");
+                CHECK(object->visible);
+                selected = id;
+            }
+        }
+        REQUIRE(selected >= 0);
+        checkGeneratorArtwork(device, *scene, selected, *species, "GEN_TRO1L1", 28, 32);
+    }
 }
 
 TEST_CASE("Dreamcast generator artwork falls back when its optional species bank is absent",
