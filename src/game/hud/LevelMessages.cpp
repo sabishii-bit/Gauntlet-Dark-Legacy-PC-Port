@@ -227,7 +227,7 @@ LevelMessages::Cues LevelMessages::step(s32 ticks, u32 accepted) {
     m_scroll.step(ticks, accepted);
     const bool stopVoice = (m_scroll.burning() && !wasBurning) || !m_scroll.active();
     if (stopVoice && !wasBurning) {
-        m_sim.waitForRelease |= accepted;
+        waitForRelease(accepted);
     }
     return {stopVoice,
             (m_presentation == nullptr || m_scroll.burning()) && stopVoice && !wasBurning};

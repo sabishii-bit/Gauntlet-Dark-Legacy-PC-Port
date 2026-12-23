@@ -202,6 +202,8 @@ function(gdl_add_expansion_game_sources target)
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/level/LegendsBlast.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/level/LegendsBossEruption.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/level/LegendsBossEruption.h"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/level/LegendsDebrisStrategy.cpp"
+        "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/level/LegendsDebrisStrategy.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/level/LegendsContainers.cpp"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/level/LegendsContainers.h"
         "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/n64/level/LegendsGates.cpp"

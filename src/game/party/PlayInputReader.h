@@ -32,7 +32,7 @@ public:
 
     /** Every input slot's controls from this update's devices; their gestures advance by
      * `seconds`. */
-    Frame read(const SceneInput& input, f64 seconds, const Aim& aim);
+    Frame read(const SceneInput& input, f64 seconds, const Aim& aim, s32 dialogueSlot = -1);
     /** Forgets the gestures under way; the cursor keeps whose it is. */
     void reset();
     /** The same for input slot `slot` alone; the other slots' gestures go on. */

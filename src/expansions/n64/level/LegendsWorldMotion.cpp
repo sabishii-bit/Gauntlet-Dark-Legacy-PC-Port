@@ -1,15 +1,40 @@
 #include "expansions/n64/level/LegendsWorldMotion.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <format>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
+#include "engine/core/Types.h"
+#include "engine/math/Mt19937.h"
+
 #include "expansions/n64/formats/LegendsN64Scene.h"
+#include "expansions/n64/level/LegendsPortals.h"
 
 namespace gdl::game {
+namespace {
+constexpr u32 kFallingPanel = 0x100;
+constexpr u32 kSinkingPanel = 0x400;
+constexpr u32 kDebrisMask = 0x700;
+constexpr u32 kShootable = 0x4000;
+constexpr u32 kCollapseSound = 0x6e;
+constexpr f32 kContactScale = 32;
+
+f32 panelParameter(std::string_view name, std::string_view marker, f32 fallback) {
+    const auto at = name.find(marker);
+    if (at == std::string_view::npos) {
+        return fallback;
+    }
+    const auto digits = name.substr(at + marker.size());
+    u16 value = 0;
+    const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), value);
+    return parsed.ec == std::errc{} ? static_cast<f32>(value) : fallback;
+}
+}
 
 LegendsWorldMotion::LegendsWorldMotion(const formats::LegendsMap& map,
                                        std::span<const formats::LegendsN64Switch> definitions,
@@ -17,6 +42,7 @@ LegendsWorldMotion::LegendsWorldMotion(const formats::LegendsMap& map,
     if (map.objects.size() > static_cast<usize>(std::numeric_limits<s32>::max())) {
         throw std::invalid_argument("Native motion object roster exceeds identity range");
     }
+    bindPanels(map.objects);
     for (const auto& object : map.objects) {
         m_objectParents.push_back(object.parent);
     }
@@ -96,9 +122,60 @@ LegendsWorldMotion::LegendsWorldMotion(const formats::LegendsMap& map,
     }
 }
 
+void LegendsWorldMotion::bindPanels(std::span<const formats::LegendsMapObject> objects) {
+    Mt19937 random{0x524f434bU};
+    for (usize i = 0; i < objects.size(); ++i) {
+        const auto& object = objects[i];
+        const auto kind = object.flags & kDebrisMask;
+        if ((kind != kFallingPanel && kind != kSinkingPanel) || (object.flags & kShootable) != 0) {
+            continue;
+        }
+        if (m_objectPanels.empty()) {
+            m_objectPanels.assign(objects.size(), -1);
+        }
+        const Vec3 anchor{object.transform[3]};
+        const auto motion = kind == kSinkingPanel ? LegendsDebrisStrategy::Motion::Sink
+                                                  : LegendsDebrisStrategy::Motion::Fall;
+        formats::LegendsN64Portal contact;
+        contact.radius = panelParameter(object.name, "_R", panelParameter(object.name, "_r", 12));
+        contact.height = contact.radius * 2;
+        contact.position = glm::trunc(anchor * kContactScale) / kContactScale;
+        contact.position.y += panelParameter(object.name, "_U", 0) - contact.radius;
+        m_objectPanels[i] = static_cast<s32>(m_panels.size());
+        m_panels.push_back({std::move(contact), LegendsDebrisStrategy{anchor, motion, random}});
+    }
+    m_falls.resize(m_panels.size());
+}
+
+void LegendsWorldMotion::touchPanels(std::span<const LegendsPortalVisitor> visitors) {
+    for (usize i = 0; i < m_panels.size(); ++i) {
+        auto& fall = m_falls[i];
+        const auto& panel = m_panels[i];
+        if (fall.age < 0 && std::ranges::any_of(visitors, [&](const auto& body) {
+                return touchesLegendsPortal(panel.contact, body);
+            })) {
+            fall = {0, 0};
+            m_soundEvents.push_back({kCollapseSound, panel.motion.anchor()});
+        }
+    }
+}
+
+void LegendsWorldMotion::capturePresentation() {
+    m_motion.capturePresentation();
+    for (auto& fall : m_falls) {
+        fall.previous = fall.age;
+    }
+}
+
 void LegendsWorldMotion::update(f32 seconds) {
     if (!std::isfinite(seconds) || seconds <= 0 || seconds > 10) {
         return;
+    }
+    for (auto& fall : m_falls) {
+        if (fall.age >= 0) {
+            fall.age =
+                std::min(LegendsDebrisStrategy::kLifetime, fall.age + static_cast<f64>(seconds));
+        }
     }
     std::vector<f32> before;
     before.reserve(m_motion.targets().size());
@@ -137,6 +214,7 @@ std::vector<LegendsSoundEvent> LegendsWorldMotion::takeSounds() {
 }
 
 void LegendsWorldMotion::touch(std::span<const LegendsPortalVisitor> visitors) {
+    touchPanels(visitors);
     std::vector<usize> supported;
     const auto addSupport = [&](s32 object) {
         if (object >= 0 && static_cast<usize>(object) < m_objectTargets.size() &&
@@ -239,7 +317,41 @@ f32 LegendsWorldMotion::opacity(usize object, f32 alpha) const {
     return opacity;
 }
 
+s32 LegendsWorldMotion::panelIndex(usize object) const {
+    return object < m_objectPanels.size() ? m_objectPanels[object] : -1;
+}
+
+bool LegendsWorldMotion::visible(usize object) const {
+    const s32 index = panelIndex(object);
+    return index < 0 || m_falls[static_cast<usize>(index)].age < LegendsDebrisStrategy::kLifetime;
+}
+
+Mat4 LegendsWorldMotion::transform(usize object, f32 alpha) const {
+    const auto placement = glm::translate(Mat4{1}, platformOffset(object, alpha));
+    const s32 index = panelIndex(object);
+    if (index < 0) {
+        return placement;
+    }
+    const auto i = static_cast<usize>(index);
+    const auto& fall = m_falls[i];
+    return fall.age < 0 ? placement
+                        : placement * m_panels[i].motion.transform(fall.age, fall.previous, alpha);
+}
+
 Vec3 LegendsWorldMotion::offset(usize object, f32 alpha) const {
+    auto result = platformOffset(object, alpha);
+    const s32 index = panelIndex(object);
+    if (index >= 0) {
+        const auto i = static_cast<usize>(index);
+        const auto& fall = m_falls[i];
+        if (fall.age >= 0) {
+            result.y += m_panels[i].motion.sample(fall.age, fall.previous, alpha).height;
+        }
+    }
+    return result;
+}
+
+Vec3 LegendsWorldMotion::platformOffset(usize object, f32 alpha) const {
     if (object >= m_objectTargets.size()) {
         return Vec3{0};
     }

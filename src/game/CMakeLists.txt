@@ -140,6 +140,8 @@ add_library(game STATIC
     shop/ShopLayout.cpp
     app/Gauntlet.h
     app/Gauntlet.cpp
+    app/GauntletInputAdapter.h
+    app/GauntletInputAdapter.cpp
     app/ImportedShop.cpp
     app/ImportedShop.h
     enemies/LevelOpponentsImported.cpp

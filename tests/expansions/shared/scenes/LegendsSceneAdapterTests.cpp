@@ -281,6 +281,75 @@ TEST_CASE("Dreamcast coin room icons return to the level on a corrected contact"
     CHECK_FALSE(scene->touchSecretIcons(party));
 }
 
+TEST_CASE("N64 Underworld scenery sinks once from the nearby path and replays after rewind",
+          "[legends][scene-adapter][netplay][legends-rewind][falling][assets]") {
+    const auto directory =
+        test::dataDirectory().parent_path() / "assets/n64/extracted/levels/hell1";
+    if (!std::filesystem::is_regular_file(directory / "worlds.wad")) {
+        SKIP("native N64 Legends extraction is not installed");
+    }
+    constexpr usize kSink = 126;
+    constexpr u32 kFallSound = 0x6e;
+    auto map = nativeMap(directory, LegendsPlatform::N64);
+    REQUIRE(map.objects.size() > kSink);
+    REQUIRE(map.objects[kSink].name == "ROCKSINK_R20#0");
+    test::FakeRenderDevice device;
+    auto scene = LegendsSceneAdapter::load(device, LegendsPlatform::N64, directory, map);
+    REQUIRE(scene);
+    const std::array outside{LegendsPortalVisitor{0, {-54, 10.2f, -9}, true, 1, 3}};
+    const std::array inside{LegendsPortalVisitor{0, {-48, 10.2f, -9}, true, 1, 3}};
+    const auto fallSounds = [&] {
+        return std::ranges::count(scene->takeSounds(), kFallSound, &LegendsSoundEvent::token);
+    };
+    scene->touchSwitches(outside);
+    CHECK(fallSounds() == 0);
+    REQUIRE(scene->worldObjectVisible(kSink));
+    CHECK(scene->worldObjectOffset(kSink) == Vec3{0});
+    const auto initial = fingerprint(*scene);
+    std::shared_ptr<LegendsSceneAdapter::Memento> before;
+    scene->saveLocal(before);
+    REQUIRE(before);
+    const auto advance = [&](s32 ticks) {
+        for (s32 tick = 0; tick < ticks; ++tick) {
+            scene->capturePresentation();
+            scene->update(1.0f / 60);
+            scene->touchSwitches(inside);
+        }
+    };
+    const auto approach = [&] {
+        scene->touchSwitches(inside);
+        CHECK(fallSounds() == 1);
+        CHECK(fingerprint(*scene) != initial);
+        advance(12);
+        CHECK(fallSounds() == 0);
+        REQUIRE(scene->worldObjectVisible(kSink));
+        const auto offset = scene->worldObjectOffset(kSink);
+        CHECK(offset.x == 0);
+        CHECK(offset.y < 0);
+        CHECK(offset.z == 0);
+        const auto halfway = scene->worldObjectOffset(kSink, .5f);
+        CHECK(halfway.y > offset.y);
+        CHECK(halfway.y < scene->worldObjectOffset(kSink, 0).y);
+        CHECK(Vec3{scene->worldObjectTransform(kSink, .5f)[3]} == halfway);
+        return fingerprint(*scene);
+    };
+    const auto falling = approach();
+    advance(180);
+    CHECK_FALSE(scene->worldObjectVisible(kSink));
+    CHECK(fallSounds() == 0);
+    const auto gone = fingerprint(*scene);
+    REQUIRE(scene->restoreLocal(*before));
+    CHECK(fingerprint(*scene) == initial);
+    CHECK(scene->worldObjectVisible(kSink));
+    CHECK(scene->worldObjectOffset(kSink) == Vec3{0});
+    CHECK(scene->takeSounds().empty());
+    CHECK(approach() == falling);
+    advance(180);
+    CHECK_FALSE(scene->worldObjectVisible(kSink));
+    CHECK(fallSounds() == 0);
+    CHECK(fingerprint(*scene) == gone);
+}
+
 TEST_CASE("N64 Tower restores the ceremony, scrolling textures and door across its unlock tick",
           "[legends][tower][scene-adapter][netplay][legends-rewind][assets]") {
     const auto root = test::dataDirectory().parent_path() / "assets/n64/extracted";

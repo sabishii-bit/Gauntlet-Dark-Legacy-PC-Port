@@ -77,6 +77,7 @@ public:
                     const StringTable* strings);
     /** Requests audio at the start/end of dismissal, never on ordinary page turns. */
     Cues step(s32 ticks, u32 accepted);
+    void waitForRelease(u32 seats) { m_sim.waitForRelease |= seats; }
     bool suppressButtons(u32 playerBit, bool released) {
         if (released) {
             m_sim.waitForRelease &= ~playerBit;

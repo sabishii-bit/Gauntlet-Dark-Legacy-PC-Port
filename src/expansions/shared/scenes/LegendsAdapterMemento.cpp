@@ -47,7 +47,8 @@ class LegendsAdapterMemento {
     using Eruption = LegendsBossEruption;
 
     LegendsLocalValues<LegendsWorldMotion, &LegendsWorldMotion::m_motion,
-                       &LegendsWorldMotion::m_supportingObjects, &LegendsWorldMotion::m_sounding>
+                       &LegendsWorldMotion::m_falls, &LegendsWorldMotion::m_supportingObjects,
+                       &LegendsWorldMotion::m_sounding>
         m_movement;
     LegendsLocalValues<LegendsScenery, &LegendsScenery::m_health, &LegendsScenery::m_flash>
         m_scenery;

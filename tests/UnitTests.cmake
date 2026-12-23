@@ -37,6 +37,7 @@ add_executable(tests
     expansions/n64/bosses/LegendsSkorneGameplayTests.cpp
     expansions/n64/bosses/LegendsHellGameplayTests.cpp
     expansions/n64/level/LegendsBossEruptionTests.cpp
+    expansions/n64/level/LegendsDebrisStrategyTests.cpp
     expansions/n64/formats/LegendsN64CritterTests.cpp
     expansions/n64/critters/LegendsCrittersTests.cpp
     expansions/n64/critters/LegendsBossKindsTests.cpp
@@ -201,6 +202,7 @@ add_executable(tests
     game/scenes/ConsoleTravelTests.cpp
     game/scenes/SceneDescriptionTests.cpp
     game/app/GameCursorTests.cpp
+    game/app/GauntletInputAdapterTests.cpp
     game/app/OnlinePauseGateTests.cpp
     game/scenes/PlaySceneRumbleTests.cpp
     game/scenes/PlaySceneMotionTests.cpp

@@ -266,9 +266,8 @@ public:
                m_bossEruption.offset(object, alpha);
     }
     Mat4 worldObjectTransform(usize object, f32 alpha = -1) const {
-        return (m_dreamcastMovement
-                    ? m_dreamcastMovement->transform(object, alpha)
-                    : glm::translate(Mat4{1}, m_worldMovement.offset(object, alpha))) *
+        return (m_dreamcastMovement ? m_dreamcastMovement->transform(object, alpha)
+                                    : m_worldMovement.transform(object, alpha)) *
                m_bossEruption.transform(object, alpha);
     }
     void bindCollision(WorldCollision& collision) const {

@@ -28,7 +28,6 @@
 #include "game/config/ControlProfiles.h"
 #include "game/enemies/Enemies.h"
 #include "game/hud/PeerLinkPanel.h"
-#include "game/party/PlayInputReader.h"
 #include "game/rollback/ConsoleAction.h"
 #include "game/scenes/ConsoleTravel.h"
 #include "game/tower/LevelBeaten.h"
@@ -49,33 +48,6 @@ constexpr auto kEverySlot = [] {
     admitted.fill(true);
     return admitted;
 }();
-
-/** Offline, an input slot's cursor turns the scene's player of the same number. */
-class OfflineAim final : public PlayInputReader::Aim {
-public:
-    explicit OfflineAim(const PlayScene& scene) : m_scene(scene) {}
-    std::optional<Vec3> toward(s32 inputSlot, Vec2 cursor) const override {
-        if (const auto* actor = m_scene.actor(inputSlot)) {
-            return m_scene.cursorAim(cursor, actor->position());
-        }
-        return std::nullopt;
-    }
-
-private:
-    const PlayScene& m_scene;
-};
-
-/** Online, an input slot's cursor turns the seat its device holds in the room's scene. */
-class OnlineAim final : public PlayInputReader::Aim {
-public:
-    explicit OnlineAim(const OnlineRun& run) : m_run(run) {}
-    std::optional<Vec3> toward(s32 inputSlot, Vec2 cursor) const override {
-        return m_run.cursorAim(inputSlot, cursor);
-    }
-
-private:
-    const OnlineRun& m_run;
-};
 
 } // namespace
 
@@ -1435,17 +1407,6 @@ std::vector<std::string> Gauntlet::levelDebugLines() const {
     }
     return LevelDebugOverlay::describe(*world, scene->participants(), scene->camera().localState(),
                                        enemiesAlive);
-}
-
-PlayScene::Inputs Gauntlet::readPlayInputs(f64 deltaSeconds, const SceneInput& sceneInput) {
-    if (!m_online) {
-        return m_playInput.read(sceneInput, deltaSeconds, OfflineAim{m_play->scene});
-    }
-    PlayScene::Inputs inputs = m_playInput.read(sceneInput, deltaSeconds, OnlineAim{*m_online});
-    for (s32 slot = 0; slot < PlayScene::kPlayerCount; ++slot) {
-        inputs[static_cast<usize>(slot)].consoleFlight = consoleFlight(slot, deltaSeconds, false);
-    }
-    return inputs;
 }
 
 void Gauntlet::renderScene(RenderDevice& device) {

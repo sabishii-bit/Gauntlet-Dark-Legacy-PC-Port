@@ -506,13 +506,18 @@ struct ResidentTower {
 
     /** Opens the scene offline or as online, with the party in play, until its resident's
      * menu is up, `step` an update. */
-    void talk(f64 step, bool offline, bool withGuest = false) {
+    void talk(f64 step, bool offline, bool withGuest = false, bool potions = false) {
         PlayOptions options;
         options.welcome = false;
         options.position = Vec3{0};
         std::vector party{PartyMember{0, CharacterSave{}}};
         if (withGuest) {
             party.push_back(PartyMember{1, CharacterSave{}});
+        }
+        if (potions) {
+            for (auto& member : party) {
+                member.save.progress().inventory.potions = {1, 4};
+            }
         }
         scene.close();
         REQUIRE(scene.open(device, context, world, party, options,
@@ -544,6 +549,40 @@ struct ResidentTower {
 };
 
 } // namespace
+
+TEST_CASE("imported Sumner dismissals fence a held potion until release only for the reader",
+          "[game][screens][gateways][hint-input][imported-play][assets]") {
+    const bool online = GENERATE(false, true);
+    constexpr f64 kStep = 1.0 / 60.0;
+    ResidentTower tower;
+    tower.talk(kStep, !online, true, true);
+    PlayScene& scene = tower.scene;
+    scene.setLiveHints(online);
+    REQUIRE(scene.hintScrollOwner() == 0);
+    auto closing = kBack;
+    closing[0].usePotion = true;
+    scene.update(kStep, closing);
+    PlayScene::Inputs held{};
+    held[0].usePotion = true;
+    held[1].usePotion = true;
+    for (s32 frame = 0; frame < 180; ++frame) {
+        scene.update(kStep, held);
+    }
+    REQUIRE_FALSE(scene.dialogue().hintMenu().active());
+    CHECK(tower.resident->dismissals == 1);
+    const auto potions = [&](s32 seat) {
+        return scene.actor(seat)->save().progress().inventory.potions.size();
+    };
+    CHECK(potions(0) == 2);
+    CHECK(potions(1) == 1);
+    scene.update(kStep, {});
+    for (s32 frame = 0; frame < 90; ++frame) {
+        scene.update(kStep, closing);
+        closing[0].menu.back = false;
+    }
+    CHECK(potions(0) == 1);
+    scene.close();
+}
 
 TEST_CASE("only the departing reader dismisses the imported tower resident",
           "[game][screens][gateways][imported-play][assets]") {

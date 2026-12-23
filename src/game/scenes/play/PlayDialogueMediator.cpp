@@ -327,6 +327,9 @@ void PlayDialogueMediator::updateImportedDialogue(const SessionInputs::Frame& in
     } else if (event.kind == HintMenuEvent::Kind::Left) {
         imported->dismissDialogue();
     }
+    if (command && !m_sumnerVisit.active() && !buttonsUp(*command)) {
+        m_messages.waitForRelease(1U << static_cast<u32>(owner));
+    }
 }
 
 void PlayDialogueMediator::loadMessages(RenderDevice& device, TextureSet& textures) {

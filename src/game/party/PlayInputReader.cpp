@@ -12,7 +12,8 @@
 
 namespace gdl::game {
 
-PlayInputReader::Frame PlayInputReader::read(const SceneInput& input, f64 seconds, const Aim& aim) {
+PlayInputReader::Frame PlayInputReader::read(const SceneInput& input, f64 seconds, const Aim& aim,
+                                             s32 dialogueSlot) {
     Frame frame{};
     for (s32 slot = 0; slot < static_cast<s32>(kInputSlots); ++slot) {
         const auto index = static_cast<usize>(slot);
@@ -28,6 +29,9 @@ PlayInputReader::Frame PlayInputReader::read(const SceneInput& input, f64 second
         }
         const PlayButtons buttons = m_buttons[index].read(
             input.devices(), bindings, source.keyboard, source.pad, static_cast<f32>(seconds));
+        if (slot == dialogueSlot) {
+            m_buttons[index].reset();
+        }
         in.attack = buttons.attack;
         in.usePotion = buttons.usePotion;
         in.throwPotion = buttons.throwPotion;

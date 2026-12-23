@@ -8,7 +8,7 @@ void LegendsSceneAdapter::bindN64Switch(RenderDevice& device,
     if (!definition.supported || idleFigure >= m_fixtures.size()) {
         return;
     }
-    SwitchPresentation binding{definition.nativeIndex, idleFigure};
+    SwitchPresentation binding{definition.nativeIndex, idleFigure, {}};
     binding.yaw = definition.yaw;
     binding.scale = definition.scale;
     // e0068118 suppresses the plate cue for invisible activation volumes.

@@ -1447,17 +1447,6 @@ Vec3 LegendsSceneAdapter::resolveMovement(const Vec3& from, const Vec3& to, f32 
     return result;
 }
 
-bool LegendsSceneAdapter::worldObjectVisible(usize object) const {
-    if (m_dreamcastTower && !m_dreamcastTower->visible(object)) {
-        return false;
-    }
-    if (const auto erupted = m_bossEruption.visible(object)) {
-        return *erupted && m_scenery.visible(object);
-    }
-    return m_scenery.visible(object) &&
-           (object >= m_hiddenWorldObjects.size() || !m_hiddenWorldObjects[object]);
-}
-
 LegendsSceneAdapter::TextureView LegendsSceneAdapter::texture(u32 slot) const {
     auto view = slot < m_worldViews.size() ? m_worldViews[slot] : TextureView{};
     const auto selectFrame = [&](const Texture* frame) {

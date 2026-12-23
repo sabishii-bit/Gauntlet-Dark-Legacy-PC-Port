@@ -247,6 +247,88 @@ TEST_CASE("one slot's reset forgets only that slot's tap", "[game][party][contro
     CHECK(frame[2].usePotion);
 }
 
+TEST_CASE("Sumner's Back button never primes the reader's tap, throw or shield gesture",
+          "[game][party][controls][hint-input]") {
+    GameConfig config;
+    config.menu.padBack = config.play.padUsePotion;
+    config.play.magicDoubleTapSeconds = 0.25f;
+    config.play.magicHoldSeconds = 0.25f;
+    Input input;
+    const SceneInput scene{input, config};
+    PlayInputReader reader;
+    const RecordingAim aim{Vec3{0.0f, 0.0f, 1.0f}};
+    const auto step = [&](bool down, s32 owner, f64 seconds) {
+        input.beginPoll();
+        const auto pad = down ? padHolding({PadButton::X}) : padHolding({});
+        input.setPad(1, pad);
+        input.setPad(2, pad);
+        return reader.read(scene, seconds, aim, owner);
+    };
+
+    const auto back = step(true, 1, kUpdate);
+    REQUIRE(back[1].menu.back);
+    CHECK_FALSE(back[1].usePotion);
+    SECTION("a tap is queued only for the other local player") {
+        step(false, -1, kUpdate);
+        const auto after = step(false, -1, 0.5);
+        CHECK_FALSE(after[1].usePotion);
+        CHECK(after[2].usePotion);
+    }
+    SECTION("a held Back cannot turn into a throw") {
+        const auto held = step(true, -1, 0.5);
+        CHECK_FALSE(held[1].throwPotion);
+        CHECK(held[2].throwPotion);
+    }
+    SECTION("a fresh tap is not the second half of a shield gesture") {
+        step(false, -1, kUpdate);
+        const auto again = step(true, -1, kUpdate);
+        CHECK_FALSE(again[1].shieldPotion);
+        CHECK(again[2].shieldPotion);
+        step(false, -1, kUpdate);
+        CHECK(step(false, -1, 0.5)[1].usePotion);
+    }
+}
+
+TEST_CASE("Sumner's keyboard Back works without priming a potion", "[game][controls][hint-input]") {
+    GameConfig config;
+    config.menu.back = config.play.usePotion;
+    config.play.keyboardMagicGestures = true;
+    Input input;
+    const SceneInput scene{input, config};
+    PlayInputReader reader;
+    const RecordingAim aim{Vec3{0.0f, 0.0f, 1.0f}};
+    input.setKey(Key::E, true);
+    REQUIRE(reader.read(scene, kUpdate, aim, 0)[0].menu.back);
+    input.beginPoll();
+    input.setKey(Key::E, false);
+    reader.read(scene, kUpdate, aim);
+    input.beginPoll();
+    CHECK_FALSE(reader.read(scene, 0.5, aim)[0].usePotion);
+}
+
+TEST_CASE("a held direct binding stays down across Sumner's last sampled menu frame",
+          "[game][party][controls][hint-input]") {
+    GameConfig config;
+    config.menu.padBack = config.play.padUsePotion;
+    config.play.padMagicGestures = false;
+    Input input;
+    const SceneInput scene{input, config};
+    PlayInputReader reader;
+    const RecordingAim aim{Vec3{0.0f, 0.0f, 1.0f}};
+    input.setPad(1, padHolding({PadButton::X}));
+    const auto back = reader.read(scene, kUpdate, aim, 1);
+    REQUIRE(back[1].menu.back);
+    REQUIRE(back[1].usePotion);
+    input.beginPoll();
+    input.setPad(1, padHolding({PadButton::X}));
+    const auto pending = reader.read(scene, kUpdate, aim, 1);
+    CHECK_FALSE(pending[1].menu.back);
+    CHECK(pending[1].usePotion);
+    input.beginPoll();
+    input.setPad(1, padHolding({}));
+    CHECK_FALSE(reader.read(scene, kUpdate, aim)[1].usePotion);
+}
+
 TEST_CASE("a frame that is not read does not advance a hold", "[game][party][controls]") {
     GameConfig config;
     config.play.magicHoldSeconds = 0.25f;
