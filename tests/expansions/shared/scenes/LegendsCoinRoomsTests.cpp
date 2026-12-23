@@ -257,7 +257,8 @@ TEST_CASE("Legends rewind restores pickups, counts, unlocks and coin room audio"
 TEST_CASE("A Dreamcast room's last coin says all the gold is found, once a room for a party",
           "[legends][coin-room][dreamcast][help-lines][assets]") {
     auto advice = std::make_shared<LegendsAdviceState>();
-    const auto collectAll = [&](std::string_view map) {
+    // Construct the room outside Catch assertions: it can skip if data is absent.
+    const auto collectAll = [&](std::string_view map, const std::vector<std::string>& expected) {
         const Room room(LegendsPlatform::Dreamcast, map, 1, advice);
         const CharacterSave save{};
         PlayerActor actor;
@@ -281,15 +282,15 @@ TEST_CASE("A Dreamcast room's last coin says all the gold is found, once a room 
         CHECK(std::ranges::all_of(pickups, [](const LegendsPickup& pickup) {
             return !pickup.takenWhenFull || pickup.collected;
         }));
-        return lines;
+        CHECK(lines == expected);
     };
     const std::vector<std::string> said{"legends.dreamcast.help.allGold"};
-    CHECK(collectAll("levels1") == said);
-    CHECK(collectAll("levels1").empty());
-    CHECK(collectAll("levels2") == said);
-    CHECK(collectAll("levels1") == said);
+    collectAll("levels1", said);
+    collectAll("levels1", {});
+    collectAll("levels2", said);
+    collectAll("levels1", said);
     *advice = {};
-    CHECK(collectAll("levels1") == said);
+    collectAll("levels1", said);
 }
 
 TEST_CASE("A Dreamcast room's banner voice speaks once, as its level start ends",

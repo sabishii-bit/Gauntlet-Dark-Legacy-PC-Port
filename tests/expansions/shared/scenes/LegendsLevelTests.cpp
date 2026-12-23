@@ -9,6 +9,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "engine/assets/SoundSet.h"
 #include "engine/audio/AudioMixer.h"
@@ -492,8 +493,9 @@ TEST_CASE("Legends portal rollback restores party waits, charge and canceled dep
     const auto assets = test::dataDirectory().parent_path() / "assets";
     std::filesystem::path directory;
     formats::LegendsMap map;
-    LegendsPlatform platform = LegendsPlatform::N64;
-    SECTION("N64") {
+    const auto platform = GENERATE(LegendsPlatform::N64, LegendsPlatform::Dreamcast);
+    CAPTURE(platform);
+    if (platform == LegendsPlatform::N64) {
         directory = assets / "n64/extracted/levels/tower2";
         if (!std::filesystem::is_regular_file(directory / "worlds.wad")) {
             SKIP("Native N64 extraction is not installed");
@@ -501,9 +503,7 @@ TEST_CASE("Legends portal rollback restores party waits, charge and canceled dep
         map = formats::LegendsMap::parseN64(readFile(directory / "worlds.wad"),
                                             readFile(directory / "objects.wad"),
                                             readFile(directory / "ipr.rom"));
-    }
-    SECTION("Dreamcast") {
-        platform = LegendsPlatform::Dreamcast;
+    } else {
         directory = assets / "dreamcast/extracted/native/levels/levelt1";
         if (!std::filesystem::is_regular_file(directory / "worlds.rom")) {
             SKIP("Dreamcast extraction is not installed");
