@@ -171,8 +171,9 @@ TEST_CASE("An imported pickup's help line goes up silent over its taker",
     collision.build({{{0, 1, 0}, {Vec3{-20, 0, -20}, Vec3{-20, 0, 20}, Vec3{20, 0, -20}}, 0, 4}});
     auto layout = WorldLayout::fromDecoded(
         {}, {{.kind = LocatorKind::Start, .position = {0, 0, 0}}}, {-20, 0, -20}, {20, 10, 20});
-    REQUIRE(stage.world.loadImported(device, services.unpackedRoot, level, std::move(layout),
-                                     std::move(collision), imported));
+    const bool loaded = stage.world.loadImported(device, services.unpackedRoot, level,
+                                                 std::move(layout), std::move(collision), imported);
+    REQUIRE(loaded);
     stage.add(1);
     stage.add(3);
     ImportedPickup coin;

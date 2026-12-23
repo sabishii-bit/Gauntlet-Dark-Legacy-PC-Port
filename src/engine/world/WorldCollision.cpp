@@ -474,7 +474,7 @@ void WorldCollision::build(std::vector<CollisionTriangle> triangles, std::span<c
                            std::optional<f32> playerProbeRadius) {
     clear();
     if (playerProbeRadius && std::isfinite(*playerProbeRadius) && *playerProbeRadius > 0) {
-        m_playerProbeRadius = *playerProbeRadius;
+        m_playerProbeRadius = playerProbeRadius;
     }
     m_triangles = std::move(triangles);
     m_objectParents.assign(parents.begin(), parents.end());

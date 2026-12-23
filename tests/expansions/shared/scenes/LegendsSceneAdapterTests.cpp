@@ -292,6 +292,8 @@ TEST_CASE("N64 Tower restores the ceremony, scrolling textures and door across i
     test::FakeRenderDevice device;
     auto scene = LegendsSceneAdapter::load(device, LegendsPlatform::N64, directory, map);
     const auto config = formats::decodeLegendsN64Tower(readFile(root / "_program/Tower.bin"));
+    // MSVC's checked array iterator is not a pointer; keep the portable iterator type.
+    // NOLINTNEXTLINE(readability-qualified-auto)
     const auto door =
         std::ranges::find(config.doors, 7, &formats::LegendsN64TowerDoor::requiredObelisks);
     REQUIRE(door != config.doors.end());
