@@ -1,11 +1,13 @@
 #include <filesystem>
 #include <limits>
 #include <string_view>
+#include <utility>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/core/Error.h"
+#include "engine/core/Types.h"
 #include "engine/io/File.h"
 
 #include "TestSupport.h"
@@ -440,6 +442,43 @@ TEST_CASE("Mountain ravine projectiles reach targets across native body-only bar
     const auto hits = shots.takeImpacts();
     REQUIRE(hits.size() == 1);
     CHECK(hits.front().target == 77);
+}
+
+TEST_CASE("N64 players slide along a capped railing in either face order",
+          "[legends][traversal][temple-rail]") {
+    auto map = floorMap();
+    map.objects.resize(1);
+    map.objects.front().hasNativeDrawState = true;
+    const Vec3 left{-12, 2.5f, 3};
+    const Vec3 right{12, 2.5f, 3};
+    map.collision.push_back({.vertices = {left, Vec3{0, 2.5f, 5}, right},
+                             .normal = {0, 1, 0},
+                             .flags = 0x20,
+                             .wall = true});
+    map.collision.push_back({.vertices = {left, right, Vec3{0, 0, 3}},
+                             .normal = {0, 0, -1},
+                             .flags = 0x20,
+                             .wall = true});
+    SECTION("top first") {}
+    SECTION("side first") {
+        std::swap(map.collision[2], map.collision[3]);
+    }
+    LegendsTraversal traversal;
+    traversal.open(map, 0, CharacterSave{});
+    for (s32 tick = 0; tick < 90; ++tick) {
+        traversal.step({{.6f, .8f}, 1}, 0, 1.0f / 60);
+    }
+    const auto blocked = traversal.actor().position();
+    CHECK(blocked.z > 1);
+    CHECK(blocked.z < 3);
+    CHECK(blocked.x > 3);
+    traversal.step({{0, -1}, 1}, 0, 1.0f / 60);
+    CHECK(traversal.actor().position().z < blocked.z);
+    const auto hit = traversal.collision().sweepSphere(
+        {0, 5, 4}, {0, 1, 4}, .25f, WorldCollision::kMissileQueryFlags,
+        WorldCollision::Prober::Other, WorldCollision::SlopeBand::All);
+    REQUIRE(hit);
+    CHECK(hit->normal.y == Approx(1));
 }
 
 TEST_CASE("Legends traversal refuses the oversized slide at a low wall's finite edge",

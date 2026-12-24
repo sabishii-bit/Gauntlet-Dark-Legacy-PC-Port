@@ -309,6 +309,55 @@ TEST_CASE("Native target lookup prefers exact names then the first authored subt
     CHECK(duplicate.offset(1).y == -4);
 }
 
+TEST_CASE("N64 Desecrated Temple keeps both railings solid when the gate lowers",
+          "[legends][legends-world-motion][temple-rail][assets]") {
+    const auto root = test::dataDirectory().parent_path() / "assets/n64/extracted";
+    const auto directory = root / "levels/boss1";
+    if (!std::filesystem::exists(directory / "worlds.wad")) {
+        SKIP("N64 Legends extraction is not installed");
+    }
+    const auto records = readFile(directory / "ipr.rom");
+    const auto map = formats::LegendsMap::parseN64(readFile(directory / "worlds.wad"),
+                                                   readFile(directory / "objects.wad"), records);
+    const auto definitions =
+        formats::decodeLegendsN64Switches(records, readFile(root / "items/generic/ptrap.rom"));
+    LegendsWorldMotion motion{map, definitions.switches};
+    LegendsTraversal traversal;
+    traversal.open(map, 0, CharacterSave{});
+    auto collision = traversal.collision();
+    motion.bindCollision(collision);
+    const auto walk = [&](f32 x, f32 z, f32 direction) {
+        auto actor = traversal.actor();
+        actor.place({x, 0, z});
+        actor.settle(collision);
+        for (s32 tick = 0; tick < 120; ++tick) {
+            actor.update({{0, direction}, 1}, 0, 1.0f / 60, &collision);
+            actor.fall(1.0f / 60, collision);
+        }
+        return actor.position().z;
+    };
+    SECTION("lowering the gate opens only the center") {
+        const auto plate = motion.platePosition(8);
+        REQUIRE(plate);
+        motion.touch(std::array{LegendsPortalVisitor{0, *plate, true}});
+        REQUIRE(motion.activated(8));
+        motion.update(4);
+        motion.syncCollision(collision);
+        CHECK(walk(0, -77, -1) < -83);
+    }
+    SECTION("the gate starts closed") {
+        for (const f32 x : {-5.0f, 0.0f, 5.0f}) {
+            CAPTURE(x);
+            CHECK(walk(x, -77, -1) > -80);
+        }
+    }
+    for (const f32 x : {-12.0f, 12.0f}) {
+        CAPTURE(x);
+        CHECK(walk(x, -77, -1) > -79.84375f);
+        CHECK(walk(x, -84, 1) < -81.09375f);
+    }
+}
+
 TEST_CASE("N64 Cave admits players through the broken wall to the exit switch",
           "[legends][legends-world-motion][cave][assets]") {
     const auto root = test::dataDirectory().parent_path() / "assets/n64/extracted";

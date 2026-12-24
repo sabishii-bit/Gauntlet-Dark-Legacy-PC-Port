@@ -136,12 +136,33 @@ PlayerActor::StepAnswer PlayerActor::travel(const Vec3& offset, const WorldColli
     constexpr auto kPlayer = WorldCollision::Prober::Player;
     const f32 width = collision->playerProbeRadius(reach());
     const Vec3 centre = m_position + Vec3{0.0f, m_followHeight + kWallSphereLift, 0.0f};
+    const auto slide = [&](const SphereHit& contact) {
+        const bool flatTop = contact.normal.x == 0 && contact.normal.z == 0 && contact.normal.y > 0;
+        const bool upperEdge =
+            centre.y - contact.point.y > kContactEpsilon && (flatTop || contact.normal.y == 0);
+        if (!upperEdge || collision->playerProbeRadius(0.0f) == 0.0f) {
+            slideAlongWall(dpos, centre, contact, width);
+            return;
+        }
+        const Vec3 separation = centre + dpos * contact.time - contact.point;
+        const Vec3 horizontal{separation.x, 0, separation.z};
+        const f32 distance = glm::length(horizontal);
+        if (distance <= kContactEpsilon) {
+            slideAlongWall(dpos, centre, contact, width);
+            return;
+        }
+        const Vec3 normal = horizontal / distance;
+        const f32 approach = glm::dot(dpos, normal);
+        if (approach < 0) {
+            dpos -= normal * (approach * (1.0f - contact.time));
+        }
+    };
     bool walled = false;
     if (const auto wall = collision->sweepSphere(centre, centre + dpos, width,
                                                  WorldCollision::kWallQueryFlags, kPlayer)) {
         walled = true;
         noteContact(wall->object, wall->point);
-        slideAlongWall(dpos, centre, *wall, width);
+        slide(*wall);
         if (const auto second = collision->sweepSphere(centre, centre + dpos, kSecondSweep * width,
                                                        WorldCollision::kWallQueryFlags, kPlayer)) {
             noteContact(second->object, second->point);
@@ -153,7 +174,7 @@ PlayerActor::StepAnswer PlayerActor::travel(const Vec3& offset, const WorldColli
                 // A wall the sphere already overlaps (a lift carried the body into it; the
                 // original's sweeps never leave one overlapping) pushes it out instead of
                 // holding it: the body works its way free.
-                slideAlongWall(dpos, centre, *second, width);
+                slide(*second);
             }
         }
         if (glm::dot(dpos, dpos) <= 0.0f) {
