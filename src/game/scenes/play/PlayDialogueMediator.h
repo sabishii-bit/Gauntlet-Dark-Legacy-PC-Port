@@ -76,7 +76,7 @@ public:
     bool prepare(RenderDevice& device);
     bool nativeReady() const {
         return m_messages.nativeReady() &&
-               (!m_world->isTower() || m_sumnerVisit.nativeReady(m_messages.text()));
+               (!m_world->usesTowerScripts() || m_sumnerVisit.nativeReady(m_messages.text()));
     }
 
     auto sumnerHistory() { return PlayHistoryProxy{m_sumner}; }

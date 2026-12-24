@@ -498,6 +498,7 @@ private:
     IdleWatch m_idleWatch;
     IdleScreen m_idleScreen;
     MovieScene m_movie;
+    std::unique_ptr<LFSession> m_campaign;
     TitleScene m_title;
     PlayerSelectScene m_select;
     LevelCatalog m_levels;
@@ -557,6 +558,10 @@ private:
         std::optional<ImportedDestination> importedDestination;
     };
     std::optional<Journey> m_journey;
+    bool beginLocal(s32 player);
+    void leaveCampaign();
+    bool handleProjectTitle();
+    usize creditDeparture(Journey& journey, const LevelRef& left, const LevelInfo* level);
     /** How the tower opens again when the select screen it was left for (Manage Character, or
      * a player joining) ends with Done; none when the select screen was opened another way. */
     std::optional<PlayOptions> m_towerReentry;

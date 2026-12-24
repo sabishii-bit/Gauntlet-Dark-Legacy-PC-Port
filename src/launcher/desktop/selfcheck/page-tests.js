@@ -3948,8 +3948,8 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       await window.gdlCheck.show(view);
       const names = [...root().querySelectorAll(".gdl-step-heading .gdl-marble")].map(node => node.textContent);
       equal(names, view.session.expansionsShown
-        ? [words("page.w2.step1"), words("page.w2.step.n64"), words("page.w2.step.dreamcast"), words("page.w2.step2")]
-        : [words("page.w2.step1"), words("page.w2.step2")]);
+        ? [words("page.w2.step1"), words("page.w2.step.n64"), words("page.w2.step.dreamcast"), words("page.w2.step2"), words("page.w2.modFolder")]
+        : [words("page.w2.step1"), words("page.w2.step2"), words("page.w2.modFolder")]);
       for (const slot of ["n64", "dreamcast"]) {
         equal(Boolean(root().querySelector(`[data-focus="choose-${slot}"]`)), view.session.expansionsShown);
         equal(root().querySelector(`[data-focus="clear-${slot}"]`), null);
@@ -4026,7 +4026,7 @@ window.gdlPageTestGroups.push(async ({ test, equal, assert, dom, taskTurn }) => 
       }, async ({ controller, routes }) => {
         await controller.start();
         equal(routes, [{ id: "w3", params: undefined }]);
-        equal(store.state.install.follow, { jobId: "synthetic-follow", folder: destination,
+        equal(store.state.install.follow, { jobId: "synthetic-follow", folder: destination, modFolder: null,
           automatic: automatic ? null : false, queue: [{ slot: "dreamcast", path: dumps[1].path }],
           failures: {}, result: null, reading: null });
       });

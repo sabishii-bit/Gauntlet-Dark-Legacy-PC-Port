@@ -12,6 +12,8 @@ namespace gdl::game {
 
 enum class CommandLineAction : u8 { Run, ShowHelp, ShowVersion, Fail };
 
+class LFProject;
+
 struct GameOptions {
     std::string playMovie; ///< play this VQ movie (name without extension) and quit
     std::filesystem::path unpackedDirectory; ///< retail tree, or an explicit legacy export
@@ -26,6 +28,7 @@ struct GameOptions {
     std::string netplayContent;          ///< launcher's SHA-256 of the native asset tree
     bool netplayAutoStart = false; ///< paired-window harness: start when both machines are ready
     bool netplayDropIn = false;
+    LFProject* project = nullptr; ///< private session owned by the editor launch entry point
 };
 
 struct CommandLineResult {

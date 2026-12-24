@@ -6727,7 +6727,8 @@ mod tests {
             .map(|name| name.as_str().to_owned())
             .collect();
         let mut expected = vec!["Gauntlet", "carddemo", "saves", "config", STATE_DIR];
-        match Platform::of_this_build() {
+        let platform = Platform::of_this_build();
+        match platform {
             Some(Platform::WindowsX64) => {
                 expected.extend(["GauntletDarkLegacy-Launcher.exe", "gauntlet.exe"]);
             }
@@ -6737,14 +6738,13 @@ mod tests {
             None => {}
         }
         expected.extend(["VERSION", "build-info.json", "portable.flag"]);
+        expected.extend((platform == Some(Platform::WindowsX64)).then_some("lfdecode.exe"));
+        expected.extend((platform == Some(Platform::LinuxX64)).then_some("lfdecode"));
         expected.extend(["shaders", "data", "licenses"]);
-        if Platform::of_this_build() == Some(Platform::LinuxX64) {
-            expected.push("lib");
-        }
+        expected.extend((platform == Some(Platform::LinuxX64)).then_some("lib"));
         assert_eq!(names, expected);
 
-        // A folder holding each of them in upper case, but the state folder, which would end the
-        // judging: every one of them collides, named as the install spells it.
+        // Every upper-case name collides. The state folder would end the check early.
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("taken");
         fs::create_dir(&folder).unwrap();

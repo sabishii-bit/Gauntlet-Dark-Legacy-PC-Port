@@ -3666,6 +3666,13 @@
       "command": "launch_settings_set"
     },
     {
+      "args": {
+        "chosen": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy",
+        "folder": "C:\\Users\\Player\\Games\\Gauntlet Dark Legacy"
+      },
+      "command": "set_mod_folder"
+    },
+    {
       "args": {},
       "command": "install_default"
     },
@@ -3682,6 +3689,10 @@
     {
       "args": {},
       "command": "pick_folder"
+    },
+    {
+      "args": {},
+      "command": "pick_mod_folder"
     },
     {
       "args": {

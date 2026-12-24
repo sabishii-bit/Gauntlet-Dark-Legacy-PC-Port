@@ -441,7 +441,7 @@ def require_launcher_imports(window):
 
 def linux_runtime_programs(files, executable_name):
     return [source for source, name in files
-            if name == executable_name or package.runtime_library(PurePosixPath(name))]
+            if name in (executable_name, "lfdecode") or package.runtime_library(PurePosixPath(name))]
 
 
 def check_member(member, release_version, system):

@@ -6,7 +6,7 @@ use gdl_session::log::{LauncherLog, Level};
 use gdl_session::view::input::{Purpose, Slot};
 
 /// The keys read by the native window, also checked against the page's table.
-pub(crate) const RUST_KEYS: [&str; 9] = [
+pub(crate) const RUST_KEYS: [&str; 10] = [
     "window.title",
     "native.dialog.gamecube.title",
     "native.dialog.gamecube.filter",
@@ -15,6 +15,7 @@ pub(crate) const RUST_KEYS: [&str; 9] = [
     "native.dialog.dreamcast.title",
     "native.dialog.dreamcast.filter",
     "native.dialog.folder.title",
+    "native.dialog.mods.title",
     "native.dialog.installation.title",
 ];
 const TABLE: &str = include_str!("../../ui/strings/en.json");
@@ -70,6 +71,10 @@ impl Strings {
             ),
         };
         (&self.words[title], &self.words[filter])
+    }
+
+    pub(crate) fn mod_folder_dialog(&self) -> &str {
+        &self.words["native.dialog.mods.title"]
     }
 
     /// Locating an installation and choosing a destination ask distinct questions.

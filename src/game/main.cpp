@@ -34,6 +34,7 @@
 #include "game/app/AssetRoots.h"
 #include "game/app/CommandLine.h"
 #include "game/app/Gauntlet.h"
+#include "game/app/LFProject.h"
 #include "game/app/LauncherHandOff.h"
 #include "game/app/NativeOnlineIdentity.h"
 #include "game/config/GameConfig.h"
@@ -81,8 +82,21 @@ int runGauntlet(std::span<const std::string> rawArgs) {
     for (const std::string& arg : rawArgs.subspan(rawArgs.empty() ? 0 : 1)) {
         args.emplace_back(arg);
     }
-    // The launcher may look for an update first; it starts the game again when it is done.
-    if (gdl::game::handOffToLauncher(args, *gdl::game::nativeHandOffSystem())) {
+    if (args.size() == 1 && args.front() == "--pc-capabilities") {
+        return gdl::game::LFProject::capabilities(GDL_VERSION);
+    }
+    gdl::game::LFProject preview;
+    const bool project = gdl::game::LFProject::requested(args);
+    if (project) {
+        const auto error = preview.prepare(args, gdl::paths::executableDirectory());
+        if (!error.empty()) {
+            std::fputs("Play Project: ", stderr);
+            std::fputs(error.c_str(), stderr);
+            std::fputc('\n', stderr);
+            return 2;
+        }
+        args.clear();
+    } else if (gdl::game::handOffToLauncher(args, *gdl::game::nativeHandOffSystem())) {
         return 0;
     }
 
@@ -91,13 +105,17 @@ int runGauntlet(std::span<const std::string> rawArgs) {
     gdl::ApplicationDesc defaults;
     defaults.name = "Gauntlet Dark Legacy";
     defaults.window.title = defaults.name;
-    defaults.assetDirectory = roots.assets;
+    defaults.assetDirectory = project ? preview.stock() : roots.assets;
     defaults.assetMarker = gdl::game::assetMarker();
     defaults.enableValidation = GDL_DEBUG != 0;
 
     gdl::game::GameOptions defaultOptions;
-    defaultOptions.unpackedDirectory = roots.assets;
-    defaultOptions.dataDirectory = roots.data;
+    defaultOptions.unpackedDirectory = defaults.assetDirectory;
+    defaultOptions.dataDirectory = project ? gdl::paths::executableDirectory() / "data" : roots.data;
+    if (project) {
+        defaultOptions.startAtTitle = true;
+        defaultOptions.project = &preview;
+    }
 
     gdl::game::CommandLineResult parsed =
         gdl::game::parseCommandLine(args, std::move(defaults), std::move(defaultOptions));
@@ -118,7 +136,9 @@ int runGauntlet(std::span<const std::string> rawArgs) {
     config.loadFile(parsed.options.dataDirectory / "config.json");
     // The paired-window harness supplies an isolated configuration. Neither
     // window should inherit fullscreen mode or another installation's devices.
-    if (parsed.options.netplayTest.empty()) {
+    if (project) {
+        config.save.directory = gdl::paths::utf8(preview.saves());
+    } else if (parsed.options.netplayTest.empty()) {
         config.loadUserSettings();
     }
     const bool vsyncFromCommandLine = !parsed.desc.vsync;

@@ -9,4 +9,6 @@ mod windows;
 #[cfg(target_os = "linux")]
 pub(crate) use linux::{file_system_of, renameat2_noreplace};
 #[cfg(windows)]
+pub use windows::on_fixed_drive;
+#[cfg(windows)]
 pub(crate) use windows::{available_to_caller, move_file};

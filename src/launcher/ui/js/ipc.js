@@ -2,7 +2,7 @@
 
 /** Native work has a bound; a player choosing a file does not. */
 export const COMMAND_WAIT = 120_000;
-const DIALOG_COMMANDS = new Set(["pick_source", "pick_folder", "install_locate"]);
+const DIALOG_COMMANDS = new Set(["pick_source", "pick_folder", "pick_mod_folder", "install_locate"]);
 const CHECK_COMMANDS = new Set(["prefs_set", "selfcheck_states"]);
 /** The window's own commands: a preview's window is moved, minimised and closed like any other, while
  *  the hidden check only records them. */

@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "engine/assets/AnimationSet.h"
@@ -22,6 +23,7 @@
 #include "game/audio/MenuMusic.h"
 #include "game/context/GameServices.h"
 #include "game/menu/DarkLegacyTitleBackdrop.h"
+#include "game/menu/LFMenu.h"
 #include "game/menu/LiveSettings.h"
 #include "game/menu/SettingsMenu.h"
 #include "game/menu/TitleBackdrop.h"
@@ -43,6 +45,9 @@ enum class TitleOutcome : u8 { Running, TimedOut, StartGame, Netplay, Quit };
  */
 class TitleScene {
 public:
+    TitleScene() = default;
+    explicit TitleScene(LFMenu::Picker picker) : m_campaigns(std::move(picker)) {}
+
     static constexpr s32 kIdleTicks = 1800;
     static constexpr s32 kGlowFadeInTicks = 60;
     static constexpr s32 kIdleFadeTicks = 30;
@@ -66,6 +71,7 @@ public:
 
     void render(RenderDevice& device, const Mat4& frameProjection, f32 frameWidth, f32 frameHeight);
 
+    std::unique_ptr<LFSession> takeCampaign() { return m_campaigns.take(); }
     bool menuOpen() const { return m_titleMenu.isOpen(); }
     const OptionMenu& titleMenu() const { return m_titleMenu; }
     bool startMenuOpen() const { return menuOpen() && m_startMenu; }
@@ -73,6 +79,7 @@ public:
     bool quitConfirmOpen() const { return menuOpen() && m_quitConfirm; }
     bool optionsOpen() const { return m_optionsMenu.isOpen(); }
     bool loading() const { return m_loadingTimer > 0; }
+    bool checkingCampaign() const { return m_campaigns.busy(); }
     bool burning() const { return m_fire.active(); }
     s32 idleTicks() const { return m_idle; }
     s32 time() const { return m_time; }
@@ -150,6 +157,7 @@ private:
     Mat4 m_pointerTransform{1};
     MenuTextures m_menuTextures;
     OptionMenu m_titleMenu;
+    LFMenu m_campaigns;
     SettingsMenu m_optionsMenu;
     BurnDialogueScroll m_fire;
     std::vector<const Image*> m_fireMasks;

@@ -78,7 +78,8 @@ export function render(state) {
   for (const [name, error] of Object.entries(failures)) {
     const args = typedArguments(error, platform);
     body.append(el("p", { id: `w4-${name}-failed`, class: "gdl-ink gdl-small gdl-floor" }, [
-      name === "automatic" ? say(el("span"), "page.w4.automaticNotSet")
+      name === "mods" ? say(el("span"), "page.w4.modsNotSet")
+        : name === "automatic" ? say(el("span"), "page.w4.automaticNotSet")
         : say(el("span"), "page.w4.notAdded", { expansion: A.value("expansion", name) }), " ",
       say(el("span"), [`error.${error.code}.${error.rule}.title`, `error.${error.code}.title`], args)]));
   }

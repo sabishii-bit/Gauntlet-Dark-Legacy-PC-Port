@@ -11,6 +11,7 @@
 #include "engine/core/Types.h"
 
 #include "game/characters/Progression.h"
+#include "game/level/LFCampaign.h"
 #include "game/players/TurboMeter.h"
 #include "game/scenes/MapPicture.h"
 #include "game/widgets/MenuFont.h"
@@ -70,13 +71,19 @@ void LevelLoadingScreen::open(RenderDevice& device, const GameServices& services
         // A new level starts with an empty meter, but keeps its frame above the panel.
         status.turbo = TurboMeter{}.look();
     }
-    m_transitionOnly = transitionOnly || level.isSecret();
+    const auto* stage = services.campaignStage(level);
+    const auto& source = stage && stage->loadingFrom ? *stage->loadingFrom : level;
+    m_transitionOnly = transitionOnly || level.isSecret() || ((stage != nullptr) && stage->omitMap) ||
+                       ((services.campaign != nullptr) && source.directory.empty());
     if (m_transitionOnly) {
+        if (!transitionOnly && stage && stage->omitMap && !stage->omitMovie) {
+            m_movie = stage->entryMovie;
+        }
         m_transition.load(device, services.unpackedRoot);
         m_transition.cover();
         return;
     }
-    m_name = level.name;
+    m_name = source.name;
     m_sounds = services.sounds;
     // Without the font or the game's strings the preview simply waits unlabelled.
     if (services.strings != nullptr && m_static.load(services.unpackedRoot / "STATIC") &&
@@ -94,21 +101,25 @@ void LevelLoadingScreen::open(RenderDevice& device, const GameServices& services
             m_loading.clear();
         }
     }
-    m_textures.load(services.unpackedRoot / "MAPS" / ("LEVEL" + level.name));
+    m_textures.load(services.unpackedRoot / "MAPS" / ("LEVEL" + source.name));
     m_map = join(device, "MAP_" + m_name);
     m_preview = join(device, "LDMAP_" + m_name);
     WorldData data;
-    if (data.load(services.unpackedRoot / level.worldDataFile())) {
-        if (const auto* info = data.level(level.name)) {
-            m_movie = info->movie;
+    if (data.load(services.unpackedRoot / source.worldDataFile())) {
+        if (const auto* info = data.level(source.name)) {
+            if (!stage || !stage->omitMovie) {
+                m_movie = info->movie;
+            }
             m_points = info->mapPoints;
             const auto* audio = data.audio(info->audioIndex);
-            if (!level.name.empty() &&
-                m_bank.load(services.unpackedRoot / "audio" / ("MAP_" + level.name.substr(0, 1)))) {
-                play("S_MAP_" + level.name.substr(0, 1));
-                const auto entering =
-                    audio != nullptr ? play(data.soundName(audio->enterSound)) : kNoSound;
-                play("S_" + level.name + "NAME", entering);
+            if (!source.name.empty() &&
+                m_bank.load(services.unpackedRoot / "audio" / ("MAP_" + source.name.substr(0, 1)))) {
+                play("S_MAP_" + source.name.substr(0, 1));
+                if (!stage || !stage->omitAnnouncement) {
+                    const auto entering =
+                        audio != nullptr ? play(data.soundName(audio->enterSound)) : kNoSound;
+                    play("S_" + source.name + "NAME", entering);
+                }
             }
         }
     }

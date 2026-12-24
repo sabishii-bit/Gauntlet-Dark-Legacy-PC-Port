@@ -37,7 +37,11 @@ use crate::frame::{Frame, WindowFrame};
 use crate::opening::{self, Opening, RefusingOpening};
 use crate::window::{WindowSlot, WorkKind, WorkReservation};
 
-pub(crate) const COMMANDS: [&str; 36] = [
+// Keep both folder pickers behind native dialogs. Each picker grants a
+// different permission. Choosing a library cannot authorize a game install.
+mod folders;
+
+pub(crate) const COMMANDS: [&str; 38] = [
     "session_open",
     "ui_ready",
     "folder_open",
@@ -46,6 +50,8 @@ pub(crate) const COMMANDS: [&str; 36] = [
     "install_locate",
     "pick_source",
     "pick_folder",
+    "pick_mod_folder",
+    "set_mod_folder",
     "source_identify",
     "plan_install",
     "plan_recover",
@@ -112,6 +118,15 @@ pub(crate) struct Services {
     pub(crate) mode: RunMode,
     pub(crate) session: Arc<Session>,
     dialogs: Arc<dyn Dialogs>,
+
+    /// The last library parent chosen in the native picker, scoped to this window.
+    ///
+    /// The install destination has its own grant in the session. Remembering
+    /// the library separately lets the page finish the install before it asks
+    /// to save this choice. Hold the lock through the write so that a second
+    /// choice cannot replace the one being checked. Consume the grant only
+    /// after success, leaving the same choice available for a retry.
+    mod_folder: Arc<Mutex<Option<PathBuf>>>,
     opening: Arc<dyn Opening>,
     hand_over: Option<Arc<dyn HandOver>>,
     game_window: Option<Arc<dyn crate::window::GameWindow>>,
@@ -141,6 +156,7 @@ impl Services {
             mode,
             session,
             dialogs,
+            mod_folder: Arc::new(Mutex::new(None)),
             opening,
             hand_over: None,
             game_window: None,
@@ -353,7 +369,9 @@ pub(crate) fn register<R: Runtime>(builder: tauri::Builder<R>) -> tauri::Builder
             install_inspect,
             install_locate,
             pick_source,
-            pick_folder,
+            folders::pick_folder,
+            folders::pick_mod_folder,
+            folders::set_mod_folder,
             source_identify,
             plan_install,
             plan_recover,
@@ -531,24 +549,6 @@ async fn pick_source<R: Runtime>(
         let chosen = native_path(&chosen)?;
         s.given(chosen.as_path());
         Ok(Some(s.source_identify(chosen.as_path(), slot)))
-    })
-    .await?
-}
-
-#[tauri::command]
-async fn pick_folder<R: Runtime>(
-    _window: WebviewWindow<R>,
-    s: State<'_, Services>,
-) -> Result<Option<InstallStatus>, LauncherError> {
-    s.allow("pick_folder")?;
-    let dialogs = s.dialogs.clone();
-    off_thread(&s.session, move |s| {
-        let Some(chosen) = dialogs.pick_folder(Purpose::InstallDestination) else {
-            return Ok(None);
-        };
-        let chosen = native_path(&chosen)?;
-        s.given(chosen.as_path());
-        s.install_inspect(chosen.as_path()).map(Some)
     })
     .await?
 }

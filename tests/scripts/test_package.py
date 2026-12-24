@@ -63,6 +63,7 @@ class PackageTests(unittest.TestCase):
             "build/bin/gauntlet.exe": b"executable",
             "build/bin/glfw3.dll": b"runtime",
             "build/bin/tests.exe": b"not shipped",
+            "build/bin/lfdecode.exe": pe_image(("KERNEL32.dll",)),
             "build/bin/shaders/immediate.vert.spv": b"vertex shader",
             "build/bin/shaders/immediate.frag.spv": b"fragment shader",
             "build/bin/shaders/postprocess.vert.spv": b"postprocess vertex shader",

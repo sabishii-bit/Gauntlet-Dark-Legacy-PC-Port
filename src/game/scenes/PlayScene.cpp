@@ -9,6 +9,7 @@
 #include "engine/core/Types.h"
 
 #include "game/audio/LevelSoundscape.h"
+#include "game/level/LFCampaign.h"
 #include "game/level/TriggerCues.h"
 #include "game/scenes/ConsoleStageFacade.h"
 #include "game/scenes/play/ImportedPlayMediator.h"
@@ -168,7 +169,7 @@ bool PlayScene::open(RenderDevice& device, const GameServices& services, LevelWo
     m_party->overridePartyCount(options.partyCount);
     connectLevel(&world, &device);
 
-    if ((!world.built() || world.isTower()) && !world.load(device, services.unpackedRoot)) {
+    if ((!world.built() || world.isTower()) && !services.loadLevel(device, world)) {
         return false;
     }
     if (!m_hudLayer->load(device, services)) {
@@ -221,7 +222,7 @@ bool PlayScene::open(RenderDevice& device, const GameServices& services, LevelWo
     const WorldLocator* arrival = world.arrivalPoint(options.arrivalWorld, &m_party->towerAccess());
     m_travel->beginSpawn(device,
                          options.position.has_value()
-                             ? std::nullopt
+                             ? options.arrivalCamera
                              : world.entranceCamera(arrival != nullptr ? arrival->next : 0),
                          m_cameras->bossCameraOn());
     m_combat->bindAttacks(device, world, services, *m_staticTextures, *m_output);
@@ -317,7 +318,7 @@ void PlayScene::loadFigures(RenderDevice& device, LevelWorld& world) {
 void PlayScene::bindLevel(RenderDevice& device, LevelWorld& world, const GameServices& services,
                           std::span<const PartyMember> party) {
     m_party->openAccess(party);
-    m_travel->bindPortals(device, world, services);
+    m_travel->bindPortals(device, world, services, party);
     m_combat->bindFixtures(device, world, services);
     m_travel->refusePortal(-1);
     m_travel->resetDeparture();
@@ -785,6 +786,19 @@ PlayOptions PlayScene::reentry() const {
 
 const GameOver& PlayScene::gameOver() const {
     return m_party->gameOver();
+}
+
+const LevelRef& PlayScene::departure(PlayOptions& options) const {
+    if (m_travel->campaignExit() >= 0) {
+        const auto* stage = m_level->services().campaignStage(world()->ref());
+        const auto* exit = stage ? stage->exit(m_travel->campaignExit()) : nullptr;
+        if (exit && exit->arrival && exit->destination == destination()) {
+            options.position = exit->arrival->position;
+            options.yaw = exit->arrival->yaw;
+            options.arrivalCamera = exit->arrival->camera;
+        }
+    }
+    return destination();
 }
 
 const LevelRef& PlayScene::destination() const {

@@ -26,6 +26,8 @@
 #include "game/level/TowerAccess.h"
 
 namespace gdl::game {
+struct LFStage;
+struct PartyMember;
 
 /** Someone who can stand on a portal. */
 struct PortalVisitor {
@@ -87,6 +89,8 @@ public:
         const ItemArchive* archive = nullptr; ///< borrowed source of the ordinary/off figure
         std::string tag;                      ///< "g1"
         std::optional<LevelRef> destination;  ///< none for a tag naming no level
+        bool authored = false;
+        f32 modelLift = 0; ///< local visual offset only, independent of floor contact
         TreeModel model;
     };
 
@@ -104,7 +108,8 @@ public:
      * (fn_8005B5B8). */
     bool bind(RenderDevice& device, const WorldLayout& layout, const AssetScope& scope,
               const LevelCatalog& catalog, const WorldCollision* collision,
-              const TowerAccess* access = nullptr);
+              const TowerAccess* access = nullptr, const LFStage* stage = nullptr,
+              std::span<const PartyMember> party = {});
     void clear();
     usize size() const { return m_portals.size(); }
     const Portal& portal(usize index) const { return m_portals[index]; }

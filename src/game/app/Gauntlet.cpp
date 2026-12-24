@@ -512,7 +512,7 @@ void Gauntlet::updateTitle(f64 deltaSeconds, const SceneInput& sceneInput) {
         m_netplay->menu.show(renderDevice(), m_strings, m_netplay->view);
         return;
     }
-    if (outcome == TitleOutcome::StartGame && startPlayerSelect(playerPressingStart(sceneInput))) {
+    if (outcome == TitleOutcome::StartGame && beginLocal(playerPressingStart(sceneInput))) {
         m_title.releaseMusic();
         m_title.close();
         m_select.join(sceneInput.joining(kEverySlot));
@@ -609,7 +609,7 @@ bool Gauntlet::startLevel(const LevelRef& level, std::span<const PartyMember> pa
         return false;
     }
     if (!m_play->world.built() || !(m_play->world.ref() == level)) {
-        if (!m_play->world.load(renderDevice(), m_options.unpackedDirectory, level)) {
+        if (!m_services.loadLevel(renderDevice(), m_play->world, level)) {
             log::warn("Level {} is unavailable; unpack it with gdlunpack --only", level.name);
             return false;
         }
@@ -812,7 +812,7 @@ void Gauntlet::updateTower(f64 deltaSeconds, const SceneInput& sceneInput) {
         // of the realm it left.
         Journey journey;
         journey.secret = m_play->scene.secretTravel();
-        journey.destination = m_play->scene.destination();
+        journey.destination = m_play->scene.departure(journey.options);
         journey.party = m_play->scene.party();
         journey.options.welcome = false;
         journey.options.arriving = true;
@@ -824,9 +824,9 @@ void Gauntlet::updateTower(f64 deltaSeconds, const SceneInput& sceneInput) {
         if (completedLevel) {
             const LevelRef& left = m_play->world.ref();
             const LevelInfo* level = m_play->world.level();
-            const usize recorded = recordLevelBeaten(journey.party, left.realmId, left.index,
-                                                     level != nullptr ? level->rune : 0,
-                                                     level != nullptr ? level->legend : 0);
+            // A custom stage has no native record or Tower announcement index.
+            const usize recorded = creditDeparture(journey, left, level);
+
             if (journey.destination.isTower()) {
                 if (recorded > 0) {
                     journey.options.beaten = LevelBeaten{left.realmId, left.index};
@@ -935,7 +935,7 @@ bool Gauntlet::applySettings(const GameConfig& config, bool persist) {
             }
         }
         try {
-            if (persist && m_options.netplayTest.empty()) {
+            if (persist && !m_options.project && m_options.netplayTest.empty()) {
                 config.saveFile(GameConfig::userSettingsPath());
             }
         } catch (...) {
@@ -1519,7 +1519,7 @@ void Gauntlet::renderScene(RenderDevice& device) {
 }
 
 void Gauntlet::autoSave(std::span<PartyMember> party) {
-    if (m_config.game.autoSave) {
+    if (m_config.game.autoSave && !m_campaign) {
         saveLocalParty(party);
     }
 }
@@ -1627,7 +1627,7 @@ bool Gauntlet::startMovie(const MovieSource& movie) {
 
 bool Gauntlet::startTitleScreen() {
     m_parent.reset();
-    // The title begins a new game: no console cheat, noclip flight or free camera lasts past it.
+    if (handleProjectTitle()) { return true; }
     m_consoleCheats = {};
     resetConsoleFlights();
     m_freeCamera.stop();

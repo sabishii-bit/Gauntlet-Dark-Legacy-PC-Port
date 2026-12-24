@@ -328,7 +328,7 @@ PlayOutcome PlayTickContext::PlayingHandler::advance(PlayTickContext& context, T
 
     const bool departing = context.m_travel.advanceGatewayDeparture(ticks);
     const bool held = welcomeHeld || context.m_travel.importedOpening() || departing;
-    if (!held && context.m_world->isTower()) {
+    if (!held && context.m_world->usesTowerScripts()) {
         if (context.m_party.towerNoticeDue(seconds) && m_loot.announceTowerUnlock()) {
             context.m_party.restartTowerNotice();
             return PlayOutcome::Running;
@@ -358,7 +358,7 @@ PlayOutcome PlayTickContext::PlayingHandler::advance(PlayTickContext& context, T
         return PlayOutcome::Running;
     }
 
-    if (!held && !context.m_dialogue.messageActive() && context.m_world->isTower() &&
+    if (!held && !context.m_dialogue.messageActive() && context.m_world->usesTowerScripts() &&
         !context.m_dialogue.visiting()) {
         context.m_dialogue.updateSumnerVisit(seconds);
     }

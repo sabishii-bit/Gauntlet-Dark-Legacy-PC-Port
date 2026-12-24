@@ -306,6 +306,7 @@ public:
     const GameOver& gameOver() const;
 
     const LevelRef& destination() const;
+    const LevelRef& departure(PlayOptions& options) const;
     bool secretTravel() const;
     const SecretChallenge& challenge() const;
 

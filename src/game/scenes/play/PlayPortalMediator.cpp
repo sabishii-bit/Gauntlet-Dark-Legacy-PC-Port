@@ -5,9 +5,23 @@
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
 
+#include "game/level/LFCampaign.h"
+
 namespace gdl::game {
 bool PlayPortalMediator::leaveBy(usize portal) {
     const ExitPortals::Portal& exit = m_travel.portals().portal(portal);
+    if (exit.authored) {
+        const auto* stage = m_level.services().campaignStage(m_level.world()->ref());
+        const auto* binding = stage ? stage->exit(exit.instance) : nullptr;
+        if ((binding == nullptr) || !binding->open(m_party.party()) || !exit.destination ||
+            (!binding->stockRoute && !exit.destination->isTower() &&
+             (m_level.services().campaignStage(*exit.destination) == nullptr))) {
+            return false;
+        }
+        m_travel.planDestination(*exit.destination, exit.instance);
+        log::info("Campaign exit {}: on to {}", exit.instance, exit.destination->name);
+        return true;
+    }
     if (ExitPortals::returnsToTower(m_level.world()->ref(), exit)) {
         m_travel.planDestination(LevelRef::tower());
         log::info("Portal {}: back to the tower", exit.tag);
@@ -56,7 +70,7 @@ std::optional<PlayOutcome> PlayPortalMediator::advancePortals(s32 ticks, f32 sec
         const bool still = std::ranges::find(waiting, static_cast<s32>(i)) != waiting.end();
         if (m_party.waitAtExit(i, still, ticks)) {
             m_encounter.sayWithName(
-                i, m_level.world()->isTower() ? ExitWait::kTowerVoice : ExitWait::kVoice,
+                i, m_level.world()->usesTowerScripts() ? ExitWait::kTowerVoice : ExitWait::kVoice,
                 ExitWait::kWait);
         }
     }

@@ -46,19 +46,25 @@ public:
         SpeechTiming promotionSpeech;
         SoundCueToken relicCue;
         SoundCueToken promotionCue;
+        s32 campaignExit = -1;
         void appendDigest(NativeStateDigest& digest) const {
             digest.values(transition, relicSpeech, promotionSpeech, relicCue, promotionCue);
+            if (campaignExit >= 0) {
+                digest.values(campaignExit);
+            }
         }
     };
     HistoryRecord saveTravel() const;
     void restoreSpeech(const HistoryRecord& saved);
     void restoreTransition(const HistoryRecord& saved) {
+        m_campaignExit = saved.campaignExit;
         m_transition.restoreLocal(saved.transition);
     }
     void releaseFigures() { m_ceremonies.releaseFigures(); }
     void clearCeremonies() { m_ceremonies.clearCeremonies(); }
     void clearArrival() { m_arrival.clear(); }
     void clearRoutes() {
+        m_campaignExit = -1;
         m_portals.clear();
         m_transporters.clear();
     }
@@ -88,7 +94,8 @@ public:
         return m_ceremonies.promotion().active() && !m_dialogue.welcome().cutting() &&
                !relicsLead() && !importedScriptHolds();
     }
-    void bindPortals(RenderDevice& device, LevelWorld& world, const GameServices& services);
+    void bindPortals(RenderDevice& device, LevelWorld& world, const GameServices& services,
+                     std::span<const PartyMember> party = {});
     void bindTransporters(RenderDevice& device, LevelWorld& world, s32 partySize);
     void loadTransition(RenderDevice& device) {
         m_transition.load(device, m_level.services().unpackedRoot);
@@ -153,15 +160,19 @@ public:
 
     void followImportedExit(ImportedLevel& imported);
 
-    void planDestination(const LevelRef& destination) { m_destination = destination; }
+    void planDestination(const LevelRef& destination, s32 campaignExit = -1) {
+        m_destination = destination;
+        m_campaignExit = campaignExit;
+    }
+    s32 campaignExit() const { return m_campaignExit; }
     void depart() { m_leaving = true; }
     void cancelDeparture() {
         m_leaving = false;
-        m_destination = {};
+        planDestination({});
     }
     void refusePortal(s32 portal) { m_refusedPortal = portal; }
     void finishChallenge() {
-        m_destination = LevelRef::tower();
+        planDestination(LevelRef::tower());
         m_secretTravel = true;
     }
     void resumeLevel() { m_secretTravel = false; }
@@ -215,6 +226,7 @@ private:
     }
     LevelWorld* m_world = nullptr;
     LevelRef m_destination;
+    s32 m_campaignExit = -1; ///< local only, identifies a particular departure, not a level
     s32 m_refusedPortal = -1;
     bool m_leaving = false;
     bool m_secretTravel = false;

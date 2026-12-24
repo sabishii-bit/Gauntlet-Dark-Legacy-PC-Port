@@ -21,6 +21,22 @@ namespace gdl::game {
 
 inline constexpr usize kCharacterNameLength = 6;
 
+/** Live campaign state follows the party through play, management and the shop.
+ * Inactive records stay on disk. A blank key is the unmodified native campaign. */
+struct LFCareer {
+    bool operator==(const LFCareer&) const = default;
+    std::string key;
+    std::array<std::vector<std::string>, kClassCount> completed{};
+    bool sumnerStarted = false;
+    bool resumed = false;
+
+    template <class Visitor> friend void visitNativeState(Visitor& digest, const LFCareer& value) {
+        if (!value.key.empty()) {
+            digest.template fields<4>(value);
+        }
+    }
+};
+
 /** One saved character: a name, its current class and costume, and progress with each class. */
 struct CharacterSave {
     bool operator==(const CharacterSave&) const = default;
@@ -38,6 +54,8 @@ struct CharacterSave {
     bool gatewaysAnnounced = false;
     std::array<ClassProgress, kClassCount> classes{};
 
+    LFCareer campaign{};
+
     const ClassProgress& progress() const { return classes[static_cast<usize>(character)]; }
     ClassProgress& progress() { return classes[static_cast<usize>(character)]; }
     s32 experience() const { return progress().experience; }
@@ -51,7 +69,7 @@ struct CharacterSave {
     std::string toJson() const;
 
     /** Throws FormatError on malformed text. */
-    static CharacterSave fromJson(std::string_view text);
+    static CharacterSave fromJson(std::string_view text, std::string_view campaign = {});
 };
 
 /** What a slot holds, without reading the whole save. */
@@ -61,6 +79,7 @@ struct SaveSlotInfo {
     std::string name;
     s32 character = 0;
     s32 color = 0;
+    bool resumed = false;
 };
 
 /**
@@ -69,6 +88,12 @@ struct SaveSlotInfo {
  */
 class SaveSlots {
 public:
+    void selectCampaign(std::string key);
+    const std::string& campaign() const { return m_campaign; }
+    std::string label(usize index) const;
+    bool canSave(usize index, std::optional<usize> source) const;
+    void begin(CharacterSave& save) const;
+
     /** Points at `directory` (created when missing) and lists its slots; false when it
      * cannot be created. What was read from the same directory before is kept for the next
      * listing; the unlock profile is read again. */
@@ -110,6 +135,7 @@ private:
         u16 classUnlock = 0;
     };
 
+    std::string m_campaign;
     std::filesystem::path m_directory;
     std::vector<SaveSlotInfo> m_slots;
     std::vector<ReadFile> m_read; ///< beside m_slots; never digested

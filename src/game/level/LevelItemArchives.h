@@ -15,6 +15,13 @@ namespace gdl::game {
 class LevelItemArchives {
 public:
     bool load(const std::filesystem::path& root, const LevelRef& level);
+    bool loadBank(const std::filesystem::path& directory, const std::filesystem::path& own) {
+        clear();
+        if (own.empty()) {
+            return m_primary.load(directory);
+        }
+        return m_primary.load(own) && m_realm.load(directory);
+    }
     void clear();
     ItemArchive& primary() { return m_primary; }
     const ItemArchive& primary() const { return m_primary; }

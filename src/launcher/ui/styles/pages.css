@@ -156,6 +156,8 @@ span.gdl-status { cursor: default; }
 /* Install holds a line for the disc image, each expansion and the folder, and a checkbox under
    them, so its lines' words stand smaller than a page's single line and their names share a width. */
 .gdl-w2 { --size-step: clamp(17px, calc(22 * var(--t)), 22px); --size-step-item: clamp(24px, calc(25 * var(--t)), 25px); --step-name: 9.7em; }
+.gdl-w2-said { --step-row-gap: 4px; }
+.gdl-w2-said .gdl-folder-path { line-height: 1.15; }
 .gdl-w2-said > .gdl-toggle-field { align-items: flex-start; margin-top: var(--step-row-gap); }
 .gdl-scroll:has(.gdl-w2) { --pad-l: var(--w2-left-pad); --pad-r: var(--w2-right-pad); }
 .gdl-scroll:has(.gdl-w2) .gdl-scroller { padding-top: var(--w2-content-top); padding-bottom: var(--w2-content-bottom); }

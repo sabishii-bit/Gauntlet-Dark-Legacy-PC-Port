@@ -118,6 +118,7 @@ bool PlayerSelectScene::open(RenderDevice& device, const GameServices& services,
         log::warn("Player select: class stats are unavailable (run gdlunpack)");
     }
     if (m_gameServices->config != nullptr) {
+        m_saves.selectCampaign(m_gameServices->campaignKey());
         const usize slots = m_gameServices->config->save.slots;
         if (!m_saves.open(m_gameServices->config->saveDirectory(), slots)) {
             log::warn("Player select: saving is unavailable");
@@ -278,7 +279,7 @@ void PlayerSelectScene::loadTower(RenderDevice& device, LevelWorld* tower) {
     m_tower = tower;
     // The select screen looks into the tower, whatever level was last played.
     if ((!m_tower->built() || !m_tower->isTower()) &&
-        !m_tower->load(device, m_gameServices->unpackedRoot)) {
+        !m_gameServices->loadLevel(device, *m_tower)) {
         return;
     }
     m_camera = m_tower->entranceCamera();

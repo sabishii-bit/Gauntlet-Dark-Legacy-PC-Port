@@ -615,7 +615,7 @@ impl<'a> Install<'a> {
             #[cfg(unix)]
             set_mode(
                 &file,
-                if entry.name.as_str() == info.executable {
+                if crate::payload::roots::is_program(entry.name.as_str(), &info.executable) {
                     PROGRAM_MODE
                 } else {
                     FILE_MODE

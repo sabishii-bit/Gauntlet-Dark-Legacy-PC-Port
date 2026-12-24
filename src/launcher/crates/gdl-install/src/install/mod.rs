@@ -527,19 +527,17 @@ pub(crate) fn install_game_with<R: Read + Seek>(
     Install::new(plan, *job, settings).run(image, launcher, record)
 }
 
-/// The names an install for `platform` may make at a folder's top, whatever disc and runtime it
-/// installs, for judging a folder when neither is at hand: the disc's two folders as the game's
-/// disc spells them, the folders for the player's saves and settings, the launcher's state folder,
-/// for a platform a release is built for the launcher's copy and the game's executable, then the
-/// files and folders a runtime may have at its top, Linux's libraries only for Linux. The
-/// libraries a Windows runtime keeps at its top are left out, since only the runtime names them.
+/// Names to reserve before the disc and runtime are available. Include the platform decoder
+/// and Linux library folder only on their platforms. Extra Windows DLLs are known only once
+/// the payload is available. With no platform selected, reserve only shared files
+/// and the normal disc and user folders.
 pub fn install_names(platform: Option<Platform>) -> Vec<RelPath> {
     let mut names = DISC_ROOTS.to_vec();
     names.extend([SAVES_FOLDER, CONFIG_FOLDER, STATE_DIR]);
     if let Some(platform) = platform {
         names.extend([installed_launcher_name(platform), platform.executable()]);
     }
-    names.extend(ROOT_FILES);
+    names.extend(crate::payload::roots::files_for(platform));
     names.extend(
         ROOT_FOLDERS
             .into_iter()
@@ -1355,10 +1353,12 @@ pub(crate) mod tests {
         let mut windows = vec!["Gauntlet", "carddemo", "saves", "config", STATE_DIR];
         windows.extend(["GauntletDarkLegacy-Launcher.exe", "gauntlet.exe"]);
         windows.extend(common_files);
+        windows.push("lfdecode.exe");
         windows.extend(common_folders);
         let mut linux = vec!["Gauntlet", "carddemo", "saves", "config", STATE_DIR];
         linux.extend(["GauntletDarkLegacy-Launcher", "gauntlet"]);
         linux.extend(common_files);
+        linux.push("lfdecode");
         linux.extend(common_folders);
         linux.push("lib");
         let mut unknown = vec!["Gauntlet", "carddemo", "saves", "config", STATE_DIR];

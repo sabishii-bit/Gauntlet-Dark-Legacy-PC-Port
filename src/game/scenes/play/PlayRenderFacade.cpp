@@ -6,6 +6,7 @@
 #include "engine/render/AmbientOcclusion.h"
 #include "engine/render/DepthOfField.h"
 
+#include "game/level/LFCampaign.h"
 #include "game/party/PartyLighting.h"
 
 namespace gdl::game {
@@ -17,6 +18,15 @@ void PlayRenderFacade::gatherLights() {
         m_lights.insert(m_lights.begin(), native.begin(), native.end());
         if (m_lights.size() > WorldLighting::kMostPoints) {
             m_lights.resize(WorldLighting::kMostPoints);
+        }
+    }
+    // Party lanterns and transient gameplay effects have priority over authored lights.
+    if (const auto* stage = m_level.services().campaignStage(m_world->ref())) {
+        for (const auto& light : stage->points) {
+            if (m_lights.size() >= WorldLighting::kMostPoints) {
+                break;
+            }
+            m_lights.push_back(light);
         }
     }
     m_world->setPointLights(m_lights);

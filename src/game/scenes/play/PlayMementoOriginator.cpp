@@ -238,7 +238,8 @@ bool PlayMementoOriginator::matchesLocalControl(const LocalSnapshot& saved) cons
     }
     PlayControlState current;
     saveControl(current);
-    return current == saved.m_data->state;
+    return current == saved.m_data->state &&
+           m_travel.campaignExit() == saved.m_data->travel.campaignExit;
 }
 
 bool PlayMementoOriginator::restoreLocal(const LocalSnapshot& saved) {

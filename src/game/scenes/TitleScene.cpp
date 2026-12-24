@@ -47,6 +47,7 @@ constexpr s32 kMenuOptions = 12;
 constexpr s32 kMenuNetplay = 13;
 constexpr s32 kMenuLocal = 14;
 constexpr s32 kMenuQuit = 15;
+constexpr s32 kMenuCustom = 16;
 constexpr s32 kConfirmYes = 1;
 constexpr usize kQuitRow = 2; ///< where Quit to Desktop stands in the title menu
 constexpr Rect kOptionsBurnArea{290.0f, 142.0f, 224.0f, 172.0f};
@@ -115,6 +116,7 @@ void TitleScene::close() {
     }
     m_backdrop.close();
     m_music.stop(m_services->sounds);
+    m_campaigns.close();
     m_titleMenu.close();
     m_startMenu = false;
     m_quitConfirm = false;
@@ -405,7 +407,28 @@ TitleOutcome TitleScene::step(s32 ticks, const MenuInput& rawInput) {
         // menu itself. It never quits; only the question's Yes does.
         MenuInput menuInput = input;
         menuInput.back |= input.escape;
+        if (m_campaigns.busy()) {
+            if (m_campaigns.poll(ticks)) {
+                m_titleMenu.close();
+                m_loadingTimer = kLoadingTicks;
+            }
+            m_idle = kIdleTicks;
+            return TitleOutcome::Running;
+        }
         const MenuEvent event = m_titleMenu.update(menuInput, ticks);
+        if (m_campaigns.active()) {
+            if (m_campaigns.step(event, menuInput)) {
+                const auto row = m_campaigns.returnRow();
+                m_campaigns.close();
+                openTitleMenu(true);
+                m_titleMenu.focus(row);
+            }
+            if (event.action == MenuAction::Moved) {
+                playMenuSound(kSoundMove);
+            }
+            m_idle = kIdleTicks;
+            return TitleOutcome::Running;
+        }
         if (m_quitConfirm) {
             // Asked, the player quits with Yes; No or backing out returns to the menu.
             if (event.action == MenuAction::Choice && event.code == kConfirmYes) {
@@ -427,7 +450,17 @@ TitleOutcome TitleScene::step(s32 ticks, const MenuInput& rawInput) {
         } else if (event.action == MenuAction::Choice && event.code == kMenuQuit) {
             playMenuSound(kSoundSelect);
             openQuitConfirm();
+        } else if (event.action == MenuAction::Choice && event.code == kMenuCustom) {
+            playMenuSound(kSoundSelect);
+            m_campaigns.open(*m_services, m_titleMenu, m_text, m_screen, *m_device);
         } else if (event.action == MenuAction::Choice && event.code == kMenuLocal) {
+            if (m_services->levels && m_services->config) {
+                m_campaigns.open(*m_services, m_titleMenu, m_text, m_screen, *m_device, true);
+                if (m_campaigns.active()) {
+                    m_idle = kIdleTicks;
+                    return TitleOutcome::Running;
+                }
+            }
             m_titleMenu.close();
             m_loadingTimer = kLoadingTicks;
         } else if (event.action == MenuAction::Choice && event.code == kMenuNetplay) {
@@ -473,12 +506,19 @@ void TitleScene::openTitleMenu(bool startMenu) {
     if (startMenu) {
         entries = {{std::string(text("menu.local")), kMenuLocal},
                    {std::string(text("menu.netplay")), kMenuNetplay}};
+        if (m_services->levels && m_services->config) {
+            entries.push_back({"Custom", kMenuCustom});
+        }
     } else {
         entries = {{std::string(text("menu.start")), kMenuStart},
                    {std::string(text("menu.options")), kMenuOptions},
                    {std::string(text("menu.quit")), kMenuQuit}};
     }
-    m_titleMenu.open(MainMenuFactory::build(entries, m_text, m_screen), m_text, m_screen);
+    auto layout = MainMenuFactory::build(entries, m_text, m_screen);
+    if (startMenu && entries.size() == 3) {
+        layout.y -= 12;
+    }
+    m_titleMenu.open(layout, m_text, m_screen);
 }
 
 /** The retail yes/no parchment asks before the game quits to the desktop. */
@@ -551,7 +591,7 @@ TitleBackdropView TitleScene::backdropView() const {
     return {.time = m_time,
             .tickRate = m_tickRate,
             .logoOpacity = m_glowFaded ? u8{0} : m_glowOpacity,
-            .logoHidden = m_logoSetAside,
+            .logoHidden = m_logoSetAside || m_campaigns.active(),
             .optionsOpen = m_optionsMenu.isOpen() && !m_optionsMenu.menu().closing()};
 }
 
@@ -596,7 +636,18 @@ void TitleScene::render(RenderDevice& device, const Mat4& frameProjection, f32 f
     if (m_optionsMenu.isOpen()) {
         m_optionsMenu.draw(m_canvas, m_text, m_menuTextures);
     } else if (m_titleMenu.isOpen()) {
-        m_titleMenu.draw(m_canvas, m_text, m_menuTextures);
+        if (m_campaigns.active() && m_menuTextures.backdrop) {
+            const auto paper = MenuDefinition::parchment();
+            const f32 width = static_cast<f32>(paper.backdropWidth);
+            m_canvas.draw(*m_menuTextures.backdrop,
+                          {(static_cast<f32>(m_screen.width) - width) / 2.0f,
+                           static_cast<f32>(paper.backdropY), width,
+                           static_cast<f32>(paper.backdropHeight)});
+        }
+        m_campaigns.preview(m_canvas);
+        if (!m_campaigns.busy()) {
+            m_titleMenu.draw(m_canvas, m_text, m_menuTextures);
+        }
     }
     m_canvas.end();
 }

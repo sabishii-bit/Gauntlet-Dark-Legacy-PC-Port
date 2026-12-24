@@ -181,7 +181,7 @@ PlayOptions PlayPartyFacade::reentry() const {
             ++standing;
         }
     }
-    if (standing > 0) {
+    if (standing > 0 && m_world->usesTowerScripts()) {
         const u32 marker = LevelWorld::closestTowerMarker(
             m_world->layout(), total / static_cast<f32>(standing), TowerAccess{party()});
 

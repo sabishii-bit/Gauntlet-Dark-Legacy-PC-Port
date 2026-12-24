@@ -23,6 +23,9 @@ const DIALOG_FILTERS: [(Slot, &[&str]); 3] = [
 pub(crate) trait Dialogs: Send + Sync {
     fn pick_file(&self, slot: Slot) -> Option<PathBuf>;
     fn pick_folder(&self, purpose: Purpose) -> Option<PathBuf>;
+    fn pick_mod_folder(&self) -> Option<PathBuf> {
+        None
+    }
 }
 
 /// Checks and previews never request a native choice.
@@ -70,6 +73,17 @@ impl<R: Runtime> Dialogs for PluginDialogs<R> {
             picker = picker.set_directory(folder);
         }
         local_path(picker.blocking_pick_file())
+    }
+
+    fn pick_mod_folder(&self) -> Option<PathBuf> {
+        let window = self.app.get_webview_window(WINDOW_LABEL)?;
+        let picker = self
+            .app
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title(self.strings.mod_folder_dialog());
+        local_path(picker.blocking_pick_folder())
     }
 
     fn pick_folder(&self, purpose: Purpose) -> Option<PathBuf> {

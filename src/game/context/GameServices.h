@@ -11,9 +11,16 @@
 #include "game/level/LevelCatalog.h"
 #include "game/mechanics/MechanicCatalog.h"
 
+namespace gdl {
+class RenderDevice;
+}
+
 namespace gdl::game {
 
 class LevelSoundtracks;
+class LevelWorld;
+class LFCampaign;
+struct LFStage;
 class ShopStyles;
 class TitleBackdrops;
 
@@ -38,6 +45,12 @@ struct GameServices {
      * without. */
     LevelSoundtracks* soundtracks = nullptr;
     std::filesystem::path unpackedRoot;
+    const LFCampaign* campaign = nullptr;
+
+    std::string campaignKey() const;
+    const LFStage* campaignStage(const LevelRef& level) const;
+    bool loadLevel(RenderDevice& device, LevelWorld& world,
+                   const LevelRef& level = LevelRef::tower()) const;
 
     /** The view a screen reads before it is first opened: nothing set. */
     static const GameServices& none();

@@ -10,7 +10,8 @@
 namespace gdl::game {
 bool PlayTravelFacade::takeSecretExit(usize portal) {
     const auto& exit = m_portals.portal(portal);
-    if (!exit.secret) {
+    // A stock challenge entered through an authored pad still suspends its parent.
+    if (!exit.secret && !(exit.authored && exit.destination && exit.destination->isSecret())) {
         return false;
     }
     enterSecret(exit.departurePosition.value_or(exit.position));
@@ -104,6 +105,7 @@ PlayTravelFacade::HistoryRecord PlayTravelFacade::saveTravel() const {
     HistoryRecord saved{};
     m_ceremonies.saveVoices(saved.relicSpeech, saved.promotionSpeech, saved.relicCue,
                             saved.promotionCue);
+    saved.campaignExit = m_campaignExit;
     saved.transition = m_transition.state();
     return saved;
 }
@@ -113,7 +115,7 @@ void PlayTravelFacade::restoreSpeech(const HistoryRecord& saved) {
 }
 
 void PlayTravelFacade::openCeremonies(LevelWorld& world, const MessageTable& hudStrings) {
-    if (world.isTower()) {
+    if (world.usesTowerScripts()) {
         m_combat.openCeremonies(m_ceremonies, hudStrings, m_dialogue.strings(), m_portals,
                                 m_dialogue.levelBeaten());
     } else if (const auto* imported = world.imported(); imported != nullptr && !m_party.empty()) {
@@ -156,10 +158,11 @@ void PlayTravelFacade::beginSpawn(RenderDevice& device, const std::optional<Worl
 }
 
 void PlayTravelFacade::bindPortals(RenderDevice& device, LevelWorld& world,
-                                   const GameServices& services) {
+                                   const GameServices& services, std::span<const PartyMember> party) {
     if (services.levels != nullptr) {
         m_portals.bind(device, world.layout(), world.itemScope(), *services.levels,
-                       &world.collision(), world.isTower() ? &m_party.towerAccess() : nullptr);
+                       &world.collision(), world.usesTowerScripts() ? &m_party.towerAccess() : nullptr,
+                       services.campaignStage(world.ref()), party);
         for (const ExitPortals::ShutGate& gate : m_portals.shutGates()) {
             world.shutPortalGlow(gate.world, gate.gate);
         }
@@ -215,7 +218,7 @@ void PlayTravelFacade::followImportedExit(ImportedLevel& imported) {
 void PlayTravelFacade::requestTravel(const ConsoleTravelRequest& request,
                                      const PlayerActor* owner) {
     m_consoleTravel = request;
-    m_destination = request.destination;
+    planDestination(request.destination);
     m_secretTravel = request.destination.isSecret();
     if (m_secretTravel && owner) {
         m_secretReturnPosition = owner->position();
@@ -232,7 +235,7 @@ void PlayTravelFacade::saveControl(PlayControlState& out) const {
     out.switchCutscene = m_switchCutscene;
 }
 void PlayTravelFacade::restoreControl(const PlayControlState& in) {
-    m_destination = in.destination;
+    planDestination(in.destination);
     m_refusedPortal = in.refusedPortal;
     m_leaving = in.leaving;
     m_secretTravel = in.secretTravel;

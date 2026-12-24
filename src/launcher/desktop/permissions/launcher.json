@@ -12,6 +12,8 @@
         "allow-install-locate",
         "allow-pick-source",
         "allow-pick-folder",
+        "allow-pick-mod-folder",
+        "allow-set-mod-folder",
         "allow-source-identify",
         "allow-plan-install",
         "allow-plan-recover",
@@ -123,6 +125,24 @@
       "commands": {
         "allow": [
           "pick_folder"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-pick-mod-folder",
+      "description": "Allows pick_mod_folder from the main launcher page",
+      "commands": {
+        "allow": [
+          "pick_mod_folder"
+        ]
+      }
+    },
+    {
+      "identifier": "allow-set-mod-folder",
+      "description": "Allows set_mod_folder from the main launcher page",
+      "commands": {
+        "allow": [
+          "set_mod_folder"
         ]
       }
     },

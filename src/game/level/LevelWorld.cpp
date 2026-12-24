@@ -17,6 +17,7 @@
 #include "game/effects/DynamicLights.h"
 #include "game/effects/ThermalTextures.h"
 #include "game/level/BossKinds.h"
+#include "game/level/LFCampaign.h"
 #include "game/level/NativeStateResources.h"
 
 namespace gdl::game {
@@ -239,10 +240,12 @@ bool LevelWorld::restoreLocal(const LocalSnapshot& saved) {
 }
 
 bool LevelWorld::load(RenderDevice& device, const std::filesystem::path& unpackedRoot,
-                      const LevelRef& level) {
+                      const LevelRef& level, const LFStage* stage) {
     clear();
     m_ref = level;
-    const std::filesystem::path directory = unpackedRoot / paths::fromUtf8(m_ref.directory);
+    m_customHub = (stage != nullptr) && stage->customHub;
+    const auto directory = stage ? stage->root / "scene"
+                                 : unpackedRoot / paths::fromUtf8(m_ref.directory);
     const AssetLocator levelFiles(directory);
     if (!levelFiles.find("worlds.ps2") && !levelFiles.find("world.json")) {
         log::info("Level: no world data under {}", paths::utf8(directory));
@@ -252,11 +255,26 @@ bool LevelWorld::load(RenderDevice& device, const std::filesystem::path& unpacke
         clear();
         return false;
     }
-    loadLevelData(unpackedRoot);
-    if (!m_animations.load(directory)) {
+    loadLevelData(unpackedRoot, stage);
+    if (stage && !m_level) {
+        clear();
+        return false;
+    }
+    if (stage && !stage->animated) {
+        m_animations = AnimationSet{};
+    } else if (!m_animations.load(directory)) {
+        if (stage) {
+            clear();
+            return false;
+        }
         log::warn("Level: no animation data; its textures stand still");
     }
-    if (!m_itemArchives.load(unpackedRoot, m_ref)) {
+    if ((stage != nullptr) && !m_itemArchives.loadBank(stage->root / "items",
+            stage->ownItems ? stage->root / "own" : std::filesystem::path{})) {
+        clear();
+        return false;
+    }
+    if (!stage && !m_itemArchives.load(unpackedRoot, m_ref)) {
         log::warn(
             "Level: without the realm's item archive its borrowed textures and figures are absent");
     }
@@ -308,7 +326,7 @@ bool LevelWorld::load(RenderDevice& device, const std::filesystem::path& unpacke
         }
     }
     // The tower's portal glows are put out one by one for the portals it keeps shut.
-    if (m_ref.isTower()) {
+    if (usesTowerScripts()) {
         for (usize i = 0; i < m_layout.objects().size(); ++i) {
             if (TowerAccess::isGlowObject(m_layout.objects()[i].name)) {
                 controlledObjects.push_back(i);
@@ -346,6 +364,10 @@ bool LevelWorld::load(RenderDevice& device, const std::filesystem::path& unpacke
     // The collision comes first: the scene asks it which soft sheets lie on a floor or carry
     // one, and so draw with the solids.
     if (!m_collision.load(directory, m_layout)) {
+        if (stage) {
+            clear();
+            return false;
+        }
         log::warn("Level: no collision; characters will walk through everything");
     }
     if (!m_scene.build(m_layout, m_models, m_textures, device, m_sim.lighting, lent,
@@ -357,8 +379,8 @@ bool LevelWorld::load(RenderDevice& device, const std::filesystem::path& unpacke
     m_sim.lightning.apply(m_scene);
     applyAmbientOffset(dark() ? -1.0f : 0.0f); // the Trenches start dark, not on a first strike
     m_worldAnimator.bind(m_layout);
-    if (const BossStage* stage = bossStageOf(m_level != nullptr ? m_level->bossType : -1);
-        stage != nullptr && stage->fallingMasonry) {
+    if (const BossStage* boss = bossStageOf(m_level != nullptr ? m_level->bossType : -1);
+        boss != nullptr && boss->fallingMasonry) {
         m_skorneArena.bind(device, m_layout, m_models, m_textures);
     }
     m_fallingScenery.bind(device, m_layout, m_models, m_textures, m_ref.name);
@@ -397,9 +419,12 @@ bool LevelWorld::load(RenderDevice& device, const std::filesystem::path& unpacke
     if (!m_powerups.load(unpackedRoot / kPowerups)) {
         log::warn("Level: without the powerups archive the pickups are absent");
     }
-    const std::array<ItemArchive*, 2> archives{&items(), &m_powerups};
+    const std::array<ItemArchive*, 3> archives{&items(), &m_itemArchives.realm(), &m_powerups};
+    const std::array<ItemArchive*, 2> standard{&items(), &m_powerups};
+    const std::span<ItemArchive* const> pickups = stage && stage->authoredScene() && stage->ownItems
+        ? std::span<ItemArchive* const>(archives) : std::span<ItemArchive* const>(standard);
     if (!m_placedItems.bind(device, m_layout, m_collision.loaded() ? &m_collision : nullptr,
-                            archives, m_ref.name)) {
+                            pickups, m_ref.name)) {
         log::warn("Level: none of the level's pickups could be placed");
     }
     // Initial pickup placement probes world floors, not breakable-item roofs. Append
@@ -509,16 +534,16 @@ void LevelWorld::startTriggers(std::span<const TriggerVisitor> visitors,
                                const TowerAccess* access) {
     // The province uses crystal gate index 1, not its realm id (7). Retail omits
     // these tower-only pickups if any active character has earned that gate.
-    if (isTower() && std::ranges::any_of(visitors, [](const TriggerVisitor& visitor) {
+    if (usesTowerScripts() && std::ranges::any_of(visitors, [](const TriggerVisitor& visitor) {
             return LevelTriggers::crystalsMet(visitor, 1);
         })) {
         m_placedItems.retireCrystals();
     }
     m_triggers.openMet(visitors, m_worldAnimator, m_scene, &m_collision);
-    if (isTower() && access != nullptr && access->liftsOpen()) {
+    if (usesTowerScripts() && access != nullptr && access->liftsOpen()) {
         m_triggers.openAtOnce(TowerAccess::kLiftTriggers, m_worldAnimator, m_scene, &m_collision);
     }
-    if (isTower() && std::ranges::any_of(visitors, [](const TriggerVisitor& visitor) {
+    if (usesTowerScripts() && std::ranges::any_of(visitors, [](const TriggerVisitor& visitor) {
             return visitor.sumner || visitor.gargoylePieces[2] < 0 ||
                    visitor.gargoylePieces[2] >= Relics::kGargoyleNeeded[2];
         })) {
@@ -628,15 +653,22 @@ void LevelWorld::drawDeferred(RenderDevice& device, const Mat4& clip, const Worl
 }
 
 /** Takes the light, the camera range and the sounds from the realm's data. */
-void LevelWorld::loadLevelData(const std::filesystem::path& unpackedRoot) {
+void LevelWorld::loadLevelData(const std::filesystem::path& unpackedRoot, const LFStage* stage) {
     m_sim.lighting = WorldLighting{};
     m_sim.litNow = m_sim.lighting;
     m_sim.ambientOffset = 0.0f;
     m_cameraRange = CameraRange{};
     m_level = nullptr;
     m_audio = nullptr;
-    const std::filesystem::path file = unpackedRoot / m_ref.worldDataFile();
-    const LevelInfo* level = m_worldData.load(file) ? m_worldData.level(m_ref.name) : nullptr;
+    const auto file = stage ? stage->root / "stage.wad" : unpackedRoot / m_ref.worldDataFile();
+    const LevelInfo* level = nullptr;
+    if (m_worldData.load(file)) {
+        if (!stage) {
+            level = m_worldData.level(m_ref.name);
+        } else if (stage->worldIndex < m_worldData.levels().size()) {
+            level = &m_worldData.levels()[stage->worldIndex];
+        }
+    }
     if (level == nullptr) {
         log::warn("Level: no level {} in {}; the default light and camera range stand in",
                   m_ref.name, paths::utf8(file));
@@ -660,9 +692,18 @@ void LevelWorld::loadLevelData(const std::filesystem::path& unpackedRoot) {
                                       : m_layout.maxBounds() + kCameraBoundsMaxInset;
     }
     m_audio = m_worldData.audio(level->audioIndex);
+    if (stage && stage->music) {
+        // Retain the destination's sound bank, names and hits.
+        m_campaignAudio = m_audio ? *m_audio : LevelAudioInfo{};
+        m_campaignAudio.stream = stage->music->stream;
+        m_campaignAudio.areas = stage->music->areas;
+        m_campaignAudio.parts = stage->music->parts;
+        m_audio = &m_campaignAudio;
+    }
 }
 
 void LevelWorld::clear() {
+    m_customHub = false;
     m_checkpointBinding = std::make_shared<const u8>(0);
     m_walls.clear();
     m_skorneArena.clear();
@@ -695,7 +736,7 @@ void LevelWorld::clear() {
 
 std::optional<WorldCamera> LevelWorld::entranceCamera(u32 startIndex) const {
     const WorldLocator* locator =
-        m_layout.findLocator(LocatorKind::CameraStart, isTower() ? startIndex : 0);
+        m_layout.findLocator(LocatorKind::CameraStart, usesTowerScripts() ? startIndex : 0);
     if (locator == nullptr) {
         locator = m_layout.findLocator(LocatorKind::CameraStart);
     }
@@ -768,7 +809,7 @@ u32 LevelWorld::towerMarkerOf(u32 realm) {
 const WorldLocator* LevelWorld::arrivalPoint(u32 realm, const TowerAccess* access) const {
     const u32 index =
         access != nullptr ? access->startMarker(towerMarkerOf(realm)) : towerMarkerOf(realm);
-    const WorldLocator* marker = isTower() ? startPoint(index) : nullptr;
+    const WorldLocator* marker = usesTowerScripts() ? startPoint(index) : nullptr;
     return marker != nullptr ? marker : startPoint(0);
 }
 

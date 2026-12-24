@@ -241,6 +241,7 @@ pub(crate) mod tests {
             {"command": "window_close", "args": {}},
             {"command": "window_drag", "args": {}},
             {"command": "launch_settings_set", "args": {"folder": FOLDER, "automaticUpdates": false}},
+            {"command": "set_mod_folder", "args": {"folder": FOLDER, "chosen": FOLDER}},
         ])
     }
 
@@ -250,6 +251,7 @@ pub(crate) mod tests {
             {"command": "install_inspect", "args": {"path": FOLDER}},
             {"command": "install_locate", "args": {}},
             {"command": "pick_folder", "args": {}},
+            {"command": "pick_mod_folder", "args": {}},
             {"command": "open_installed_launcher", "args": {"folder": FOLDER}},
             {"command": "open_location", "args": {"kind": LocationKind::GameFolder, "folder": FOLDER}},
             {"command": "open_location", "args": {"kind": LocationKind::Saves, "folder": FOLDER}},
@@ -328,8 +330,8 @@ pub(crate) mod tests {
             let keys: Vec<_> = args.keys().map(String::as_str).collect();
             match call["command"].as_str().unwrap() {
                 "session_open" | "ui_ready" | "selfcheck_states" | "game_status"
-                | "install_default" | "install_locate" | "pick_folder" | "license_texts"
-                | "window_minimize" | "window_close" | "window_drag" => {
+                | "install_default" | "install_locate" | "pick_folder" | "pick_mod_folder"
+                | "license_texts" | "window_minimize" | "window_close" | "window_drag" => {
                     assert!(keys.is_empty());
                 }
                 "selfcheck_layout" => {
@@ -418,6 +420,11 @@ pub(crate) mod tests {
                             serde_json::from_value(args["request"].clone()).unwrap();
                         assert_eq!(serde_json::to_value(request).unwrap(), args["request"]);
                     }
+                }
+                "set_mod_folder" => {
+                    assert_eq!(keys, ["chosen", "folder"]);
+                    let _: String = serde_json::from_value(args["folder"].clone()).unwrap();
+                    let _: Option<String> = serde_json::from_value(args["chosen"].clone()).unwrap();
                 }
                 "launch_settings_set" => {
                     assert_eq!(keys, ["automaticUpdates", "folder"]);

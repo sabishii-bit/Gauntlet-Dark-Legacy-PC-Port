@@ -344,7 +344,7 @@ void PlayDialogueMediator::loadMessages(RenderDevice& device, TextureSet& textur
 
 void PlayDialogueMediator::loadGuide(RenderDevice& device, TextureSet& textures,
                                      LevelWorld& world) {
-    if (world.isTower() || world.imported()) {
+    if (world.usesTowerScripts() || world.imported()) {
         m_sumnerVisit.load(device, textures, m_world->powerups(), m_level.services().unpackedRoot,
                            m_level.services().strings);
     }
@@ -354,7 +354,7 @@ void PlayDialogueMediator::loadGuide(RenderDevice& device, TextureSet& textures,
             m_sumnerVisit.bindTopicArt(*art, *style);
         }
     }
-    if (world.isTower()) {
+    if (world.usesTowerScripts()) {
         m_sumner.load(device, world.items(), world.layout());
     }
 }
@@ -375,11 +375,11 @@ void PlayDialogueMediator::arrive() {
 void PlayDialogueMediator::beginWelcome(const PlayOptions& options,
                                         std::span<const PartyMember> party) {
     auto& world = *m_world;
-    m_levelBeaten = world.isTower() ? options.beaten : std::nullopt;
+    m_levelBeaten = world.usesTowerScripts() ? options.beaten : std::nullopt;
     m_welcome.open(
-        world, world.isTower() && options.welcome.value_or(TowerWelcome::freshParty(party)),
+        world, world.usesTowerScripts() && options.welcome.value_or(TowerWelcome::freshParty(party)),
         m_levelBeaten,
-        world.isTower() && options.gatewayScroll && TowerWelcome::owesGateways(party, m_gateways));
+        world.usesTowerScripts() && options.gatewayScroll && TowerWelcome::owesGateways(party, m_gateways));
 }
 void PlayDialogueMediator::saveControl(PlayControlState& out) const {
     out.welcome = m_welcome;

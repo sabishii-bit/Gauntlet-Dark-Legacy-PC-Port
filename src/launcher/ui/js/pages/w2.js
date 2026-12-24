@@ -28,7 +28,7 @@ let ownerNavigate = null;
 const errorKey = (error, part) => [`error.${error.code}.${error.rule}.${part}`, `error.${error.code}.${part}`];
 const findings = install => install.plan ?? install.status;
 const blocked = install => Boolean(install.error || findings(install)?.blockers?.length);
-const busy = install => Boolean(install.sourceReading || install.folderReading || install.planning || install.starting);
+const busy = install => Boolean(install.modReading || install.sourceReading || install.folderReading || install.planning || install.starting);
 /** The expansions Install can add after the game, each from its own dump, in the order it adds them. */
 export const DUMP_SLOTS = Object.freeze(["n64", "dreamcast"]);
 const DUMP_NAMES = Object.freeze({ n64: "page.w2.step.n64", dreamcast: "page.w2.step.dreamcast" });
@@ -76,7 +76,7 @@ export function createController({ bridge = ipc, checking = Boolean(window.__GDL
   let pickingDump = null;
   const dumpRead = { n64: 0, dreamcast: 0 };
   const shown = () => Boolean(store.state.session?.expansionsShown);
-  const picking = () => pickingSource !== null || pickingFolder !== null || pickingDump !== null;
+  const picking = () => store.state.install.modReading || pickingSource !== null || pickingFolder !== null || pickingDump !== null;
   const patch = change => { if (active) store.set({ install: { ...store.state.install, ...change } }); };
   const announceError = error => {
     const args = typedArguments(error, store.state.session?.launcher.platform);
@@ -218,7 +218,7 @@ export function createController({ bridge = ipc, checking = Boolean(window.__GDL
       mounted = true;
       if (checking) return;
       const { action = null, error = null } = params;
-      patch({ sourceReading: false, folderReading: false, planning: false });
+      patch({ sourceReading: false, folderReading: false, modReading: false, planning: false });
       const consume = () => { if (active && !starting) takePaths(controller.dropped, { all: true }); };
       unsubscribe = store.subscribe(consume);
       consume();
@@ -270,6 +270,21 @@ export function createController({ bridge = ipc, checking = Boolean(window.__GDL
     automatic(on) { if (active && !starting && !store.state.install.starting) patch({ automatic: Boolean(on) }); },
     inspect: path => readFolder("inspect", path),
     chooseFolder: () => readFolder("pick"),
+    async chooseMods() {
+      if (!active || starting || picking() || checking) return;
+      if (retry === controller.chooseMods) {
+        retry = null;
+        patch({ error: null });
+      }
+      patch({ modReading: true });
+      try {
+        const path = await bridge.call("pick_mod_folder");
+        if (active && path) patch({ modFolder: path });
+      } catch (error) {
+        if (active) failed(error, controller.chooseMods);
+      } finally { patch({ modReading: false }); }
+      if (active && !store.state.install.plan) await plan();
+    },
     useDefault: () => readFolder("default"),
     useSuggested: () => readFolder("suggested", store.state.install.folder),
     retry: () => { patch({ error: null }); return retry ? retry() : controller.inspect(store.state.install.folder); },
@@ -303,13 +318,13 @@ export function createController({ bridge = ipc, checking = Boolean(window.__GDL
           return;
         }
         jobId = started.jobId;
-        // What follows the game once it stands: the automatic updates choice, then each recognised dump.
+        // Apply the library and update preferences once the game is installed, then each dump.
         const queue = shown() ? DUMP_SLOTS.filter(slot => input.dumps?.[slot]?.verdict === "supported")
           .map(slot => ({ slot, path: input.dumps[slot].path })) : [];
         const off = store.state.session?.launcher.automaticUpdates && input.automatic === false;
         store.set({ job: { jobId, kind: "install", from: "w2", folder: input.folder, scope: null, phases: input.plan.phases,
           phase: null, progress: null, hold: null, notices: [], finished: null, closing: false },
-        install: { ...store.state.install, follow: { jobId, folder: input.folder, automatic: off ? false : null,
+        install: { ...store.state.install, follow: { jobId, folder: input.folder, modFolder: input.modFolder ?? null, automatic: off ? false : null,
           queue, failures: {}, result: null, reading: null } } });
         for (const event of queued) store.jobEvent(event, jobId);
         store.set({ install: { ...store.state.install, starting: false } });
@@ -457,6 +472,11 @@ export function render({ install, session, params = {}, bridge = ipc,
   const lines = [{ key: "page.w2.step1", id: "w2-step1", body: disc }];
   if (expansions) for (const slot of DUMP_SLOTS) lines.push({ key: DUMP_NAMES[slot], id: `w2-step-${slot}`, body: dumpLine(slot) });
   lines.push({ key: "page.w2.step2", id: "w2-step2", body: destination });
+  const mods = el("div", { class: "gdl-destination" });
+  mods.append(folder(install.modFolder ?? install.folder, { id: "w2-mod-folder", labelledBy: "w2-mod-label",
+    changeKey: "page.w2.folder.change", checkingKey: "page.w2.folder.checking",
+    checking: Boolean(install.modReading), size: STEP_SIZE, onChange: controller.chooseMods }));
+  lines.push({ key: "page.w2.modFolder", id: "w2-mod-label", body: mods });
   said.append(steps(lines, source?.verdict === "supported" ? lines.length - 1 : 0, STEP_SIZE));
   // The choice is kept with the installation once it stands; until then it is this page's alone.
   if (session?.launcher.automaticUpdates) said.append(toggle("page.w5.automatic", { checked: install.automatic !== false,

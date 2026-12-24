@@ -21,6 +21,7 @@
 #include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 
+#include "game/characters/LFSave.h"
 #include "game/characters/NameCheats.h"
 #include "game/characters/Vitality.h"
 
@@ -34,7 +35,9 @@ constexpr s32 kSaveFormatVersion = 1;
 constexpr u16 kClassUnlockMask = (1U << (kClassCount - kStartingClassCount)) - 1;
 
 void prepareSumner(CharacterSave& save) {
-    if (save.character != kSumnerClass || save.experience() >= levelExperience(kMaxLevel)) {
+    const bool custom = !save.campaign.key.empty();
+    if (save.character != kSumnerClass ||
+        (custom ? save.campaign.sumnerStarted : save.experience() >= levelExperience(kMaxLevel))) {
         return;
     }
     // player_get_from_save (8007A7A4) starts Sumner at level 99, with the keys,
@@ -49,6 +52,11 @@ void prepareSumner(CharacterSave& save) {
     progress.inventory.potions.clear();
     for (s32 potion = 0; potion < Inventory::kMostPotions; ++potion) {
         progress.inventory.potions.push_back(potion % kColorCount);
+    }
+    if (custom) {
+        progress.health = kStartingHealth;
+        save.campaign.sumnerStarted = true;
+        return;
     }
     progress.relics.runes = Relics::kAllRunes;
     progress.relics.shards = Relics::kAllShards;
@@ -327,7 +335,7 @@ std::string CharacterSave::toJson() const {
     return root.dump(2) + "\n";
 }
 
-CharacterSave CharacterSave::fromJson(std::string_view text) {
+CharacterSave CharacterSave::fromJson(std::string_view text, std::string_view campaign) {
     Json root;
     try {
         root = Json::parse(text, nullptr, true, true);
@@ -338,6 +346,7 @@ CharacterSave CharacterSave::fromJson(std::string_view text) {
         throw FormatError("character save: not a character");
     }
     CharacterSave save;
+    save.campaign.key = campaign;
     save.name = root.at("name").get<std::string>();
     save.character = root.at("character").get<s32>();
     save.color = root.value("color", 0);
@@ -366,6 +375,9 @@ CharacterSave CharacterSave::fromJson(std::string_view text) {
     // The top-level wallet remains authoritative for the selected class, including
     // legacy saves that never recorded balances for the other classes.
     save.progress().gold = save.gold;
+    if (!campaign.empty()) {
+        return save; // Campaign initialization happens after overlaying the shared class fields.
+    }
     if (save.name == "SUM224" && save.character == baseClassOf(kSumnerClass)) {
         applyNameCheats(save);
     } else {
@@ -398,6 +410,9 @@ bool SaveSlots::open(const std::filesystem::path& directory, usize count) {
 }
 
 bool SaveSlots::lockClasses(u16 mask) {
+    if (!m_campaign.empty()) {
+        return false;
+    }
     m_classUnlocks &= static_cast<u16>(~mask);
     if (!opened()) {
         return false;
@@ -409,10 +424,10 @@ bool SaveSlots::lockClasses(u16 mask) {
         }
         const std::filesystem::path file = path(i);
         try {
-            CharacterSave save = CharacterSave::fromJson(readTextFile(file));
+            CharacterSave save = lf::loadSlot(file, {});
             if ((save.classUnlock & mask) != 0) {
                 save.classUnlock &= static_cast<u16>(~mask);
-                replaceTextFile(file, save.toJson());
+                lf::storeSlot(file, save);
                 m_read[i] = ReadFile{};
             }
         } catch (const std::exception& e) {
@@ -464,7 +479,8 @@ void SaveSlots::refresh() {
         info.occupied = true;
         bool kept = !unstamped; // what was read stands until the file's time or size changes
         try {
-            const CharacterSave save = CharacterSave::fromJson(readTextFile(file));
+            const CharacterSave save = lf::loadSlot(file, m_campaign);
+            info.resumed = save.campaign.resumed;
             info.exists = true;
             info.name = save.name;
             info.character = save.character;
@@ -489,6 +505,9 @@ void SaveSlots::refresh() {
 }
 
 bool SaveSlots::unlockClasses(u16 mask) {
+    if (!m_campaign.empty()) {
+        return opened() && lf::mergeRoster(m_directory, m_campaign, mask, m_classUnlocks);
+    }
     m_classUnlocks |= mask & kClassUnlockMask;
     if (!opened()) {
         return false;
@@ -531,7 +550,7 @@ std::optional<CharacterSave> SaveSlots::load(usize index) const {
         return std::nullopt;
     }
     try {
-        return CharacterSave::fromJson(readTextFile(path(index)));
+        return lf::loadSlot(path(index), m_campaign);
     } catch (const std::exception& e) {
         log::warn("Saves: {}: {}", paths::utf8(path(index)), e.what());
         return std::nullopt;
@@ -543,7 +562,10 @@ bool SaveSlots::write(usize index, const CharacterSave& save) {
         return false;
     }
     try {
-        replaceTextFile(path(index), save.toJson());
+        if (save.campaign.key != m_campaign) {
+            return false;
+        }
+        lf::storeSlot(path(index), save);
     } catch (const std::exception& e) {
         log::warn("Saves: {}: {}", paths::utf8(path(index)), e.what());
         return false;
@@ -554,6 +576,7 @@ bool SaveSlots::write(usize index, const CharacterSave& save) {
     info.name = save.name;
     info.character = save.character;
     info.color = save.color;
+    info.resumed = !m_campaign.empty();
     m_read[index] = ReadFile{}; // read again on the next refresh
     unlockClasses(save.classUnlock);
     return true;

@@ -263,6 +263,14 @@ def make_plan(executable: pathlib.Path, assets: Optional[pathlib.Path], data: pa
                 add_file(folder / name, destination / relative / name)
 
     add_file(executable, pathlib.Path(executable.name))
+    if executable.name.casefold() in ("gauntlet", "gauntlet.exe"):
+        decoder = executable.with_name("lfdecode" + executable.suffix)
+        require_file(decoder)
+        if linked_entry(decoder):
+            raise ValueError(f"Linked campaign decoder: {decoder}")
+        if static_crt:
+            require_static_crt(decoder)
+        add_file(decoder, pathlib.Path(decoder.name))
     for directory in (executable.parent, *runtime_dirs):
         for path in sorted(directory.iterdir()):
             if path.is_file() and runtime_library(path):

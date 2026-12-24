@@ -44,6 +44,7 @@
 #include "game/level/WorldMotion.h"
 
 namespace gdl::game {
+struct LFStage;
 
 /**
  * One level of the game, loaded to be played in (Sumner's tower, the hub every adventure
@@ -108,7 +109,7 @@ public:
     /** Loads the unpacked level; false (with a log line) when it is not there. Without the
      * realm's data the default light and camera range stand in. */
     bool load(RenderDevice& device, const std::filesystem::path& unpackedRoot,
-              const LevelRef& level = LevelRef::tower());
+              const LevelRef& level = LevelRef::tower(), const LFStage* stage = nullptr);
     /** Hosts an already decoded offline level without interpreting its native records as
      * GameCube items or campaign markers. Common character effects still use POWERUPS. */
     bool loadImported(RenderDevice& device, const std::filesystem::path& unpackedRoot,
@@ -119,6 +120,9 @@ public:
     /** The level loaded. */
     const LevelRef& ref() const { return m_ref; }
     bool isTower() const { return m_ref.isTower(); }
+    // Custom hubs keep Tower save, joining and health rules, but do not own
+    // the native Tower's numbered triggers, markers or award sequences.
+    bool usesTowerScripts() const { return isTower() && !m_customHub; }
     /** Whether the level is an imported game's own tower. */
     bool isImportedTower() const { return m_imported != nullptr && m_imported->isTower(); }
     void clear();
@@ -379,9 +383,10 @@ private:
     bool appendDigest(NativeStateDigest& digest, const LocalSnapshot* saved) const;
     std::shared_ptr<const u8> m_checkpointBinding = std::make_shared<const u8>(0);
     std::optional<f32> presentedTextureFrameOffset(f32 alpha) const;
-    void loadLevelData(const std::filesystem::path& unpackedRoot);
+    void loadLevelData(const std::filesystem::path& unpackedRoot, const LFStage* stage);
     void applyAmbientOffset(f32 offset);
     LevelRef m_ref = LevelRef::tower();
+    bool m_customHub = false;
     std::shared_ptr<ImportedLevel> m_imported;
     Simulation m_sim;
     void syncCollision();
@@ -408,6 +413,7 @@ private:
     WorldData m_worldData;
     CameraRange m_cameraRange;
     const LevelInfo* m_level = nullptr;
+    LevelAudioInfo m_campaignAudio;
     const LevelAudioInfo* m_audio = nullptr;
     std::vector<WorldLocator> m_markers;
 };

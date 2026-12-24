@@ -278,16 +278,15 @@ void SelectLane::openListMenu(State state, bool keepWindow) {
     s32 selection = 0;
     if (m_services != nullptr && m_services->slots != nullptr) {
         const SaveSlots& slots = *m_services->slots;
+        definition.fitWidth = slots.campaign().empty() ? 0 : kListBarX - kListMenuX - 4 + 2 * OptionMenu::kFitMargin;
         for (usize i = 0; i < slots.count(); ++i) {
             const SaveSlotInfo& info = slots.slot(i);
             MenuItem item;
-            item.text =
-                info.exists
-                    ? info.name
-                    : std::string(text(info.occupied ? "files.unreadable" : "select.empty"));
+            item.text = info.exists ? slots.label(i)
+                : std::string(text(info.occupied ? "files.unreadable" : "select.empty"));
             item.code = kMenuSlotBase + static_cast<s32>(i);
             item.extraSpacing = kListRowSpacing;
-            item.enabled = state == State::SavePick || info.exists;
+            item.enabled = state == State::SavePick ? slots.canSave(i, m_slotInUse) : info.exists;
             definition.items.push_back(item);
             if (m_slotTarget.has_value() && *m_slotTarget == i) {
                 selection = static_cast<s32>(i);
@@ -355,6 +354,7 @@ void SelectLane::changeClass(s32 step, s32 colorStep) {
 
 /** Takes the picked class as the character and shows it standing ready. */
 void SelectLane::lockIn(bool fromLoad) {
+    if (m_services && m_services->slots) { m_services->slots->begin(m_save); }
     m_save.selectClass(m_pickClass);
     m_save.color = m_pickColor;
     applyNameCheats(m_save);

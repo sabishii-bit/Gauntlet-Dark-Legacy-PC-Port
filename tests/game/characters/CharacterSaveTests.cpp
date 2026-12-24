@@ -459,7 +459,9 @@ TEST_CASE("a refresh reads again only the save files that changed", "[game][play
     slots.refresh();
     CHECK(slots.slot(1).occupied);
     CHECK_FALSE(slots.slot(1).exists);
-    REQUIRE(other.write(1, first));
+    REQUIRE_FALSE(other.write(1, first));
+    CHECK(readTextFile(slots.path(1)) == "garbage");
+    writeTextFile(slots.path(1), first.toJson()); // repair outside the game
     slots.refresh();
     CHECK(slots.slot(1).exists);
     CHECK(slots.slot(1).name == "ABCD");

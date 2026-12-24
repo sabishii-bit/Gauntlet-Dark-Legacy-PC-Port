@@ -142,6 +142,9 @@ add_library(game STATIC
     app/Gauntlet.cpp
     app/GauntletInputAdapter.h
     app/GauntletInputAdapter.cpp
+    app/LFGauntlet.cpp
+    app/LFProject.cpp
+    app/LFProject.h
     app/ImportedShop.cpp
     app/ImportedShop.h
     enemies/LevelOpponentsImported.cpp
@@ -231,6 +234,8 @@ add_library(game STATIC
     characters/Vitality.cpp
     characters/CharacterSave.h
     characters/CharacterSave.cpp
+    characters/LFSave.cpp
+    characters/LFSave.h
     characters/AutoSave.cpp
     characters/NameCheats.h
     characters/NameCheats.cpp
@@ -293,6 +298,21 @@ add_library(game STATIC
     level/BossKinds.cpp
     level/LevelCatalog.h
     level/LevelCatalog.cpp
+    level/LFAdmission.h
+    level/LFAdmission.cpp
+    level/LFInstall.cpp
+    level/LFLibrary.cpp
+    level/LFInstall.h
+    level/LFCampaign.h
+    level/LFCampaign.cpp
+    level/LFNativeStage.h
+    level/LFNativeStage.cpp
+    level/LFStockSnapshot.h
+    level/LFStockSnapshot.cpp
+    level/LFPackage.h
+    level/LFPackage.cpp
+    config/LFJson.h
+    config/LFJson.cpp
     level/LevelItemArchives.h
     level/LevelItemArchives.cpp
     level/ItemFigure.h
@@ -470,6 +490,8 @@ add_library(game STATIC
     context/GameServices.h
     context/GameServices.cpp
     scenes/TitleScene.h
+    menu/LFMenu.cpp
+    menu/LFMenu.h
     scenes/TitleScene.cpp
     scenes/MovieScene.h
     scenes/MovieScene.cpp
@@ -685,6 +707,25 @@ set_source_files_properties(app/OnlineRun.cpp app/OnlineRunLobby.cpp app/OnlineR
     COMPILE_DEFINITIONS GDL_ENABLE_NETPLAY=$<BOOL:${GDL_ENABLE_NETPLAY}>)
 gdl_apply_compiler_options(game)
 set_target_properties(game PROPERTIES FOLDER "game")
+
+if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(lfdecode level/LFDecodeMain.cpp level/LFNativeDecode.cpp)
+    set_target_properties(lfdecode PROPERTIES
+        BUILD_RPATH "$ORIGIN/lib"
+        RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>")
+    target_link_libraries(lfdecode PRIVATE gdl::formats)
+    if(WIN32)
+        target_sources(game PRIVATE level/LFDecoderWindows.cpp)
+        target_sources(lfdecode PRIVATE level/LFDecodeInputWindows.cpp)
+        target_link_libraries(lfdecode PRIVATE advapi32)
+        target_link_libraries(game PRIVATE advapi32 userenv comdlg32)
+    else()
+        target_sources(game PRIVATE level/LFDecoderLinux.cpp)
+        target_sources(lfdecode PRIVATE level/LFDecodeInputLinux.cpp)
+    endif()
+    gdl_apply_compiler_options(lfdecode)
+    add_dependencies(game lfdecode)
+endif()
 
 add_executable(gauntlet main.cpp)
 

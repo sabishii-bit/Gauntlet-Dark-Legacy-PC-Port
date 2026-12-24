@@ -5,9 +5,27 @@ use std::io;
 use std::path::Path;
 use std::ptr;
 
-use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, MOVE_FILE_FLAGS, MoveFileExW};
+use windows_sys::Win32::Storage::FileSystem::{
+    GetDiskFreeSpaceExW, GetDriveTypeW, MOVE_FILE_FLAGS, MoveFileExW,
+};
 
 use crate::long_path::VerbatimPath;
+
+/// Check the drive letter without following a share or opening the supplied path.
+pub fn on_fixed_drive(path: &Path) -> bool {
+    use std::path::{Component, Prefix};
+
+    let Some(Component::Prefix(prefix)) = path.components().next() else {
+        return false;
+    };
+    let Prefix::Disk(letter) = prefix.kind() else {
+        return false;
+    };
+    const DRIVE_FIXED: u32 = 3;
+    let root = [u16::from(letter), b':' as u16, b'\\' as u16, 0];
+    // SAFETY: root is a NUL-terminated drive root kept alive for this read-only call.
+    path.is_absolute() && unsafe { GetDriveTypeW(root.as_ptr()) } == DRIVE_FIXED
+}
 
 /// Moves `from` to `to` with MoveFileExW and `flags`. Both paths go to the call in their verbatim
 /// form, so that neither is held to MAX_PATH.

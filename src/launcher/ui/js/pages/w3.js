@@ -113,6 +113,13 @@ export function createController({ bridge = ipc, navigate = router.go, announce 
       await Promise.resolve();
       if (!follow()) return;
       const folder = follow().folder;
+      if (follow().modFolder !== undefined) {
+        const chosen = follow().modFolder;
+        setFollow({ modFolder: undefined });
+        try { await bridge.call("set_mod_folder", { folder, chosen }); }
+        catch (error) { setFollow({ failures: { ...follow()?.failures, mods: problem(error) } }); }
+        if (!follow()) return;
+      }
       if (follow().automatic === false) {
         setFollow({ automatic: null });
         try { await bridge.call("launch_settings_set", { folder, automaticUpdates: false }); }

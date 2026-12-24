@@ -5,6 +5,7 @@
 //! every other file by its SHA-256 digest; and whose files hold exactly what that record lists.
 
 mod build_info;
+pub(crate) mod roots;
 mod rows;
 
 use std::collections::BTreeSet;
@@ -48,8 +49,8 @@ pub const DEFAULT_CONFIG: &str = "data/config.json";
 /// The runtime folder that holds its bundled licence notices.
 pub const LICENCE_FOLDER: &str = "licenses";
 
-/// The files a runtime may have at its top, beside its platform's executable.
-pub const ROOT_FILES: [&str; 3] = [VERSION_FILE, BUILD_INFO, PORTABLE_FLAG];
+pub use roots::ROOT_FILES;
+use roots::{LINUX_DECODER, WINDOWS_DECODER};
 
 /// The folders a runtime may have at its top. Only a Linux runtime has `lib`.
 pub const ROOT_FOLDERS: [&str; 4] = ["shaders", DATA_FOLDER, LICENCE_FOLDER, LIB_FOLDER];
@@ -308,10 +309,8 @@ fn total_size(entries: &[PayloadEntry]) -> u64 {
 pub(crate) fn check_root(name: &RelPath) -> Result<(), PayloadError> {
     let root = name.first();
     let whole = || -> Box<str> { name.as_str().into() };
-    let is_file = ROOT_FILES.contains(&root)
-        || Platform::ALL
-            .into_iter()
-            .any(|platform| platform.executable() == root);
+    let executables = Platform::ALL.map(Platform::executable);
+    let is_file = ROOT_FILES.contains(&root) || executables.contains(&root);
     if is_file {
         if name.depth() > 1 {
             return Err(PayloadError::FileAsFolder { name: whole() });
@@ -345,9 +344,10 @@ fn check_platform_root(name: &RelPath, platform: Platform) -> Result<(), Payload
         return Err(PayloadError::Executable { name: whole() });
     }
     let elsewhere = match platform {
-        Platform::WindowsX64 => name.first() == LIB_FOLDER,
+        Platform::WindowsX64 => name.first() == LIB_FOLDER || name.as_str() == LINUX_DECODER,
         Platform::LinuxX64 => {
-            name.depth() == 1 && ends_with_ignoring_case(name.as_str(), LIBRARY_SUFFIX)
+            name.as_str() == WINDOWS_DECODER
+                || (name.depth() == 1 && ends_with_ignoring_case(name.as_str(), LIBRARY_SUFFIX))
         }
     };
     if elsewhere {

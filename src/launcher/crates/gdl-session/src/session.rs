@@ -55,6 +55,8 @@ use crate::view::update::{ReleaseNotes, UpdateOffer, UpdatePlanView, UpdateStatu
 use crate::web_engine_env::Assignment;
 use crate::window_args::WindowArgs;
 
+mod mod_folder;
+
 /// What starts an installation's launcher copy for a hand-over: given its folder, its platform
 /// and the environment the copy gets, it gives the copy's process id.
 type CopyStarter = fn(&Path, Platform, Option<&[(OsString, OsString)]>) -> std::io::Result<u32>;
@@ -747,9 +749,7 @@ impl Session {
             .map_err(|error| LauncherError::installed_launcher(&error))
     }
 
-    /// Turns the game's automatic updates on or off in an installation this launcher made and may
-    /// change, in a folder the program gave, and answers the folder as it then stands. Another
-    /// folder is refused before anything under it is read for a change or written.
+    /// Set automatic updates only in a writable installation already offered to this session.
     pub fn launch_settings_set(
         &self,
         folder: &Path,

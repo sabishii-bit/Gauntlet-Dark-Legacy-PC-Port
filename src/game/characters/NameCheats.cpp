@@ -106,7 +106,8 @@ bool applyNameCheats(CharacterSave& save) {
     if (const auto* costume = hiddenCostume(save.name)) {
         // SUM224 and change_player(16) both select player_sumner_desc in retail,
         // including its fixed progression, not just the wizard's costume.
-        if (costume->directory == "SUM" && save.character == costume->character) {
+        if (costume->directory == "SUM" && save.campaign.key.empty() &&
+            save.character == costume->character) {
             // Earlier port saves stored this costume's earned progress under WIZ.
             // Preserve it when moving to SUM, without overwriting a played SUM slot.
             auto& sumner = save.classes[kSumnerClass];

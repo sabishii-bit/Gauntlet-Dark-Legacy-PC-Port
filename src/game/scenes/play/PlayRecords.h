@@ -10,6 +10,7 @@
 #include "engine/core/Types.h"
 #include "engine/io/NativeStateDigest.h"
 #include "engine/math/Math.h"
+#include "engine/world/WorldCamera.h"
 
 #include "game/audio/LevelSoundtracks.h"
 #include "game/audio/SceneSoundEvents.h"
@@ -53,6 +54,7 @@ struct PlayOptions {
     bool gatewayScroll = true;
     std::optional<s32> partyCount;
     std::array<ConsoleCheats, kSeats> consoleCheats{};
+    std::optional<WorldCamera> arrivalCamera = std::nullopt;
 };
 
 struct PlaySceneLinks {

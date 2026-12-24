@@ -12,6 +12,7 @@
 #include "engine/io/NativeStateDigest.h"
 
 #include "game/level/ItemSupport.h"
+#include "game/level/LFCampaign.h"
 #include "game/level/NativeStateResources.h"
 
 namespace gdl::game {
@@ -213,7 +214,8 @@ std::vector<ExitPortals::Contact> ExitPortals::contacts(const WorldLayout& layou
 
 bool ExitPortals::bind(RenderDevice& device, const WorldLayout& layout, const AssetScope& scope,
                        const LevelCatalog& catalog, const WorldCollision* collision,
-                       const TowerAccess* access) {
+                       const TowerAccess* access, const LFStage* stage,
+                       std::span<const PartyMember> party) {
     clear();
     m_collision = collision;
     ItemArchive* art = scope.archiveForTree(kFigure);
@@ -233,12 +235,22 @@ bool ExitPortals::bind(RenderDevice& device, const WorldLayout& layout, const As
         const auto& instance = layout.itemInstances()[static_cast<usize>(portal.instance)];
         const auto& info = layout.itemInfos()[static_cast<usize>(instance.info)];
         portal.tag = tagOf(instance);
-        portal.destination = catalog.byTag(portal.tag);
+        const auto* binding = stage ? stage->exit(portal.instance) : nullptr;
+        portal.authored = binding != nullptr;
+        if (binding && stage->ref.isTower()) {
+            // Tower paving can stand above its collision floor. Let the author place
+            // the figure on the surface within a small allowance. Contact stays put.
+            const f32 top = instance.position.y + ItemFigure::kFloorLift;
+            portal.modelLift = std::clamp(top - portal.position.y, 0.0f, 2 * ItemFigure::kFloorLift);
+        }
+        portal.destination = binding ? std::optional{binding->destination} : catalog.byTag(portal.tag);
         if (portal.secret) {
             portal.icon.place(device, scope, info.name, instance, collision);
             portal.icon.play(0, ItemFigure::Playback::Loop);
-        } else if (access != nullptr && portal.destination.has_value() &&
-                   !access->portalOpen(portal.destination->realmId, gateOf(portal.tag))) {
+        } else if ((binding && !binding->open(party)) ||
+                   (access && portal.destination && (!binding || binding->stockRoute) &&
+                    !access->portalOpen(portal.destination->realmId,
+                                        binding ? portal.destination->index : gateOf(portal.tag)))) {
             shut(device, portal, scope);
         } else if (m_tree != nullptr && art != nullptr &&
                    portal.model.bind(*m_tree, art->models, art->textures, device)) {
@@ -296,7 +308,7 @@ void ExitPortals::setAlpha(std::string_view tag, f32 alpha) {
 std::vector<ExitPortals::ShutGate> ExitPortals::shutGates() const {
     std::vector<ShutGate> gates;
     for (const Portal& portal : m_portals) {
-        if (portal.shut && portal.destination.has_value()) {
+        if (!portal.authored && portal.shut && portal.destination.has_value()) {
             gates.push_back(ShutGate{portal.destination->realmId, gateOf(portal.tag)});
         }
     }
@@ -520,11 +532,13 @@ void ExitPortals::draw(RenderDevice& device, const Mat4& clip, const WorldLighti
         if (!portal.model.bound()) {
             continue;
         }
+        Mat4 model = portal.transform;
+        model[3].y += portal.modelLift;
         if (portal.shut) {
-            portal.model.draw(device, clip, portal.transform, lighting, {}, camera, portal.alpha,
+            portal.model.draw(device, clip, model, lighting, {}, camera, portal.alpha,
                               pass);
         } else {
-            portal.model.draw(device, clip, portal.transform, lighting, portal.pose.matrices(),
+            portal.model.draw(device, clip, model, lighting, portal.pose.matrices(),
                               camera, portal.alpha, pass);
         }
     }
