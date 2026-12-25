@@ -97,6 +97,7 @@ export function render(state) {
     choices.push(play);
   }
   choices.push(item("page.w4.openFolder", { focus: "w4-open-folder", onActivate: () => controller.openLocation("gameFolder") }));
+  choices.push(item("common.close", { focus: "w4-close", onActivate: () => controller.requestClose() }));
   body.append(stack(choices));
   if (isRunning) body.append(say(el("p", { id: "w4-running", class: "gdl-small gdl-ink gdl-floor" }), "page.w5.gameRunning"));
   return { id: "w4", name: "page.w4.name", head: "none", sheet: SHEET.reading, body, focus: title,

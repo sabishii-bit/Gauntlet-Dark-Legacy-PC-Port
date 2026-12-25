@@ -93,6 +93,7 @@ export function createController({ bridge = ipc, navigate = router.go, ready = f
       } finally { if (current()) change({ settings: false }); }
     },
     openLocation(kind) { return action(() => bridge.call("open_location", { kind, folder: path }), () => controller.openLocation(kind)); },
+    requestClose() { return action(() => bridge.call("window_close"), () => controller.requestClose()); },
     openInstalled() {
       if (!store.state.folder?.installedLauncher) return Promise.resolve();
       return action(() => bridge.call("open_installed_launcher", { folder: path }), () => controller.openInstalled());
