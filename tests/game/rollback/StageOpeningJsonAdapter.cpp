@@ -106,8 +106,10 @@ PartyMember memberOf(const Json& data) {
 }
 
 Json optionsJson(const PlayOptions& options) {
-    const auto& [position, yaw, welcome, items, world, arriving, beaten, scroll, count, cheats] =
-        options;
+    const auto& [position, yaw, welcome, items, world, arriving, beaten, scroll, count, cheats,
+                 arrivalCamera] = options;
+    // Authored arrival cameras are local to campaign play, outside stock stage openings.
+    check(!arrivalCamera);
     Json dropped = Json::array();
     for (const auto& [name, location] : items) {
         dropped.push_back({{"name", name}, {"position", vectorBits(location)}});

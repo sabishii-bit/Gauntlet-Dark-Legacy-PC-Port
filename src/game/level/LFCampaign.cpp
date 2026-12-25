@@ -674,7 +674,7 @@ Result LFCampaign::openPair(const fs::path& file, std::string_view expectedDiges
         campaign->m_id = metadata.campaignId;
         campaign->m_packageId = metadata.packageId;
         auto& stages = campaign->m_stages;
-        Bindings bindings{base, stock};
+        Bindings bindings{.base = base, .stock = stock, .portalIds = {}};
         bool gameplay = false;
         const bool hasHub = !doc["hub"].is_null();
         if (hasHub) {

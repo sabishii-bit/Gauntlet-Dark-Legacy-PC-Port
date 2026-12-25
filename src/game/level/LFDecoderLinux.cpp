@@ -5,6 +5,7 @@
 #include <chrono>
 #include <csignal>
 #include <fcntl.h>
+#include <functional>
 #include <spawn.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -31,7 +32,7 @@ struct Inputs {
     std::vector<int> sources;
 
     ~Inputs() {
-        for (int fd : sources) {
+        for (const int fd : sources) {
             close(fd);
         }
         if (initialized) {
@@ -40,13 +41,15 @@ struct Inputs {
     }
 
     int add(const fs::path& path) {
-        const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+        constexpr int kFlags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+        const int fd = std::invoke(::open, path.c_str(), kFlags);
         if (fd < 0) {
             return -1;
         }
         struct stat st{};
         const int copy = fstat(fd, &st) == 0 && S_ISREG(st.st_mode)
-                             ? fcntl(fd, F_DUPFD_CLOEXEC, 256) : -1;
+                             ? std::invoke(::fcntl, fd, F_DUPFD_CLOEXEC, 256)
+                             : -1;
         close(fd);
         if (copy < 0) {
             return -1;

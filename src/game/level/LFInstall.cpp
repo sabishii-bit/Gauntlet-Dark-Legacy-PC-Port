@@ -24,11 +24,12 @@
 #ifdef _WIN32
 #include <windows.h>
 #elif defined(__linux__)
+#include <cstdio>
 #include <fcntl.h>
+#include <functional>
 #include <linux/fs.h>
 #include <sys/file.h>
 #include <sys/stat.h>
-#include <sys/syscall.h>
 #include <unistd.h>
 #endif
 
@@ -109,6 +110,12 @@ bool matches(const fs::path& path, const std::string& bytes) {
            readTextFile(path) == bytes;
 }
 
+#ifdef __linux__
+int openReadOnly(const fs::path& path, int flags) {
+    return std::invoke(::open, path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | flags);
+}
+#endif
+
 bool commit(const fs::path& pending, const fs::path& destination) {
 #ifdef _WIN32
     for (const auto& entry : fs::directory_iterator(pending)) {
@@ -126,7 +133,7 @@ bool commit(const fs::path& pending, const fs::path& destination) {
     return MoveFileExW(pending.c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH) != 0;
 #elif defined(__linux__)
     const auto flush = [](const fs::path& path, int flags) {
-        const int fd = open(path.c_str(), flags | O_NOFOLLOW | O_CLOEXEC);
+        const int fd = openReadOnly(path, flags);
         if (fd < 0) {
             return false;
         }
@@ -134,16 +141,15 @@ bool commit(const fs::path& pending, const fs::path& destination) {
         return close(fd) == 0 && ok;
     };
     for (const auto& entry : fs::directory_iterator(pending)) {
-        if (!fs::is_regular_file(entry.symlink_status()) || !flush(entry.path(), O_RDONLY)) {
+        if (!fs::is_regular_file(entry.symlink_status()) || !flush(entry.path(), 0)) {
             return false;
         }
     }
-    if (!flush(pending, O_DIRECTORY | O_RDONLY) ||
-        syscall(SYS_renameat2, AT_FDCWD, pending.c_str(), AT_FDCWD, destination.c_str(),
-                RENAME_NOREPLACE) != 0) {
+    if (!flush(pending, O_DIRECTORY) ||
+        renameat2(AT_FDCWD, pending.c_str(), AT_FDCWD, destination.c_str(), RENAME_NOREPLACE) != 0) {
         return false;
     }
-    return flush(destination.parent_path(), O_DIRECTORY | O_RDONLY);
+    return flush(destination.parent_path(), O_DIRECTORY);
 #else
     (void)pending;
     (void)destination;
@@ -193,13 +199,12 @@ struct LFSession::Lease {
     // inputs. Advisory locks coordinate with cooperating local writers.
     std::vector<int> descriptors;
     ~Lease() {
-        for (int fd : descriptors) {
+        for (const int fd : descriptors) {
             close(fd);
         }
     }
     bool pin(const fs::path& path, bool directory) {
-        const int fd = open(path.c_str(), O_CLOEXEC | O_NOFOLLOW | O_RDONLY | O_NONBLOCK |
-                                             (directory ? O_DIRECTORY : 0));
+        const int fd = openReadOnly(path, O_NONBLOCK | (directory ? O_DIRECTORY : 0));
         if (fd < 0) {
             return false;
         }
@@ -213,7 +218,7 @@ struct LFSession::Lease {
         descriptors.push_back(fd);
         return true;
     }
-    bool lock(const fs::path& directory) {
+    static bool lock(const fs::path& directory) {
         return std::ranges::all_of(fs::recursive_directory_iterator(directory),
                                    [](const auto& entry) {
                                        const auto kind = entry.symlink_status();
@@ -484,7 +489,12 @@ LFInstall::prepare(const LFDetails& reviewed, bool installing) {
             }
             pending.path.clear();
         } else {
-            if (!session->m_lease->lock(work / "view")) {
+#ifdef __linux__
+            const bool protectedView = LFSession::Lease::lock(work / "view");
+#else
+            const bool protectedView = session->m_lease->lock(work / "view");
+#endif
+            if (!protectedView) {
                 return reject("Cannot protect active campaign data");
             }
             session->m_campaign = std::move(*active);

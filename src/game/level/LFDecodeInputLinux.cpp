@@ -6,6 +6,7 @@
 #include <csignal>
 #include <cstddef>
 #include <fcntl.h>
+#include <functional>
 #include <iterator>
 #include <linux/audit.h>
 #include <linux/filter.h>
@@ -23,8 +24,13 @@
 namespace gdl::game {
 namespace {
 
+// Supply every prctl argument at the kernel ABI width, including unused zeroes.
+bool setControl(int option, unsigned long value, const sock_fprog* filter = nullptr) {
+    return std::invoke(::prctl, option, value, filter, 0UL, 0UL) == 0;
+}
+
 bool limit(int resource, rlim_t value) {
-    rlimit bounds{value, value};
+    const rlimit bounds{value, value};
     return setrlimit(resource, &bounds) == 0;
 }
 
@@ -58,8 +64,8 @@ bool restrictCalls() {
         BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
     });
 #undef GDL_LF_ALLOW
-    sock_fprog program{static_cast<unsigned short>(rules.size()), rules.data()};
-    return prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) == 0;
+    const sock_fprog program{static_cast<unsigned short>(rules.size()), rules.data()};
+    return setControl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program);
 #else
     return false;
 #endif
@@ -67,8 +73,8 @@ bool restrictCalls() {
 }
 
 bool isolateLFDecoder(int argc, char** argv) {
-    if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() == 1 ||
-        prctl(PR_SET_DUMPABLE, 0) != 0 || prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||
+    if (!setControl(PR_SET_PDEATHSIG, SIGKILL) || getppid() == 1 ||
+        !setControl(PR_SET_DUMPABLE, 0) || !setControl(PR_SET_NO_NEW_PRIVS, 1) ||
         !limit(RLIMIT_CORE, 0) || !limit(RLIMIT_FSIZE, 0) ||
         !limit(RLIMIT_AS, 1024ULL * 1024 * 1024) || !limit(RLIMIT_CPU, 30)) {
         return false;
@@ -80,21 +86,15 @@ bool isolateLFDecoder(int argc, char** argv) {
             continue;
         }
         struct stat st{};
+        const int flags = std::invoke(::fcntl, next, F_GETFL);
         if (arg != std::to_string(next) || fstat(next, &st) != 0 || !S_ISREG(st.st_mode) ||
-            (fcntl(next, F_GETFL) & O_ACCMODE) != O_RDONLY) {
+            flags < 0 || (flags & O_ACCMODE) != O_RDONLY) {
             return false;
         }
         ++next;
     }
-#ifdef SYS_close_range
-    if (syscall(SYS_close_range, 0U, 2U, 0U) != 0 ||
-        syscall(SYS_close_range, static_cast<unsigned>(next), ~0U, 0U) != 0) {
-        return false;
-    }
-    return restrictCalls();
-#else
-    return false;
-#endif
+    return close_range(0U, 2U, 0) == 0 &&
+           close_range(static_cast<unsigned>(next), ~0U, 0) == 0 && restrictCalls();
 }
 
 std::vector<u8> readLFInput(std::uintptr_t handle) {
