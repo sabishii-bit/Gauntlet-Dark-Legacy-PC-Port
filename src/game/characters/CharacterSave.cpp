@@ -568,6 +568,8 @@ bool SaveSlots::write(usize index, const CharacterSave& save) {
         lf::storeSlot(path(index), save);
     } catch (const std::exception& e) {
         log::warn("Saves: {}: {}", paths::utf8(path(index)), e.what());
+        m_read[index] = ReadFile{};
+        refresh();
         return false;
     }
     SaveSlotInfo& info = m_slots[index];

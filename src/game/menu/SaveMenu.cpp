@@ -43,7 +43,8 @@ bool SaveMenu::available(usize slot) const {
             return false;
         }
     }
-    return m_mode == Mode::Save || m_slots->slot(slot).exists;
+    return m_mode == Mode::Save ? m_slots->canSave(slot, m_party[m_partyIndex].slot)
+                                : m_slots->slot(slot).exists;
 }
 MenuDefinition SaveMenu::definition() const {
     MenuDefinition menu;

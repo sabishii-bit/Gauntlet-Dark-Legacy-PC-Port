@@ -1,5 +1,6 @@
 #include <array>
 #include <filesystem>
+#include <string>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -46,21 +47,53 @@ TEST_CASE("manual saving associates a slot only after success and protects party
     f.menu.back();
     CHECK(f.menu.state() == SaveMenu::State::Done);
 }
-TEST_CASE("overwriting a character requires confirmation including unreadable saves",
-          "[save-menu]") {
+TEST_CASE("overwriting a readable character requires confirmation", "[save-menu]") {
     Fixture f;
-    writeTextFile(f.slots.path(0), "broken file");
+    CharacterSave old;
+    old.name = "OLD";
+    REQUIRE(f.slots.write(0, old));
     f.open(SaveMenu::Mode::Save);
-    REQUIRE(f.slots.slot(0).occupied);
-    REQUIRE_FALSE(f.slots.slot(0).exists);
     f.menu.choose(0);
     REQUIRE(f.menu.state() == SaveMenu::State::Confirm);
     f.menu.choose(0);
-    CHECK(readTextFile(f.slots.path(0)) == "broken file");
+    CHECK(readTextFile(f.slots.path(0)) == old.toJson());
     f.menu.choose(0);
+    REQUIRE(f.menu.state() == SaveMenu::State::Confirm);
     f.menu.choose(1);
     REQUIRE(f.menu.succeeded());
-    CHECK(f.slots.slot(0).exists);
+    CHECK(readTextFile(f.slots.path(0)) == f.party[0].save.toJson());
+}
+TEST_CASE("unreadable saves are kept and another slot can be chosen", "[save-menu]") {
+    Fixture f;
+    std::string damaged = "broken file";
+    SECTION("already unreadable") {
+        writeTextFile(f.slots.path(0), damaged);
+        f.open(SaveMenu::Mode::Save);
+        f.menu.choose(0);
+    }
+    SECTION("valid JSON but an invalid character after the prompt") {
+        REQUIRE(f.slots.write(0, f.party[0].save));
+        f.open(SaveMenu::Mode::Save);
+        f.menu.choose(0);
+        REQUIRE(f.menu.state() == SaveMenu::State::Confirm);
+        damaged = R"({"name":"HERO","character":-1})";
+        writeTextFile(f.slots.path(0), damaged);
+        f.menu.choose(1);
+        REQUIRE(f.menu.state() == SaveMenu::State::Notice);
+        CHECK(f.menu.definition().title == "select.saveFailed");
+        f.menu.choose(0);
+    }
+    REQUIRE(f.menu.state() == SaveMenu::State::Slots);
+    CHECK_FALSE(f.menu.succeeded());
+    CHECK_FALSE(f.menu.party()[0].slot.has_value());
+    CHECK_FALSE(f.menu.available(0));
+    CHECK_FALSE(f.menu.available(1));
+    CHECK(f.menu.definition().items.front().text.contains("files.unreadable"));
+    CHECK(readTextFile(f.slots.path(0)) == damaged);
+    f.menu.choose(2);
+    REQUIRE(f.menu.succeeded());
+    CHECK(f.menu.party()[0].slot == 2);
+    CHECK(readTextFile(f.slots.path(0)) == damaged);
 }
 TEST_CASE("loading replaces only the selected character after confirmation", "[save-menu]") {
     Fixture f;
@@ -111,10 +144,13 @@ TEST_CASE("a save changing on disk or a failed write leaves the party untouched"
         f.menu.choose(1);
     }
     SECTION("write failure") {
-        std::filesystem::create_directory(f.slots.path(0));
-        writeTextFile(f.slots.path(0) / "keep", "untouched");
+        REQUIRE(f.slots.write(0, f.party[0].save));
         f.open(SaveMenu::Mode::Save);
         f.menu.choose(0);
+        REQUIRE(f.menu.state() == SaveMenu::State::Confirm);
+        std::filesystem::rename(f.slots.path(0), f.directory / "original");
+        std::filesystem::create_directory(f.slots.path(0));
+        writeTextFile(f.slots.path(0) / "keep", "untouched");
         f.menu.choose(1);
         CHECK(readTextFile(f.slots.path(0) / "keep") == "untouched");
     }

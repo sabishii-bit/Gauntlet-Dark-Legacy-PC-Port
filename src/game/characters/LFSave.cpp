@@ -181,8 +181,12 @@ std::string SaveSlots::label(usize index) const {
 }
 
 bool SaveSlots::canSave(usize index, std::optional<usize> source) const {
+    const auto& info = slot(index);
+    if (info.occupied && !info.exists) {
+        return false;
+    }
     // Avoid merging two unrelated characters with the same display name.
-    return m_campaign.empty() || (source ? index == *source : !slot(index).occupied);
+    return m_campaign.empty() || (source ? index == *source : !info.occupied);
 }
 
 void SaveSlots::begin(CharacterSave& save) const {
@@ -202,16 +206,17 @@ void storeSlot(const fs::path& file, const CharacterSave& save) {
     const bool present = fs::exists(fs::symlink_status(file));
     const auto old = present ? readBounded(file) : std::string{};
     const auto previous = present ? checked(old) : Json::object();
+    // The file may have changed since the player confirmed the overwrite.
+    if (present) {
+        (void)project(previous, key);
+    }
     if (key.empty() && !previous.contains("lfCampaigns")) {
         replaceTextFile(file, save.toJson());
         return;
     }
     Json next = Json::parse(save.toJson());
-    if (present) {
-        if (previous.at("name") != save.name) {
-            throw FormatError("Choose a free slot or the matching character");
-        }
-        (void)project(previous, key);
+    if (present && previous.at("name") != save.name) {
+        throw FormatError("Choose a free slot or the matching character");
     }
     if (key.empty()) {
         next["lfCampaigns"] = previous.at("lfCampaigns");
