@@ -11,6 +11,7 @@ namespace {
 using namespace session_wire;
 constexpr usize kOpeningLimit = 960;
 constexpr u8 kVersion = 1;
+constexpr u8 kJoinDigestVersion = 1;
 
 std::string hash(const std::vector<u8>& bytes) {
     Sha256 sha;
@@ -34,7 +35,7 @@ std::string joinDigest(const RoomSettings& settings,
     std::vector<u8> bytes;
     ByteWriter out(bytes);
     string(out, "gdl-native-join-setup");
-    out.writeU8(kVersion);
+    out.writeU8(kJoinDigestVersion);
     out.writeU16(60);
     out.writeU8(settings.maxPlayers);
     out.writeU8(settings.difficulty);
