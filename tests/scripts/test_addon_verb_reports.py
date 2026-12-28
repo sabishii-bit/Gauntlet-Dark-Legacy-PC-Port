@@ -2,6 +2,7 @@ import collections
 import json
 import pathlib
 import unittest
+import urllib.parse
 
 REPORTS = pathlib.Path(__file__).resolve().parent / "data" / "addons" / "verb-reports.json"
 CASES = json.loads(REPORTS.read_text(encoding="utf-8"))["cases"]
@@ -33,7 +34,17 @@ SUMMARY_EXITS = {RESULT_SUMMARIES[result]: code for result, code in RESULT_EXITS
 REPORT_REQUIRED = {"report", "verb", "game", "result", "findings"}
 REPORT_OPTIONAL = {"refusal", "path", "data"}
 FINDING_REQUIRED = {"path", "line", "column", "severity", "code", "values"}
-ESCAPED_PATH = r"\A\{root\}/(?:[!-$&-\[\]-~]|%[0-9A-F]{2})+\Z"
+ACCEPTED_DATA_REQUIRED = {"package", "addon", "title", "version", "class", "kinds", "bytes",
+                          "scripts", "save"}
+ACCEPTED_DATA_OPTIONAL = {"author", "summary", "license"}
+ROOTED_PATH = r"\{root\}/(?:[!-$&-\[\]-~]|%[0-9A-F]{2})+"
+ESCAPED_PATH = rf"\A{ROOTED_PATH}\Z"
+PART = r"[a-z0-9_./-]+"
+SEVERITIES = ("error", "warning", "note")
+CODE = r"[a-z]+\.[a-z-]+"
+LINE = (rf"\A(?:-:0:0|{ROOTED_PATH}(?:!{PART})?:[0-9]+:[0-9]+) (?:{'|'.join(SEVERITIES)}) {CODE}"
+        r"(?: [a-z]+=[!-~]+)*\Z")
+UNESCAPED = "".join(map(chr, range(0x21, 0x7F))).replace("%", "")
 UNWRITABLE_REPORT_SAMPLE = "VR-91"
 
 
@@ -46,6 +57,12 @@ def line_of(finding: dict) -> str:
 
 def code_of(line: str) -> str:
     return line.split(" ")[2]
+
+
+def judged_path_of(case: dict) -> str:
+    if case["group"] in ("usage", "store"):
+        return "-"
+    return urllib.parse.quote(case["arguments"][1], safe=UNESCAPED)
 
 
 def error_codes(report: dict) -> list:
@@ -89,12 +106,22 @@ class AddonVerbReportTests(unittest.TestCase):
                 self.assertEqual(case["lines"],
                                  [line_of(finding) for finding in case["report"]["findings"]])
 
+    def test_every_line_has_the_form_of_a_finding(self):
+        for case in CASES:
+            with self.subTest(case=case["name"]):
+                for line in case["lines"]:
+                    self.assertRegex(line, LINE)
+                if "report" not in case:
+                    self.assertEqual(len(case["lines"]), 1)
+
     def test_the_last_line_is_the_summary(self):
         for case in CASES:
             with self.subTest(case=case["name"]):
                 codes = [code_of(line) for line in case["lines"]]
                 self.assertEqual([place for place, code in enumerate(codes)
                                   if code in SUMMARY_EXITS], [len(codes) - 1])
+                self.assertEqual(case["lines"][-1].split(" ")[:2],
+                                 [f"{judged_path_of(case)}:0:0", "note"])
 
     def test_the_result_agrees_with_the_exit_code(self):
         for case in CASES:
@@ -128,10 +155,22 @@ class AddonVerbReportTests(unittest.TestCase):
                 self.assertEqual("path" in report,
                                  verb in AUTHORING_VERBS and report["result"] != "usage")
                 if "path" in report:
-                    self.assertRegex(report["path"], ESCAPED_PATH)
+                    self.assertEqual(report["path"], report["findings"][-1]["path"])
                 self.assertEqual("data" in report, report["result"] in ("accepted", "done"))
-                if case["step"] == "M1a":
-                    self.assertNotIn("standing", report.get("data", {}))
+                self.assertNotIn(": null", json.dumps(report))
+
+    def test_the_data_of_an_accepted_package_agrees_with_its_summary(self):
+        for case in REPORTED_CASES:
+            if case["report"]["result"] != "accepted":
+                continue
+            with self.subTest(case=case["name"]):
+                data = case["report"]["data"]
+                values = case["report"]["findings"][-1]["values"]
+                self.assertEqual(data.keys() - ACCEPTED_DATA_OPTIONAL, ACCEPTED_DATA_REQUIRED)
+                self.assertEqual(
+                    [data["package"], data["class"], ",".join(data["kinds"]), data["save"],
+                     data["bytes"]],
+                    [values[key] for key in ("id", "class", "kinds", "save", "size")])
 
     def test_a_finding_has_its_members(self):
         for case in REPORTED_CASES:
@@ -141,11 +180,11 @@ class AddonVerbReportTests(unittest.TestCase):
                     if finding["path"] != "-":
                         self.assertRegex(finding["path"], ESCAPED_PATH)
                     if "part" in finding:
-                        self.assertRegex(finding["part"], r"\A[a-z0-9_./-]+\Z")
+                        self.assertRegex(finding["part"], rf"\A{PART}\Z")
                     self.assertEqual([type(finding[member]) for member in ("line", "column")],
                                      [int, int])
-                    self.assertIn(finding["severity"], ("error", "warning", "note"))
-                    self.assertRegex(finding["code"], r"\A[a-z]+\.[a-z-]+\Z")
+                    self.assertIn(finding["severity"], SEVERITIES)
+                    self.assertRegex(finding["code"], rf"\A{CODE}\Z")
                     self.assertIs(type(finding["values"]), dict)
                     for value in finding["values"].values():
                         self.assertIn(type(value), (int, float, str))
