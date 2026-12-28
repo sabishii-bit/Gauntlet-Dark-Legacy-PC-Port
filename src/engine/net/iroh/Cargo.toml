@@ -10,7 +10,7 @@ publish = false
 crate-type = ["staticlib", "rlib"]
 
 [dependencies]
-iroh = { version = "=1.3.0", default-features = false, features = ["tls-ring"] }
+iroh = { version = "=1.6.0", default-features = false, features = ["tls-ring"] }
 tokio = { version = "1", features = ["rt", "net", "time", "sync", "macros", "io-util"] }
 bytes = "1"
 serde = { version = "1", features = ["derive"] }
