@@ -15,6 +15,7 @@
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
 #include "fixtures/NativeModelFixture.h"
+#include "game/enemies/DeathTestSupport.h"
 #include "game/enemies/Enemies.h"
 #include "game/enemies/EnemyKinds.h"
 
@@ -200,6 +201,22 @@ TEST_CASE("each tier variant and shot of a kind wears the tree named for it",
         REQUIRE(shot != nullptr);
         CHECK(shot->nodeCount() == static_cast<usize>(slot + 1));
     }
+}
+
+TEST_CASE("a sleeping Death wears the statue of its tier", "[game][enemies][kind-loading]") {
+    test::FakeRenderDevice device;
+    Enemies enemies;
+    enemies.open(device, test::deathArchive(), nullptr, 1, {}, 1);
+    REQUIRE(enemies.loadKind(kDeathKind));
+    const auto worn = [&enemies](s32 tier, bool asleep) {
+        const TreeInfo* const tree =
+            enemies.appearanceTree({.kind = kDeathKind, .tier = tier, .asleep = asleep});
+        return tree != nullptr ? tree->name : std::string{};
+    };
+    CHECK(worn(1, true) == "DEATHSTATUE1");
+    CHECK(worn(2, true) == "DEATHSTATUE2");
+    CHECK(worn(1, false) == "DEATH1");
+    CHECK(worn(2, false) == "DEATH2");
 }
 
 } // namespace
