@@ -703,6 +703,7 @@ add_executable(tests
     game/enemies/EnemyMindTests.cpp
     game/enemies/EnemyMissilesTests.cpp
     game/enemies/EnemiesTests.cpp
+    game/enemies/EnemiesKindLoadingTests.cpp
     game/enemies/GeneratorsTests.cpp
     game/critters/CrittersTests.cpp
     game/critters/CombatantTests.cpp

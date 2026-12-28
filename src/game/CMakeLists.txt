@@ -331,6 +331,7 @@ add_library(game STATIC
     enemies/EnemyMind.cpp
     enemies/EnemyMissiles.cpp
     enemies/Enemies.cpp
+    enemies/EnemiesKindLoading.cpp
     enemies/Generators.cpp
     critters/CritterData.cpp
     critters/NativeCritterData.cpp

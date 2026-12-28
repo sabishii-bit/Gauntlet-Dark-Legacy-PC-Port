@@ -10,7 +10,7 @@
   "src/game/app/Gauntlet.cpp": 1651,
   "src/game/critters/Combatant.cpp": 1330,
   "src/game/effects/EffectTrees.cpp": 1084,
-  "src/game/enemies/Enemies.cpp": 3068,
+  "src/game/enemies/Enemies.cpp": 2957,
   "src/game/enemies/EnemyMind.cpp": 1085,
   "src/game/enemies/Generators.cpp": 1398,
   "src/game/enemies/LevelOpponents.cpp": 2409,
