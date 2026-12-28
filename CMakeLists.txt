@@ -47,6 +47,7 @@ set(GDL_DATA_DIR "${CMAKE_SOURCE_DIR}/data" CACHE PATH
 
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 include(GdlCompilerOptions)
+include(GdlHardening)
 include(GdlShaders)
 option(GDL_LEGENDS_AUDIO
     "Sequence native N64 music/effects (fetches amuse, fmt and nowide; independent of MORT speech)"

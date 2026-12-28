@@ -20,6 +20,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[1]))  # the top-
 import devenv
 
 ROOT = devenv.ROOT
+FAST_FAIL = 0xC0000409
+ENDED_BY_ABORT = -6
+READS_PAST_THE_END = ("span", "vector", "array")
 
 
 def records(path: pathlib.Path) -> list[dict]:
@@ -82,8 +85,33 @@ def build(directory: pathlib.Path, jobs: int = 2) -> None:
                 "-DCMAKE_CXX_SCAN_FOR_MODULES=OFF",
                 f"-DVCPKG_INSTALL_OPTIONS={options}"])
     devenv.run(["cmake", "--build", str(directory), "--target", "netplaycheck", "netplaytests",
-                "nativeprobe", "compile_commands",
+                "nativeprobe", "hardeningprobe", "compile_commands",
                 "--parallel", str(jobs)])
+
+
+def checked_stop(windows: bool) -> int:
+    return FAST_FAIL if windows else ENDED_BY_ABORT
+
+
+def verify_checked_read(probe: pathlib.Path, directory: pathlib.Path, kind: str, index: int,
+                        ending: int) -> None:
+    folder = directory / f"checked-{kind}"
+    folder.mkdir()
+    with (folder / "probe.log").open("w", encoding="utf-8") as stream:
+        result = subprocess.run([str(probe), kind, str(index), "before", "after"], cwd=folder,
+                                stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
+                                timeout=30, check=False)
+    reached, passed = ((folder / name).is_file() for name in ("before", "after"))
+    print(f"Checked library, {kind}[{index}]: exit {result.returncode}, reached={reached}, "
+          f"passed={passed}", flush=True)
+    if result.returncode != ending or not reached or passed != (ending == 0):
+        raise RuntimeError(f"Checked library, {kind}[{index}]: expected exit {ending}: {folder}")
+
+
+def verify_checked_library(probe: pathlib.Path, directory: pathlib.Path) -> None:
+    verify_checked_read(probe, directory, "none", 3, 0)
+    for kind in READS_PAST_THE_END:
+        verify_checked_read(probe, directory, kind, 4, checked_stop(devenv.WINDOWS))
 
 
 def validate_delay(seconds: float) -> None:
@@ -149,6 +177,8 @@ def main(argv=None) -> int:
         subprocess.run([str(checks)], cwd=ROOT, timeout=60, check=True)
         logs = pathlib.Path(tempfile.mkdtemp(prefix="network-test-", dir=directory))
         print(f"Network diagnostics: {logs}", flush=True)
+        verify_checked_library(
+            directory / "bin" / ("hardeningprobe.exe" if devenv.WINDOWS else "hardeningprobe"), logs)
         with (logs / "self-test.log").open("w", encoding="utf-8") as stream:
             result = subprocess.run([str(executable), "self-test"], cwd=ROOT, stdout=stream,
                                     stderr=subprocess.STDOUT, timeout=30, check=False)

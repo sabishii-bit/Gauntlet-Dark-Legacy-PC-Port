@@ -110,6 +110,54 @@ class TransportHarnessTests(unittest.TestCase):
         self.assertIn("-DCMAKE_CXX_SCAN_FOR_MODULES=OFF", configure)
         self.assertIn("-DGDL_ENABLE_NETPLAY=ON", configure)
         self.assertIn("nativeprobe", run.call_args_list[1].args[0])
+        self.assertIn("hardeningprobe", run.call_args_list[1].args[0])
+
+
+class CheckedLibraryTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = pathlib.Path(temporary.name)
+
+    def verdict(self, code, marks, ending):
+        directory = pathlib.Path(tempfile.mkdtemp(dir=self.root))
+
+        def ended(command, cwd, **kwargs):
+            for name in marks:
+                (cwd / name).touch()
+            return subprocess.CompletedProcess(command, code)
+
+        with mock.patch.object(netplay_test.subprocess, "run", side_effect=ended), \
+                mock.patch("builtins.print"):
+            netplay_test.verify_checked_read(self.root / "hardeningprobe", directory, "span", 4, ending)
+
+    def test_a_checked_stop_is_a_fast_fail_on_windows_and_an_abort_elsewhere(self):
+        self.assertEqual(netplay_test.checked_stop(True), 0xC0000409)
+        self.assertEqual(netplay_test.checked_stop(False), -6)
+
+    def test_a_read_past_the_end_must_end_in_exactly_the_checked_stop(self):
+        for ending in (0xC0000409, -6):
+            self.verdict(ending, ("before",), ending)
+            for code in (0, 1, 2, 3, 0xC0000005, -11):
+                with self.subTest(ending=ending, code=code), self.assertRaises(RuntimeError):
+                    self.verdict(code, ("before",), ending)
+            for marks in ((), ("after",), ("before", "after")):
+                with self.subTest(ending=ending, marks=marks), self.assertRaises(RuntimeError):
+                    self.verdict(ending, marks, ending)
+
+    def test_a_read_in_range_must_pass_and_end_with_zero(self):
+        self.verdict(0, ("before", "after"), 0)
+        for code, marks in ((0, ("before",)), (0, ("after",)), (0, ()), (1, ("before", "after"))):
+            with self.subTest(code=code, marks=marks), self.assertRaises(RuntimeError):
+                self.verdict(code, marks, 0)
+
+    def test_every_container_is_read_past_its_end_and_once_in_range(self):
+        for windows, stop in ((True, 0xC0000409), (False, -6)):
+            with mock.patch.object(netplay_test.devenv, "WINDOWS", windows), \
+                    mock.patch.object(netplay_test, "verify_checked_read") as verify:
+                netplay_test.verify_checked_library(self.root / "hardeningprobe", self.root)
+            self.assertEqual([call.args[2:] for call in verify.call_args_list],
+                             [("none", 3, 0), ("span", 4, stop), ("vector", 4, stop), ("array", 4, stop)])
 
 
 if __name__ == "__main__":

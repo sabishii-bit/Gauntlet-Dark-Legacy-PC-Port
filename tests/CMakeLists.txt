@@ -541,7 +541,16 @@ set_target_properties(processprobe PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
     FOLDER "tests")
 target_compile_definitions(tests PRIVATE GDL_PROCESS_PROBE="$<TARGET_FILE:processprobe>")
-add_dependencies(tests gauntlet_shaders expansion_audio_tests processprobe)
+add_executable(hardeningprobe engine/io/checked/CheckedLibraryProbe.cpp)
+target_include_directories(hardeningprobe PRIVATE "${PROJECT_SOURCE_DIR}/src")
+gdl_add_debug_reports(hardeningprobe)
+gdl_apply_compiler_options(hardeningprobe)
+gdl_harden_target(hardeningprobe)
+set_target_properties(hardeningprobe PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
+    FOLDER "tests")
+target_compile_definitions(tests PRIVATE GDL_HARDENING_PROBE="$<TARGET_FILE:hardeningprobe>")
+add_dependencies(tests gauntlet_shaders expansion_audio_tests processprobe hardeningprobe)
 
 # Unit tests are discovered individually; the GPU integration tests run as one
 # CTest entry labelled "gpu" so machines without a display can skip them
