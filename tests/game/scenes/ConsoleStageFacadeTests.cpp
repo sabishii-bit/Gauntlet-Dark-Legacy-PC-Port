@@ -13,13 +13,16 @@
 
 #include "engine/assets/StringTable.h"
 #include "engine/core/Types.h"
+#include "engine/io/File.h"
 #include "engine/math/Math.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
 #include "expansions/shared/app/LegendsGateways.h"
+#include "fixtures/NativeSoundBank.h"
 #include "game/enemies/Enemies.h"
 #include "game/enemies/EnemyKinds.h"
+#include "game/level/LevelCatalog.h"
 #include "game/online/ExpansionStages.h"
 #include "game/rollback/ConsoleAction.h"
 #include "game/scenes/ConsoleStageFacade.h"
@@ -213,4 +216,41 @@ TEST_CASE("The console stage spawns through named operations that need a loaded 
     CHECK_FALSE(stage.loadEnemyKind(kGruntKind));
     CHECK_FALSE(stage.spawnEnemy({.kind = kGruntKind, .placed = true}, {}).has_value());
     CHECK(parts.combat.opponents().enemies().count() == 0);
+}
+
+TEST_CASE("A later console stage borrows another level's voices and layout without its files",
+          "[console-stage][lent-level]") {
+    LevelRef lent;
+    lent.realm = "TOWN";
+    lent.name = "G1";
+    lent.directory = "LEVELS/LEVELG1";
+    const auto root = test::scratchDirectory("console-stage-lent-level");
+    std::filesystem::create_directories(root / "wdata");
+    std::filesystem::create_directories(root / lent.directory);
+    writeTextFile(root / lent.worldDataFile(),
+                  R"({"levels":[{"name":"G1","audioIndex":0}],"audio":[{"bank":"LENT"}]})");
+    writeTextFile(root / lent.directory / "world.json",
+                  R"({"objects":[{"name":"WALL","position":[0,0,0]}],"locators":[]})");
+    const std::array<test::NativeSoundSample, 1> samples{{{48000, {0, 0, 0, 0}}}};
+    test::writeNativeSoundBank(root / "audio" / "LENT",
+                               R"({"sounds":[{"index":0,"name":"S_LENT","id":0,"duration":-1,
+        "volume":127,"duck":0,"priority":0,
+        "sequence":[{"sample":0,"loopStart":false,"loopBack":false}]}]})",
+                               samples);
+    const GameServices services{.unpackedRoot = root};
+    test::PlayFixture parts;
+    parts.session.bindServices(services);
+    const auto stageOfOneLine = [&parts] {
+        return ConsoleStageFacade(parts.session, parts.party, parts.combat, parts.console,
+                                  parts.cameras, parts.encounter, parts.travel,
+                                  PlayOutputFacade::ConsolePlay::Shared);
+    };
+    const WorldLayout* layout = stageOfOneLine().borrowLayout(lent);
+    REQUIRE(layout != nullptr);
+    REQUIRE(stageOfOneLine().borrowVoices(lent));
+
+    std::filesystem::remove_all(root);
+
+    CHECK(stageOfOneLine().borrowLayout(lent) == layout);
+    CHECK(stageOfOneLine().borrowVoices(lent));
 }
