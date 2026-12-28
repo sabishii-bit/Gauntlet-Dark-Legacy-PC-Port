@@ -219,4 +219,32 @@ TEST_CASE("a sleeping Death wears the statue of its tier", "[game][enemies][kind
     CHECK(worn(2, false) == "DEATH2");
 }
 
+TEST_CASE("IT without a body is registered once and returns after a rewind",
+          "[game][enemies][kind-loading][it][local-rewind]") {
+    test::FakeRenderDevice device;
+    Enemies enemies;
+    enemies.open(device, test::scratchDirectory("it-kind-loading"), nullptr, 1, {}, 1);
+    Enemies::LocalSnapshot before;
+    REQUIRE(enemies.saveLocal(before));
+    REQUIRE(enemies.loadKind(kItKind));
+    Enemies::LocalSnapshot once;
+    REQUIRE(enemies.saveLocal(once));
+
+    CHECK(enemies.loadKind(kItKind));
+
+    Enemies::LocalSnapshot twice;
+    REQUIRE(enemies.saveLocal(twice));
+    CHECK(enemies.equalLocal(once, twice));
+
+    REQUIRE(enemies.restoreLocal(before));
+    REQUIRE_FALSE(enemies.kindLoaded(kItKind));
+
+    CHECK(enemies.loadKind(kItKind));
+
+    Enemies::LocalSnapshot returned;
+    REQUIRE(enemies.saveLocal(returned));
+    CHECK(enemies.kindLoaded(kItKind));
+    CHECK(enemies.equalLocal(once, returned));
+}
+
 } // namespace
