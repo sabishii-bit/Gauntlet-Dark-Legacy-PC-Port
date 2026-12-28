@@ -69,7 +69,6 @@ std::optional<PacketTransport::Statistics> OnlineSession::linkStatistics() const
         }
         worst->pingMs = std::max(worst->pingMs, link->pingMs);
         worst->pendingBytes += link->pendingBytes;
-        worst->queueMicroseconds = std::max(worst->queueMicroseconds, link->queueMicroseconds);
         worst->relayed = worst->relayed || link->relayed;
     }
     return worst;

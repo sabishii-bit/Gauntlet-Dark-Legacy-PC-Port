@@ -45,7 +45,7 @@ public:
         if (gdl_iroh_stats(m_handle, connection, &stats) == 0) {
             return std::nullopt;
         }
-        return Statistics{stats.pingMs, stats.pendingBytes, 0, stats.relayed != 0};
+        return Statistics{stats.pingMs, stats.pendingBytes, stats.relayed != 0};
     }
     void close(Connection connection) override { gdl_iroh_close(m_handle, connection); }
     std::string address() const override { return text(2); }

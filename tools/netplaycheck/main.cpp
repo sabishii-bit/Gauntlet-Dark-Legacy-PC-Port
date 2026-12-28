@@ -181,8 +181,7 @@ void client(SessionTransport& transport) {
                     report({{"event", "statistics"},
                             {"ping_ms", stats->pingMs},
                             {"queued_bytes", stats->pendingBytes},
-                            {"relayed", stats->relayed},
-                            {"queue_us", stats->queueMicroseconds}});
+                            {"relayed", stats->relayed}});
                 }
                 sendControl(transport, *connection, Control::Acknowledge);
             } else if (control(event, Control::Goodbye)) {
