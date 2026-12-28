@@ -402,6 +402,7 @@ private:
      * scenes find the looks their HUD may be drawn in. */
     OnlineRun::Links onlineLinks();
     void applyWindowIcon();
+    void wireServices();
     void renderScene(RenderDevice& device);
     void renderOnlineGame(RenderDevice& device, const Mat4& projection, f32 frameWidth,
                           f32 frameHeight);

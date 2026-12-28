@@ -146,6 +146,7 @@ add_library(game STATIC
     app/ImportedShop.h
     enemies/LevelOpponentsImported.cpp
     app/GauntletNetplay.cpp
+    app/GauntletWiring.cpp
     app/OnlinePauseGate.h
     app/OnlinePauseGate.cpp
     app/GameCursor.cpp

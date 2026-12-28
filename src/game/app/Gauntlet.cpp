@@ -117,12 +117,7 @@ void Gauntlet::onInit() {
     m_sounds->setCategoryVolume(SoundCategory::Effects, m_config.audio.effectsVolume);
     m_sounds->setCategoryVolume(SoundCategory::Movie, m_config.audio.movieVolume);
     m_assets = std::make_unique<AssetLocator>(assetDirectory());
-    m_services.sounds = m_sounds.get();
-    m_services.shopStyles = &m_shopStyles;
-    m_services.titleBackdrops = &m_titleBackdrops;
-    m_services.soundtracks = &m_menuSoundtracks;
-    m_services.movieMixer = &m_audio->mixer();
-    m_services.assets = m_assets.get();
+    wireServices();
     m_smokeTest.init(renderDevice());
 
     if (!m_options.netplayTest.empty()) {
@@ -270,24 +265,6 @@ std::string Gauntlet::LabelRouting::label(s32 player, std::string_view action) c
     }
     return m_game.m_promptDevices.label(m_game.input(), m_game.m_config, &m_game.m_strings, player,
                                         action);
-}
-
-PlayScene::Links Gauntlet::playLinks() {
-    return {.haptics = &m_rumble,
-            .unlocks = &m_unlocks,
-            .stopTimeTotal = &m_stopTimeTotal,
-            .gateways = &m_gateways,
-            .hudStyles = &m_hudStyles,
-            .soundtracks = &m_soundtracks};
-}
-
-OnlineRun::Links Gauntlet::onlineLinks() {
-    return {.haptics = &m_rumble,
-            .unlocks = &m_unlocks,
-            .store = &m_partyStore,
-            .hudStyles = &m_hudStyles,
-            .soundtracks = &m_soundtracks,
-            .gateways = &m_gateways};
 }
 
 void Gauntlet::RumbleRouting::vibrate(s32 player, s32 frames, ControlFeedback cue) {
