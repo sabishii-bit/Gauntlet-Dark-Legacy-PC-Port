@@ -5,6 +5,8 @@
 
 #include "engine/io/File.h"
 #if GDL_ENABLE_NETPLAY
+#include "engine/net/ClosingTransports.h"
+
 #include "game/online/ExpansionStages.h"
 #include "game/online/LivePresentation.h"
 #include "game/tower/TowerGateways.h"
@@ -28,11 +30,20 @@ OnlineRun::~OnlineRun() {
 }
 void OnlineRun::close() {
 #if GDL_ENABLE_NETPLAY
-    if (m_impl && m_impl->session) {
-        m_impl->session->leave();
+    if (m_impl) {
+        if (m_impl->session) {
+            m_impl->session->leave();
+        }
+        auto transport = std::move(m_impl->transport);
+        ClosingTransports* closing = m_impl->links.closingTransports;
+        m_impl.reset();
+        if (closing != nullptr) {
+            closing->adopt(std::move(transport));
+        }
     }
-#endif
+#else
     m_impl.reset();
+#endif
     m_statusTexture.reset();
     m_status.clear();
     m_links.clear();

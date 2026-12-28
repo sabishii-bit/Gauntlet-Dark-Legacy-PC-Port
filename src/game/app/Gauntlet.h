@@ -16,6 +16,7 @@
 #include "engine/core/Types.h"
 #include "engine/io/AssetLocator.h"
 #include "engine/math/Math.h"
+#include "engine/net/ClosingTransports.h"
 #include "engine/platform/DisplayMode.h"
 #include "engine/render/RenderDevice.h"
 #include "engine/render/RenderTypes.h"
@@ -448,6 +449,7 @@ private:
                             .mechanics = &m_mechanics,
                             .unpackedRoot = m_options.unpackedDirectory};
     bool m_windowLive = true; ///< until shutdown has closed every screen; the window goes next
+    ClosingTransports m_closingTransports;
     std::unique_ptr<OnlineRun> m_online;
     struct NetplayNavigation {
         NetplayMenu menu;

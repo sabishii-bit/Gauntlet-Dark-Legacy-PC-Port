@@ -1,5 +1,9 @@
 #pragma once
 
+namespace gdl {
+class ClosingTransports;
+}
+
 namespace gdl::game {
 class ClassUnlocks;
 class Haptics;
@@ -18,5 +22,6 @@ struct OnlineLinks {
     HudStyles* hudStyles = nullptr;          ///< without them the HUD is Dark Legacy's
     LevelSoundtracks* soundtracks = nullptr; ///< without them the music is Dark Legacy's
     TowerGateways* gateways = nullptr;
+    ClosingTransports* closingTransports = nullptr;
 };
 } // namespace gdl::game

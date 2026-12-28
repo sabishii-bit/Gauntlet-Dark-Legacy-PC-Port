@@ -207,6 +207,8 @@ add_library(engine STATIC
     world/AnimationPlayer.cpp
     world/TreePose.h
     world/TreePose.cpp
+    net/ClosingTransports.h
+    net/ClosingTransports.cpp
     app/Application.h
     app/Application.cpp)
 

@@ -15,6 +15,7 @@
 
 #include "engine/audio/SoundPlayer.h"
 #include "engine/io/File.h"
+#include "engine/net/ClosingTransports.h"
 #include "engine/platform/Paths.h"
 #include "engine/platform/Window.h"
 #include "engine/render/ThreadedRenderDevice.h"
@@ -304,6 +305,7 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
     std::array<test::RecordingPartyStore, 3> stores;
     std::array<test::RecordingUnlocks, 3> unlocks;
     std::array<std::unique_ptr<test::FakeRenderDevice>, 3> devices;
+    ClosingTransports closingTransports;
     std::array<std::unique_ptr<OnlineRun>, 3> runs;
     for (usize peer = 0; peer < runs.size(); ++peer) {
         configs[peer].game.autoSave = true;
@@ -356,7 +358,9 @@ TEST_CASE("three real iroh menu peers run four split-seat players and play on wh
         REQUIRE(finished());
     };
     const auto links = [&](usize peer) {
-        return OnlineRun::Links{.unlocks = &unlocks[peer], .store = &stores[peer]};
+        return OnlineRun::Links{.unlocks = &unlocks[peer],
+                                .store = &stores[peer],
+                                .closingTransports = &closingTransports};
     };
     REQUIRE(runs[0]->openLobby(*devices[0], contexts[0], links(0), {}, "test", std::string(64, 'a'),
                                2, true));

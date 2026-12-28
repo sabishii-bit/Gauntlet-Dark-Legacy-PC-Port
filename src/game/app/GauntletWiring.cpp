@@ -26,7 +26,8 @@ OnlineRun::Links Gauntlet::onlineLinks() {
             .store = &m_partyStore,
             .hudStyles = &m_hudStyles,
             .soundtracks = &m_soundtracks,
-            .gateways = &m_gateways};
+            .gateways = &m_gateways,
+            .closingTransports = &m_closingTransports};
 }
 
 } // namespace gdl::game

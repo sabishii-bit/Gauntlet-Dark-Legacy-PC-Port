@@ -425,6 +425,7 @@ add_executable(tests
     game/level/LentLevelFlyweightTests.cpp
     game/audio/AmbientSoundsTests.cpp
     game/audio/MusicAreasTests.cpp
+    engine/net/ClosingTransportsTests.cpp
     engine/world/WorldLightingTests.cpp
     engine/ui/CanvasTests.cpp
     engine/ui/TextPainterTests.cpp

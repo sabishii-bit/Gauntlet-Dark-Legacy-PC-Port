@@ -76,6 +76,7 @@ if(GDL_ENABLE_NETPLAY)
         game/netplay/NativeCampaignTransportTests.cpp)
     # Fast, asset-free native adapter and room checks, separate from GPU fixtures.
     add_executable(netplaytests engine/net/SessionTransportTests.cpp
+        engine/net/ClosingTransportsTests.cpp
         engine/io/Sha256Tests.cpp game/netplay/AssetDigestTests.cpp
         game/netplay/NativeTreeCheckTests.cpp game/online/NetplayMenuTests.cpp
         game/netplay/HostedRoomTests.cpp game/netplay/OnlineSessionTests.cpp
