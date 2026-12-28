@@ -554,6 +554,7 @@ class ReleaseTestProgramTests(unittest.TestCase):
     def test_every_ctest_program_is_built_by_the_release_targets(self):
         commands, discovered, unbuilt = self.ctest_programs(ROOT / "tests")
         self.assertIn("legends_song_timing", commands)
+        self.assertIn("expansion_audio_smoke", commands)
         self.assertIn("tests", discovered)
         self.assertEqual(unbuilt, set())
 
