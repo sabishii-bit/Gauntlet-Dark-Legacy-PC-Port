@@ -123,6 +123,7 @@ class CheckedLibraryTests(unittest.TestCase):
         directory = pathlib.Path(tempfile.mkdtemp(dir=self.root))
 
         def ended(command, cwd, **kwargs):
+            self.assertEqual(command, [str(self.root / "hardeningprobe"), "span", "4", "before", "after"])
             for name in marks:
                 (cwd / name).touch()
             return subprocess.CompletedProcess(command, code)
@@ -158,6 +159,22 @@ class CheckedLibraryTests(unittest.TestCase):
                 netplay_test.verify_checked_library(self.root / "hardeningprobe", self.root)
             self.assertEqual([call.args[2:] for call in verify.call_args_list],
                              [("none", 3, 0), ("span", 4, stop), ("vector", 4, stop), ("array", 4, stop)])
+
+    def test_a_run_reads_the_checked_library_with_the_probe_it_built(self):
+        root = self.root.resolve()
+        (root / "bin").mkdir()
+        for windows, suffix in ((True, ".exe"), (False, "")):
+            (root / "bin" / f"netplaycheck{suffix}").touch()
+            with self.subTest(windows=windows), \
+                    mock.patch.object(netplay_test.devenv, "WINDOWS", windows), \
+                    mock.patch.object(netplay_test.subprocess, "run",
+                                      return_value=subprocess.CompletedProcess([], 0)), \
+                    mock.patch.object(netplay_test, "run"), \
+                    mock.patch.object(netplay_test, "verify_log"), \
+                    mock.patch.object(netplay_test, "verify_checked_library") as verify, \
+                    mock.patch("builtins.print"):
+                self.assertEqual(netplay_test.main(["--build-dir", str(root)]), 0)
+                verify.assert_called_once_with(root / "bin" / f"hardeningprobe{suffix}", mock.ANY)
 
 
 if __name__ == "__main__":
