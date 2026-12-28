@@ -14,6 +14,7 @@
 #include "engine/io/NativeStateDigest.h"
 #include "engine/math/Math.h"
 
+#include "FakeMechanic.h"
 #include "game/enemies/Enemies.h"
 #include "game/enemies/EnemyKinds.h"
 #include "game/scenes/PlayScene.h"
@@ -281,6 +282,27 @@ TEST_CASE("a mechanic that answers nothing leaves the owners before it alone and
     }
 
     replayAfterWrongBranches(root, silent);
+}
+
+TEST_CASE("the digest before the mechanics notices a mechanic that hastens the swarm",
+          "[game][play-scene][step-fixture]") {
+    const auto root = test::SyntheticStageBuilder("step-fixture-hastened").everything().root();
+    const auto plain = std::make_unique<StepFixture>(root);
+    const auto hastened =
+        std::make_unique<StepFixture>(root, StepFixture::Options{.silentMechanic = true});
+    REQUIRE(test::FakeMechanic::made().size() == 1);
+    test::FakeMechanic::made().front()->answers.tuning.speedScale = 2;
+
+    while (plain->tick() < kLastTick) {
+        const auto turn = rightTurn(plain->tick() + 1);
+        CAPTURE(plain->tick());
+        REQUIRE(hastened->play(turn) == plain->play(turn));
+        if (plain->tick() < kItTick) {
+            REQUIRE(hastened->digestBefore("mechanics") == plain->digestBefore("mechanics"));
+        }
+    }
+    CHECK(hastened->bodies() != plain->bodies());
+    CHECK(hastened->digestBefore("mechanics") != plain->digestBefore("mechanics"));
 }
 
 } // namespace
