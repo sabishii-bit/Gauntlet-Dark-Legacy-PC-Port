@@ -36,6 +36,9 @@ VCPKG_URL = "https://github.com/microsoft/vcpkg"
 MIN_CMAKE = devenv.MIN_CMAKE
 MIN_GCC = 14
 MIN_CLANG = 17
+MIN_MSVC = "14.44"
+MIN_VISUAL_STUDIO = "17.14"
+MSVC_X64 = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
 
 
 @dataclass
@@ -154,13 +157,15 @@ def vs_installer() -> pathlib.Path:
     return program_files / "Microsoft Visual Studio" / "Installer"
 
 
-def vs_query(*requires: str) -> str:
+def vs_query(*requires: str, oldest: str = "") -> str:
     vswhere = vs_installer() / "vswhere.exe"
     if not vswhere.exists():
         return ""
     command = [str(vswhere), "-latest", "-products", "*", "-property", "installationPath"]
     for component in requires:
         command += ["-requires", component]
+    if oldest:
+        command += ["-version", f"[{oldest},"]
     return output(command).strip()
 
 
@@ -195,8 +200,12 @@ def winget_install(package: str) -> Callable[[], None]:
 
 
 def check_windows(report: Report, tooling: bool) -> None:
-    vs_path = vs_query("Microsoft.VisualStudio.Component.VC.Tools.x86.x64")
-    report.add(Requirement("MSVC (VS 2022, C++ workload)", vs_path or None, install_build_tools))
+    vs_path = vs_query(MSVC_X64)
+    report.add(Requirement(f"MSVC {MIN_MSVC}+ (VS 2022 {MIN_VISUAL_STUDIO}+, C++ workload)",
+                           vs_query(MSVC_X64, oldest=MIN_VISUAL_STUDIO) or None,
+                           None if vs_path else install_build_tools,
+                           advice=f"{vs_path} is too old; update it to {MIN_VISUAL_STUDIO} or newer "
+                                  "in the Visual Studio Installer"))
     bundled = pathlib.Path(vs_path) / "Common7" / "IDE" / "CommonExtensions" / "Microsoft" / "CMake" \
         if vs_path else pathlib.Path("nowhere")
     cmake = devenv.windows_cmake(pathlib.Path(vs_path) if vs_path else None)

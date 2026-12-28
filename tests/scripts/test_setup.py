@@ -58,6 +58,43 @@ class LinuxSetupTests(unittest.TestCase):
         fix.assert_called_once()
 
 
+class WindowsSetupTests(unittest.TestCase):
+    def compiler(self, installed):
+        def vswhere(command):
+            if "-version" not in command:
+                return "C:/VS\n" if installed else ""
+            self.assertEqual(command[command.index("-version") + 1], "[17.14,")
+            return "C:/VS\n" if installed and installed >= (17, 14) else ""
+
+        with mock.patch.object(setup, "vs_installer", return_value=pathlib.Path(__file__).parent), \
+                mock.patch.object(setup.pathlib.Path, "exists", return_value=True), \
+                mock.patch.object(setup, "output", side_effect=vswhere), \
+                mock.patch.object(setup, "program", return_value="ninja.exe"), \
+                mock.patch.object(setup.devenv, "windows_cmake", return_value="cmake.exe"), \
+                mock.patch.object(setup, "check_vcpkg"):
+            report = setup.Report()
+            setup.check_windows(report, tooling=False)
+        return report.items[0]
+
+    def test_a_visual_studio_with_the_checked_library_is_enough(self):
+        for installed in ((17, 14), (18, 0)):
+            with self.subTest(installed=installed):
+                self.assertEqual(self.compiler(installed).found, "C:/VS")
+
+    def test_an_older_visual_studio_is_missing_and_told_to_update(self):
+        item = self.compiler((17, 13))
+        self.assertIsNone(item.found)
+        self.assertFalse(item.optional)
+        self.assertIsNone(item.fix)
+        self.assertIn("14.44", item.name)
+        self.assertIn("C:/VS is too old; update it to 17.14", item.advice)
+
+    def test_no_visual_studio_is_installed(self):
+        item = self.compiler(None)
+        self.assertIsNone(item.found)
+        self.assertIs(item.fix, setup.install_build_tools)
+
+
 class HookTests(unittest.TestCase):
     def test_hooks_are_installed_once_and_existing_hooks_are_left_alone(self):
         import tempfile
