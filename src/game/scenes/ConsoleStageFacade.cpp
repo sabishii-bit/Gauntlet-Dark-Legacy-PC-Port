@@ -126,17 +126,17 @@ std::optional<s32> ConsoleStageFacade::spawnGenerator(s32 kind, s32 tier, const 
     return m_console.spawnGenerator(kind, tier, spot, yaw, source, record);
 }
 bool ConsoleStageFacade::borrowVoices(const LevelRef& from) {
-    WorldData data;
-    if (!data.load(m_level.services().unpackedRoot / from.worldDataFile())) {
+    const WorldData* data = m_console.borrowData(from);
+    if (data == nullptr) {
         return false;
     }
-    const LevelInfo* level = data.level(from.name);
+    const LevelInfo* level = data->level(from.name);
     return level != nullptr &&
-           m_console.borrowOpponentSounds(*level, data.audio(level->audioIndex));
+           m_console.borrowOpponentSounds(*level, data->audio(level->audioIndex));
 }
 
-bool ConsoleStageFacade::loadLayout(const LevelRef& from, WorldLayout& layout) const {
-    return layout.load(m_level.services().unpackedRoot / from.directory);
+const WorldLayout* ConsoleStageFacade::borrowLayout(const LevelRef& from) {
+    return m_console.borrowLayout(from);
 }
 
 bool ConsoleStageFacade::spawnRoom() const {

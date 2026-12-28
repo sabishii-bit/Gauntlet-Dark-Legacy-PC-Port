@@ -10,6 +10,7 @@
 #include "engine/core/Types.h"
 
 #include "game/audio/LevelSoundscape.h"
+#include "game/level/LentLevelFlyweight.h"
 #include "game/level/SpawnedObjects.h"
 #include "game/rollback/SessionInputs.h"
 #include "game/scenes/play/PlayCombatFacade.h"
@@ -36,6 +37,12 @@ public:
     const ItemArchive* borrowItems(const LevelRef& level) { return loadItems(level); }
     std::optional<s32> spawnGenerator(s32 kind, s32 tier, const Vec3& position, f32 yaw,
                                       const LevelRef* source, const ItemInfo* record = nullptr);
+    const WorldData* borrowData(const LevelRef& level) {
+        return m_lentLevels.data(m_level.services().unpackedRoot, level);
+    }
+    const WorldLayout* borrowLayout(const LevelRef& level) {
+        return m_lentLevels.layout(m_level.services().unpackedRoot, level);
+    }
     bool borrowOpponentSounds(const LevelInfo& source, const LevelAudioInfo* audio);
     void advanceConsoleFlight(f64 deltaSeconds, const SessionInputs::Frame& inputs);
     bool pressSwitch(usize index);
@@ -45,7 +52,10 @@ public:
     bool noclipMove(s32 player, const Vec3& offset, std::optional<f32> yaw);
 
     void clearObjects() { m_spawned.clear(); }
-    void releaseArchives() { m_borrowedItems.clear(); }
+    void releaseArchives() {
+        m_borrowedItems.clear();
+        m_lentLevels.clear();
+    }
     const SpawnedObjects& objects() const { return m_spawned; }
 
     void drawObjects(RenderDevice& device, const Mat4& clip) {
@@ -88,6 +98,7 @@ private:
 
     SpawnedObjects m_spawned;
     std::vector<std::pair<std::string, std::unique_ptr<LevelItemArchives>>> m_borrowedItems;
+    LentLevelFlyweight m_lentLevels;
 
     LevelSoundscape& m_audio;
     const PlayLevelContext& m_level;

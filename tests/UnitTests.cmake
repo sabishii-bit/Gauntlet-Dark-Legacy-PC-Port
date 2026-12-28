@@ -422,6 +422,7 @@ add_executable(tests
     game/level/CodePlacedSpecialsTests.cpp
     game/level/PlacedItemsTests.cpp
     game/level/SpawnedObjectsTests.cpp
+    game/level/LentLevelFlyweightTests.cpp
     game/audio/AmbientSoundsTests.cpp
     game/audio/MusicAreasTests.cpp
     engine/world/WorldLightingTests.cpp

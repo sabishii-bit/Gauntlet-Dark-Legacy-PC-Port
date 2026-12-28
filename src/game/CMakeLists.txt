@@ -296,6 +296,8 @@ add_library(game STATIC
     level/LevelCatalog.cpp
     level/LevelItemArchives.h
     level/LevelItemArchives.cpp
+    level/LentLevelFlyweight.h
+    level/LentLevelFlyweight.cpp
     level/ItemFigure.h
     level/ItemFigure.cpp
     level/MissileStop.h

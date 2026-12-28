@@ -78,7 +78,7 @@ public:
 
     bool borrowVoices(const LevelRef& from);
 
-    bool loadLayout(const LevelRef& from, WorldLayout& layout) const;
+    const WorldLayout* borrowLayout(const LevelRef& from);
 
     bool spawnRoom() const;
 

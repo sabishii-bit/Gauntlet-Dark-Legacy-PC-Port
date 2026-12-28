@@ -1,3 +1,4 @@
+#include <filesystem>
 #include <limits>
 #include <type_traits>
 
@@ -5,8 +6,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/core/Types.h"
+#include "engine/io/File.h"
 
+#include "TestSupport.h"
 #include "game/console/NoclipMotion.h"
+#include "game/context/GameServices.h"
+#include "game/level/LevelCatalog.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayFixture.h"
 
@@ -51,5 +56,34 @@ TEST_CASE("Switch, gate and chest changes need a writable console and an open le
     CHECK_FALSE(stage.console.unlockGate(0));
     CHECK_FALSE(stage.console.lockGate(0));
     CHECK_FALSE(stage.console.setChestLocked(0, true));
+}
+
+TEST_CASE("The console keeps another level's data and layout until its archives are released",
+          "[play-parts][lent-level]") {
+    LevelRef lent;
+    lent.realm = "TOWN";
+    lent.name = "G1";
+    lent.directory = "LEVELS/LEVELG1";
+    const auto root = test::scratchDirectory("console-lent-level");
+    std::filesystem::create_directories(root / "wdata");
+    std::filesystem::create_directories(root / lent.directory);
+    writeTextFile(root / lent.worldDataFile(), R"({"levels":[{"name":"G1"}]})");
+    writeTextFile(root / lent.directory / "world.json",
+                  R"({"objects":[{"name":"WALL","position":[0,0,0]}],"locators":[]})");
+    const GameServices services{.unpackedRoot = root};
+    test::PlayFixture stage;
+    stage.session.bindServices(services);
+    const WorldData* data = stage.console.borrowData(lent);
+    const WorldLayout* layout = stage.console.borrowLayout(lent);
+    REQUIRE(data != nullptr);
+    REQUIRE(layout != nullptr);
+
+    std::filesystem::remove_all(root);
+
+    CHECK(stage.console.borrowData(lent) == data);
+    CHECK(stage.console.borrowLayout(lent) == layout);
+    stage.console.releaseArchives();
+    CHECK(stage.console.borrowData(lent) == nullptr);
+    CHECK(stage.console.borrowLayout(lent) == nullptr);
 }
 }

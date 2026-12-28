@@ -349,7 +349,6 @@ public:
         case Kind::Generator: {
             s32 kind = spawn->enemyKind;
             const LevelRef* source = nullptr;
-            WorldLayout layout;
             const ItemInfo* record = nullptr;
             std::optional<std::string> unpacked;
             if (spawn->brood) {
@@ -364,8 +363,8 @@ public:
                     if (!stage.borrowItems(*source)) {
                         return std::format("{} lends no item archive", from->name);
                     }
-                    if (stage.loadLayout(*from, layout)) {
-                        record = generatorRecord(layout, "SPECIAL");
+                    if (const WorldLayout* layout = stage.borrowLayout(*from)) {
+                        record = generatorRecord(*layout, "SPECIAL");
                     } else {
                         unpacked = notUnpackedNote(play, from->name);
                     }
