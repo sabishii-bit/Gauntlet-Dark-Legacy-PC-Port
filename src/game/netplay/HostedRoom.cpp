@@ -91,6 +91,16 @@ void HostedRoom::refuse(Connection id, std::vector<u8> bytes) {
     link.rejected = true;
     link.arrived = m_polledAt;
 }
+std::vector<u8> HostedRoom::joinRequest(std::string_view where) const {
+    auto bytes = packet(Kind::Join);
+    ByteWriter out(bytes);
+    out.writeU8(m_players);
+    string(out, m_build);
+    string(out, m_content);
+    out.writeU8(m_expansions);
+    card(out, where);
+    return bytes;
+}
 void HostedRoom::changed(bool membership) {
     if (membership) {
         ++m_room.revision;
@@ -420,13 +430,10 @@ RoomService::Update HostedRoom::poll(std::chrono::steady_clock::time_point now) 
                 link.arrived = now;
                 if (!m_host && m_hostLink == 0) {
                     m_hostLink = event.connection;
-                    auto bytes = packet(Kind::Join);
-                    ByteWriter out(bytes);
-                    out.writeU8(m_players);
-                    string(out, m_build);
-                    string(out, m_content);
-                    out.writeU8(m_expansions);
-                    card(out, m_wire.address());
+                    auto bytes = joinRequest(m_wire.address());
+                    if (bytes.size() > PacketTransport::kMaxPacketBytes) {
+                        bytes = joinRequest({});
+                    }
                     queue(event.connection, std::move(bytes));
                 } else if (!m_host) {
                     link.direct = true;

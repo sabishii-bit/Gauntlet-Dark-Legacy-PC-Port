@@ -4,6 +4,9 @@
 #include <deque>
 #include <map>
 #include <set>
+#include <string>
+#include <string_view>
+#include <vector>
 
 #include "engine/net/PeerTransport.h"
 
@@ -90,6 +93,7 @@ private:
     void announce(Connection id);
     bool queue(Connection id, std::vector<u8> bytes);
     void refuse(Connection id, std::vector<u8> bytes);
+    std::vector<u8> joinRequest(std::string_view where) const;
     void fail(Failure failure);
     PacketTransport& m_wire;
     bool m_host;

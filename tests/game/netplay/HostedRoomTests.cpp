@@ -702,6 +702,7 @@ using std::chrono::milliseconds;
 using std::chrono::seconds;
 using ClosedLinks = std::vector<PacketTransport::Connection>;
 constexpr std::chrono::steady_clock::time_point kArrival{hours(1)};
+constexpr usize kCardOfFullPacket = 1000;
 } // namespace
 
 TEST_CASE("a link that never names itself is closed after five seconds",
@@ -816,4 +817,45 @@ TEST_CASE("a late refusal goes out and its link stays open for five seconds more
     CHECK(hostWire.closed == ClosedLinks{9});
     CHECK(hostWire.sent.empty());
     CHECK(host.failure() == HostedRoom::Failure::None);
+}
+
+TEST_CASE("a join that would pass the packet limit travels with an empty card",
+          "[netplay][hosted-room][join-size]") {
+    using EventType = PacketTransport::EventType;
+    const usize cardSize = GENERATE(kCardOfFullPacket, kCardOfFullPacket + 1, usize{1024});
+    CAPTURE(cardSize);
+    const bool fits = cardSize == kCardOfFullPacket;
+    const std::string build(128, 'v');
+    const std::string content(64, 'a');
+    RecordingWire hostWire;
+    RecordingWire guestWire;
+    guestWire.card = std::string(cardSize, 'c');
+    HostedRoom host(hostWire, true, 1, build, content);
+    HostedRoom guest(guestWire, false, 1, build, content);
+    guestWire.incoming.push_back({EventType::Connected, 7, {}, {}});
+    guest.poll(kArrival);
+    REQUIRE(guestWire.sent.size() == 1);
+    const auto& join = guestWire.sent.front().bytes;
+    std::string expected = "01290180";
+    for (usize letter = 0; letter < build.size(); ++letter) {
+        expected += "76";
+    }
+    expected += "40";
+    for (usize letter = 0; letter < content.size(); ++letter) {
+        expected += "61";
+    }
+    expected += fits ? "00e803" : "000000";
+    for (usize letter = 0; fits && letter < cardSize; ++letter) {
+        expected += "63";
+    }
+    CHECK(join.size() <= PacketTransport::kMaxPacketBytes);
+    CHECK(test::hexBytes(join) == expected);
+    hostWire.incoming.push_back({EventType::Connected, 7, {}, {}});
+    guestWire.deliver(7, hostWire, 7);
+    const auto admitted = host.poll(kArrival);
+    REQUIRE(admitted.room);
+    CHECK(admitted.room->members.size() == 2);
+    hostWire.deliver(7, guestWire, 7);
+    CHECK(guest.poll(kArrival).room);
+    CHECK(guest.failure() == HostedRoom::Failure::None);
 }
