@@ -309,7 +309,6 @@ public:
      * descending enemy slots. Unconfigured/degenerate bounds use one cell. */
     void setContactGridBounds(const Vec3& minimum, const Vec3& maximum);
 
-    /** Loads a kind's archive ahead of need; false when it is not there. */
     bool loadKind(s32 kind);
     bool warmKind(s32 kind);
     /** Optional immutable resource provider, installed before loading any kind.
