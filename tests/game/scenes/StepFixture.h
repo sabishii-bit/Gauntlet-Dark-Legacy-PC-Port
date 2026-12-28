@@ -14,6 +14,7 @@
 #include "game/config/GameConfig.h"
 #include "game/context/GameServices.h"
 #include "game/level/LevelWorld.h"
+#include "game/mechanics/MechanicCatalog.h"
 #include "game/rollback/ConsoleAction.h"
 #include "game/rollback/LocalStateHistory.h"
 #include "game/scenes/PlayScene.h"
@@ -24,6 +25,7 @@ class StepFixture {
 public:
     struct Options {
         s32 seats = 2;
+        bool silentMechanic = false;
     };
     struct Turn {
         std::vector<game::ConsoleAction> lines;
@@ -49,6 +51,7 @@ public:
 
     u64 tick() const { return m_tick; }
     NativeStateDigest::Digest digest();
+    NativeStateDigest::Digest digestBefore(std::string_view owner);
     std::vector<Body> bodies() const;
     game::PlayScene& scene() { return m_scene; }
     u32 texturesCreated() const { return m_device.texturesCreated; }
@@ -57,6 +60,7 @@ private:
     FakeRenderDevice m_device;
     game::GameConfig m_config;
     StringTable m_strings;
+    game::MechanicCatalog m_mechanics;
     game::GameServices m_services;
     f32 m_stopTimeTotal = 0;
     game::LevelWorld m_world;

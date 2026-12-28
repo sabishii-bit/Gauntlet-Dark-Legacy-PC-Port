@@ -1,7 +1,10 @@
 #include "game/scenes/StepFixture.h"
 
+#include <algorithm>
 #include <filesystem>
+#include <iterator>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -10,6 +13,7 @@
 #include "engine/core/Types.h"
 #include "engine/io/NativeStateDigest.h"
 
+#include "FakeMechanic.h"
 #include "TestSupport.h"
 #include "game/characters/CharacterSave.h"
 #include "game/characters/Party.h"
@@ -24,6 +28,7 @@ constexpr u64 kEpoch = 1;
 constexpr u32 kTickRate = 60;
 constexpr s32 kFullHealth = 4000;
 constexpr f32 kFullTurbo = 100;
+constexpr std::string_view kSilentMechanic = "silent";
 
 std::vector<game::PartyMember> partyOf(s32 seats) {
     std::vector<game::PartyMember> party;
@@ -49,6 +54,11 @@ StepFixture::StepFixture(const std::filesystem::path& root, const Options& optio
     m_services.config = &m_config;
     m_services.strings = &m_strings;
     m_services.unpackedRoot = root;
+    if (options.silentMechanic) {
+        REQUIRE(m_mechanics.add(FakeMechanic::descriptor(kSilentMechanic)));
+        m_config.game.mechanics[std::string(kSilentMechanic)] = true;
+        m_services.mechanics = &m_mechanics;
+    }
     game::PlayOptions play;
     play.welcome = false;
     REQUIRE(m_scene.open(m_device, m_services, m_world, partyOf(options.seats), play,
@@ -103,6 +113,18 @@ bool StepFixture::rewindBefore(u64 tick) {
 
 NativeStateDigest::Digest StepFixture::digest() {
     const auto digest = m_scene.nativeAgreementDigest();
+    REQUIRE(digest);
+    return *digest;
+}
+
+NativeStateDigest::Digest StepFixture::digestBefore(std::string_view owner) {
+    game::PlayScene::NativeDigestProfile profile;
+    REQUIRE(m_scene.nativeAgreementDigest(&profile));
+    const auto found = std::ranges::find(profile.samples, owner,
+                                         &game::PlayScene::NativeDigestProfile::Sample::owner);
+    REQUIRE(found != profile.samples.end());
+    REQUIRE(found != profile.samples.begin());
+    const auto& digest = std::prev(found)->runningDigest;
     REQUIRE(digest);
     return *digest;
 }

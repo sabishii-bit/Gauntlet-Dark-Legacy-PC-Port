@@ -264,4 +264,23 @@ TEST_CASE("a typed spawn without a floor under it stands no body",
     CHECK(fixture->bodies().empty());
 }
 
+TEST_CASE("a mechanic that answers nothing leaves the owners before it alone and rewinds with the "
+          "spawn",
+          "[game][play-scene][step-fixture][local-rewind]") {
+    const StepFixture::Options silent{.silentMechanic = true};
+    const auto root = test::SyntheticStageBuilder("step-fixture-silent").everything().root();
+    const auto plain = std::make_unique<StepFixture>(root);
+    const auto overlaid = std::make_unique<StepFixture>(root, silent);
+    while (plain->tick() < kLastTick) {
+        const auto turn = rightTurn(plain->tick() + 1);
+        CAPTURE(plain->tick());
+        REQUIRE(overlaid->play(turn) == plain->play(turn));
+        REQUIRE(overlaid->bodies() == plain->bodies());
+        REQUIRE(overlaid->digestBefore("mechanics") == plain->digestBefore("mechanics"));
+        REQUIRE(overlaid->digest() != plain->digest());
+    }
+
+    replayAfterWrongBranches(root, silent);
+}
+
 } // namespace
