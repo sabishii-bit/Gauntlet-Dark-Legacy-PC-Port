@@ -626,12 +626,10 @@ pub struct WireStats {
     pub relayed: u32,
 }
 
-// Only the C++ adapter owns these opaque pointers. It calls them on one thread,
-// supplies the stated array extents, and never accesses a destroyed handle.
-// Unwinding is caught at every ABI boundary, never crossing into C++.
 /// # Safety
 /// A nonempty invitation must point to `length` readable bytes for this call.
-/// The returned handle must be destroyed once and accessed on one caller thread.
+/// The returned handle must be destroyed once. It may move to another thread, also to
+/// be destroyed there, but only one thread at a time may use it.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gdl_iroh_create(
     invite: *const u8,
