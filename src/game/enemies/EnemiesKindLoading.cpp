@@ -12,18 +12,30 @@
 
 namespace gdl::game {
 
+bool Enemies::warmKind(s32 kind) {
+    return cachedStock(kind) != nullptr;
+}
+
 bool Enemies::loadKind(s32 kind) {
     if (stockOf(kind) != nullptr) {
         return true;
     }
-    if (m_device == nullptr || kind < 0 || kind >= kEnemyKindCount) {
+    Stock* const stock = cachedStock(kind);
+    if (stock == nullptr) {
         return false;
+    }
+    stock->textures.restoreClock({});
+    m_simulation.stocks.push_back(stock);
+    return true;
+}
+
+Enemies::Stock* Enemies::cachedStock(s32 kind) {
+    if (m_device == nullptr || kind < 0 || kind >= kEnemyKindCount) {
+        return nullptr;
     }
     for (const auto& cached : m_stockCache) {
         if (cached->kind == kind) {
-            cached->textures.restoreClock({});
-            m_simulation.stocks.push_back(cached.get());
-            return true;
+            return cached.get();
         }
     }
     const EnemyKind& info = enemyKind(kind);
@@ -34,7 +46,7 @@ bool Enemies::loadKind(s32 kind) {
     if (m_archiveLoader) {
         auto imported = m_archiveLoader(kind);
         if (!imported) {
-            return false;
+            return nullptr;
         }
         stock->archive = std::move(*imported);
         loaded = stock->archive.loaded();
@@ -44,10 +56,10 @@ bool Enemies::loadKind(s32 kind) {
     }
     if (!loaded) {
         if (m_archiveLoader) {
-            return false;
+            return nullptr;
         }
         if (kind != kItKind) {
-            return false;
+            return nullptr;
         }
         stock->unseen.name = info.prefix;
         TreeSequenceInfo stance;
@@ -57,9 +69,7 @@ bool Enemies::loadKind(s32 kind) {
         stance.repeats = true;
         stock->unseen.sequences.push_back(stance);
         stock->trees.fill(&stock->unseen);
-        m_simulation.stocks.push_back(stock.get());
-        m_stockCache.push_back(std::move(stock));
-        return true;
+        return m_stockCache.emplace_back(std::move(stock)).get();
     }
     stock->textures.bind(stock->archive.trees.textureAnimations(), stock->archive.textures,
                          *m_device);
@@ -115,9 +125,7 @@ bool Enemies::loadKind(s32 kind) {
             }
         }
     }
-    m_simulation.stocks.push_back(stock.get());
-    m_stockCache.push_back(std::move(stock));
-    return true;
+    return m_stockCache.emplace_back(std::move(stock)).get();
 }
 
 } // namespace gdl::game

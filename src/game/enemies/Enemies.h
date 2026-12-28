@@ -311,6 +311,7 @@ public:
 
     /** Loads a kind's archive ahead of need; false when it is not there. */
     bool loadKind(s32 kind);
+    bool warmKind(s32 kind);
     /** Optional immutable resource provider, installed before loading any kind.
      * A supplied provider owns the whole roster; missing art is not substituted. */
     using ArchiveLoader = std::function<std::unique_ptr<ItemArchive>(s32)>;
@@ -622,6 +623,7 @@ private:
 
     Stock* stockOf(s32 kind);
     const Stock* stockOf(s32 kind) const;
+    Stock* cachedStock(s32 kind);
     std::optional<s32> takeSlot(const EnemySpawn& spawn);
     bool birthPathClear(const Enemy& enemy, const Vec3& from, const Vec3& to,
                         std::span<const EnemyView> players, s32 self) const;
