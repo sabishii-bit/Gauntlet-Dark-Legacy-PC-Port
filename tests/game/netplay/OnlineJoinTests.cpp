@@ -260,9 +260,9 @@ TEST_CASE("The seal of a late join keeps its scope and its digest",
         GENERATE(PinnedSeal{{},
                             "3c62be768b452fe24959523231e00c60b6b5ef4344e8a73cf8843b8435db2fa2",
                             "28a365c156224e59377a40cf267b8553081d61e9ef976ca413b89c39482542d9"},
-                 PinnedSeal{{3, 2, 1, 1, 5, 2},
+                 PinnedSeal{{3, 2, 2, 1, 5, 3},
                             "0b9a15e07a589e06d05212cfcfb346c013034d7b6235c0f9653b550fafe7107a",
-                            "8887b23a1dcf19cfeee33045885d1530d525b0567f19e788579483b1cca76a1b"});
+                            "4994e73ee4cbbd13a5de3d646d4ab86c805120009b3484fe70f3aeea5711e6b3"});
     const auto expansions = pinned.settings.expansions;
     CAPTURE(expansions);
     Trio trio(Trio::SecondGuest::Later, true, 1, "test", "test-runtime", 1,
