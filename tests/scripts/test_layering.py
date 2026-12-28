@@ -88,6 +88,32 @@ class RuleTests(unittest.TestCase):
             "src/game/hud/BossMeter.h": '#include "game/critters/CritterData.h"\n',
         }), {"src/game/hud/BossMeter.h -> game/critters"})
 
+    def test_the_engines_add_on_module_lies_over_assets_and_under_the_interface(self):
+        self.assertEqual(self.found({
+            "src/engine/addons/package/PackageLimits.h": (
+                '#include "engine/io/checked/CheckedBytesProxy.h"\n'
+                '#include "engine/assets/ShopCatalog.h"\n'
+                '#include "engine/ui/SystemFont.h"\n'),
+            "src/engine/assets/ShopCatalog.cpp": '#include "engine/addons/Finding.h"\n',
+            "src/engine/world/WorldScene.cpp": '#include "engine/addons/Finding.h"\n',
+            "src/formats/WorldFile.cpp": '#include "engine/addons/Finding.h"\n',
+        }), {"src/engine/addons/package/PackageLimits.h -> engine/ui",
+             "src/engine/assets/ShopCatalog.cpp -> engine/addons",
+             "src/formats/WorldFile.cpp -> engine/addons"})
+
+    def test_the_games_add_on_module_lies_over_the_console_and_under_the_scenes(self):
+        self.assertEqual(self.found({
+            "src/game/addons/catalog/AddonKindCatalogFactory.cpp": (
+                '#include "game/enemies/EnemyKinds.h"\n'
+                '#include "game/console/DevConsole.h"\n'
+                '#include "engine/addons/package/PackageKind.h"\n'
+                '#include "game/scenes/PlayScene.h"\n'),
+            "src/game/console/DevConsole.cpp": '#include "game/addons/AddonVerbFacade.h"\n',
+            "src/game/scenes/PlayScene.cpp": '#include "game/addons/AddonVerbFacade.h"\n',
+            "src/game/app/Gauntlet.cpp": '#include "game/addons/AddonVerbFacade.h"\n',
+        }), {"src/game/addons/catalog/AddonKindCatalogFactory.cpp -> game/scenes",
+             "src/game/console/DevConsole.cpp -> game/addons"})
+
     def test_a_mod_builds_on_the_engine_and_the_game_alone(self):
         self.assertEqual(self.found({
             "src/mods/rage/RageMode.cpp": ('#include "mods/rage/RageMode.h"\n'
