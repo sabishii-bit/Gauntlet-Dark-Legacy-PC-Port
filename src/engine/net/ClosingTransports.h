@@ -1,7 +1,7 @@
 #pragma once
 
-#include <future>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #include "engine/core/SpecialMembers.h"
@@ -17,6 +17,6 @@ public:
     void adopt(std::unique_ptr<SessionTransport> transport);
 
 private:
-    std::vector<std::future<void>> m_closing;
+    std::vector<std::jthread> m_closing;
 };
 }
