@@ -1,0 +1,2 @@
+set(GDL_ADDON_SOURCES)
+target_sources(game PRIVATE ${GDL_ADDON_SOURCES})

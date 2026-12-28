@@ -19,6 +19,7 @@ set(GDL_PLAY_SCENE_TESTS
     game/scenes/PlaySceneArenaTests.cpp game/scenes/PlaySceneAbilitiesTests.cpp
     game/scenes/PlaySceneEncountersTests.cpp game/scenes/PlaySceneDeveloperTests.cpp)
 include(UnitTests.cmake)
+include(AddonTests.cmake)
 
 target_link_libraries(tests PRIVATE gdl::engine gdl::formats gdl::game Catch2::Catch2WithMain SDL3::SDL3)
 gdl_add_debug_reports(tests)

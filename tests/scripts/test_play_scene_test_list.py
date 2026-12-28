@@ -11,7 +11,7 @@ FIXTURE = '#include "PlaySceneFixture.h"'
 
 def cmake_text():
     return "\n".join((TESTS / name).read_text(encoding="utf-8")
-                     for name in ("CMakeLists.txt", "UnitTests.cmake"))
+                     for name in ("CMakeLists.txt", "UnitTests.cmake", "AddonTests.cmake"))
 
 
 def shared_list(text):

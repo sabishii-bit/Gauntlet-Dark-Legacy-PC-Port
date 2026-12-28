@@ -14,7 +14,7 @@ READERS = {
 
 def cmake_text():
     text = "\n".join((TESTS / name).read_text(encoding="utf-8")
-                     for name in ("CMakeLists.txt", "UnitTests.cmake"))
+                     for name in ("CMakeLists.txt", "UnitTests.cmake", "AddonTests.cmake"))
     return re.sub(r"#[^\n]*", "", text)
 
 

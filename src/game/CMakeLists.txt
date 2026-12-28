@@ -661,6 +661,7 @@ add_library(game STATIC
 
 add_library(gdl::game ALIAS game)
 gdl_add_expansion_game_sources(game)
+include(addons/AddonSources.cmake)
 
 # The online compatibility identity digests the sources rather than the executable. The
 # digest is taken on every build; the unit is rewritten only when it changes.
