@@ -36,6 +36,7 @@ endif()
 option(GDL_ENABLE_VULKAN_VALIDATION
     "Enable the Khronos validation layer when it is available at runtime" ON)
 option(GDL_BUILD_TESTS "Build the test suite" ON)
+option(GDL_HARDEN_ALL "Build every target in the standard library's checked mode" OFF)
 option(GDL_EMBED_DISC_ICON "Embed the user's disc icon (OFF for public releases)" ON)
 
 set(GDL_ASSET_DIR "${CMAKE_SOURCE_DIR}/assets/GUNE5D/Gauntlet" CACHE PATH

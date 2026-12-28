@@ -1,6 +1,3 @@
-# gdl_apply_compiler_options(<target>): project-wide warnings, platform defines and the
-# floating-point contract the online simulation relies on: IEEE operations as written,
-# never contracted into fused multiply-adds, so builds by different compilers agree.
 function(gdl_apply_compiler_options target)
     if(MSVC)
         target_compile_options(${target} PRIVATE
@@ -34,6 +31,9 @@ function(gdl_apply_compiler_options target)
     target_compile_definitions(${target} PRIVATE
         $<$<CONFIG:Debug>:GDL_DEBUG=1>
         $<$<NOT:$<CONFIG:Debug>>:GDL_DEBUG=0>)
+    if(GDL_HARDEN_ALL)
+        gdl_harden_target(${target})
+    endif()
 endfunction()
 
 # gdl_use_utf8_code_page(<target>): on Windows the executable runs with UTF-8 as its active

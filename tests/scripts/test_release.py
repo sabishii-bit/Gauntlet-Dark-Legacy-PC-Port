@@ -208,7 +208,7 @@ class ReleaseTests(unittest.TestCase):
         binary = self.root / "build" / "release-windows-x64"
         compiler = fake_compiler(self.root / "msvc")
         for changes in ({"GDL_LEGENDS_AUDIO": "OFF"}, {"GDL_LEGENDS_AUDIO": None},
-                        {"GDL_BUILD_TESTS": "OFF"}):
+                        {"GDL_BUILD_TESTS": "OFF"}, {"GDL_HARDEN_ALL": "ON"}):
             with self.subTest(changes=changes):
                 write_release_cache(binary, compiler, **changes)
                 self.assertFalse(self.configured(binary, compiler.parent))
@@ -232,6 +232,7 @@ class ReleaseTests(unittest.TestCase):
         defaults = release.option_defaults()
         self.assertEqual(len(defaults), len(re.findall(r"\boption\(\s*GDL_", text)))
         self.assertEqual((defaults["GDL_LEGENDS_AUDIO"], defaults["GDL_BUILD_TESTS"]), ("ON", "ON"))
+        self.assertEqual(defaults["GDL_HARDEN_ALL"], "OFF")
 
     def test_project_license_and_attribution_ship_verbatim_in_payload(self):
         root = Path(__file__).resolve().parents[2]
