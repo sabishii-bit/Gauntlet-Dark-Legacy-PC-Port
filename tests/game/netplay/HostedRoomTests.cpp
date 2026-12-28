@@ -722,6 +722,20 @@ TEST_CASE("a link that never names itself is closed after five seconds",
           (hosting ? HostedRoom::Failure::None : HostedRoom::Failure::Connection));
 }
 
+TEST_CASE("a room polled without a time counts a link's age from the present",
+          "[netplay][hosted-room][link-age]") {
+    RecordingWire wire;
+    HostedRoom room(wire, true, 1, "test", std::string(64, 'a'));
+    wire.incoming.push_back({PacketTransport::EventType::Connected, 7, {}, {}});
+    const auto before = std::chrono::steady_clock::now();
+    room.poll();
+    const auto after = std::chrono::steady_clock::now();
+    room.poll(before + seconds(5));
+    CHECK(wire.closed.empty());
+    room.poll(after + milliseconds(5001));
+    CHECK(wire.closed == ClosedLinks{7});
+}
+
 TEST_CASE("an admitted link is never closed for its age", "[netplay][hosted-room][link-age]") {
     using EventType = PacketTransport::EventType;
     RecordingWire hostWire;
