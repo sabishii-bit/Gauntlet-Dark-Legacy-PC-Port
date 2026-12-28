@@ -44,6 +44,7 @@ public:
     /** The host's: how many joins it refused for different game assets. */
     u32 assetRefusals() const { return m_assetRefusals; }
     Update poll() override;
+    Update poll(std::chrono::steady_clock::time_point now);
     bool ready(u64 revision, bool value = true) override;
     bool start(u64 revision) override;
     bool remove(const std::string& endpointId) override;
@@ -79,9 +80,9 @@ private:
         std::deque<std::vector<u8>> pending;
         bool announced = false;
         bool rejected = false;
-        bool direct = false; ///< guest to guest, identified by a hello rather than a join
-        bool hello = false;  ///< the hello went out or came in
-        std::chrono::steady_clock::time_point arrived = std::chrono::steady_clock::now();
+        bool direct = false;
+        bool hello = false;
+        std::chrono::steady_clock::time_point arrived;
     };
     void message(Connection id, std::span<const u8> bytes);
     void disconnect(Connection id);
@@ -104,6 +105,7 @@ private:
     std::map<std::string, std::string> m_cards; ///< where each member can be dialled
     Connection m_hostLink = 0;                  ///< a guest's link to the host
     std::vector<Event> m_events;
+    std::chrono::steady_clock::time_point m_polledAt;
     bool m_dirty = false;
     bool m_closed = false;
     Failure m_failure = Failure::None;

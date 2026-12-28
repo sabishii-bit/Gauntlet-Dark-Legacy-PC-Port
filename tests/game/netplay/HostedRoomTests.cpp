@@ -1,4 +1,5 @@
 #include <array>
+#include <chrono>
 #include <map>
 #include <optional>
 #include <span>
@@ -457,7 +458,6 @@ TEST_CASE("a direct link that comes up after the match opened never stands for t
 }
 
 namespace {
-/** Keeps every packet a room sends with its connection, and dials one fixed connection. */
 struct RecordingWire final : PacketTransport {
     struct Sent {
         Connection connection;
@@ -467,6 +467,7 @@ struct RecordingWire final : PacketTransport {
     Connection dialled = 0;
     std::vector<Event> incoming;
     std::vector<Sent> sent;
+    std::vector<Connection> closed;
     std::string address() const override { return card; }
     std::optional<Connection> dial(const std::string& /*address*/) override { return dialled; }
     SendResult send(Connection id, std::span<const u8> bytes, Delivery /*delivery*/) override {
@@ -475,7 +476,7 @@ struct RecordingWire final : PacketTransport {
     }
     std::vector<Event> poll() override { return std::exchange(incoming, {}); }
     std::optional<Statistics> statistics(Connection /*connection*/) const override { return {}; }
-    void close(Connection /*connection*/) override {}
+    void close(Connection connection) override { closed.push_back(connection); }
     /** What went out on `from`, in order, taken from what was sent. */
     std::vector<std::vector<u8>> take(Connection from) {
         std::vector<std::vector<u8>> taken;
@@ -693,4 +694,91 @@ TEST_CASE("hosted room packets keep their byte layout", "[netplay][hosted-room]"
         "20"                                                                // peer length
         "3030303030303030303030303030303030303030303030303030303030303038"; // the dialling guest
     CHECK(test::hexBytes(hello[0]) == kHello);
+}
+
+namespace {
+using std::chrono::hours;
+using std::chrono::milliseconds;
+using std::chrono::seconds;
+using ClosedLinks = std::vector<PacketTransport::Connection>;
+constexpr std::chrono::steady_clock::time_point kArrival{hours(1)};
+} // namespace
+
+TEST_CASE("a link that never names itself is closed after five seconds",
+          "[netplay][hosted-room][link-age]") {
+    const bool hosting = GENERATE(false, true);
+    CAPTURE(hosting);
+    RecordingWire wire;
+    HostedRoom room(wire, hosting, 1, "test", std::string(64, 'a'));
+    wire.incoming.push_back({PacketTransport::EventType::Connected, 7, {}, {}});
+    room.poll(kArrival);
+    room.poll(kArrival + milliseconds(4999));
+    CHECK(wire.closed.empty());
+    CHECK(room.failure() == HostedRoom::Failure::None);
+    room.poll(kArrival + milliseconds(5001));
+    CHECK(wire.closed == ClosedLinks{7});
+    CHECK(room.failure() ==
+          (hosting ? HostedRoom::Failure::None : HostedRoom::Failure::Connection));
+}
+
+TEST_CASE("an admitted link is never closed for its age", "[netplay][hosted-room][link-age]") {
+    using EventType = PacketTransport::EventType;
+    RecordingWire hostWire;
+    RecordingWire guestWire;
+    const std::string content(64, 'a');
+    HostedRoom host(hostWire, true, 1, "test", content);
+    HostedRoom guest(guestWire, false, 1, "test", content);
+    guestWire.incoming.push_back({EventType::Connected, 7, {}, {}});
+    guest.poll(kArrival);
+    hostWire.incoming.push_back({EventType::Connected, 7, {}, {}});
+    guestWire.deliver(7, hostWire, 7);
+    const auto admitted = host.poll(kArrival);
+    REQUIRE(admitted.room);
+    REQUIRE(admitted.room->members.size() == 2);
+    hostWire.deliver(7, guestWire, 7);
+    REQUIRE(guest.poll(kArrival).room);
+    for (const auto later : {milliseconds(5001), milliseconds(hours(1))}) {
+        host.poll(kArrival + later);
+        guest.poll(kArrival + later);
+    }
+    CHECK(hostWire.closed.empty());
+    CHECK(guestWire.closed.empty());
+    CHECK(host.failure() == HostedRoom::Failure::None);
+    CHECK(guest.failure() == HostedRoom::Failure::None);
+}
+
+TEST_CASE("a dial to another guest that stays silent is closed five seconds after it began",
+          "[netplay][hosted-room][direct-link][link-age]") {
+    using EventType = PacketTransport::EventType;
+    RecordingWire hostWire;
+    RecordingWire firstWire;
+    RecordingWire secondWire;
+    secondWire.card = "card:second";
+    const std::string content(64, 'a');
+    HostedRoom host(hostWire, true, 1, "test", content);
+    HostedRoom first(firstWire, false, 1, "test", content);
+    HostedRoom second(secondWire, false, 1, "test", content);
+    firstWire.incoming.push_back({EventType::Connected, 7, {}, {}});
+    first.poll(kArrival);
+    secondWire.incoming.push_back({EventType::Connected, 8, {}, {}});
+    second.poll(kArrival);
+    hostWire.incoming.push_back({EventType::Connected, 7, {}, {}});
+    hostWire.incoming.push_back({EventType::Connected, 8, {}, {}});
+    firstWire.deliver(7, hostWire, 7);
+    secondWire.deliver(8, hostWire, 8);
+    host.poll(kArrival);
+    hostWire.deliver(7, firstWire, 7);
+    const auto dialledAt = kArrival + seconds(3);
+    const auto joined = first.poll(dialledAt);
+    REQUIRE(joined.room);
+    REQUIRE(joined.room->members.size() == 3);
+    const auto peer = joined.room->members.back().endpointId;
+    REQUIRE(first.transport().authorizePeers(std::array{peer}));
+    firstWire.dialled = 50;
+    REQUIRE(first.transport().connectPeer(peer) == std::optional<PacketTransport::Connection>{50});
+    first.poll(dialledAt + milliseconds(4999));
+    CHECK(firstWire.closed.empty());
+    first.poll(dialledAt + milliseconds(5001));
+    CHECK(firstWire.closed == ClosedLinks{50});
+    CHECK(first.failure() == HostedRoom::Failure::None);
 }

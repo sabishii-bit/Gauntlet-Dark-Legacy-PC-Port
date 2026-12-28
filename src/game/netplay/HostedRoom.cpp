@@ -15,6 +15,7 @@ namespace {
 constexpr u8 kProtocol = 41;
 constexpr usize kPending = 16;
 constexpr usize kCardLimit = 1024;
+constexpr std::chrono::seconds kUnidentifiedLinkLife{5};
 enum class Kind : u8 { Game, Join, Roster, Ready, Reject, Card, Hello };
 std::vector<u8> packet(Kind kind) {
     return {static_cast<u8>(kind), kProtocol};
@@ -387,11 +388,14 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
     }
 }
 RoomService::Update HostedRoom::poll() {
+    return poll(std::chrono::steady_clock::now());
+}
+RoomService::Update HostedRoom::poll(std::chrono::steady_clock::time_point now) {
+    m_polledAt = now;
     if (!m_closed && m_failure == Failure::None) {
         for (const auto& event : m_wire.poll()) {
             if (event.type == PacketTransport::EventType::Connected) {
                 if (const auto dialled = m_links.find(event.connection); dialled != m_links.end()) {
-                    // Our dial to another guest came up: say who we are.
                     auto& link = dialled->second;
                     if (!link.direct || link.hello) {
                         continue;
@@ -409,6 +413,7 @@ RoomService::Update HostedRoom::poll() {
                     continue;
                 }
                 auto& link = m_links[event.connection];
+                link.arrived = now;
                 if (!m_host && m_hostLink == 0) {
                     m_hostLink = event.connection;
                     auto bytes = packet(Kind::Join);
@@ -420,7 +425,7 @@ RoomService::Update HostedRoom::poll() {
                     card(out, m_wire.address());
                     queue(event.connection, std::move(bytes));
                 } else if (!m_host) {
-                    link.direct = true; // another guest dialled us; its hello names it
+                    link.direct = true;
                 }
             } else if (event.type == PacketTransport::EventType::Disconnected) {
                 if (!m_host && event.connection == m_hostLink) {
@@ -434,7 +439,7 @@ RoomService::Update HostedRoom::poll() {
         std::vector<Connection> closed;
         for (auto& [id, link] : m_links) {
             if ((link.endpointId.empty() || link.rejected || (link.direct && !link.hello)) &&
-                std::chrono::steady_clock::now() - link.arrived > std::chrono::seconds(5)) {
+                now - link.arrived > kUnidentifiedLinkLife) {
                 closed.push_back(id);
                 continue;
             }
@@ -593,7 +598,6 @@ HostedRoom::Transport::connectPeer(const std::string& endpointId) {
         }
         return std::nullopt;
     }
-    // Another guest: dial its card. The hello goes out once the wire connects.
     if (std::ranges::any_of(m_room.m_links,
                             [&](const auto& row) { return row.second.endpointId == endpointId; })) {
         return std::nullopt;
@@ -609,6 +613,7 @@ HostedRoom::Transport::connectPeer(const std::string& endpointId) {
     auto& link = m_room.m_links[*id];
     link.endpointId = endpointId;
     link.direct = true;
+    link.arrived = m_room.m_polledAt;
     return id;
 }
 std::optional<std::string> HostedRoom::Transport::peer(Connection connection) const {
