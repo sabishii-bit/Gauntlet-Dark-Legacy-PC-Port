@@ -144,7 +144,9 @@ struct Trio {
     explicit Trio(SecondGuest when = SecondGuest::AtStart, bool admitsStarted = false,
                   u8 secondPlayers = 1, const std::string& secondBuild = "test",
                   const std::string& secondRuntime = "test-runtime", u32 startupScene = 1,
-                  std::array<u8, 3> expansions = {})
+                  std::array<u8, 3> expansions = {},
+                  const std::string& secondData = std::string(64, 'b'),
+                  const std::string& secondLanguage = "en")
         : hostRoom(a, true, 1, "test", std::string(64, 'a'), admitsStarted, expansions[0]),
           firstRoom(b, false, 1, "test", std::string(64, 'a'), false, expansions[1]),
           secondRoom(c, false, secondPlayers, secondBuild, std::string(64, 'a'), false,
@@ -173,7 +175,7 @@ struct Trio {
         REQUIRE(host.configureNative(identity, rules));
         REQUIRE(first.configureNative(identity));
         REQUIRE(second.configureNative(
-            {secondBuild, secondRuntime, identity.content, identity.data, identity.language}));
+            {secondBuild, secondRuntime, identity.content, secondData, secondLanguage}));
         game::CharacterProfile profile;
         profile.name = "TEST";
         for (auto* session : {&host, &first}) {

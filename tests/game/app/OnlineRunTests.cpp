@@ -14,6 +14,7 @@
 #include <catch2/generators/catch_generators.hpp>
 
 #include "engine/audio/SoundPlayer.h"
+#include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 #include "engine/platform/Window.h"
 #include "engine/render/ThreadedRenderDevice.h"
@@ -557,6 +558,63 @@ TEST_CASE("a guest turned away for different game assets is known as such on bot
     CHECK(host.lobby().players == 1);
     CHECK(guest.lobby().page == NetplayMenu::Page::Finished);
     CHECK(host.lobby().page == NetplayMenu::Page::Host);
+}
+
+TEST_CASE("a late guest with another text table reads that the compatibility check failed",
+          "[netplay][online-run][assets][serial]") {
+    REQUIRE(NativeOnlineIdentity::prepareProcessNumeric());
+    const auto root = test::assetOrSkip("WEAPONS/ANIM.PS2").parent_path().parent_path();
+    const GameConfig config;
+    StringTable hostStrings;
+    LevelCatalog levels;
+    REQUIRE(hostStrings.load(test::dataDirectory() / "text", "en"));
+    REQUIRE(levels.load(root));
+    auto guestStrings = hostStrings;
+    const auto changed = test::scratchDirectory("online-run-text");
+    writeTextFile(changed / "en.json", R"({"test.guestOnly": "changed"})");
+    REQUIRE(guestStrings.layer(changed));
+    REQUIRE(guestStrings.digest() != hostStrings.digest());
+    GameServices hostContext;
+    hostContext.config = &config;
+    hostContext.strings = &hostStrings;
+    hostContext.levels = &levels;
+    hostContext.unpackedRoot = root;
+    auto guestContext = hostContext;
+    guestContext.strings = &guestStrings;
+    test::FakeRenderDevice hostDevice;
+    test::FakeRenderDevice guestDevice;
+    hostDevice.recordDraws = guestDevice.recordDraws = false;
+    OnlineRun host;
+    OnlineRun guest;
+    REQUIRE(host.openLobby(hostDevice, hostContext, OnlineRun::Links{}, {}, "test",
+                           std::string(64, 'a'), 1, true));
+    const auto pump = [&](const auto& finished) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+        while (!finished() && std::chrono::steady_clock::now() < deadline) {
+            host.update(hostInput(host), {});
+            guest.update({}, {});
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        REQUIRE(finished());
+    };
+    pump([&] { return !host.lobby().invitation.empty(); });
+    REQUIRE(guest.openLobby(guestDevice, guestContext, OnlineRun::Links{}, host.lobby().invitation,
+                            "test", std::string(64, 'a'), 1, true));
+    pump([&] { return guest.lobby().connected && host.lobby().players == 2; });
+    PartyMember first;
+    first.player = 0;
+    first.save.name = "HOST";
+    first.save.progress().health = 1000;
+    REQUIRE(host.select(std::array{first}));
+    pump([&] { return host.lobby().canStart; });
+    REQUIRE(host.start());
+    pump([&] { return guest.lobby().page == NetplayMenu::Page::Finished; });
+    CHECK(guest.status() == "Online simulation compatibility check failed. Escape exits.");
+    CHECK_FALSE(guest.assetsRefused());
+    pump([&] { return host.playing() && host.confirmedTick() >= 90; });
+    CHECK(host.lobby().players == 1);
+    host.close();
+    guest.close();
 }
 
 TEST_CASE("a menu host starts at zero lead while an undecided guest quietly catches up",

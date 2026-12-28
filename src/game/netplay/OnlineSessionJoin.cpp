@@ -169,10 +169,11 @@ bool OnlineSession::joinMessage(Connection connection, const std::string& endpoi
         }
         if (join.scope.empty()) {
             if (message->kind != NativeKind::JoinOffer || !message->contract ||
-                message->revision > m_room->revision ||
-                message->contract->identity != m_native->local) {
-                m_failureDetail =
-                    "Native simulation executable, runtime, content or language differs";
+                message->revision > m_room->revision) {
+                return false;
+            }
+            if (!sharesIdentity(message->contract->identity)) {
+                fail(Failure::Compatibility);
                 return false;
             }
             join.scope = joinScope(*m_room, m_endpointId, message->revision);

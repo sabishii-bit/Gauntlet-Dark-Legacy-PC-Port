@@ -127,6 +127,21 @@ bool OnlineSession::confirmNativeSetup(const std::string& setup) {
     return true;
 }
 
+bool OnlineSession::sharesIdentity(const NativeIdentity& remote) {
+    const auto& local = m_native->local;
+    if (remote == local) {
+        return true;
+    }
+    log::warn("Native compatibility rejected: local_build={} host_build={} "
+              "build_equal={} runtime_equal={} content_equal={} data_equal={} "
+              "language_equal={}",
+              local.build, remote.build, local.build == remote.build,
+              local.runtime == remote.runtime, local.content == remote.content,
+              local.data == remote.data, local.language == remote.language);
+    m_failureDetail = "Native simulation executable, runtime, content or language differs";
+    return false;
+}
+
 bool OnlineSession::nativeMessage(Connection connection, std::span<const u8> bytes) {
     const auto message = decodeNative(bytes);
     if (!m_native || !message || message->kind == NativeKind::JoinOffer) {
@@ -161,18 +176,7 @@ bool OnlineSession::nativeMessage(Connection connection, std::span<const u8> byt
         return false;
     }
     if (message->kind == NativeKind::Offer) {
-        if (!message->contract || message->contract->identity != m_native->local) {
-            if (message->contract) {
-                const auto& remote = message->contract->identity;
-                const auto& local = m_native->local;
-                log::warn("Native compatibility rejected: local_build={} host_build={} "
-                          "build_equal={} runtime_equal={} content_equal={} data_equal={} "
-                          "language_equal={}",
-                          local.build, remote.build, local.build == remote.build,
-                          local.runtime == remote.runtime, local.content == remote.content,
-                          local.data == remote.data, local.language == remote.language);
-            }
-            m_failureDetail = "Native simulation executable, runtime, content or language differs";
+        if (!message->contract || !sharesIdentity(message->contract->identity)) {
             return false;
         }
         if (m_native->contract) {
@@ -381,6 +385,7 @@ void OnlineSession::fail(Failure reason) {
             m_failureDetail = "The connection to another player failed or was lost.";
             break;
         case Failure::Protocol:
+        case Failure::Compatibility:
             m_failureDetail = "Received invalid or incompatible online session data.";
             break;
         case Failure::RosterChanged:

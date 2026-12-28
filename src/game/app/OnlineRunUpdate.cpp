@@ -309,6 +309,10 @@ void OnlineRun::update(const SessionInputs::Frame& devices, const MenuInput& men
         }
     }
     if (!run.finished && session.phase() == OnlineSession::Phase::Failed) {
+        if (session.failure() == OnlineSession::Failure::Compatibility) {
+            status(*run.device, words("netplay.compatibilityFailed"));
+            return;
+        }
         using Failure = HostedRoom::Failure;
         switch (run.service->failure()) {
         case Failure::Connection: status(*run.device, words("netplay.connectionLost")); return;

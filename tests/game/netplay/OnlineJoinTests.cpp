@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include "LogCapture.h"
 #include "game/netplay/HostedTrio.h"
 #include "game/netplay/SessionWire.h"
 
@@ -368,20 +369,56 @@ TEST_CASE("The host's campaigns govern both existing peers and drop-ins without 
     }
 }
 
-TEST_CASE("A late incompatible build or runtime is refused without interrupting the host",
+TEST_CASE("A late incompatible build is refused without interrupting the host",
           "[netplay][hosted-room][online-join]") {
-    const bool wrongBuild = GENERATE(true, false);
-    CAPTURE(wrongBuild);
-    Trio trio(Trio::SecondGuest::Later, true, 1, wrongBuild ? "old" : "test",
-              wrongBuild ? "test-runtime" : "old-runtime");
+    Trio trio(Trio::SecondGuest::Later, true, 1, "old");
     start(trio);
     const auto original = trio.host.match().context();
     trio.dialSecond();
     trio.pump();
     REQUIRE(trio.second.phase() == Phase::Failed);
-    if (wrongBuild) {
-        CHECK(trio.secondRoom.failure() == HostedRoom::Failure::Version);
-    }
+    CHECK(trio.secondRoom.failure() == HostedRoom::Failure::Version);
+    CHECK(trio.second.failure() == OnlineSession::Failure::Service);
+    REQUIRE(trio.host.pendingJoins() == 0);
+    REQUIRE(trio.host.room());
+    CHECK(trio.host.room()->members.size() == 2);
+    keepPlaying(trio, original);
+}
+
+struct IdentityDifference {
+    std::string runtime;
+    std::string data;
+    std::string language;
+    std::string verdict;
+};
+
+TEST_CASE("A late guest of another runtime, data or language is refused as incompatible",
+          "[netplay][hosted-room][online-join][join-identity]") {
+    const std::string data(64, 'b');
+    const auto guest =
+        GENERATE_COPY(IdentityDifference{"old-runtime", data, "en",
+                                         "runtime_equal=false content_equal=true data_equal=true "
+                                         "language_equal=true"},
+                      IdentityDifference{"test-runtime", std::string(64, 'c'), "en",
+                                         "runtime_equal=true content_equal=true data_equal=false "
+                                         "language_equal=true"},
+                      IdentityDifference{"test-runtime", data, "fr",
+                                         "runtime_equal=true content_equal=true data_equal=true "
+                                         "language_equal=false"});
+    CAPTURE(guest.verdict);
+    Trio trio(Trio::SecondGuest::Later, true, 1, "test", guest.runtime, 1, {}, guest.data,
+              guest.language);
+    start(trio);
+    const auto original = trio.host.match().context();
+    trio.dialSecond();
+    const auto warnings = test::warningsWhile([&] { trio.pump(); });
+    REQUIRE(trio.second.phase() == Phase::Failed);
+    CHECK(trio.second.failure() == OnlineSession::Failure::Compatibility);
+    CHECK(trio.second.failureDetail() ==
+          "Native simulation executable, runtime, content or language differs");
+    CHECK(std::ranges::count(warnings, "Native compatibility rejected: local_build=test "
+                                       "host_build=test build_equal=true " +
+                                           guest.verdict) == 1);
     REQUIRE(trio.host.pendingJoins() == 0);
     REQUIRE(trio.host.room());
     CHECK(trio.host.room()->members.size() == 2);

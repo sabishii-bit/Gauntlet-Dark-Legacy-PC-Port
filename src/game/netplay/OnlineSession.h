@@ -28,7 +28,8 @@ public:
         Protocol,
         RosterChanged,
         Timeout,
-        Match
+        Match,
+        Compatibility
     };
     static constexpr f64 kAdmissionTimeout = 10;
     static constexpr f64 kConnectionTimeout = 20;
@@ -166,6 +167,7 @@ private:
     void event(const PacketTransport::Event& event);
     void openMatch();
     bool nativeMessage(Connection connection, std::span<const u8> bytes);
+    bool sharesIdentity(const NativeIdentity& remote);
     bool advanceNativeBootstrap();
     bool flushNativeBootstrap();
     void fail(Failure reason);
