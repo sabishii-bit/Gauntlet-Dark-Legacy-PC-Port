@@ -1,11 +1,15 @@
 #include <algorithm>
 #include <array>
+#include <span>
+#include <string>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include "game/netplay/HostedTrio.h"
+#include "game/netplay/SessionWire.h"
 
 namespace {
 using namespace gdl;
@@ -241,6 +245,46 @@ TEST_CASE("Joining and withdrawing within one host poll leaves the original game
     REQUIRE(trio.host.room());
     CHECK(trio.host.room()->members.size() == 2);
     keepPlaying(trio, original);
+}
+
+struct PinnedSeal {
+    RoomSettings settings;
+    std::string scope;
+    std::string digest;
+};
+
+TEST_CASE("The seal of a late join keeps its scope and its digest",
+          "[netplay][hosted-room][online-join][join-seal]") {
+    const auto pinned =
+        GENERATE(PinnedSeal{{},
+                            "3c62be768b452fe24959523231e00c60b6b5ef4344e8a73cf8843b8435db2fa2",
+                            "28a365c156224e59377a40cf267b8553081d61e9ef976ca413b89c39482542d9"},
+                 PinnedSeal{{3, 2, 1, 1, 5, 2},
+                            "0b9a15e07a589e06d05212cfcfb346c013034d7b6235c0f9653b550fafe7107a",
+                            "8887b23a1dcf19cfeee33045885d1530d525b0567f19e788579483b1cca76a1b"});
+    const auto expansions = pinned.settings.expansions;
+    CAPTURE(expansions);
+    Trio trio(Trio::SecondGuest::Later, true, 1, "test", "test-runtime", 1,
+              {expansions, expansions, expansions});
+    REQUIRE(trio.hostRoom.settings(pinned.settings));
+    start(trio);
+    REQUIRE(trio.host.room()->settings == pinned.settings);
+    trio.a.recorded.emplace();
+    wait(trio);
+    const auto link = trio.a.linkTo(trio.c);
+    REQUIRE(link);
+    constexpr usize kRoomKindBytes = 1;
+    std::vector<session_wire::NativeMessage> seals;
+    for (const auto& packet : *trio.a.recorded) {
+        auto message = session_wire::decodeNative(std::span{packet.bytes}.subspan(kRoomKindBytes));
+        if (packet.connection == *link && message &&
+            message->kind == session_wire::NativeKind::Seal) {
+            seals.push_back(std::move(*message));
+        }
+    }
+    REQUIRE(seals.size() == 1);
+    CHECK(seals.front().scope == pinned.scope);
+    CHECK(seals.front().setup == pinned.digest);
 }
 
 TEST_CASE("Leaving while waiting releases reservations without dropping an active player",

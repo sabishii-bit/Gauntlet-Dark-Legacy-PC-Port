@@ -47,6 +47,7 @@ struct MeshWire final : PacketTransport {
     std::vector<Event> incoming;
     std::map<Connection, Peer> links;
     std::map<Connection, usize> sentOn;
+    std::optional<std::vector<Event>> recorded;
     Connection next = 1;
 
     std::map<std::string, s32> pings;
@@ -90,6 +91,9 @@ struct MeshWire final : PacketTransport {
             return SendResult::Disconnected;
         }
         ++sentOn[id];
+        if (recorded) {
+            recorded->push_back({EventType::Message, id, {bytes.begin(), bytes.end()}, {}});
+        }
         found->second.wire->incoming.push_back(
             {EventType::Message, found->second.id, {bytes.begin(), bytes.end()}, {}});
         return SendResult::Sent;
