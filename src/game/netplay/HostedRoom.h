@@ -89,6 +89,7 @@ private:
     void changed(bool membership);
     void announce(Connection id);
     bool queue(Connection id, std::vector<u8> bytes);
+    void refuse(Connection id, std::vector<u8> bytes);
     void fail(Failure failure);
     PacketTransport& m_wire;
     bool m_host;

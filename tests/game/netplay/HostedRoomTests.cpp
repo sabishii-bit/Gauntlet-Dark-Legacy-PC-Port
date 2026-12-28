@@ -782,3 +782,38 @@ TEST_CASE("a dial to another guest that stays silent is closed five seconds afte
     CHECK(firstWire.closed == ClosedLinks{50});
     CHECK(first.failure() == HostedRoom::Failure::None);
 }
+
+TEST_CASE("a late refusal goes out and its link stays open for five seconds more",
+          "[netplay][hosted-room][link-age]") {
+    using EventType = PacketTransport::EventType;
+    const auto reason = GENERATE(HostedRoom::Failure::Version, HostedRoom::Failure::Protocol);
+    CAPTURE(static_cast<u32>(reason));
+    RecordingWire hostWire;
+    RecordingWire guestWire;
+    const std::string content(64, 'a');
+    HostedRoom host(hostWire, true, 1, "test", content);
+    HostedRoom guest(guestWire, false, 1, reason == HostedRoom::Failure::Version ? "other" : "test",
+                     content);
+    hostWire.incoming.push_back({EventType::Connected, 9, {}, {}});
+    host.poll(kArrival);
+    const auto refusedAt = kArrival + seconds(6);
+    guestWire.incoming.push_back({EventType::Connected, 9, {}, {}});
+    guest.poll(refusedAt);
+    guestWire.deliver(9, hostWire, 9);
+    REQUIRE(hostWire.incoming.size() == 1);
+    if (reason == HostedRoom::Failure::Protocol) {
+        --hostWire.incoming.front().bytes.at(1);
+    }
+    host.poll(refusedAt);
+    CHECK(hostWire.closed.empty());
+    REQUIRE(hostWire.sent.size() == 1);
+    hostWire.deliver(9, guestWire, 9);
+    guest.poll(refusedAt);
+    CHECK(guest.failure() == reason);
+    host.poll(refusedAt + milliseconds(4999));
+    CHECK(hostWire.closed.empty());
+    host.poll(refusedAt + milliseconds(5001));
+    CHECK(hostWire.closed == ClosedLinks{9});
+    CHECK(hostWire.sent.empty());
+    CHECK(host.failure() == HostedRoom::Failure::None);
+}

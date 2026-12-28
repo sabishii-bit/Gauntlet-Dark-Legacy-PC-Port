@@ -85,6 +85,12 @@ bool HostedRoom::queue(Connection id, std::vector<u8> bytes) {
     found->second.pending.push_back(std::move(bytes));
     return true;
 }
+void HostedRoom::refuse(Connection id, std::vector<u8> bytes) {
+    queue(id, std::move(bytes));
+    auto& link = m_links.at(id);
+    link.rejected = true;
+    link.arrived = m_polledAt;
+}
 void HostedRoom::changed(bool membership) {
     if (membership) {
         ++m_room.revision;
@@ -206,9 +212,8 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
         const auto version = reader.readU8();
         if (version != kProtocol) {
             if (kind == Kind::Join && m_host && link.endpointId.empty()) {
-                queue(id,
-                      {static_cast<u8>(Kind::Reject), version, static_cast<u8>(Failure::Protocol)});
-                link.rejected = true;
+                refuse(id, {static_cast<u8>(Kind::Reject), version,
+                            static_cast<u8>(Failure::Protocol)});
             } else if (!m_host && id == m_hostLink) {
                 fail(Failure::Protocol);
             } else {
@@ -253,8 +258,7 @@ void HostedRoom::message(Connection id, std::span<const u8> bytes) {
                 if (failure == Failure::Expansions) {
                     out.writeU8(static_cast<u8>(m_expansions & ~expansions));
                 }
-                queue(id, std::move(rejection));
-                link.rejected = true;
+                refuse(id, std::move(rejection));
                 return;
             }
             link.endpointId = peerId(id + 1);
