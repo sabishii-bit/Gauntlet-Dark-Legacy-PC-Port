@@ -5,6 +5,7 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TESTS = ROOT / "tests"
 SUPPORT = TESTS / "TestSupport.h"
+ONE_PROGRAM_FOLDERS = ("engine/addons", "engine/io/checked", "fixtures", "game/addons")
 READERS = {
     "GDL_TEST_ASSET_DIR": re.compile(r"\bassetOrSkip\("),
     "GDL_TEST_UNPACKED_DIR": re.compile(r"\bunpackedOrSkip\("),
@@ -72,6 +73,11 @@ def directories_read(sources):
             if any(pattern.search(text) for text in texts)}
 
 
+def one_program_test_files():
+    return sorted(path.relative_to(TESTS).as_posix() for folder in ONE_PROGRAM_FOLDERS
+                  for path in (TESTS / folder).rglob("*Tests.cpp"))
+
+
 class TestProgramDefinitionsTests(unittest.TestCase):
     def test_every_program_defines_the_data_directories_its_sources_read(self):
         text = cmake_text()
@@ -97,6 +103,14 @@ class TestProgramDefinitionsTests(unittest.TestCase):
         links = re.findall(r"target_link_libraries\(addonreadertests\s+PRIVATE\s+([^)]*)\)", text)
         self.assertEqual(set(" ".join(links).split()) & {"gdl::engine", "gdl::game"}, set())
         self.assertIn("gdl::engine_checked_io", " ".join(links).split())
+
+    def test_every_test_file_of_the_addon_folders_is_built_by_one_program(self):
+        built = [source for sources in program_sources(cmake_text()).values()
+                 for source in sources]
+        files = one_program_test_files()
+        self.assertNotEqual(files, [])
+        self.assertEqual({name: built.count(name) for name in files},
+                         {name: 1 for name in files})
 
     def test_only_the_reader_program_replaces_the_allocation_functions(self):
         ledger = "fixtures/AllocationLedgerObserver.cpp"
