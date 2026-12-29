@@ -68,7 +68,6 @@ Json goldenOf(std::string_view name) {
         }
     }
     FAIL("no golden case has this name");
-    return {};
 }
 
 ProgramRun runProgram(const Words& words, const std::filesystem::path& folder) {

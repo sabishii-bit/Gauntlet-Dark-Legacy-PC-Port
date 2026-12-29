@@ -88,7 +88,6 @@ std::string fileOfTheWorkingFolder() {
         }
     }
     FAIL("the working folder holds no file");
-    return {};
 }
 
 std::string_view fittingWord(AddonWordKind kind, usize place) {
