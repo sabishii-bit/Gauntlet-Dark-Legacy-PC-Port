@@ -92,6 +92,19 @@ TEST_CASE("each palette kind of the game is read from its own scope", "[addons][
     }
 }
 
+TEST_CASE("each palette kind of the game has a name in the program that stands for its row",
+          "[addons][catalog]") {
+    using enum game::GamePaletteKind;
+    const auto wordOf = [](game::GamePaletteKind kind) {
+        return game::kPaletteKindRows.at(static_cast<usize>(kind)).name;
+    };
+    CHECK(wordOf(Enemy) == "enemy");
+    CHECK(wordOf(Item) == "item");
+    CHECK(wordOf(Generator) == "generator");
+    CHECK(wordOf(GreatOne) == "great-one");
+    CHECK(wordOf(Object) == "object");
+}
+
 TEST_CASE("an item has no lender, an object needs one and the others may have one",
           "[addons][catalog]") {
     const RefusalValue refused = RefusalValue::ofWord(AddonWord::Refused);

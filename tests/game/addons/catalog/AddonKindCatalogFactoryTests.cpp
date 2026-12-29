@@ -34,7 +34,7 @@ constexpr std::array<RegisteredKind, 36> kRegister{{
     {1, "soundtrack", Standing::Closed, PackageClass::Local},
     {2, "hud-script", Standing::Closed, PackageClass::Local},
     {3, "replacement", Standing::Closed, PackageClass::Local},
-    {4, "stage-list", Standing::Closed},
+    {4, "stage-list", Standing::Open},
     {5, "rule-table", Standing::Closed},
     {6, "director", Standing::Closed},
     {7, "rules-script", Standing::Closed},
@@ -95,8 +95,8 @@ TEST_CASE("each number of the register belongs to one name for good", "[addons][
 
 TEST_CASE("the table holds the kinds of the register and no other", "[addons][catalog]") {
     const PackageKindCatalog catalog = AddonKindCatalogFactory::create();
-    CHECK(countOf(Standing::Open) == 1);
-    CHECK(countOf(Standing::Closed) == 19);
+    CHECK(countOf(Standing::Open) == 2);
+    CHECK(countOf(Standing::Closed) == 18);
     CHECK(countOf(Standing::WithoutRow) == 16);
     CHECK(catalog.all().size() == countOf(Standing::Open) + countOf(Standing::Closed));
 }
@@ -117,6 +117,31 @@ TEST_CASE("the room preset is judged for a whole room and counts as play", "[add
     CHECK(facts.facts() == PackageFacts{.packageClass = PackageClass::Shared,
                                         .kinds = u64{1} << 8U,
                                         .saveEffect = SaveEffect::Play});
+}
+
+TEST_CASE("the stage list is a definition for stages of the base game that acts by the lane",
+          "[addons][catalog]") {
+    const PackageKindCatalog catalog = AddonKindCatalogFactory::create();
+    const std::optional<usize> index = catalog.indexOfName("stage-list");
+    REQUIRE(index.has_value());
+    const PackageKind& list = catalog.kind(*index);
+    CHECK(list.site == KindSite::Lane);
+    REQUIRE(list.fields.size() == 1);
+    CHECK(list.fields.front().key == "list");
+    CHECK(list.fields.front().form == KindFieldForm::Part);
+    CHECK(list.fields.front().role == PartRole::Definition);
+    CHECK(list.fields.front().required);
+    REQUIRE(list.levels.size() == 1);
+    CHECK(list.levels.front().level == 1);
+    CHECK(std::ranges::equal(list.levels.front().sources, std::array{std::string_view("base")}));
+    CHECK(list.levels.front().schema == 1);
+
+    PackageFactsBuilder facts(catalog);
+    facts.takeUnreadDefinition(*index);
+    CHECK(facts.facts() == PackageFacts{.packageClass = PackageClass::Shared,
+                                        .kinds = u64{1} << 4U,
+                                        .saveEffect = SaveEffect::Play,
+                                        .saveEffectIsUpperBound = true});
 }
 
 TEST_CASE("the one role of a part is the definition with its ending and its largest size",

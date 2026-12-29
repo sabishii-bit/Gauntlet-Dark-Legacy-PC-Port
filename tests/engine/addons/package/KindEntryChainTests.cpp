@@ -230,7 +230,7 @@ TEST_CASE("every open row of a catalogue gives an entry that the walk reads whol
           "[addons][package]") {
     CHECK(walkOpenRows(SpecimenCatalogFactory::catalog(), specimens()) == 7);
     CHECK(walkOpenRows(game::AddonKindCatalogFactory::create(),
-                       test::GameTablesFactory::create()) == 1);
+                       test::GameTablesFactory::create()) == 2);
 }
 
 TEST_CASE("an entry keeps its kind, its name and the parts that it names", "[addons][package]") {

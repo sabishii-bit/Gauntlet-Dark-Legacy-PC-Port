@@ -4,8 +4,11 @@
 
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/ReferenceRuleChain.h"
+#include "engine/core/Types.h"
 
 namespace gdl::game {
+
+enum class GamePaletteKind : u8 { Enemy, Item, Generator, GreatOne, Object };
 
 inline constexpr std::array kEnemyScopes{
     PaletteScopeRow{.source = kBaseSource, .scope = "enemies"}};

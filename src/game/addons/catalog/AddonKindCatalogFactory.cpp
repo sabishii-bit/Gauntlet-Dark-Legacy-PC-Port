@@ -5,10 +5,13 @@
 #include "engine/addons/package/ManifestKeyFlyweight.h"
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageLimits.h"
+#include "engine/addons/package/ReferenceRuleChain.h"
 #include "engine/core/Assert.h"
 
 #include "game/addons/catalog/PaletteKindRow.h"
 #include "game/addons/catalog/RoomPresetCheckStrategy.h"
+#include "game/addons/catalog/StageListBuilder.h"
+#include "game/addons/catalog/StageListCheckStrategy.h"
 
 namespace gdl::game {
 
@@ -19,7 +22,22 @@ constexpr std::array kPartRoles{PartRoleRow{.role = PartRole::Definition,
                                             .firstLevel = 1,
                                             .cap = PackageLimits::kMostDefinitionBytes}};
 
+constexpr std::array kStageListSources{kBaseSource};
+constexpr std::array kStageListLevels{
+    KindLevel{.level = 1, .sources = kStageListSources, .schema = 1}};
+
 constexpr std::array kRoomPresetLevels{KindLevel{.level = 1}};
+
+PackageKind stageList() {
+    return PackageKind{.name = "stage-list",
+                       .number = StageListCheckStrategy::kKindNumber,
+                       .packageClass = PackageClass::Shared,
+                       .shipped = true,
+                       .site = KindSite::Lane,
+                       .saveEffect = SaveEffect::Play,
+                       .fields = StageListBuilder::fields(),
+                       .levels = kStageListLevels};
+}
 
 PackageKind roomPreset() {
     return PackageKind{.name = "room-preset",
@@ -41,7 +59,7 @@ PackageKindCatalog AddonKindCatalogFactory::create() {
         PackageKind{.name = "soundtrack", .number = 1, .packageClass = Local},
         PackageKind{.name = "hud-script", .number = 2, .packageClass = Local},
         PackageKind{.name = "replacement", .number = 3, .packageClass = Local},
-        PackageKind{.name = "stage-list", .number = 4, .packageClass = Shared},
+        stageList(),
         PackageKind{.name = "rule-table", .number = 5, .packageClass = Shared},
         PackageKind{.name = "director", .number = 6, .packageClass = Shared},
         PackageKind{.name = "rules-script", .number = 7, .packageClass = Shared},

@@ -105,6 +105,9 @@ set(GDL_ADDON_READER_TESTS
     fixtures/AllocationLedgerObserver.cpp
     fixtures/AllocationLedgerObserverTests.cpp
     game/addons/catalog/AddonKindCatalogFactoryTests.cpp
+    game/addons/catalog/AddonKindCheckCompositeTests.cpp
     game/addons/catalog/KnownWordFlyweightTests.cpp
     game/addons/catalog/PaletteKindRowTests.cpp
-    game/addons/catalog/RoomPresetCheckStrategyTests.cpp)
+    game/addons/catalog/RoomPresetCheckStrategyTests.cpp
+    game/addons/catalog/StageListBuilderTests.cpp
+    game/addons/catalog/StageListCheckStrategyTests.cpp)

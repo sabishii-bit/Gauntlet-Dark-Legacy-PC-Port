@@ -8,11 +8,13 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/package/AcceptedPackage.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
 #include "engine/addons/package/PackageKindCatalog.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/PlainIdentityBuilder.h"
 #include "engine/addons/package/RefusalVector.h"
 #include "engine/addons/package/RefusalVectorVisitor.h"
 #include "engine/addons/package/SpecimenCatalogFactory.h"
@@ -35,6 +37,8 @@ constexpr std::string_view kEveningWalk =
     R"("palette":[{"name":"walker","kind":"enemy","ref":"base:enemies#GRU"}],)"
     R"("settings":[{"name":"crowd","scope":"room","type":"integer","label":"Crowd",)"
     R"("min":1,"max":4,"default":2}]})";
+constexpr std::string_view kEveningWalkId =
+    "a107acd483bcb1903def21eead11896172ea407b52aa0ed104f8d424ba542b7d";
 constexpr std::string_view kReference = R"("base:enemies#GRU")";
 constexpr std::string_view kNumberSetting =
     R"("type":"integer","label":"Crowd","min":1,"max":4,"default":2)";
@@ -544,7 +548,7 @@ TEST_CASE("each hostile entry of a kind that only the specimen catalogue has is 
     }
 }
 
-TEST_CASE("the smallest package and a room preset are accepted by the tables of the game",
+TEST_CASE("the packages of the golden reports are accepted by the tables of the game",
           "[addons][package][corpus]") {
     const test::ManifestTables tables = test::GameTablesFactory::create();
     const std::vector<u8> smallest = packageWith(kSmallestManifest, {});
@@ -553,6 +557,12 @@ TEST_CASE("the smallest package and a room preset are accepted by the tables of 
     const std::vector<u8> lanternRoom = packageWith(kLanternRoom, {});
     CHECK(lanternRoom.size() == 199);
     CHECK(BuiltManifestFacade::refusalOf(lanternRoom, tables) == std::nullopt);
+    const std::vector<u8> eveningWalk = packageWith(kEveningWalk);
+    CHECK(eveningWalk.size() == 609);
+    const IntakeResult result = BuiltManifestFacade::intakeOf(eveningWalk, tables);
+    REQUIRE(result.accepted.has_value());
+    CHECK(test::PlainIdentityBuilder::hexText(result.accepted->identity.id.bytes) ==
+          kEveningWalkId);
 }
 
 TEST_CASE("each hostile entry of a kind of the game is refused with its code",
@@ -574,6 +584,11 @@ TEST_CASE("a fault of a kind of the game is told as the golden reports show it",
           "[addons][package][corpus]") {
     const test::ManifestTables tables = test::GameTablesFactory::create();
     const auto text = [](std::string_view characters) { return RefusalValue::ofText(characters); };
+    CHECK(BuiltManifestFacade::refusalOf(packageWith(manifestWith({kStageList, R"("stage-lits")"})),
+                                         tables) ==
+          PackageRefusal{.code = AddonCode::KindUnknown,
+                         .place = 211,
+                         .values = {text("stage-lits"), text("stage-list")}});
     CHECK(BuiltManifestFacade::refusalOf(
               packageWith(manifestWith({kStageList, R"("title-backdrop")"})), tables) ==
           PackageRefusal{.code = AddonCode::KindUnavailable,

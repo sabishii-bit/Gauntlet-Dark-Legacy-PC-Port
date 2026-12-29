@@ -31,6 +31,7 @@ constexpr std::string_view kSmallestId =
 constexpr std::string_view kEmptyDefinition = R"({"format":1})";
 constexpr std::string_view kTruePreset = R"("auto-aim":true)";
 constexpr u64 kStageListBit = u64{1} << 1;
+constexpr u64 kGameStageListBit = u64{1} << 4;
 constexpr u64 kPresetBit = u64{1} << 8;
 constexpr u64 kLateBit = u64{1} << 60;
 constexpr u64 kMapBit = u64{1} << 61;
@@ -194,6 +195,21 @@ LookAlike everySpecimenKind() {
         .kinds = kLateBit | kMapBit | kLookBit | kTableBit};
 }
 
+LookAlike everyGameKind() {
+    std::string manifest =
+        manifestOf(entryOf("stage-list", "walkers", R"("list":"shared/stages.json")") + "," +
+                   presetOf("rules"));
+    manifest.insert(manifest.size() - 1,
+                    R"(,"palette":[{"name":"walker","kind":"enemy","ref":"base:enemies#GRU"}],)"
+                    R"("settings":[{"name":"slow","scope":"player","type":"boolean",)"
+                    R"("label":"Slow","default":true}])");
+    return LookAlike{.name = "accept/every-kind-of-the-game",
+                     .bytes = packageOf(manifest, {{.name = "shared/stages.json",
+                                                    .body = std::string(test::kWalkDefinition)}}),
+                     .parts = 2,
+                     .kinds = kGameStageListBit | kPresetBit};
+}
+
 std::vector<LookAlike> gameLookAlikes() {
     const auto preset = [](std::string_view name, const std::string& manifest) {
         return LookAlike{.name = "accept/" + std::string(name),
@@ -208,6 +224,7 @@ std::vector<LookAlike> gameLookAlikes() {
         preset("title-is-a-text-identifier", manifestOf(presetOf("a"), "soundtrack.darkLegacy")),
         preset("title-48-with-escapes",
                manifestOf(presetOf("a"), R"(\")" + std::string(46, 'a') + R"(\")")),
+        everyGameKind(),
     };
 }
 
@@ -254,7 +271,7 @@ const PackagePart& partAt(const IntakeResult& result, usize index) {
 TEST_CASE("packages of the game's own kinds that look hostile are accepted",
           "[addons][package][corpus]") {
     const std::vector<LookAlike> lookAlikes = gameLookAlikes();
-    CHECK(lookAlikes.size() == 4);
+    CHECK(lookAlikes.size() == 5);
     for (const LookAlike& lookAlike : lookAlikes) {
         checkAccepted(lookAlike, test::GameTablesFactory::create());
     }
