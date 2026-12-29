@@ -8,7 +8,7 @@
 
 namespace gdl::test {
 
-inline const game::RoomPresetCheckStrategy kGameKindChecks;
+inline game::RoomPresetCheckStrategy kGameKindChecks;
 
 class GameTablesFactory {
 public:

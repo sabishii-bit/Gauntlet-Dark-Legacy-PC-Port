@@ -38,7 +38,6 @@ constexpr std::string_view kEveningWalk =
 constexpr std::string_view kReference = R"("base:enemies#GRU")";
 constexpr std::string_view kNumberSetting =
     R"("type":"integer","label":"Crowd","min":1,"max":4,"default":2)";
-constexpr std::string_view kStages = R"({"format":1,"levels":{}})";
 constexpr std::string_view kUses = R"("uses":[],)";
 constexpr std::string_view kWalkers =
     R"({"kind":"stage-list","name":"walkers","list":"shared/stages.json"})";
@@ -76,7 +75,7 @@ struct WrittenPart {
 };
 
 std::vector<WrittenPart> partNamed(std::string_view name) {
-    return {{.name = std::string(name), .body = std::string(kStages)}};
+    return {{.name = std::string(name), .body = std::string(test::kWalkDefinition)}};
 }
 
 std::vector<WrittenPart> stages() {

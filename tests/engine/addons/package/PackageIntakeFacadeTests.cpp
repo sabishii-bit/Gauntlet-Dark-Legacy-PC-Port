@@ -30,6 +30,7 @@
 #include "engine/addons/package/RefusalVectorVisitor.h"
 #include "engine/addons/package/ScriptedSourceProxy.h"
 #include "engine/addons/package/SpecimenCatalogFactory.h"
+#include "engine/addons/package/WalkDefinitionBuilder.h"
 #include "engine/core/Types.h"
 #include "engine/io/checked/CheckedAccessError.h"
 
@@ -50,8 +51,11 @@ constexpr std::string_view kEveningWalk =
     R"("provides":[{"kind":"stage-list","name":"walkers","list":"shared/stages.json"}],)"
     R"("palette":[{"name":"walker","kind":"enemy","ref":"base:enemies#GRU"}]})";
 constexpr usize kLongDefinition = 200'000;
+constexpr usize kLongestDefinition = 1'048'576;
+constexpr std::array kDepths{IntakeDepth::Manifest, IntakeDepth::Definitions, IntakeDepth::Full};
 constexpr usize kLargestManifestRequest = 131'072 + test::IntakeMemoryCeiling::kLibraryAddition;
 constexpr usize kChunkTableOfTheLongWalk = usize{4} * 32;
+constexpr usize kChunkTableOfTwoChunks = usize{2} * 32;
 
 struct SizedRequest {
     IntakeStage stage;
@@ -121,7 +125,8 @@ private:
 TEST_CASE("a package accepted at the depth of the manifest says what it is", "[addons][package]") {
     const Bytes bytes = longWalk();
     const test::PlainIdentity plain = test::PlainIdentityBuilder(bytes).build();
-    const IntakeResult result = BuiltManifestFacade::intakeOf(bytes);
+    const IntakeResult result =
+        BuiltManifestFacade::intakeOf(bytes, {.depth = IntakeDepth::Manifest});
     CHECK_FALSE(result.refusal.has_value());
     REQUIRE(result.accepted.has_value());
     const AcceptedPackage& package = *result.accepted;
@@ -143,16 +148,72 @@ TEST_CASE("a package accepted at the depth of the manifest says what it is", "[a
                                         .kinds = 2,
                                         .saveEffect = SaveEffect::Play,
                                         .saveEffectIsUpperBound = true});
+    CHECK(package.definitions.empty());
     CHECK(package.intakeRevision == 1);
 }
 
 TEST_CASE("the depth of the manifest checks each entry once and reads no definition",
           "[addons][package]") {
-    const test::RecordingKindProxy checks(test::kNoKindChecks);
+    test::RecordingKindProxy checks(test::kNoKindChecks);
     const Bytes bytes = walkWith("\x01\xff{");
-    CHECK(BuiltManifestFacade::intakeOf(bytes, {.checks = checks}).accepted.has_value());
+    CHECK(BuiltManifestFacade::intakeOf(bytes, {.checks = checks, .depth = IntakeDepth::Manifest})
+              .accepted.has_value());
     REQUIRE(checks.entries().size() == 1);
     CHECK(checks.entries()[0].kind == 1);
+    CHECK(checks.definitions().empty());
+    CHECK(checks.packageChecks().empty());
+}
+
+TEST_CASE("each depth reads its own parts once and gives the same id", "[addons][package]") {
+    const Bytes bytes = walkWith(test::WalkDefinitionBuilder::ofBytes(kLongDefinition));
+    for (const IntakeDepth depth : kDepths) {
+        CAPTURE(static_cast<int>(depth));
+        const bool isDeep = depth != IntakeDepth::Manifest;
+        test::RecordingKindProxy checks(test::kNoKindChecks);
+        const IntakeResult result =
+            BuiltManifestFacade::intakeOf(bytes, {.checks = checks, .depth = depth}, idOf(bytes));
+        REQUIRE(result.accepted.has_value());
+        CHECK(result.accepted->identity.id == idOf(bytes));
+        CHECK(result.accepted->identity.chunkTable.hashes.size() == 128);
+        CHECK(result.accepted->definitions.size() == (isDeep ? 1 : 0));
+        CHECK(result.accepted->facts.saveEffectIsUpperBound != isDeep);
+        CHECK(checks.entries().size() == 1);
+        CHECK(checks.definitions().size() == (isDeep ? 1 : 0));
+        CHECK(checks.packageChecks().size() == (isDeep ? 1 : 0));
+    }
+}
+
+TEST_CASE("no byte of a picture is looked at before a reader of pictures exists",
+          "[addons][package]") {
+    const std::string sound(kEveningWalk);
+    std::string backdrop = sound;
+    backdrop.replace(sound.find("stage-list"), 10, "title-backdrop");
+    std::string assets = sound;
+    assets.insert(sound.find(R"(,"palette")"), R"(,"assets":[{"name":"moon","kind":"picture"}])");
+    for (const IntakeDepth depth : kDepths) {
+        CAPTURE(static_cast<int>(depth));
+        for (const auto& [manifest, code] : {std::pair{backdrop, AddonCode::KindUnavailable},
+                                             std::pair{assets, AddonCode::ManifestLevelKey}}) {
+            const Bytes bytes = HostilePackageBuilder()
+                                    .part("addon.json", manifest)
+                                    .part("shared/moon.qoi", std::string(kLongDefinition, 'q'))
+                                    .part("shared/stages.json", test::kWalkDefinition)
+                                    .build()
+                                    .bytes;
+            test::RecordingKindProxy checks(test::kNoKindChecks);
+            const PackageKindCatalog kinds = BuiltManifestFacade::walkKinds();
+            test::ScriptedSourceProxy source(bytes);
+            const IntakeResult result = PackageIntakeFacade::read(
+                {.source = source,
+                 .depth = depth,
+                 .tables = BuiltManifestFacade::intakeTables({.checks = checks}, kinds)});
+            REQUIRE(result.refusal.has_value());
+            CHECK(result.refusal->code == code);
+            CHECK(result.refusal->stage == IntakeStage::S3);
+            CHECK(checks.definitions().empty());
+            CHECK(source.readsAsked() == 1);
+        }
+    }
 }
 
 TEST_CASE("the two examples of the container are refused for their level and for their kind",
@@ -216,6 +277,22 @@ TEST_CASE("a fault of a kind's check becomes a refusal and ends the read at once
     }
 }
 
+TEST_CASE("a fault under a definition or a package check names its stage and nothing else",
+          "[addons][package]") {
+    const Bytes bytes = walkWith(test::kWalkDefinition);
+    for (const Fault& fault : faults()) {
+        CAPTURE(static_cast<int>(fault.code));
+        test::RecordingKindProxy opening(test::kNoKindChecks);
+        opening.beforeEachDefinition(fault.raise);
+        CHECK(BuiltManifestFacade::intakeOf(bytes, {.checks = opening}).refusal ==
+              readerFault(fault.code, IntakeStage::S5, AddonWord::S5));
+        test::RecordingKindProxy judging(test::kNoKindChecks);
+        judging.beforeEachPackageCheck(fault.raise);
+        CHECK(BuiltManifestFacade::intakeOf(bytes, {.checks = judging}).refusal ==
+              readerFault(fault.code, IntakeStage::S6, AddonWord::S6));
+    }
+}
+
 TEST_CASE("a fault of the source becomes a refusal with the stage that was running",
           "[addons][package]") {
     const Bytes bytes = longWalk();
@@ -234,7 +311,7 @@ TEST_CASE("a fault of the source becomes a refusal with the stage that was runni
 
 TEST_CASE("tables that break a promise are a fault of the reader and not of the package",
           "[addons][package]") {
-    const Bytes bytes = walkWith("{}");
+    const Bytes bytes = walkWith(test::kWalkDefinition);
     const IntakeResult unnumbered = BuiltManifestFacade::intakeOf(bytes, {.revision = 0});
     CHECK_FALSE(unnumbered.accepted.has_value());
     CHECK(unnumbered.refusal ==
@@ -297,6 +374,60 @@ TEST_CASE("each request for memory that fails is answered as missing memory, wit
     allocator.runServingAll();
     CHECK(accepted);
     CHECK_FALSE(refusal.has_value());
+}
+
+TEST_CASE("each bounded buffer up to a definition tells the size that it asked for in vain",
+          "[addons][package]") {
+    if (!FailingAllocatorProxy::mayRefuse()) {
+        SKIP("a refused request ends the program with this library's debug containers");
+    }
+    constexpr usize kDefinitionBytes = 70'000;
+    const Bytes bytes = walkWith(test::WalkDefinitionBuilder::ofBytes(kDefinitionBytes));
+    const PackageKindCatalog kinds = BuiltManifestFacade::walkKinds();
+    const IntakeTables tables = BuiltManifestFacade::intakeTables({}, kinds);
+    std::optional<PackageRefusal> refusal;
+    const FailingAllocatorProxy allocator([&] {
+        PackageMemoryAdapter source(bytes);
+        refusal = PackageIntakeFacade::read(
+                      {.source = source, .depth = IntakeDepth::Full, .tables = tables})
+                      .refusal;
+    });
+    const usize requests = allocator.runServingAll().requests;
+    REQUIRE_FALSE(refusal.has_value());
+    std::vector<SizedRequest> sized;
+    for (usize request = 1; request <= requests; ++request) {
+        CAPTURE(request);
+        allocator.runRefusing(request);
+        REQUIRE(refusal.has_value());
+        CHECK(refusal->code == AddonCode::IntakeMemory);
+        if (refusal->values[1] != RefusalValue{}) {
+            sized.push_back({.stage = refusal->stage, .bytes = refusal->values[1]});
+        }
+    }
+    CHECK(sized ==
+          std::vector{SizedRequest{.stage = IntakeStage::S3,
+                                   .bytes = RefusalValue::ofInteger(kEveningWalk.size())},
+                      SizedRequest{.stage = IntakeStage::S5,
+                                   .bytes = RefusalValue::ofInteger(kDefinitionBytes)},
+                      SizedRequest{.stage = IntakeStage::S5,
+                                   .bytes = RefusalValue::ofInteger(kChunkTableOfTwoChunks)}});
+}
+
+TEST_CASE("intake with the longest definition stays below its memory ceiling",
+          "[addons][package]") {
+    const Bytes bytes = walkWith(test::WalkDefinitionBuilder::ofBytes(kLongestDefinition));
+    const PackageKindCatalog kinds = BuiltManifestFacade::walkKinds();
+    const IntakeTables tables = BuiltManifestFacade::intakeTables({}, kinds);
+    PackageMemoryAdapter source(bytes);
+    test::AllocationLedgerObserver ledger;
+    const IntakeResult result =
+        PackageIntakeFacade::read({.source = source, .depth = IntakeDepth::Full, .tables = tables});
+    const test::AllocationAccount account = ledger.finish();
+    CHECK(result.accepted.has_value());
+    CHECK(account.largestRequest >= kLongestDefinition);
+    CHECK(account.largestRequest <= test::IntakeMemoryCeiling::kLargestRequest);
+    CHECK(std::cmp_less(account.peakLive - account.stillLive,
+                        test::IntakeMemoryCeiling::kWorkingSet));
 }
 
 TEST_CASE("intake at the depth of the manifest stays below its memory ceiling",

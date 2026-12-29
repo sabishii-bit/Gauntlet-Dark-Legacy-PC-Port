@@ -49,6 +49,8 @@ add_library(engine_addon_reader STATIC
     PackagePartTable.cpp
     PackageRefusal.h
     PackageRefusal.cpp
+    PackageRuleChain.h
+    PackageRuleChain.cpp
     PackageSource.h
     PackageTextAdapter.h
     PackageTextAdapter.cpp
@@ -56,8 +58,12 @@ add_library(engine_addon_reader STATIC
     PackageWindowIterator.cpp
     PaletteBuilder.h
     PaletteBuilder.cpp
+    PaletteNameDecorator.h
+    PaletteNameDecorator.cpp
     PartIndexBuilder.h
     PartIndexBuilder.cpp
+    PartStageVisitor.h
+    PartStageVisitor.cpp
     ReferenceRuleChain.h
     ReferenceRuleChain.cpp
     RefusalObserver.h

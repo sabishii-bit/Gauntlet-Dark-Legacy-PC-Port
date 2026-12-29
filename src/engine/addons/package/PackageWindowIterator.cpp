@@ -68,6 +68,10 @@ u64 PackageWindowIterator::fileBytes() const noexcept {
     return m_length.bytes;
 }
 
+u64 PackageWindowIterator::windowPlace() const noexcept {
+    return m_length.bytes - m_awaitedBytes - m_windowBytes;
+}
+
 CheckedBytesProxy PackageWindowIterator::window() const {
     return CheckedBytesProxy(m_buffer).slice(0, m_windowBytes);
 }

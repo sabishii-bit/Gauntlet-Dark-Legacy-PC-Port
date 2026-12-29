@@ -26,7 +26,7 @@ struct RefusalVector {
     AddonCode code = AddonCode::End;
     AddonWord word = AddonWord::End;
     std::optional<RefusalDetail> detail = std::nullopt;
-    IntakeDepth depth = IntakeDepth::Manifest;
+    IntakeDepth depth = IntakeDepth::Full;
     u64 mostFileBytes = PackageLimits::kMostImportedBytes;
     std::optional<PackageId> expectedId = std::nullopt;
     u32 revision = 1;

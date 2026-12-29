@@ -23,3 +23,8 @@ TEST_CASE("a request asks for the manifest, 256 MiB at most, no id and the first
     CHECK_FALSE(request.expectedId.has_value());
     CHECK(request.tables.revision == 1);
 }
+
+TEST_CASE("the depths go from the manifest to everything", "[addons][package]") {
+    CHECK(IntakeDepth::Manifest < IntakeDepth::Definitions);
+    CHECK(IntakeDepth::Definitions < IntakeDepth::Full);
+}

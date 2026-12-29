@@ -124,6 +124,7 @@ TEST_CASE("a package is handed out once, front to back, in windows of one chunk"
         Bytes given;
         for (Refusal refusal = windows.toFirst();; refusal = windows.toNext()) {
             REQUIRE_FALSE(refusal.has_value());
+            CHECK(windows.windowPlace() == given.size());
             const CheckedBytesProxy window = windows.window();
             CHECK(window.size() == std::min(kChunk, size - given.size()));
             window.appendTo(given, 0, window.size());

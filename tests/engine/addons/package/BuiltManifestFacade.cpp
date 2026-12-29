@@ -16,13 +16,49 @@ namespace {
 
 constexpr std::array kRoles{PartRoleRow{
     .role = PartRole::Definition, .suffix = ".json", .firstLevel = 1, .cap = 1'048'576}};
+constexpr s64 kUnit = 10'000;
+constexpr s64 kFarthest = 65'536 * kUnit;
+constexpr std::array kWalkerFields{
+    KindField{.key = "id", .form = KindFieldForm::Name, .required = true, .firstLevel = 1},
+    KindField{
+        .key = "after", .form = KindFieldForm::Decimal, .firstLevel = 1, .high = 7'200 * kUnit},
+    KindField{.key = "what", .form = KindFieldForm::PaletteName, .required = true, .firstLevel = 1},
+    KindField{
+        .key = "count", .form = KindFieldForm::Integer, .firstLevel = 1, .low = 1, .high = 20},
+    KindField{.key = "point",
+              .form = KindFieldForm::Position,
+              .required = true,
+              .firstLevel = 1,
+              .low = -kFarthest,
+              .high = kFarthest}};
+constexpr KindFieldList kWalker{kWalkerFields};
+constexpr std::array kStageFields{KindField{.key = "",
+                                            .form = KindFieldForm::RecordList,
+                                            .required = true,
+                                            .firstLevel = 1,
+                                            .low = 1,
+                                            .high = 256,
+                                            .nested = kWalker}};
+constexpr KindFieldList kStage{kStageFields};
+constexpr std::array kStagesFields{KindField{.key = "levels",
+                                             .form = KindFieldForm::LevelMap,
+                                             .required = true,
+                                             .firstLevel = 1,
+                                             .low = 1,
+                                             .high = 64,
+                                             .nested = kStage}};
+constexpr KindFieldList kStages{kStagesFields};
 constexpr std::array kStageListFields{KindField{.key = "list",
                                                 .form = KindFieldForm::Part,
                                                 .required = true,
                                                 .firstLevel = 1,
-                                                .role = PartRole::Definition}};
-constexpr std::array kStageListLevels{KindLevel{.level = 1, .schema = 1},
-                                      KindLevel{.level = 2, .schema = 1}};
+                                                .role = PartRole::Definition,
+                                                .nested = kStages}};
+constexpr std::array<std::string_view, 1> kBaseGame{"base"};
+constexpr std::array<std::string_view, 2> kBaseGameAndN64{"base", "n64"};
+constexpr std::array kStageListLevels{
+    KindLevel{.level = 1, .sources = kBaseGame, .schema = 1},
+    KindLevel{.level = 2, .sources = kBaseGameAndN64, .schema = 1}};
 
 bool isOfTheManifest(const PackageRefusal& refusal) {
     return (refusal.stage == IntakeStage::S3 || refusal.stage == IntakeStage::S4) &&
@@ -119,8 +155,10 @@ IntakeResult BuiltManifestFacade::intakeOf(std::span<const u8> package,
                                            const std::optional<PackageId>& expectedId) {
     const PackageKindCatalog kinds = kindsOf(tables);
     PackageMemoryAdapter source(package);
-    return PackageIntakeFacade::read(IntakeRequest{
-        .source = source, .expectedId = expectedId, .tables = intakeTables(tables, kinds)});
+    return PackageIntakeFacade::read(IntakeRequest{.source = source,
+                                                   .depth = tables.depth,
+                                                   .expectedId = expectedId,
+                                                   .tables = intakeTables(tables, kinds)});
 }
 
 std::optional<PackageRefusal> BuiltManifestFacade::answerTo(std::span<const u8> package,

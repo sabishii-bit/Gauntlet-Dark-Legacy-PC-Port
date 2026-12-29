@@ -23,6 +23,7 @@ public:
     bool hasNext() const noexcept;
 
     u64 fileBytes() const noexcept;
+    u64 windowPlace() const noexcept;
     CheckedBytesProxy window() const;
 
     std::optional<PackageRefusal> conclude(std::optional<PackageRefusal> refusal,

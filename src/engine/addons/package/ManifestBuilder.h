@@ -23,7 +23,7 @@ struct ManifestRuleSet {
     std::span<const std::string_view> expansions = kNoWords;
     VersionNumbers game{};
     const PackageKindCatalog& kinds;
-    const KindCheckStrategy& checks;
+    KindCheckStrategy& checks;
 };
 
 class ManifestBuilder {

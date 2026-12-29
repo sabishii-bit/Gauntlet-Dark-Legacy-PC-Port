@@ -11,7 +11,7 @@
 
 namespace gdl::game {
 
-class RoomPresetCheckStrategy final : public KindCheckStrategy {
+class RoomPresetCheckStrategy final : public NoKindChecks {
 public:
     static constexpr u8 kKindNumber = 8;
 

@@ -99,7 +99,7 @@ PackageRefusal faultAt(std::string_view manifest, std::string_view shown, AddonC
     return PackageRefusal{.code = code, .place = manifest.rfind(shown), .values = values};
 }
 
-class OneFault final : public KindCheckStrategy {
+class OneFault final : public NoKindChecks {
 public:
     explicit OneFault(std::optional<KindEntryFault> fault) : m_fault(fault) {}
 
@@ -530,7 +530,7 @@ TEST_CASE("a value of the wrong type is refused in every form of field", "[addon
 TEST_CASE("the checks of a kind judge a whole entry where it ends", "[addons][package]") {
     const std::string manifest = toneWith(R"("tone":"cold","slow":true)");
     const auto refusalWith = [&manifest](const std::optional<KindEntryFault>& fault) {
-        const OneFault checks(fault);
+        OneFault checks(fault);
         const ManifestTables rows = withKind(kToneFields);
         return refusalOf(manifest, partsOf({}),
                          ManifestTables{.kinds = rows.kinds, .checks = checks});

@@ -105,14 +105,29 @@ bool followFromOpenKinds(const PackageFacts& facts, const PackageKindCatalog& ki
            facts.packageClass == greatest.packageClass && facts.saveEffect <= greatest.saveEffect;
 }
 
+bool holdTheDefinitionsOfTheDepth(const AcceptedPackage& package, IntakeDepth depth) {
+    const usize named = package.parts.parts.size() - 1;
+    if (depth == IntakeDepth::Manifest) {
+        return package.definitions.empty() && package.facts.saveEffectIsUpperBound == (named != 0);
+    }
+    usize part = 0;
+    bool inOrder = true;
+    for (const PackageDefinition& definition : package.definitions) {
+        ++part;
+        inOrder = inOrder && definition.part == part;
+    }
+    return inOrder && part == named && !package.facts.saveEffectIsUpperBound;
+}
+
 } // namespace
 
 bool AcceptedPackage::keepsItsPromises(const PackageKindCatalog& kinds, u64 fileBytes,
+                                       IntakeDepth depth,
                                        const std::optional<PackageId>& expectedId) const {
     return fillTheFile(parts, fileBytes) && coversTheFile(identity.chunkTable, fileBytes) &&
            manifest.keepsItsLimits() && nameEachPartOnce(manifest, parts, kinds) &&
-           followFromOpenKinds(facts, kinds) && intakeRevision > 0 &&
-           (!expectedId.has_value() || identity.id == *expectedId);
+           followFromOpenKinds(facts, kinds) && holdTheDefinitionsOfTheDepth(*this, depth) &&
+           intakeRevision > 0 && (!expectedId.has_value() || identity.id == *expectedId);
 }
 
 } // namespace gdl

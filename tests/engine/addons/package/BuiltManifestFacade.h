@@ -36,7 +36,10 @@ inline constexpr std::array kPaletteKinds{
         .name = "object", .firstLevel = 1, .scopes = kObjectScopes, .lender = LenderRule::Required},
 };
 inline constexpr VersionNumbers kGameUnderTest{1, 2, 0};
-inline const NoKindChecks kNoKindChecks;
+inline NoKindChecks kNoKindChecks;
+inline constexpr std::string_view kWalkDefinition =
+    R"({"format":1,"levels":{"base:G1":[{"id":"first","after":120,"what":"walker","count":3,)"
+    R"("point":[10,0,-4.5]}]}})";
 
 struct ManifestTables {
     u16 headerFormat = 1;
@@ -46,8 +49,9 @@ struct ManifestTables {
     std::span<const std::string_view> expansions = kExpansionWords;
     std::span<const PaletteKindRow> paletteKinds = kPaletteKinds;
     std::optional<PackageKindCatalog> kinds = std::nullopt;
-    const KindCheckStrategy& checks = kNoKindChecks;
+    KindCheckStrategy& checks = kNoKindChecks;
     u32 revision = PackageLimits::kIntakeRevision;
+    IntakeDepth depth = IntakeDepth::Full;
 };
 
 struct ManifestReading {

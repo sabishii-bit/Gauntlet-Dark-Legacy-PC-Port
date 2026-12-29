@@ -10,7 +10,7 @@
 
 namespace gdl {
 
-enum class IntakeDepth : u8 { Manifest };
+enum class IntakeDepth : u8 { Manifest, Definitions, Full };
 
 struct IntakeTables {
     ManifestRuleSet manifest;

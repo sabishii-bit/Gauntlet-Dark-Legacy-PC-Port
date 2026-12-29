@@ -2,6 +2,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -9,6 +10,7 @@
 #include "engine/addons/package/AcceptedPackage.h"
 #include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
+#include "engine/addons/package/IntakeRequest.h"
 #include "engine/addons/package/PackageIdentity.h"
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageKindCatalog.h"
@@ -43,8 +45,10 @@ std::vector<u8> twoMaps() {
         .bytes;
 }
 
-test::ManifestTables specimenTables() {
-    return {.levels = SpecimenCatalogFactory::levels(), .kinds = SpecimenCatalogFactory::catalog()};
+test::ManifestTables specimenTables(IntakeDepth depth) {
+    return {.levels = SpecimenCatalogFactory::levels(),
+            .kinds = SpecimenCatalogFactory::catalog(),
+            .depth = depth};
 }
 
 struct BrokenPromise {
@@ -111,6 +115,10 @@ std::vector<BrokenPromise> factPromises() {
         {"an effect above its kinds",
          [](AcceptedPackage& it) { it.facts.saveEffect = SaveEffect::More; }},
         {"revision 0", [](AcceptedPackage& it) { it.intakeRevision = 0; }},
+        {"a bound that is said to be exact",
+         [](AcceptedPackage& it) { it.facts.saveEffectIsUpperBound = false; }},
+        {"a definition that this depth does not read",
+         [](AcceptedPackage& it) { it.definitions.push_back({.part = 1}); }},
         {"another id", [](AcceptedPackage& it) { it.identity.id.bytes[31] ^= 1U; }},
     };
 }
@@ -121,11 +129,12 @@ TEST_CASE("an accepted package keeps every promise, and each one can be broken a
           "[addons][package]") {
     const std::vector<u8> bytes = twoMaps();
     const PackageKindCatalog kinds = SpecimenCatalogFactory::catalog();
-    const IntakeResult result = BuiltManifestFacade::intakeOf(bytes, specimenTables());
+    const IntakeResult result =
+        BuiltManifestFacade::intakeOf(bytes, specimenTables(IntakeDepth::Manifest));
     REQUIRE(result.accepted.has_value());
     const AcceptedPackage& sound = *result.accepted;
     const std::optional<PackageId> own = sound.identity.id;
-    CHECK(sound.keepsItsPromises(kinds, bytes.size(), own));
+    CHECK(sound.keepsItsPromises(kinds, bytes.size(), IntakeDepth::Manifest, own));
 
     for (const std::vector<BrokenPromise>& promises :
          {partPromises(), manifestPromises(), factPromises()}) {
@@ -133,7 +142,7 @@ TEST_CASE("an accepted package keeps every promise, and each one can be broken a
             CAPTURE(promise.name);
             AcceptedPackage broken = sound;
             promise.apply(broken);
-            CHECK_FALSE(broken.keepsItsPromises(kinds, bytes.size(), own));
+            CHECK_FALSE(broken.keepsItsPromises(kinds, bytes.size(), IntakeDepth::Manifest, own));
         }
     }
 }
@@ -142,33 +151,76 @@ TEST_CASE("an accepted package keeps its promises for one file length and any sm
           "[addons][package]") {
     const std::vector<u8> bytes = twoMaps();
     const PackageKindCatalog kinds = SpecimenCatalogFactory::catalog();
-    IntakeResult result = BuiltManifestFacade::intakeOf(bytes, specimenTables());
+    IntakeResult result =
+        BuiltManifestFacade::intakeOf(bytes, specimenTables(IntakeDepth::Manifest));
     REQUIRE(result.accepted.has_value());
     AcceptedPackage& package = *result.accepted;
-    CHECK(package.keepsItsPromises(kinds, bytes.size(), std::nullopt));
-    CHECK_FALSE(package.keepsItsPromises(kinds, bytes.size() - 1, std::nullopt));
-    CHECK_FALSE(package.keepsItsPromises(kinds, bytes.size() + 1, std::nullopt));
+    CHECK(package.keepsItsPromises(kinds, bytes.size(), IntakeDepth::Manifest, std::nullopt));
+    CHECK_FALSE(
+        package.keepsItsPromises(kinds, bytes.size() - 1, IntakeDepth::Manifest, std::nullopt));
+    CHECK_FALSE(
+        package.keepsItsPromises(kinds, bytes.size() + 1, IntakeDepth::Manifest, std::nullopt));
 
     package.facts.saveEffect = SaveEffect::None;
-    CHECK(package.keepsItsPromises(kinds, bytes.size(), std::nullopt));
+    CHECK(package.keepsItsPromises(kinds, bytes.size(), IntakeDepth::Manifest, std::nullopt));
     package.facts.kinds |= kMapBit;
-    CHECK(package.keepsItsPromises(kinds, bytes.size(), std::nullopt));
+    CHECK(package.keepsItsPromises(kinds, bytes.size(), IntakeDepth::Manifest, std::nullopt));
+}
+
+TEST_CASE("a package that was read deeper holds each of its definitions once and in order",
+          "[addons][package]") {
+    const std::vector<u8> bytes =
+        test::HostilePackageBuilder()
+            .part("addon.json", kTwoMaps)
+            .part("shared/a.json", R"({"format":1})")
+            .part("shared/b.json", R"({"format":1})")
+            .part("shared/rows.json", R"({"format":1,"rows":[{"id":"one"}]})")
+            .build()
+            .bytes;
+    const PackageKindCatalog kinds = SpecimenCatalogFactory::catalog();
+    const std::vector<BrokenPromise> promises{
+        {"no definition", [](AcceptedPackage& it) { it.definitions.clear(); }},
+        {"a definition too few", [](AcceptedPackage& it) { it.definitions.pop_back(); }},
+        {"a definition too many",
+         [](AcceptedPackage& it) { it.definitions.push_back({.part = 4}); }},
+        {"two definitions in another order",
+         [](AcceptedPackage& it) { std::swap(it.definitions[0], it.definitions[1]); }},
+        {"an effect that is only a bound",
+         [](AcceptedPackage& it) { it.facts.saveEffectIsUpperBound = true; }},
+    };
+    for (const IntakeDepth depth : {IntakeDepth::Definitions, IntakeDepth::Full}) {
+        const IntakeResult result = BuiltManifestFacade::intakeOf(bytes, specimenTables(depth));
+        REQUIRE(result.accepted.has_value());
+        const AcceptedPackage& sound = *result.accepted;
+        CHECK(sound.definitions.size() == 3);
+        CHECK(sound.keepsItsPromises(kinds, bytes.size(), depth, std::nullopt));
+        CHECK_FALSE(
+            sound.keepsItsPromises(kinds, bytes.size(), IntakeDepth::Manifest, std::nullopt));
+        for (const BrokenPromise& promise : promises) {
+            CAPTURE(promise.name);
+            AcceptedPackage broken = sound;
+            promise.apply(broken);
+            CHECK_FALSE(broken.keepsItsPromises(kinds, bytes.size(), depth, std::nullopt));
+        }
+    }
 }
 
 TEST_CASE("a package of 4,097 chunks or of 257 parts breaks the promises", "[addons][package]") {
     const std::vector<u8> bytes = twoMaps();
     const PackageKindCatalog kinds = SpecimenCatalogFactory::catalog();
-    const IntakeResult result = BuiltManifestFacade::intakeOf(bytes, specimenTables());
+    const IntakeResult result =
+        BuiltManifestFacade::intakeOf(bytes, specimenTables(IntakeDepth::Manifest));
     REQUIRE(result.accepted.has_value());
 
     constexpr u64 kMostFileBytes = 268'435'456;
     AcceptedPackage large = *result.accepted;
     large.parts.parts[3].bytes += static_cast<u32>(kMostFileBytes - bytes.size());
     large.identity.chunkTable.hashes.resize(usize{4'096} * 32);
-    CHECK(large.keepsItsPromises(kinds, kMostFileBytes, std::nullopt));
+    CHECK(large.keepsItsPromises(kinds, kMostFileBytes, IntakeDepth::Manifest, std::nullopt));
     ++large.parts.parts[3].bytes;
     large.identity.chunkTable.hashes.resize(usize{4'097} * 32);
-    CHECK_FALSE(large.keepsItsPromises(kinds, kMostFileBytes + 1, std::nullopt));
+    CHECK_FALSE(
+        large.keepsItsPromises(kinds, kMostFileBytes + 1, IntakeDepth::Manifest, std::nullopt));
 
     AcceptedPackage crowded = *result.accepted;
     crowded.parts.parts.assign(257, PackagePart{.name = "addon.json", .bytes = 1});
@@ -183,5 +235,5 @@ TEST_CASE("a package of 4,097 chunks or of 257 parts breaks the promises", "[add
         nameOneMore(crowded, part);
     }
     crowded.manifest.provided[0].values[0].number = 256;
-    CHECK_FALSE(crowded.keepsItsPromises(kinds, end, std::nullopt));
+    CHECK_FALSE(crowded.keepsItsPromises(kinds, end, IntakeDepth::Manifest, std::nullopt));
 }

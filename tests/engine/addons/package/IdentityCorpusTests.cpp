@@ -31,12 +31,13 @@ using Bytes = std::vector<u8>;
 constexpr std::string_view kStageListManifest =
     R"({"format":1,"id":"evening-walk","version":[1,0,0],"api":1,"draft":1,)"
     R"("title":"Evening Walk","uses":[],)"
-    R"("provides":[{"kind":"stage-list","name":"walkers","list":"shared/stages.json"}]})";
+    R"("provides":[{"kind":"stage-list","name":"walkers","list":"shared/stages.json"}],)"
+    R"("palette":[{"name":"walker","kind":"enemy","ref":"base:enemies#GRU"}]})";
 
 HostilePackage stageListPackage() {
     return HostilePackageBuilder()
         .part("addon.json", kStageListManifest)
-        .part("shared/stages.json", R"({"format":1,"stages":[]})")
+        .part("shared/stages.json", test::kWalkDefinition)
         .build();
 }
 

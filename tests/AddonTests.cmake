@@ -27,6 +27,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/BuiltManifestFacade.cpp
     engine/addons/package/CanonicalCopyVisitor.cpp
     engine/addons/package/ContainerCorpusTests.cpp
+    engine/addons/package/DefinitionCorpusTests.cpp
     engine/addons/package/DefinitionDirectorTests.cpp
     engine/addons/package/FailingAllocatorProxy.cpp
     engine/addons/package/FailingAllocatorProxyTests.cpp
@@ -39,6 +40,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/JsonTokenIteratorTests.cpp
     engine/addons/package/KindCheckStrategyTests.cpp
     engine/addons/package/KindEntryChainTests.cpp
+    engine/addons/package/LookAlikeCorpusTests.cpp
     engine/addons/package/ManifestBuilderTests.cpp
     engine/addons/package/ManifestCorpusTests.cpp
     engine/addons/package/ManifestFieldBuilderTests.cpp
@@ -57,11 +59,14 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/PackageManifestTests.cpp
     engine/addons/package/PackagePartTableTests.cpp
     engine/addons/package/PackageRefusalTests.cpp
+    engine/addons/package/PackageRuleChainTests.cpp
     engine/addons/package/PackageTextAdapterTests.cpp
     engine/addons/package/PackageWindowIteratorTests.cpp
     engine/addons/package/PaletteBuilderTests.cpp
+    engine/addons/package/PaletteNameDecoratorTests.cpp
     engine/addons/package/PartIndexBuilderTests.cpp
     engine/addons/package/PartNameCorpusTests.cpp
+    engine/addons/package/PartStageVisitorTests.cpp
     engine/addons/package/PlainIdentityBuilder.cpp
     engine/addons/package/PlainIdentityBuilderTests.cpp
     engine/addons/package/RecordingKindProxy.cpp
@@ -76,6 +81,8 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/SpecimenCatalogFactory.cpp
     engine/addons/package/SpecimenCatalogFactoryTests.cpp
     engine/addons/package/StrictJsonCorpusTests.cpp
+    engine/addons/package/WalkDefinitionBuilder.cpp
+    engine/addons/package/WalkDefinitionBuilderTests.cpp
     engine/addons/packing/CanonicalJsonBuilderTests.cpp
     engine/addons/packing/FolderCorpusTests.cpp
     engine/addons/packing/HostileFolderBuilder.cpp

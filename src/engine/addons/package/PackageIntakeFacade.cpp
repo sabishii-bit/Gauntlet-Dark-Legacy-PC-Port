@@ -7,8 +7,11 @@
 
 #include "engine/addons/package/PackageClassRuleChain.h"
 #include "engine/addons/package/PackageHeaderBuilder.h"
+#include "engine/addons/package/PackageRuleChain.h"
 #include "engine/addons/package/PackageWindowIterator.h"
 #include "engine/addons/package/PartIndexBuilder.h"
+#include "engine/addons/package/PartStageVisitor.h"
+#include "engine/addons/package/RefusalObserver.h"
 #include "engine/io/checked/CheckedAccessError.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
 
@@ -59,9 +62,9 @@ bool agreeOnTheHighestLevel(const ManifestRuleSet& rules) {
     return highest == rules.kinds.highestLevel();
 }
 
-std::optional<PackageRefusal> judgeStages(PackageWindowIterator& windows,
-                                          const IntakeRequest& request, IntakeProgress& progress,
-                                          AcceptedPackage& package) {
+std::optional<PackageRefusal> judgeManifest(PackageWindowIterator& windows,
+                                            const IntakeRequest& request, IntakeProgress& progress,
+                                            AcceptedPackage& package) {
     if (std::optional<PackageRefusal> refusal = windows.toFirst()) {
         return refusal;
     }
@@ -95,6 +98,20 @@ std::optional<PackageRefusal> judgeStages(PackageWindowIterator& windows,
     return PackageClassRuleChain(rules.kinds).judge(package.manifest, package.parts, package.facts);
 }
 
+std::optional<PackageRefusal> judgeDefinitions(PackageWindowIterator& windows,
+                                               const ManifestRuleSet& rules,
+                                               IntakeProgress& progress, AcceptedPackage& package) {
+    progress.stage = IntakeStage::S5;
+    RefusalObserver unknownNames = RefusalObserver::stoppingAtTheFirst();
+    if (std::optional<PackageRefusal> refusal =
+            PartStageVisitor(rules, unknownNames, progress.askedBytes).visit(windows, package)) {
+        return refusal;
+    }
+
+    progress.stage = IntakeStage::S6;
+    return PackageRuleChain(rules.checks).judge(package.manifest, unknownNames);
+}
+
 IntakeResult readInStages(const IntakeRequest& request, IntakeProgress& progress) {
     const ManifestRuleSet& rules = request.tables.manifest;
     if (!agreeOnTheHighestLevel(rules)) {
@@ -103,7 +120,10 @@ IntakeResult readInStages(const IntakeRequest& request, IntakeProgress& progress
     AcceptedPackage package;
     package.intakeRevision = request.tables.revision;
     PackageWindowIterator windows(request.source, request.mostFileBytes, request.expectedId);
-    std::optional<PackageRefusal> refusal = judgeStages(windows, request, progress, package);
+    std::optional<PackageRefusal> refusal = judgeManifest(windows, request, progress, package);
+    if (!refusal.has_value() && request.depth != IntakeDepth::Manifest) {
+        refusal = judgeDefinitions(windows, rules, progress, package);
+    }
     const u64 fileBytes = windows.fileBytes();
 
     progress.stage = IntakeStage::S7;
@@ -112,7 +132,7 @@ IntakeResult readInStages(const IntakeRequest& request, IntakeProgress& progress
     if (refusal.has_value()) {
         return IntakeResult{.refusal = std::move(refusal)};
     }
-    if (!package.keepsItsPromises(rules.kinds, fileBytes, request.expectedId)) {
+    if (!package.keepsItsPromises(rules.kinds, fileBytes, request.depth, request.expectedId)) {
         return faultOfTheReader(AddonCode::IntakeInternal, progress.stage);
     }
     return IntakeResult{.accepted = std::move(package)};
