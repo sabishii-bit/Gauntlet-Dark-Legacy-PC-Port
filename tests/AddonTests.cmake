@@ -19,6 +19,8 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/ContainerCorpusTests.cpp
     engine/addons/package/HostilePackageBuilder.cpp
     engine/addons/package/HostilePackageBuilderTests.cpp
+    engine/addons/package/JsonTextIteratorTests.cpp
+    engine/addons/package/JsonTokenIteratorTests.cpp
     engine/addons/package/NameRuleChainTests.cpp
     engine/addons/package/NearestWordVisitorTests.cpp
     engine/addons/package/PackageFactsBuilderTests.cpp
@@ -39,6 +41,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/RefusalVectorVisitorTests.cpp
     engine/addons/package/SpecimenCatalogFactory.cpp
     engine/addons/package/SpecimenCatalogFactoryTests.cpp
+    engine/addons/package/StrictJsonCorpusTests.cpp
     engine/io/checked/BoundedBufferFactoryTests.cpp
     engine/io/checked/CheckedAccessErrorTests.cpp
     engine/io/checked/CheckedBytesProxyTests.cpp

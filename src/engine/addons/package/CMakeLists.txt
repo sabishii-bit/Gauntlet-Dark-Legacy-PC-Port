@@ -1,5 +1,9 @@
 add_library(engine_addon_reader STATIC
     AddonCode.h
+    JsonTextIterator.h
+    JsonTextIterator.cpp
+    JsonTokenIterator.h
+    JsonTokenIterator.cpp
     NameRuleChain.h
     NameRuleChain.cpp
     NearestWordVisitor.h
