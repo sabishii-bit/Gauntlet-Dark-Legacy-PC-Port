@@ -98,6 +98,12 @@ class TestProgramDefinitionsTests(unittest.TestCase):
         self.assertEqual(set(" ".join(links).split()) & {"gdl::engine", "gdl::game"}, set())
         self.assertIn("gdl::engine_checked_io", " ".join(links).split())
 
+    def test_only_the_reader_program_replaces_the_allocation_functions(self):
+        ledger = "fixtures/AllocationLedgerObserver.cpp"
+        programs = program_sources(cmake_text())
+        self.assertEqual([name for name, sources in sorted(programs.items()) if ledger in sources],
+                         ["addonreadertests"])
+
 
 if __name__ == "__main__":
     unittest.main()
