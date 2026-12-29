@@ -113,13 +113,15 @@ constexpr std::array kSettingBoundsReasons{AddonWord::Range, AddonWord::Order, A
 constexpr std::array kSettingChoicesReasons{AddonWord::Count, AddonWord::Repeat,
                                             AddonWord::Default};
 constexpr std::array kSettingValueReasons{AddonWord::Type, AddonWord::Bounds, AddonWord::Choice};
-constexpr std::array kDefinitionFieldReasons{
-    AddonWord::UnknownKey,  AddonWord::MissingKey,   AddonWord::LevelKey,
-    AddonWord::Source,      AddonWord::Empty,        AddonWord::Name,
-    AddonWord::DuplicateId, AddonWord::TimeRange,    AddonWord::EveryWithoutLimit,
-    AddonWord::Range,       AddonWord::PlayersRange, AddonWord::TierForKind,
-    AddonWord::DeathTier,   AddonWord::CountForKind, AddonWord::PointRange,
-    AddonWord::YawRange};
+constexpr std::array kDefinitionFieldReasons{AddonWord::UnknownKey,   AddonWord::MissingKey,
+                                             AddonWord::LevelKey,     AddonWord::Source,
+                                             AddonWord::Empty,        AddonWord::Word,
+                                             AddonWord::Name,         AddonWord::DuplicateId,
+                                             AddonWord::TimeRange,    AddonWord::EveryWithoutLimit,
+                                             AddonWord::Range,        AddonWord::PlayersRange,
+                                             AddonWord::TierForKind,  AddonWord::DeathTier,
+                                             AddonWord::CountForKind, AddonWord::PointRange,
+                                             AddonWord::YawRange};
 constexpr std::array kPackUnportableNameReasons{AddonWord::Device, AddonWord::Dot};
 constexpr std::array kPackTextReasons{AddonWord::Mark, AddonWord::Cr};
 constexpr std::array kCheckFailedReasons{AddonWord::Io, AddonWord::Memory, AddonWord::Bounds,

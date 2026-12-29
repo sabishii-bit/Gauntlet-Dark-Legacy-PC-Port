@@ -14,17 +14,6 @@ namespace gdl {
 
 namespace {
 
-const KindField& fieldAt(std::span<const KindField> fields, usize index) {
-    usize place = 0;
-    for (const KindField& field : fields) {
-        if (place == index) {
-            return field;
-        }
-        ++place;
-    }
-    throw CheckedAccessError(AccessFault::Range);
-}
-
 const PartRoleRow& rowOfRole(std::span<const PartRoleRow> rows, PartRole role) {
     for (const PartRoleRow& row : rows) {
         if (row.role == role) {
@@ -39,15 +28,6 @@ AddonWord spellingOf(PartRole role) {
     case PartRole::Definition: return AddonWord::Definition;
     }
     throw CheckedAccessError(AccessFault::Range);
-}
-
-std::optional<KindLevel> rowOfLevel(const PackageKind& kind, u16 level) {
-    for (const KindLevel& row : kind.levels) {
-        if (row.level == level) {
-            return row;
-        }
-    }
-    return std::nullopt;
 }
 
 u16 firstLevelOf(const PackageKind& kind) {
@@ -87,10 +67,7 @@ std::vector<JsonKeyRow> rowsOf(const PackageKind& kind) {
         rows.push_back(row);
     }
     for (const KindField& field : kind.fields) {
-        rows.push_back(JsonKeyRow{.key = field.key,
-                                  .required = field.required,
-                                  .firstLevel = field.firstLevel,
-                                  .emptyMark = field.emptyMark});
+        rows.push_back(JsonKeyRow::of(field));
     }
     return rows;
 }

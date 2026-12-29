@@ -111,7 +111,7 @@ std::vector<ExpectedCode> expectedCodes() {
         {DefinitionFormat, "definition.format error intake found:count needs:count"},
         {DefinitionField,
          "definition.field error intake offset:count key:text reason:text=unknown-key|missing-key"
-         "|level-key|source|empty|name|duplicate-id|time-range|every-without-limit|range"
+         "|level-key|source|empty|word|name|duplicate-id|time-range|every-without-limit|range"
          "|players-range|tier-for-kind|death-tier|count-for-kind|point-range|yaw-range"},
         {DefinitionCount, "definition.count error intake found:count limit:count"},
         {DefinitionPalette, "definition.palette error intake name:text"},

@@ -3,6 +3,7 @@
 #include <span>
 #include <string_view>
 
+#include "engine/addons/package/AddonCode.h"
 #include "engine/core/Types.h"
 
 namespace gdl {
@@ -67,6 +68,7 @@ struct KindField {
     PartRole role = PartRole::Definition;
     s64 low = 0;
     s64 high = 0;
+    AddonWord boundsReason = AddonWord::Range;
     const KindFieldList& nested = kNoFields;
 };
 

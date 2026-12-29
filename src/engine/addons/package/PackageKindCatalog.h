@@ -10,6 +10,9 @@
 
 namespace gdl {
 
+const KindField& fieldAt(std::span<const KindField> fields, usize index);
+std::optional<KindLevel> rowOfLevel(const PackageKind& kind, u16 level);
+
 class PackageKindCatalog {
 public:
     PackageKindCatalog(u16 highestLevel, std::span<const PartRoleRow> roles,

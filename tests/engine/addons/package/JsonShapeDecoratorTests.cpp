@@ -647,3 +647,15 @@ TEST_CASE("the keys of a record are judged without asking for memory", "[addons]
     CHECK(members == 4);
     CHECK(account.requests == 0);
 }
+
+TEST_CASE("the row of a key takes over what the field of a kind says of it", "[addons][package]") {
+    const JsonKeyRow row = JsonKeyRow::of(KindField{.key = "stages",
+                                                    .form = KindFieldForm::LevelMap,
+                                                    .required = true,
+                                                    .firstLevel = 3,
+                                                    .emptyMark = EmptyMark::IsRefused});
+    CHECK(row.key == "stages");
+    CHECK(row.required);
+    CHECK(row.firstLevel == 3);
+    CHECK(row.emptyMark == EmptyMark::IsRefused);
+}

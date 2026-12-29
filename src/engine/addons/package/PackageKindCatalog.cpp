@@ -1,5 +1,7 @@
 #include "engine/addons/package/PackageKindCatalog.h"
 
+#include "engine/io/checked/CheckedAccessError.h"
+
 namespace gdl {
 
 namespace {
@@ -94,6 +96,26 @@ bool isSoundClosedRow(const PackageKind& kind) {
 }
 
 } // namespace
+
+const KindField& fieldAt(std::span<const KindField> fields, usize index) {
+    usize place = 0;
+    for (const KindField& field : fields) {
+        if (place == index) {
+            return field;
+        }
+        ++place;
+    }
+    throw CheckedAccessError(AccessFault::Range);
+}
+
+std::optional<KindLevel> rowOfLevel(const PackageKind& kind, u16 level) {
+    for (const KindLevel& row : kind.levels) {
+        if (row.level == level) {
+            return row;
+        }
+    }
+    return std::nullopt;
+}
 
 PackageKindCatalog::PackageKindCatalog(u16 highestLevel, std::span<const PartRoleRow> roles,
                                        std::span<const PaletteKindRow> paletteKinds) noexcept

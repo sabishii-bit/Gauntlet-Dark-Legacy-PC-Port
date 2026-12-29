@@ -27,6 +27,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/BuiltStagesFacade.cpp
     engine/addons/package/CanonicalCopyVisitor.cpp
     engine/addons/package/ContainerCorpusTests.cpp
+    engine/addons/package/DefinitionDirectorTests.cpp
     engine/addons/package/HostilePackageBuilder.cpp
     engine/addons/package/HostilePackageBuilderTests.cpp
     engine/addons/package/IdentityCorpusTests.cpp

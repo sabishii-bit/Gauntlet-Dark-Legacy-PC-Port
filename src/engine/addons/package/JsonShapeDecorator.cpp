@@ -53,6 +53,13 @@ RefusalValue nearestKey(const JsonRecordShape& shape, const JsonTextIterator& ke
 
 } // namespace
 
+JsonKeyRow JsonKeyRow::of(const KindField& field) noexcept {
+    return JsonKeyRow{.key = field.key,
+                      .required = field.required,
+                      .firstLevel = field.firstLevel,
+                      .emptyMark = field.emptyMark};
+}
+
 JsonShapeDecorator JsonShapeDecorator::overPackageText(const CheckedBytesProxy& text) {
     return JsonShapeDecorator(text);
 }

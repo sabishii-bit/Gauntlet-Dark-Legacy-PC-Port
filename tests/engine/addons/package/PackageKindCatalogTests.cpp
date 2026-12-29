@@ -1,4 +1,5 @@
 #include <array>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -6,10 +7,12 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageKindCatalog.h"
 #include "engine/addons/package/SpecimenCatalogFactory.h"
 #include "engine/core/Types.h"
+#include "engine/io/checked/CheckedAccessError.h"
 
 using namespace gdl;
 using gdl::test::SpecimenCatalogFactory;
@@ -282,4 +285,32 @@ TEST_CASE("a closed kind has a number and a name but no level and no field", "[a
     CHECK(isTaken({.name = "closed", .number = 4}));
     CHECK_FALSE(isTaken({.name = "closed", .number = 4, .levels = kEveryLevel}));
     CHECK_FALSE(isTaken({.name = "closed", .number = 4, .fields = fields}));
+}
+
+TEST_CASE("a field is found by its place among the rows and a place behind them throws",
+          "[addons][package]") {
+    const PackageKindCatalog catalog = SpecimenCatalogFactory::catalog();
+    const std::span<const KindField> table = catalog.kind(0).fields;
+    CHECK(fieldAt(table, 0).key == "table");
+    const std::span<const KindField> row = fieldAt(fieldAt(table, 0).nested.rows, 0).nested.rows;
+    CHECK(fieldAt(row, 0).key == "id");
+    CHECK(fieldAt(row, 1).key == "amount");
+    CHECK_THROWS_AS(fieldAt(row, 2), CheckedAccessError);
+    CHECK_THROWS_AS(fieldAt({}, 0), CheckedAccessError);
+}
+
+TEST_CASE("the row of a level is found by the level and not by its place", "[addons][package]") {
+    const PackageKindCatalog catalog = SpecimenCatalogFactory::catalog();
+    const std::optional<KindLevel> second = rowOfLevel(catalog.kind(0), 2);
+    REQUIRE(second.has_value());
+    CHECK(second->schema == 2);
+    const PackageKind& late = catalog.kind(3);
+    CHECK(rowOfLevel(late, 2).has_value());
+    CHECK_FALSE(rowOfLevel(late, 1).has_value());
+    CHECK_FALSE(rowOfLevel(late, 3).has_value());
+}
+
+TEST_CASE("a number outside its bound has the general reason until its row names another",
+          "[addons][package]") {
+    CHECK(KindField{}.boundsReason == AddonWord::Range);
 }

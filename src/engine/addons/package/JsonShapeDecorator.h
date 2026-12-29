@@ -23,6 +23,8 @@ struct JsonKeyRow {
     bool required = false;
     u16 firstLevel = 0;
     EmptyMark emptyMark = EmptyMark::NotOptional;
+
+    static JsonKeyRow of(const KindField& field) noexcept;
 };
 
 struct JsonRecordShape {
