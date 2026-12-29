@@ -20,6 +20,8 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/NameRuleChainTests.cpp
     engine/addons/package/NearestWordVisitorTests.cpp
     engine/addons/package/PackageFactsBuilderTests.cpp
+    engine/addons/package/PackageIdentityBuilderTests.cpp
+    engine/addons/package/PackageIdentityTests.cpp
     engine/addons/package/PackageKindCatalogTests.cpp
     engine/addons/package/PackageLimitsTests.cpp
     engine/addons/package/PackageRefusalTests.cpp

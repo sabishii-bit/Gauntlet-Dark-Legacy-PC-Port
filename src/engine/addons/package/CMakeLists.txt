@@ -6,6 +6,9 @@ add_library(engine_addon_reader STATIC
     NearestWordVisitor.cpp
     PackageFactsBuilder.h
     PackageFactsBuilder.cpp
+    PackageIdentity.h
+    PackageIdentityBuilder.h
+    PackageIdentityBuilder.cpp
     PackageKind.h
     PackageKindCatalog.h
     PackageKindCatalog.cpp
