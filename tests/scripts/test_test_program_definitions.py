@@ -27,16 +27,24 @@ def expand(words, named):
     return out
 
 
-def program_sources(text):
+def declared_sources(text, declaration):
     named = {match.group(1): match.group(2).split()
              for match in re.finditer(r"set\((\w+)\s+([^)]*)\)", text)}
     sources = {}
-    for match in re.finditer(r"add_executable\((\w+)\s+([^)]*)\)", text):
+    for match in re.finditer(declaration + r"([^)]*)\)", text):
         sources.setdefault(match.group(1), []).extend(expand(match.group(2).split(), named))
     for match in re.finditer(r"target_sources\((\w+)\s+PRIVATE\s+([^)]*)\)", text):
         if match.group(1) in sources:
             sources[match.group(1)].extend(expand(match.group(2).split(), named))
     return sources
+
+
+def program_sources(text):
+    return declared_sources(text, r"add_executable\((\w+)\s+")
+
+
+def library_sources(text):
+    return declared_sources(text, r"add_library\((\w+)\s+STATIC\s+")
 
 
 def definitions(text, program):
@@ -85,7 +93,7 @@ class TestProgramDefinitionsTests(unittest.TestCase):
         for program in ("tests", "playerformtests", "simulationtests", "netplaytests",
                         "addonreadertests"):
             self.assertIn(program, programs)
-        for program, sources in programs.items():
+        for program, sources in (programs | library_sources(text)).items():
             with self.subTest(program=program):
                 self.assertLessEqual(directories_read(sources), definitions(text, program))
 
@@ -112,10 +120,20 @@ class TestProgramDefinitionsTests(unittest.TestCase):
         self.assertEqual({name: built.count(name) for name in files},
                          {name: 1 for name in files})
 
+    def test_no_source_of_a_fixture_library_is_built_by_a_program_too(self):
+        text = cmake_text()
+        libraries = library_sources(text)
+        self.assertNotEqual(libraries.get("addonfixtures", []), [])
+        for library, fixtures in libraries.items():
+            for program, sources in program_sources(text).items():
+                with self.subTest(library=library, program=program):
+                    self.assertEqual(set(fixtures) & set(sources), set())
+
     def test_only_the_reader_program_replaces_the_allocation_functions(self):
         ledger = "fixtures/AllocationLedgerObserver.cpp"
-        programs = program_sources(cmake_text())
-        self.assertEqual([name for name, sources in sorted(programs.items()) if ledger in sources],
+        text = cmake_text()
+        targets = program_sources(text) | library_sources(text)
+        self.assertEqual([name for name, sources in sorted(targets.items()) if ledger in sources],
                          ["addonreadertests"])
 
 
