@@ -50,6 +50,8 @@ std::optional<KindEntryFault> NoKindChecks::checkEntry(const ProvidedEntry& /*en
     return std::nullopt;
 }
 
+void NoKindChecks::beginPackage() {}
+
 DefinitionBuilder& NoKindChecks::openDefinition(const DefinitionSite& site,
                                                 const PackageManifest& /*manifest*/) {
     m_definition = NoDefinitionBuilder(site.kind.saveEffect);

@@ -18,12 +18,14 @@ public:
     explicit RecordingKindProxy(KindCheckStrategy& subject);
 
     RecordingKindProxy& beforeEachEntry(std::function<void()> action);
+    RecordingKindProxy& beforeEachPackage(std::function<void()> action);
     RecordingKindProxy& beforeEachDefinition(std::function<void()> action);
     RecordingKindProxy& beforeEachPackageCheck(std::function<void()> action);
 
     std::optional<KindEntryFault> checkEntry(const ProvidedEntry& entry,
                                              const PackageManifest& manifest,
                                              const PackagePartTable& parts) const override;
+    void beginPackage() override;
     DefinitionBuilder& openDefinition(const DefinitionSite& site,
                                       const PackageManifest& manifest) override;
     std::optional<PackageRefusal> checkPackage(const ProvidedEntry& entry,
@@ -36,6 +38,7 @@ public:
 private:
     KindCheckStrategy& m_subject;
     std::function<void()> m_beforeEachEntry;
+    std::function<void()> m_beforeEachPackage;
     std::function<void()> m_beforeEachDefinition;
     std::function<void()> m_beforeEachPackageCheck;
     mutable std::vector<ProvidedEntry> m_entries;

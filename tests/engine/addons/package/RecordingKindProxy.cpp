@@ -21,6 +21,11 @@ RecordingKindProxy& RecordingKindProxy::beforeEachEntry(std::function<void()> ac
     return *this;
 }
 
+RecordingKindProxy& RecordingKindProxy::beforeEachPackage(std::function<void()> action) {
+    m_beforeEachPackage = std::move(action);
+    return *this;
+}
+
 RecordingKindProxy& RecordingKindProxy::beforeEachDefinition(std::function<void()> action) {
     m_beforeEachDefinition = std::move(action);
     return *this;
@@ -37,6 +42,11 @@ std::optional<KindEntryFault> RecordingKindProxy::checkEntry(const ProvidedEntry
     m_entries.push_back(entry);
     runIfGiven(m_beforeEachEntry);
     return m_subject.checkEntry(entry, manifest, parts);
+}
+
+void RecordingKindProxy::beginPackage() {
+    runIfGiven(m_beforeEachPackage);
+    m_subject.beginPackage();
 }
 
 DefinitionBuilder& RecordingKindProxy::openDefinition(const DefinitionSite& site,

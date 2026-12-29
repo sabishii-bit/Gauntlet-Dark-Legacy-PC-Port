@@ -57,6 +57,8 @@ constexpr usize kLargestManifestRequest = 131'072 + test::IntakeMemoryCeiling::k
 constexpr usize kChunkTableOfTheLongWalk = usize{4} * 32;
 constexpr usize kChunkTableOfTwoChunks = usize{2} * 32;
 
+enum class KindCall : u8 { Package, Definition, PackageCheck };
+
 struct SizedRequest {
     IntakeStage stage;
     RefusalValue bytes;
@@ -183,6 +185,34 @@ TEST_CASE("each depth reads its own parts once and gives the same id", "[addons]
     }
 }
 
+TEST_CASE("the checks of a kind hear of each new package before its first definition",
+          "[addons][package]") {
+    using enum KindCall;
+    std::vector<KindCall> calls;
+    test::RecordingKindProxy checks(test::kNoKindChecks);
+    checks.beforeEachPackage([&calls] { calls.push_back(Package); })
+        .beforeEachDefinition([&calls] { calls.push_back(Definition); })
+        .beforeEachPackageCheck([&calls] { calls.push_back(PackageCheck); });
+    const Bytes sound = walkWith(test::kWalkDefinition);
+    for (const IntakeDepth depth : {IntakeDepth::Definitions, IntakeDepth::Full}) {
+        CAPTURE(static_cast<int>(depth));
+        calls.clear();
+        CHECK(BuiltManifestFacade::intakeOf(walkWith("{}"), {.checks = checks, .depth = depth})
+                  .refusal.has_value());
+        CHECK(calls == std::vector{Package, Definition});
+        for (int read = 0; read < 2; ++read) {
+            calls.clear();
+            CHECK(BuiltManifestFacade::intakeOf(sound, {.checks = checks, .depth = depth})
+                      .accepted.has_value());
+            CHECK(calls == std::vector{Package, Definition, PackageCheck});
+        }
+    }
+    calls.clear();
+    CHECK(BuiltManifestFacade::intakeOf(sound, {.checks = checks, .depth = IntakeDepth::Manifest})
+              .accepted.has_value());
+    CHECK(calls.empty());
+}
+
 TEST_CASE("no byte of a picture is looked at before a reader of pictures exists",
           "[addons][package]") {
     const std::string sound(kEveningWalk);
@@ -282,6 +312,10 @@ TEST_CASE("a fault under a definition or a package check names its stage and not
     const Bytes bytes = walkWith(test::kWalkDefinition);
     for (const Fault& fault : faults()) {
         CAPTURE(static_cast<int>(fault.code));
+        test::RecordingKindProxy beginning(test::kNoKindChecks);
+        beginning.beforeEachPackage(fault.raise);
+        CHECK(BuiltManifestFacade::intakeOf(bytes, {.checks = beginning}).refusal ==
+              readerFault(fault.code, IntakeStage::S5, AddonWord::S5));
         test::RecordingKindProxy opening(test::kNoKindChecks);
         opening.beforeEachDefinition(fault.raise);
         CHECK(BuiltManifestFacade::intakeOf(bytes, {.checks = opening}).refusal ==

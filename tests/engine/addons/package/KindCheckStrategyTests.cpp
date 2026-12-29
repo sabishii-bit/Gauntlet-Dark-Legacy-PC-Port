@@ -29,6 +29,7 @@ TEST_CASE("a kind without checks of its own takes any definition and leaves the 
     const DefinitionMember member{.index = 1, .place = 2, .field = field};
     for (const SaveEffect effect : {SaveEffect::Play, SaveEffect::None, SaveEffect::More}) {
         const PackageKind kind{.name = "walk", .saveEffect = effect};
+        checks.beginPackage();
         DefinitionBuilder& builder =
             checks.openDefinition(DefinitionSite{.kind = kind, .part = 1}, PackageManifest{});
         CHECK(builder.open(DefinitionForm::Document, member) == std::nullopt);

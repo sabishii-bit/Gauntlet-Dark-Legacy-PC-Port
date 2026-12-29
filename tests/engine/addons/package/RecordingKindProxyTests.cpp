@@ -1,5 +1,6 @@
 #include <optional>
 #include <stdexcept>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -70,6 +71,19 @@ TEST_CASE("the recording proxy keeps each definition and each check of a package
     CHECK(checks.entries().empty());
 }
 
+TEST_CASE("the recording proxy tells its subject that a package begins after its own action",
+          "[addons][package]") {
+    RefusingChecks refusing;
+    RecordingKindProxy inner(refusing);
+    KindCheckStrategy& subject = inner;
+    RecordingKindProxy checks(subject);
+    std::vector<int> calls;
+    checks.beforeEachPackage([&calls] { calls.push_back(1); });
+    inner.beforeEachPackage([&calls] { calls.push_back(2); });
+    checks.beginPackage();
+    CHECK(calls == std::vector{1, 2});
+}
+
 TEST_CASE("the recording proxy lets a scripted fault out in place of an answer",
           "[addons][package]") {
     RefusingChecks subject;
@@ -81,6 +95,8 @@ TEST_CASE("the recording proxy lets a scripted fault out in place of an answer",
     const PackageKind kind{.name = "walk"};
     checks.beforeEachDefinition([] { throw std::runtime_error("scripted"); });
     CHECK_THROWS_AS(checks.openDefinition(DefinitionSite{.kind = kind}, {}), std::runtime_error);
+    checks.beforeEachPackage([] { throw std::runtime_error("scripted"); });
+    CHECK_THROWS_AS(checks.beginPackage(), std::runtime_error);
     checks.beforeEachPackageCheck([] { throw std::runtime_error("scripted"); });
     CHECK_THROWS_AS(checks.checkPackage({}, {}), std::runtime_error);
 }

@@ -102,6 +102,7 @@ std::optional<PackageRefusal> judgeDefinitions(PackageWindowIterator& windows,
                                                const ManifestRuleSet& rules,
                                                IntakeProgress& progress, AcceptedPackage& package) {
     progress.stage = IntakeStage::S5;
+    rules.checks.beginPackage();
     RefusalObserver unknownNames = RefusalObserver::stoppingAtTheFirst();
     if (std::optional<PackageRefusal> refusal =
             PartStageVisitor(rules, unknownNames, progress.askedBytes).visit(windows, package)) {
