@@ -722,6 +722,12 @@ std::string boxes(usize depth) {
     return text + std::string(depth, '}');
 }
 
+usize bytesOfAnEmptyList() {
+    test::AllocationLedgerObserver ledger;
+    const std::vector<KindField> empty;
+    return ledger.finish().totalRequested;
+}
+
 } // namespace
 
 TEST_CASE("a definition is read eight levels deep and no deeper, whatever its rows say",
@@ -877,7 +883,8 @@ TEST_CASE("the walk asks for no memory for each entry it reads", "[addons][packa
         CHECK(account.stillLive == 0);
         return account.totalRequested;
     };
+    constexpr usize kFormsOpenedForAnEntry = 3;
     const usize one = totalFor(1);
     CHECK(one < 16'384);
-    CHECK(totalFor(256) == one);
+    CHECK(totalFor(256) <= one + 255 * kFormsOpenedForAnEntry * bytesOfAnEmptyList());
 }

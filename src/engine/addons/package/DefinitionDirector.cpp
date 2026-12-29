@@ -25,7 +25,9 @@ RefusalValue numberValue(s64 number) {
 
 KindLevel levelOf(const PackageKind& kind, u16 level) {
     const std::optional<KindLevel> row = rowOfLevel(kind, level);
-    demand(row.has_value());
+    if (!row.has_value()) {
+        throw CheckedAccessError(AccessFault::Range);
+    }
     return *row;
 }
 
@@ -58,8 +60,9 @@ std::optional<PackageRefusal> DefinitionDirector::construct() {
         }
     }
     m_shape.endDocument();
-    if (m_shape.refusal().has_value()) {
-        PackageRefusal refusal = *m_shape.refusal();
+    const std::optional<PackageRefusal>& refused = m_shape.refusal();
+    if (refused.has_value()) {
+        PackageRefusal refusal = *refused;
         refusal.stage = IntakeStage::S5;
         refusal.part = std::string(m_rules.partName);
         return refusal;
