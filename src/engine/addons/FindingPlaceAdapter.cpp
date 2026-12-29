@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -54,6 +55,15 @@ Finding FindingPlaceAdapter::inFolder(std::string_view folderPath, const Package
                    .place = place,
                    .code = refusal.code,
                    .values = valuesOf(refusal)};
+}
+
+Finding FindingPlaceAdapter::inSource(std::string_view folderPath, const PackageRefusal& refusal) {
+    return inFolder(folderPath, refusal, placeInSource(refusal.source));
+}
+
+FindingPlace FindingPlaceAdapter::placeInSource(const std::optional<SourcePosition>& position) {
+    return position ? FindingPlace{.line = position->line, .column = position->column}
+                    : FindingPlace{};
 }
 
 std::string FindingPlaceAdapter::fileInFolder(std::string_view folderPath,

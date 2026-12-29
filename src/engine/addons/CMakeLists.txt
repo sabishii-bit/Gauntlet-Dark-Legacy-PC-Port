@@ -18,6 +18,8 @@ add_library(engine_addons STATIC
     packing/CanonicalJsonBuilder.cpp
     packing/DefinitionTextBuilder.h
     packing/DefinitionTextBuilder.cpp
+    packing/FolderCheckFacade.h
+    packing/FolderCheckFacade.cpp
     packing/FolderPackFacade.h
     packing/FolderPackFacade.cpp
     packing/ManifestTextBuilder.h
@@ -26,8 +28,12 @@ add_library(engine_addons STATIC
     packing/PackageImageBuilder.cpp
     packing/PartSourceRuleChain.h
     packing/PartSourceRuleChain.cpp
+    packing/ProjectDefinitionFacade.h
+    packing/ProjectDefinitionFacade.cpp
     packing/ProjectFolderIterator.h
-    packing/ProjectFolderIterator.cpp)
+    packing/ProjectFolderIterator.cpp
+    packing/ProjectSourceAdapter.h
+    packing/ProjectSourceAdapter.cpp)
 add_library(gdl::engine_addons ALIAS engine_addons)
 target_link_libraries(engine_addons PUBLIC gdl::engine_addon_reader gdl::engine_base)
 gdl_apply_compiler_options(engine_addons)

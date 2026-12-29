@@ -61,6 +61,9 @@ public:
 
     explicit ScriptedCommand(Script script) : m_script(std::move(script)) {}
 
+    std::optional<AddonUsageFault> usageFault(const AddonVerbRequest& /*request*/) const override {
+        return m_usageFault;
+    }
     std::optional<AcceptedAddon> perform(const AddonVerbRequest& request,
                                          std::string_view judgedPath,
                                          FindingListBuilder& findings) override {
@@ -69,11 +72,17 @@ public:
         return m_script(findings);
     }
 
+    ScriptedCommand& refusingTheUsage(std::string argument) {
+        m_usageFault = AddonUsageFault{.argument = std::move(argument)};
+        return *this;
+    }
+
     const std::vector<AddonVerbRequest>& requests() const { return m_requests; }
     const std::string& judgedPath() const { return m_judgedPath; }
 
 private:
     Script m_script;
+    std::optional<AddonUsageFault> m_usageFault = std::nullopt;
     std::vector<AddonVerbRequest> m_requests;
     std::string m_judgedPath;
 };
@@ -348,6 +357,49 @@ TEST_CASE("a faulty command line names its word, escaped, and performs nothing",
     CHECK_FALSE(recorded.answer->continuesAsGame);
     CHECK(recorded.output == "-:0:0 note check.usage argument=a%20second%0Aword\n");
     CHECK(check.requests().empty());
+}
+
+TEST_CASE("a command line that the verb itself refuses is a fault of the usage, in the report too",
+          "[game][addons][verbs]") {
+    const std::string report = freshReport();
+    ScriptedCommand check = accepting();
+    check.refusingTheUsage("--depth");
+    const auto recorded =
+        recordVerbRun({"--addon-check", "walk", "--depth", "full", "--report", report},
+                      {{AddonVerb::Check, check}});
+    REQUIRE(recorded.answer.has_value());
+    CHECK(recorded.answer->exitCode == 2);
+    CHECK_FALSE(recorded.answer->continuesAsGame);
+    CHECK(recorded.output == "-:0:0 note check.usage argument=--depth\n");
+    CHECK(check.requests().empty());
+    const Json envelope = readReport(report);
+    CHECK(envelope.at("verb") == "addon-check");
+    CHECK(envelope.at("result") == "usage");
+    CHECK_FALSE(envelope.contains("path"));
+}
+
+TEST_CASE("a report that the verb itself refuses is not written", "[game][addons][verbs]") {
+    const std::string report = freshReport();
+    ScriptedCommand check = accepting();
+    check.refusingTheUsage(report);
+    const auto recorded =
+        recordVerbRun({"--addon-check", "walk", "--report", report}, {{AddonVerb::Check, check}});
+    REQUIRE(recorded.answer.has_value());
+    CHECK(recorded.answer->exitCode == 2);
+    CHECK(recorded.output.starts_with("-:0:0 note check.usage argument="));
+    CHECK_FALSE(std::filesystem::exists(paths::fromUtf8(report)));
+}
+
+TEST_CASE("the verb is asked only about a sound command line of a sound program",
+          "[game][addons][verbs]") {
+    ScriptedCommand check = accepting();
+    check.refusingTheUsage("--depth");
+    const auto faulty =
+        recordVerbRun({"--addon-check", "walk", "again"}, {{AddonVerb::Check, check}});
+    CHECK(faulty.output == "-:0:0 note check.usage argument=again\n");
+    const auto failed =
+        recordVerbRun({"--addon-check", "walk"}, {{AddonVerb::Check, check}}, ProgramStart::Failed);
+    CHECK(failed.output == "walk:0:0 note check.failed reason=internal\n");
 }
 
 TEST_CASE("a program that did not start soundly judges nothing and says so in the report",

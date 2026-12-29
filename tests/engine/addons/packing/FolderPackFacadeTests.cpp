@@ -14,8 +14,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "engine/addons/AddonCodeFlyweight.h"
-#include "engine/addons/Finding.h"
 #include "engine/addons/package/AcceptedPackage.h"
 #include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
@@ -23,11 +21,11 @@
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageKindCatalog.h"
 #include "engine/addons/package/PackageLimits.h"
-#include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/package/RecordingKindProxy.h"
 #include "engine/addons/package/SpecimenCatalogFactory.h"
 #include "engine/addons/packing/FolderPackFacade.h"
 #include "engine/addons/packing/HostileFolderBuilder.h"
+#include "engine/addons/packing/ToldFindingAdapter.h"
 #include "engine/core/SpecialMembers.h"
 #include "engine/core/Types.h"
 
@@ -135,35 +133,10 @@ std::string idOf(const FolderPackResult& result) {
     return text;
 }
 
-std::string shown(const RefusalValue& value) {
-    switch (value.form) {
-    case RefusalValueForm::Integer: return std::to_string(value.integer);
-    case RefusalValueForm::Word: return std::string(AddonCodeFlyweight::spelling(value.word));
-    default: return value.text;
-    }
-}
-
-std::string told(const Finding& finding) {
-    const AddonCodeRow& row = AddonCodeFlyweight::row(finding.code);
-    std::string line = finding.path + (finding.part.empty() ? "" : "!" + finding.part);
-    line += std::format(":{}:{} {}", finding.place.line, finding.place.column, row.spelling);
-    for (usize index = 0; index < row.valueCount; ++index) {
-        const RefusalValue& value = finding.values.at(index);
-        if (value.form != RefusalValueForm::Absent) {
-            line += std::format(" {}={}", row.valueSlots.at(index).name, shown(value));
-        }
-    }
-    return line;
-}
-
 Lines refusedFor(const FolderPackResult& result) {
     CHECK(result.accepted == nullptr);
     CHECK(result.image.empty());
-    Lines lines;
-    for (const Finding& finding : result.findings) {
-        lines.push_back(told(finding));
-    }
-    return lines;
+    return test::ToldFindingAdapter::told(result.findings);
 }
 
 void writeWalk(HostileFolderBuilder& folder) {

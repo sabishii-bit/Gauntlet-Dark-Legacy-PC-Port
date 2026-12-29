@@ -124,6 +124,22 @@ TEST_CASE("a fault in a folder's file names the file and keeps its line and colu
                   .values = {text("version")}});
 }
 
+TEST_CASE("a fault that knows its place in the author's text is told there", "[addons][findings]") {
+    PackageRefusal refusal{.code = AddonCode::ManifestVersion,
+                           .part = "addon.json",
+                           .place = 77,
+                           .source = SourcePosition{.line = 5, .column = 13, .rank = {3}}};
+    CHECK(FindingPlaceAdapter::placeInSource(refusal.source) ==
+          FindingPlace{.line = 5, .column = 13});
+    CHECK(FindingPlaceAdapter::inSource("walk", refusal) ==
+          Finding{.path = "walk/addon.json",
+                  .place = {.line = 5, .column = 13},
+                  .code = AddonCode::ManifestVersion});
+    refusal.source = std::nullopt;
+    CHECK(FindingPlaceAdapter::inSource("walk", refusal) ==
+          Finding{.path = "walk/addon.json", .code = AddonCode::ManifestVersion});
+}
+
 TEST_CASE("a fault in no file of a folder speaks of the folder as it was given",
           "[addons][findings]") {
     const PackageRefusal refusal{.code = AddonCode::IntakeInternal,

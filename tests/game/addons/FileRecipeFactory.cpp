@@ -21,25 +21,18 @@
 #include "engine/addons/package/ScriptedSourceProxy.h"
 #include "engine/core/Types.h"
 
+#include "SampleTextFlyweight.h"
+
 namespace gdl::test {
 
 namespace {
 
 using Bytes = std::vector<u8>;
 
-constexpr std::string_view kManifestName = "addon.json";
-constexpr std::string_view kStagesName = "shared/stages.json";
-constexpr std::string_view kWalk =
-    R"({"format":1,"id":"evening-walk","version":[1,0,0],"api":1,"draft":1,)"
-    R"("title":"Evening Walk","author":"Sample Author",)"
-    R"("summary":"A few walkers after two minutes.","license":"CC0-1.0","uses":[],)"
-    R"("provides":[{"kind":"stage-list","name":"walkers","list":"shared/stages.json"}],)"
-    R"("palette":[{"name":"walker","kind":"enemy","ref":"base:enemies#GRU"}],)"
-    R"("settings":[{"name":"crowd","scope":"room","type":"integer","label":"Crowd",)"
-    R"("min":1,"max":4,"default":2}]})";
-constexpr std::string_view kStages =
-    R"({"format":1,"levels":{"base:G1":[{"id":"first","after":120,"what":"walker","count":3,)"
-    R"("point":[10,0,-4.5]}]}})";
+constexpr std::string_view kManifestName = SampleTextFlyweight::kManifestName;
+constexpr std::string_view kStagesName = SampleTextFlyweight::kStagesName;
+constexpr std::string_view kWalk = SampleTextFlyweight::kWalk;
+constexpr std::string_view kStages = SampleTextFlyweight::kStages;
 constexpr std::string_view kEmptyPreset =
     R"({"format":1,"id":"lantern-room","version":[1,0,0],"api":1,"draft":1,)"
     R"("title":"Lantern Room","uses":[],"provides":[{"kind":"room-preset","name":"rules"}]})";
@@ -122,11 +115,7 @@ constexpr std::array kDefinitionChanges{
 };
 
 std::string changed(std::string_view text, std::string_view sound, std::string_view hostile) {
-    const usize at = text.find(sound);
-    if (at == std::string_view::npos) {
-        throw std::logic_error("a recipe changes a text that is not there");
-    }
-    return std::string(text).replace(at, sound.size(), hostile);
+    return SampleTextFlyweight::changed(text, sound, hostile);
 }
 
 HostilePackageBuilder package(std::string_view manifest = kWalk, std::string_view stages = kStages,

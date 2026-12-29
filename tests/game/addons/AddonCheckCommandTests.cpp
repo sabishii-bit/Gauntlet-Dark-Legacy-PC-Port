@@ -18,15 +18,18 @@
 #include "engine/addons/package/PackageIntakeFacade.h"
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/packing/HostileFolderBuilder.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 
 #include "FileRecipeFactory.h"
+#include "FolderRecipeFactory.h"
 #include "TestSupport.h"
 #include "game/addons/AddonCheckCommand.h"
 #include "game/addons/AddonVerbCommand.h"
 #include "game/addons/AddonVerbRequest.h"
+#include "game/addons/AddonVerbRequestBuilder.h"
 
 namespace {
 
@@ -62,6 +65,18 @@ CheckedFile checked(const std::filesystem::path& path,
                     AddonCheckDepth depth = AddonCheckDepth::Full) {
     AddonCheckCommand check{std::string(kGameVersion)};
     return checked(check, path, depth);
+}
+
+std::optional<std::string> refusedArgument(const std::filesystem::path& path,
+                                           const std::vector<std::string>& options) {
+    std::vector<std::string> words{"--addon-check", paths::utf8(path)};
+    words.insert(words.end(), options.begin(), options.end());
+    const std::vector<std::string_view> views(words.begin(), words.end());
+    const auto request = AddonVerbRequestBuilder::build(views);
+    REQUIRE(request.has_value());
+    REQUIRE_FALSE(request->fault.has_value());
+    const auto fault = AddonCheckCommand(std::string(kGameVersion)).usageFault(*request);
+    return fault ? fault->argument : std::nullopt;
 }
 
 std::filesystem::path fileWith(const Bytes& bytes) {
@@ -123,10 +138,65 @@ TEST_CASE("a file that is not there gives the system's number for it", "[game][a
     CHECK(file.findings.front().values.front() == RefusalValue::ofInteger(2));
 }
 
-TEST_CASE("a folder is neither accepted nor read as a file", "[game][addons][verbs]") {
-    const auto folder = checked(test::scratchDirectory("addon-check"));
-    CHECK_FALSE(folder.accepted.has_value());
-    CHECK(folder.findings.empty());
+TEST_CASE("a folder is accepted with the facts of the file that packing would give",
+          "[game][addons][verbs]") {
+    test::HostileFolderBuilder folder("addon-check-folder");
+    test::FolderRecipeFactory::create("evening-walk-folder-with-a-readme", folder);
+    const auto fromFolder = checked(folder.path());
+    REQUIRE(fromFolder.findings.size() == 1);
+    CHECK(fromFolder.findings.front().code == AddonCode::PackLeftOut);
+    CHECK(fromFolder.findings.front().path == std::string(kJudgedPath) + "/README.md");
+    REQUIRE(fromFolder.accepted.has_value());
+    const auto fromFile = checked(fileOf("evening-walk-package"));
+    REQUIRE(fromFile.accepted.has_value());
+    CHECK(fromFolder.accepted->package == fromFile.accepted->package);
+    CHECK(fromFolder.accepted->bytes == fromFile.accepted->bytes);
+    CHECK(fromFolder.accepted->parts == fromFile.accepted->parts);
+    CHECK(fromFolder.accepted->kinds == fromFile.accepted->kinds);
+    CHECK(fromFolder.accepted->saveEffect == fromFile.accepted->saveEffect);
+}
+
+TEST_CASE("a refused folder gives every error and no facts", "[game][addons][verbs]") {
+    test::HostileFolderBuilder folder("addon-check-folder");
+    test::FolderRecipeFactory::create(
+        "evening-walk-folder-with-the-id-evening-and-a-summary-of-161-characters", folder);
+    const auto refused = checked(folder.path());
+    CHECK_FALSE(refused.accepted.has_value());
+    REQUIRE(refused.findings.size() == 2);
+    CHECK(refused.findings.front().code == AddonCode::ManifestId);
+    CHECK(refused.findings.back().code == AddonCode::ManifestText);
+}
+
+TEST_CASE("the depth of the check is a fault of the usage for a folder alone",
+          "[game][addons][verbs]") {
+    const test::HostileFolderBuilder folder("addon-check-folder");
+    for (const std::string_view depth : {"manifest", "full"}) {
+        CAPTURE(depth);
+        CHECK(refusedArgument(folder.path(), {"--depth", std::string(depth)}) == "--depth");
+        CHECK_FALSE(
+            refusedArgument(fileOf("evening-walk-package"), {"--depth", std::string(depth)}));
+    }
+    CHECK_FALSE(refusedArgument(folder.path(), {}));
+    CHECK_FALSE(refusedArgument(folder.path() / "not-there", {"--depth", "full"}));
+}
+
+TEST_CASE("a report may not take the place of a source of the folder", "[game][addons][verbs]") {
+    test::HostileFolderBuilder folder("addon-check-folder");
+    test::FolderRecipeFactory::create("evening-walk-folder", folder);
+    const std::filesystem::path file = fileOf("evening-walk-package");
+    for (const std::string_view inside : {"addon.json", "shared/stages.json", "shared/report.json",
+                                          "local/report.json", "shared/../addon.json"}) {
+        CAPTURE(inside);
+        const std::string report = paths::genericUtf8(folder.path()) + "/" + std::string(inside);
+        CHECK(refusedArgument(folder.path(), {"--report", report}) == report);
+        CHECK_FALSE(refusedArgument(file, {"--report", report}));
+    }
+    for (const std::string_view elsewhere :
+         {"report.json", "../report.json", "shared/../report.json", "../shared/report.json"}) {
+        CAPTURE(elsewhere);
+        const std::string report = paths::genericUtf8(folder.path()) + "/" + std::string(elsewhere);
+        CHECK_FALSE(refusedArgument(folder.path(), {"--report", report}));
+    }
 }
 
 TEST_CASE("only the full depth looks into the definitions", "[game][addons][verbs]") {

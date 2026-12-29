@@ -147,6 +147,25 @@ Judgement verdictOn(const std::string& path, const FindingListBuilder& findings,
             .accepted = std::move(accepted)};
 }
 
+AddonVerbRequest withTheCommandsFault(const AddonVerbRequest& request,
+                                      std::span<const AddonVerbBinding> commands) {
+    const auto bound = std::ranges::find(commands, request.verb, &AddonVerbBinding::verb);
+    if (request.fault || bound == commands.end()) {
+        return request;
+    }
+    std::optional<AddonUsageFault> fault = bound->command.get().usageFault(request);
+    if (!fault) {
+        return request;
+    }
+    AddonVerbRequest faulty;
+    faulty.verb = request.verb;
+    if (fault->argument != request.report) {
+        faulty.report = request.report;
+    }
+    faulty.fault = std::move(fault);
+    return faulty;
+}
+
 Judgement judge(std::span<const AddonVerbBinding> commands, const AddonVerbRequest& request,
                 const std::string& path, FindingListBuilder& findings) {
     const auto bound = std::ranges::find(commands, request.verb, &AddonVerbBinding::verb);
@@ -183,7 +202,12 @@ std::optional<AddonVerbAnswer> AddonVerbFacade::run(std::span<const std::string_
                                                     ProgramStart start) const {
     try {
         const auto request = AddonVerbRequestBuilder::build(words);
-        return request ? std::optional{answer(*request, start)} : std::nullopt;
+        if (!request) {
+            return std::nullopt;
+        }
+        return start == ProgramStart::Sound
+                   ? answer(withTheCommandsFault(*request, m_commands), start)
+                   : answer(*request, start);
     } catch (...) {
         return answerWithoutJudging(reasonOfCurrentException());
     }

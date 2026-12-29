@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <format>
+#include <memory>
 #include <regex>
 #include <string>
 #include <string_view>
@@ -10,11 +12,13 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/addons/FileNameTextAdapter.h"
+#include "engine/addons/packing/HostileFolderBuilder.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 
 #include "FileRecipeFactory.h"
+#include "FolderRecipeFactory.h"
 #include "RecordedVerbRun.h"
 #include "TestSupport.h"
 #include "game/addons/AddonCheckCommand.h"
@@ -27,15 +31,20 @@ using namespace gdl;
 using namespace gdl::game;
 using Json = nlohmann::json;
 
+enum class GoldenInput : u8 { None, File, Folder };
+
 struct GoldenGroup {
     std::string_view name;
     usize cases;
-    bool readsItsInput;
+    GoldenInput input;
 };
 
 constexpr std::array kPerformedGroups{
-    GoldenGroup{.name = "usage", .cases = 14, .readsItsInput = false},
-    GoldenGroup{.name = "file", .cases = 88, .readsItsInput = true}};
+    GoldenGroup{.name = "usage", .cases = 14, .input = GoldenInput::None},
+    GoldenGroup{.name = "file", .cases = 88, .input = GoldenInput::File},
+    GoldenGroup{.name = "folder", .cases = 13, .input = GoldenInput::Folder}};
+constexpr std::string_view kScratchName = "golden verb reports";
+constexpr std::string_view kNoInput = "nothing";
 constexpr std::string_view kGameVersion = "1.2.0-beta";
 constexpr std::string_view kSystemNumber = "os";
 constexpr std::string_view kAnySystemNumber = "any";
@@ -48,7 +57,7 @@ struct GoldenScratch {
 };
 
 GoldenScratch scratchFor(std::string_view caseName, bool reportFolderExists) {
-    const std::filesystem::path folder = test::scratchDirectory("golden verb reports") / caseName;
+    const std::filesystem::path folder = test::scratchDirectory(kScratchName) / caseName;
     GoldenScratch scratch{.root = folder / "root",
                           .report = reportFolderExists ? folder / "report.json"
                                                        : folder / "missing" / "report.json"};
@@ -128,6 +137,17 @@ void placeInput(const Json& golden, const GoldenScratch& scratch, const test::Fi
     writeFile(path, *recipe.bytes);
 }
 
+std::unique_ptr<test::HostileFolderBuilder> folderOf(const Json& golden) {
+    const auto input = golden.at("input").get<std::string>();
+    if (input == kNoInput) {
+        return nullptr;
+    }
+    auto folder = std::make_unique<test::HostileFolderBuilder>(
+        std::format("{}/{}/root/evening-walk", kScratchName, golden.at("name").get<std::string>()));
+    test::FolderRecipeFactory::create(input, *folder);
+    return folder;
+}
+
 usize filesBeside(const std::filesystem::path& file) {
     const std::filesystem::directory_iterator entries(file.parent_path());
     return static_cast<usize>(
@@ -149,11 +169,16 @@ void checkReport(const Json& golden, const GoldenScratch& scratch) {
           withAnySystemNumber(expected));
 }
 
-void checkCase(const Json& golden, const test::FileRecipe& recipe) {
+void checkCase(const Json& golden, GoldenInput input) {
     const auto name = golden.at("name").get<std::string>();
     CAPTURE(name);
+    const test::FileRecipe recipe =
+        input == GoldenInput::File
+            ? test::FileRecipeFactory::create(golden.at("input").get<std::string>())
+            : test::FileRecipe{};
     const GoldenScratch scratch = scratchFor(name, recipe.reportFolderExists);
     placeInput(golden, scratch, recipe);
+    const auto folder = input == GoldenInput::Folder ? folderOf(golden) : nullptr;
     AddonCheckCommand check(std::string(kGameVersion), recipe.intake);
     const auto recorded = test::recordVerbRun(typedWords(golden, scratch),
                                               {{.verb = AddonVerb::Check, .command = check}},
@@ -175,9 +200,7 @@ TEST_CASE("each golden command line gives its lines, its exit code and its repor
         usize performed = 0;
         for (const Json& golden : goldens.at("cases")) {
             if (golden.at("group").get<std::string>() == group.name) {
-                checkCase(golden, group.readsItsInput ? test::FileRecipeFactory::create(
-                                                            golden.at("input").get<std::string>())
-                                                      : test::FileRecipe{});
+                checkCase(golden, group.input);
                 ++performed;
             }
         }

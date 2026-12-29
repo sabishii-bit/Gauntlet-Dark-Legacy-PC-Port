@@ -22,6 +22,7 @@ public:
     explicit AddonCheckCommand(std::string gameVersion,
                                PackageIntake intake = &PackageIntakeFacade::read);
 
+    std::optional<AddonUsageFault> usageFault(const AddonVerbRequest& request) const override;
     std::optional<AcceptedAddon> perform(const AddonVerbRequest& request,
                                          std::string_view judgedPath,
                                          FindingListBuilder& findings) override;

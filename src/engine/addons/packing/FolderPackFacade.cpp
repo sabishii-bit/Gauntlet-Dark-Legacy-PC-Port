@@ -2,41 +2,27 @@
 
 #include <algorithm>
 #include <array>
-#include <numeric>
+#include <iterator>
 #include <span>
 #include <utility>
 
-#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/FindingPlaceAdapter.h"
 #include "engine/addons/PackageMemoryAdapter.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageIntakeFacade.h"
-#include "engine/addons/package/PackageKind.h"
-#include "engine/addons/package/PackageKindCatalog.h"
-#include "engine/addons/package/PaletteNameDecorator.h"
+#include "engine/addons/package/RefusalObserver.h"
 #include "engine/addons/package/SourceTextFacade.h"
-#include "engine/addons/packing/DefinitionTextBuilder.h"
 #include "engine/addons/packing/ManifestTextBuilder.h"
 #include "engine/addons/packing/PackageImageBuilder.h"
-#include "engine/core/Error.h"
-#include "engine/io/File.h"
+#include "engine/addons/packing/ProjectDefinitionFacade.h"
+#include "engine/addons/packing/ProjectSourceAdapter.h"
 
 namespace gdl {
 
 namespace {
 
-FindingPlace placeOf(const std::optional<SourcePosition>& position) {
-    return position ? FindingPlace{.line = position->line, .column = position->column}
-                    : FindingPlace{};
-}
-
 std::vector<u8> bytesOf(const std::string& text) {
     return {text.begin(), text.end()};
-}
-
-u64 mostDefinitionBytes(const PackageKindCatalog& kinds) {
-    const auto row = std::ranges::find(kinds.roles(), PartRole::Definition, &PartRoleRow::role);
-    return row == kinds.roles().end() ? 0 : row->cap;
 }
 
 } // namespace
@@ -67,22 +53,28 @@ void FolderPackFacade::readManifest() {
     if (source.file == nullptr) {
         return;
     }
-    const std::optional<std::vector<u8>> bytes =
-        readSource(*source.file, PackageLimits::kMostManifestSourceBytes);
-    if (!bytes) {
+    ProjectSource text = ProjectSourceAdapter::read(m_request.folderPath, *source.file,
+                                                    PackageLimits::kMostManifestSourceBytes);
+    if (!text.bytes) {
+        m_result.findings.push_back(std::move(text.finding).value());
         return;
     }
     RefusalObserver observer = RefusalObserver::keepingAll();
-    const SourceVerdict verdict =
-        SourceTextFacade::readManifest(*bytes, m_request.tables.manifest, observer, *m_manifest);
-    add(observer, verdict.failure);
+    const SourceVerdict verdict = SourceTextFacade::readManifest(
+        *text.bytes, m_request.tables.manifest, observer, *m_manifest);
+    std::ranges::for_each(observer.refusals(), [this](const auto& told) { add(told); });
+    if (verdict.failure) {
+        add(*verdict.failure);
+    }
 }
 
 void FolderPackFacade::matchParts() {
     std::vector<std::string> names;
     for (const SourcePart& part : m_manifest->parts) {
-        PartSource source = m_sources.sourceOf(
-            {.name = part.name, .entry = part.entry, .place = placeOf(part.position)});
+        PartSource source =
+            m_sources.sourceOf({.name = part.name,
+                                .entry = part.entry,
+                                .place = FindingPlaceAdapter::placeInSource(part.position)});
         if (source.finding) {
             m_result.findings.push_back(std::move(*source.finding));
         }
@@ -98,14 +90,18 @@ void FolderPackFacade::readDefinitions() {
     manifest.body = bytesOf(ManifestTextBuilder(rules.kinds, rules.expansions)
                                 .build(m_manifest->manifest, partNames()));
     judgeManifestSize();
-    const DefinitionSiteBuilder sites(m_manifest->manifest, rules.kinds);
+    const ProjectDefinitionFacade definitions(*m_manifest, rules, m_request.folderPath);
     std::vector<Finding> unknownNames;
     rules.checks.beginPackage();
-    for (const usize index : partsInPackageOrder()) {
+    for (const usize index : definitions.partsInPackageOrder()) {
         PartInWork& part = m_parts.at(index);
-        if (const std::optional<DefinitionSite> site = sites.siteOf(index)) {
-            readDefinition(part, *site, sites, unknownNames);
-            judgeDefinitionSize(index);
+        if (std::optional<ProjectDefinition> read = definitions.read(index, *part.file)) {
+            part.body = bytesOf(read->text);
+            std::ranges::move(read->findings, std::back_inserter(m_result.findings));
+            if (read->sizeFinding) {
+                m_result.findings.push_back(std::move(*read->sizeFinding));
+            }
+            std::ranges::move(read->unknownNames, std::back_inserter(unknownNames));
         }
         m_packedBytes += part.body.size();
         if (m_packedBytes > m_request.mostFileBytes) {
@@ -116,34 +112,6 @@ void FolderPackFacade::readDefinitions() {
     std::ranges::move(unknownNames, std::back_inserter(m_result.findings));
 }
 
-void FolderPackFacade::readDefinition(PartInWork& part, const DefinitionSite& site,
-                                      const DefinitionSiteBuilder& sites,
-                                      std::vector<Finding>& unknownNames) {
-    const std::optional<std::vector<u8>> bytes =
-        readSource(*part.file, PackageLimits::kMostDefinitionSourceBytes);
-    if (!bytes) {
-        return;
-    }
-    const ManifestRuleSet& rules = m_request.tables.manifest;
-    const std::vector<std::string> palette = sites.paletteNames();
-    const u16 format = rowOfLevel(site.kind, m_manifest->manifest.api).value_or(KindLevel{}).schema;
-    DefinitionTextBuilder text(rules.checks.openDefinition(site, m_manifest->manifest), format);
-    RefusalObserver unknown = RefusalObserver::keepingAll();
-    PaletteNameDecorator builder(text, palette, part.name, unknown);
-    RefusalObserver observer = RefusalObserver::keepingAll();
-    const SourceVerdict verdict = SourceTextFacade::readDefinition(
-        *bytes, sites.rulesOf(site, rules.expansions, part.name), builder, observer);
-    add(observer, verdict.failure);
-    for (const PackageRefusal& refusal : unknown.refusals()) {
-        unknownNames.push_back(FindingPlaceAdapter::inFolder(
-            m_request.folderPath, refusal,
-            placeOf(SourceTextFacade::positionOf(*bytes, refusal.place.value_or(0)))));
-    }
-    if (verdict.sound) {
-        part.body = bytesOf(text.text());
-    }
-}
-
 void FolderPackFacade::judgeManifestSize() {
     const PartInWork& manifest = m_parts.front();
     if (manifest.body.size() > PackageLimits::kMostManifestBytes) {
@@ -151,20 +119,6 @@ void FolderPackFacade::judgeManifestSize() {
                            .stage = IntakeStage::S2,
                            .part = std::string(manifest.name),
                            .values = {RefusalValue::ofInteger(manifest.body.size())}});
-    }
-}
-
-void FolderPackFacade::judgeDefinitionSize(usize part) {
-    const u64 bytes = m_parts.at(part).body.size();
-    const u64 mostBytes = mostDefinitionBytes(m_request.tables.manifest.kinds);
-    if (bytes > mostBytes) {
-        const SourcePart& named = m_manifest->parts.at(part);
-        m_result.findings.push_back(Finding{
-            .path = FindingPlaceAdapter::fileInFolder(m_request.folderPath, kProjectManifestName),
-            .place = placeOf(named.position),
-            .code = AddonCode::ManifestPartSize,
-            .values = {RefusalValue::ofText(named.name), RefusalValue::ofInteger(bytes),
-                       RefusalValue::ofInteger(mostBytes)}});
     }
 }
 
@@ -203,27 +157,6 @@ void FolderPackFacade::judgeImage() {
     }
 }
 
-std::optional<std::vector<u8>> FolderPackFacade::readSource(const ProjectFile& file,
-                                                            u64 mostBytes) {
-    try {
-        FileStream stream(file.path);
-        if (stream.size() <= mostBytes) {
-            return stream.readExact(static_cast<usize>(stream.size()));
-        }
-        Finding finding = findingOnFile(file, AddonCode::PackSourceSize);
-        finding.values = {RefusalValue::ofText(FileNameTextAdapter::fromBytes(file.name)),
-                          RefusalValue::ofInteger(stream.size()),
-                          RefusalValue::ofInteger(mostBytes)};
-        m_result.findings.push_back(std::move(finding));
-    } catch (const FileError& error) {
-        Finding finding = findingOnFile(file, AddonCode::FileUnreadable);
-        finding.values = {
-            RefusalValue{.form = RefusalValueForm::Integer, .integer = error.systemError()}};
-        m_result.findings.push_back(std::move(finding));
-    }
-    return std::nullopt;
-}
-
 std::vector<std::string_view> FolderPackFacade::partNames() const {
     std::vector<std::string_view> names;
     names.reserve(m_parts.size());
@@ -233,37 +166,12 @@ std::vector<std::string_view> FolderPackFacade::partNames() const {
     return names;
 }
 
-std::vector<usize> FolderPackFacade::partsInPackageOrder() const {
-    std::vector<usize> order(m_parts.size());
-    std::iota(order.begin(), order.end(), usize{0});
-    std::ranges::sort(order, {}, [this](usize part) { return m_parts.at(part).name; });
-    return order;
-}
-
 bool FolderPackFacade::isSound() const noexcept {
     return m_result.findings.empty();
 }
 
 void FolderPackFacade::add(const PackageRefusal& refusal) {
-    m_result.findings.push_back(
-        FindingPlaceAdapter::inFolder(m_request.folderPath, refusal, placeOf(refusal.source)));
-}
-
-void FolderPackFacade::add(const RefusalObserver& observer,
-                           const std::optional<PackageRefusal>& failure) {
-    for (const PackageRefusal& refusal : observer.refusals()) {
-        add(refusal);
-    }
-    if (failure) {
-        add(*failure);
-    }
-}
-
-Finding FolderPackFacade::findingOnFile(const ProjectFile& file, AddonCode code) const {
-    return Finding{.path = FindingPlaceAdapter::fileInFolder(
-                       m_request.folderPath, FileNameTextAdapter::fromBytes(file.name)),
-                   .code = code,
-                   .values = {}};
+    m_result.findings.push_back(FindingPlaceAdapter::inSource(m_request.folderPath, refusal));
 }
 
 } // namespace gdl

@@ -10,6 +10,9 @@ set(GDL_ADDON_TESTS
     game/addons/FileRecipeFactory.cpp
     game/addons/FileRecipeFactoryTests.cpp
     game/addons/FindingLineBuilderTests.cpp
+    game/addons/FolderRecipeFactory.cpp
+    game/addons/FolderRecipeFactoryTests.cpp
+    game/addons/SampleTextFlyweight.cpp
     game/addons/VerbReportBuilderTests.cpp
     game/addons/VerbReportGoldenTests.cpp
     game/scenes/StepFixture.cpp
@@ -23,7 +26,8 @@ set_source_files_properties(game/addons/VerbReportGoldenTests.cpp PROPERTIES COM
     GDL_TEST_ADDON_VECTOR_DIR="${PROJECT_SOURCE_DIR}/tests/scripts/data/addons")
 set(GDL_ADDON_FIXTURES
     engine/addons/package/HostilePackageBuilder.cpp
-    engine/addons/package/ScriptedSourceProxy.cpp)
+    engine/addons/package/ScriptedSourceProxy.cpp
+    engine/addons/packing/HostileFolderBuilder.cpp)
 set(GDL_ADDON_READER_TESTS
     engine/addons/AddonCodeFlyweightTests.cpp
     engine/addons/FileNameTextAdapterTests.cpp
@@ -101,14 +105,17 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/WalkDefinitionBuilderTests.cpp
     engine/addons/packing/CanonicalJsonBuilderTests.cpp
     engine/addons/packing/DefinitionTextBuilderTests.cpp
+    engine/addons/packing/FolderCheckFacadeTests.cpp
     engine/addons/packing/FolderCorpusTests.cpp
     engine/addons/packing/FolderPackFacadeTests.cpp
-    engine/addons/packing/HostileFolderBuilder.cpp
     engine/addons/packing/HostileFolderBuilderTests.cpp
     engine/addons/packing/ManifestTextBuilderTests.cpp
     engine/addons/packing/PackageImageBuilderTests.cpp
     engine/addons/packing/PartSourceRuleChainTests.cpp
+    engine/addons/packing/ProjectDefinitionFacadeTests.cpp
     engine/addons/packing/ProjectFolderIteratorTests.cpp
+    engine/addons/packing/ProjectSourceAdapterTests.cpp
+    engine/addons/packing/ToldFindingAdapter.cpp
     engine/io/checked/BoundedBufferFactoryTests.cpp
     engine/io/checked/CheckedAccessErrorTests.cpp
     engine/io/checked/CheckedBytesProxyTests.cpp

@@ -552,7 +552,9 @@ set_target_properties(hardeningprobe PROPERTIES
     FOLDER "tests")
 target_compile_definitions(tests PRIVATE GDL_HARDENING_PROBE="$<TARGET_FILE:hardeningprobe>")
 add_library(addonfixtures STATIC ${GDL_ADDON_FIXTURES})
-target_link_libraries(addonfixtures PUBLIC gdl::engine_addons gdl::engine_base)
+target_link_libraries(addonfixtures
+    PUBLIC gdl::engine_addons gdl::engine_base
+    PRIVATE Catch2::Catch2)
 target_include_directories(addonfixtures PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 gdl_apply_compiler_options(addonfixtures)
 gdl_harden_target(addonfixtures)

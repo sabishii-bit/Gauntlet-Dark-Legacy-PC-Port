@@ -37,6 +37,9 @@ class AddonVerbCommand {
 public:
     virtual ~AddonVerbCommand() = default;
 
+    virtual std::optional<AddonUsageFault> usageFault(const AddonVerbRequest& /*request*/) const {
+        return std::nullopt;
+    }
     virtual std::optional<AcceptedAddon> perform(const AddonVerbRequest& request,
                                                  std::string_view judgedPath,
                                                  FindingListBuilder& findings) = 0;
