@@ -8,6 +8,7 @@
 #include <string_view>
 #include <utility>
 
+#include "engine/addons/package/PackageLimits.h"
 #include "engine/core/Types.h"
 #include "engine/platform/Paths.h"
 
@@ -19,8 +20,6 @@ namespace gdl::game {
 namespace {
 
 constexpr usize kPackageIdDigits = 64;
-constexpr usize kAddonIdMin = 3;
-constexpr usize kNameMax = 32;
 
 bool isLowerLetter(char c) {
     return c >= 'a' && c <= 'z';
@@ -36,15 +35,17 @@ bool isPackageId(std::string_view word) {
 }
 
 bool isAddonId(std::string_view word) {
-    return word.size() >= kAddonIdMin && word.size() <= kNameMax && isLowerLetter(word.front()) &&
+    return word.size() >= PackageLimits::kShortestAddonId &&
+           word.size() <= PackageLimits::kLongestAddonId && isLowerLetter(word.front()) &&
            std::ranges::all_of(word,
                                [](char c) { return isLowerLetter(c) || isDigit(c) || c == '-'; });
 }
 
 bool isSettingName(std::string_view word) {
-    return !word.empty() && word.size() <= kNameMax && isLowerLetter(word.front()) &&
-           std::ranges::all_of(
-               word, [](char c) { return isLowerLetter(c) || isDigit(c) || c == '-' || c == '_'; });
+    return !word.empty() && word.size() <= PackageLimits::kLongestName &&
+           isLowerLetter(word.front()) && std::ranges::all_of(word, [](char c) {
+               return isLowerLetter(c) || isDigit(c) || c == '-' || c == '_';
+           });
 }
 
 std::optional<AddonSettingAssignment> settingAssignment(std::string_view word) {

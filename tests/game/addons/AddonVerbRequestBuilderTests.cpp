@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -6,7 +7,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/NameRuleChain.h"
+#include "engine/addons/package/PackageLimits.h"
 #include "engine/core/Types.h"
+#include "engine/io/checked/CheckedBytesProxy.h"
 
 #include "game/addons/AddonVerbFlyweight.h"
 #include "game/addons/AddonVerbRequest.h"
@@ -66,6 +71,38 @@ Words lineWith(const AddonVerbRow& verb, usize arguments) {
     Words words{verb.name};
     for (usize i = 0; i < arguments; ++i) {
         words.push_back(fittingWord(verb.arguments[i], i));
+    }
+    return words;
+}
+
+bool isSoundLine(const Words& words) {
+    const auto request = AddonVerbRequestBuilder::build(words);
+    return request.has_value() && !request->fault.has_value();
+}
+
+std::vector<u8> bytesOf(std::string_view word) {
+    return {word.begin(), word.end()};
+}
+
+std::optional<AddonWord> readerIdFault(std::string_view word) {
+    const std::vector<u8> bytes = bytesOf(word);
+    return addonIdFault(WrittenText(CheckedBytesProxy(bytes), word.size()));
+}
+
+bool readerTakesName(std::string_view word) {
+    const std::vector<u8> bytes = bytesOf(word);
+    return isWellFormedName(WrittenText(CheckedBytesProxy(bytes), word.size()));
+}
+
+std::vector<std::string> wordsOfEveryByteAndLength() {
+    std::vector<std::string> words;
+    for (usize value = 0; value < 256; ++value) {
+        const std::string byte(1, static_cast<char>(value));
+        words.insert(words.end(), {byte, byte + "bc", "a" + byte + "c", "ab" + byte});
+    }
+    const usize longest = std::max(PackageLimits::kLongestAddonId, PackageLimits::kLongestName);
+    for (usize length = 0; length <= longest + 1; ++length) {
+        words.emplace_back(length, 'a');
     }
     return words;
 }
@@ -362,6 +399,29 @@ TEST_CASE("a stored setting's name is judged and its value is not", "[game][addo
         checkFault({"--addon-set", kPackage, word, "3"}, std::string(word));
     }
     checkFault({"--addon-set", kPackage, "crowd", ""}, std::nullopt);
+}
+
+TEST_CASE("the verb line and the package reader hold one grammar of ids and names",
+          "[game][addons][verbs]") {
+    for (const std::string& word : wordsOfEveryByteAndLength()) {
+        CAPTURE(word);
+        const bool readerTakesId = !readerIdFault(word).has_value();
+        CHECK(isSoundLine({"--addon-set", word, "crowd", "3"}) == readerTakesId);
+        CHECK(isSoundLine({"--addon-order", word, "end"}) == readerTakesId);
+        CHECK(isSoundLine({"--addon-order", kPackage, word}) == readerTakesId);
+        CHECK(isSoundLine({"--addon-set", kPackage, word, "3"}) == readerTakesName(word));
+    }
+}
+
+TEST_CASE("the verb line leaves the refusal of a reserved id to the package reader",
+          "[game][addons][verbs]") {
+    for (const std::string_view id : kReservedAddonIds) {
+        CAPTURE(id);
+        const bool longEnough = id.size() >= PackageLimits::kShortestAddonId;
+        CHECK(readerIdFault(id) == (longEnough ? AddonWord::Reserved : AddonWord::Length));
+        CHECK(isSoundLine({"--addon-set", id, "crowd", "3"}) == longEnough);
+        CHECK(isSoundLine({"--addon-order", id, "end"}) == longEnough);
+    }
 }
 
 } // namespace
