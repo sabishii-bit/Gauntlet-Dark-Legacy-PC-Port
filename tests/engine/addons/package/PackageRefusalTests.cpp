@@ -75,6 +75,14 @@ TEST_CASE("an integer value that its field cannot hold is held at the greatest i
     CHECK(RefusalValue::ofInteger(std::numeric_limits<u64>::max()) == integer(kMost));
 }
 
+TEST_CASE("a word and a text each become the value that carries them", "[addons][package]") {
+    CHECK(RefusalValue::ofWord(AddonWord::Plus) ==
+          RefusalValue{.form = RefusalValueForm::Word, .word = AddonWord::Plus});
+    CHECK(RefusalValue::ofText("stage-list") ==
+          RefusalValue{.form = RefusalValueForm::Text, .text = "stage-list"});
+    CHECK(RefusalValue::ofText("") == RefusalValue{.form = RefusalValueForm::Text, .text = ""});
+}
+
 TEST_CASE("a refusal has room for the values of every error and no more", "[addons][package]") {
     usize most = 0;
     for (const AddonCodeRow& row : AddonCodeFlyweight::rows()) {

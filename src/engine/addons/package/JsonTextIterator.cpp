@@ -1,5 +1,7 @@
 #include "engine/addons/package/JsonTextIterator.h"
 
+#include "engine/addons/package/PackageTextAdapter.h"
+
 namespace gdl {
 
 JsonTextIterator::JsonTextIterator(const CheckedBytesProxy& document, const JsonText& text)
@@ -45,6 +47,15 @@ void appendCharacters(std::string& out, JsonTextIterator text) {
          character = text.next()) {
         out.push_back(static_cast<char>(*character));
     }
+}
+
+RefusalValue quotedText(JsonTextIterator text) {
+    PackageTextAdapter adapter;
+    for (std::optional<u8> character = text.next(); character.has_value();
+         character = text.next()) {
+        adapter.take(*character);
+    }
+    return RefusalValue::ofText(adapter.text());
 }
 
 } // namespace gdl

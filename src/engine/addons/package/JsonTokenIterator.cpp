@@ -2,7 +2,6 @@
 
 #include <string_view>
 
-#include "engine/addons/package/PackageTextAdapter.h"
 #include "engine/io/checked/CheckedAccessError.h"
 
 namespace gdl {
@@ -52,19 +51,6 @@ bool beginsLike(std::string_view word, const CheckedBytesProxy& written) {
 
 RefusalValue countValue(u8 byte) {
     return RefusalValue{.form = RefusalValueForm::Integer, .integer = byte};
-}
-
-RefusalValue wordValue(AddonWord word) {
-    return RefusalValue{.form = RefusalValueForm::Word, .word = word};
-}
-
-RefusalValue textValue(JsonTextIterator characters) {
-    PackageTextAdapter adapter;
-    for (std::optional<u8> character = characters.next(); character.has_value();
-         character = characters.next()) {
-        adapter.take(*character);
-    }
-    return RefusalValue{.form = RefusalValueForm::Text, .text = adapter.text()};
 }
 
 void demand(bool kept) {
@@ -431,14 +417,14 @@ void JsonTokenIterator::refuseInsideToken() {
 }
 
 void JsonTokenIterator::refuseNumber(AddonWord reason) {
-    refuse(AddonCode::JsonNumber, m_place, wordValue(reason));
+    refuse(AddonCode::JsonNumber, m_place, RefusalValue::ofWord(reason));
 }
 
 void JsonTokenIterator::refuseType(AddonWord expected) {
     const RefusalValue key = m_depth == 0
                                  ? RefusalValue{}
-                                 : textValue(JsonTextIterator(m_text, m_levels.at(m_depth).key));
-    refuse(AddonCode::JsonType, m_place, key, wordValue(expected));
+                                 : quotedText(JsonTextIterator(m_text, m_levels.at(m_depth).key));
+    refuse(AddonCode::JsonType, m_place, key, RefusalValue::ofWord(expected));
 }
 
 } // namespace gdl

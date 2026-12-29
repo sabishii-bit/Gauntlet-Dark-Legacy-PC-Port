@@ -23,6 +23,8 @@ struct RefusalValue {
     std::string text{kNoText};
 
     static RefusalValue ofInteger(u64 value);
+    static RefusalValue ofWord(AddonWord word);
+    static RefusalValue ofText(std::string_view text);
 
     bool operator==(const RefusalValue& other) const = default;
 };

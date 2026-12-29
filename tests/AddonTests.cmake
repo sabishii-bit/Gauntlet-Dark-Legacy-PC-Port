@@ -23,10 +23,12 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/PackageFileAdapterTests.cpp
     engine/addons/PackageMemoryAdapterTests.cpp
     engine/addons/package/BuiltStagesFacade.cpp
+    engine/addons/package/CanonicalCopyVisitor.cpp
     engine/addons/package/ContainerCorpusTests.cpp
     engine/addons/package/HostilePackageBuilder.cpp
     engine/addons/package/HostilePackageBuilderTests.cpp
     engine/addons/package/IdentityCorpusTests.cpp
+    engine/addons/package/JsonShapeDecoratorTests.cpp
     engine/addons/package/JsonTextIteratorTests.cpp
     engine/addons/package/JsonTokenIteratorTests.cpp
     engine/addons/package/NameRuleChainTests.cpp
@@ -53,6 +55,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/SpecimenCatalogFactory.cpp
     engine/addons/package/SpecimenCatalogFactoryTests.cpp
     engine/addons/package/StrictJsonCorpusTests.cpp
+    engine/addons/packing/CanonicalJsonBuilderTests.cpp
     engine/addons/packing/FolderCorpusTests.cpp
     engine/addons/packing/HostileFolderBuilder.cpp
     engine/addons/packing/HostileFolderBuilderTests.cpp

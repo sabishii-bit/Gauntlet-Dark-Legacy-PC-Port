@@ -10,4 +10,12 @@ RefusalValue RefusalValue::ofInteger(u64 value) {
     return RefusalValue{.form = RefusalValueForm::Integer, .integer = integer};
 }
 
+RefusalValue RefusalValue::ofWord(AddonWord word) {
+    return RefusalValue{.form = RefusalValueForm::Word, .word = word};
+}
+
+RefusalValue RefusalValue::ofText(std::string_view text) {
+    return RefusalValue{.form = RefusalValueForm::Text, .text = std::string(text)};
+}
+
 } // namespace gdl

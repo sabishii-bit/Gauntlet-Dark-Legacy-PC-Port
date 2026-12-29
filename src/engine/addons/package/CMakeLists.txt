@@ -1,5 +1,7 @@
 add_library(engine_addon_reader STATIC
     AddonCode.h
+    JsonShapeDecorator.h
+    JsonShapeDecorator.cpp
     JsonTextIterator.h
     JsonTextIterator.cpp
     JsonTokenIterator.h

@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/addons/package/JsonTextIterator.h"
+#include "engine/addons/package/PackageRefusal.h"
 #include "engine/core/Types.h"
 #include "engine/io/checked/CheckedAccessError.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
@@ -71,6 +72,17 @@ TEST_CASE("the characters of a string are added behind what a text already holds
     std::string out = "evening-";
     appendCharacters(out, JsonTextIterator(CheckedBytesProxy(bytes), wholeOf("walk")));
     CHECK(out == "evening-walk");
+}
+
+TEST_CASE("a string is quoted by its characters, each one that may not stand alone escaped",
+          "[addons][package]") {
+    const auto quoted = [](std::string_view written) {
+        const std::vector<u8> bytes = bytesOf(written);
+        return quotedText(JsonTextIterator(CheckedBytesProxy(bytes), wholeOf(written)));
+    };
+    CHECK(quoted("stage-list") == RefusalValue::ofText("stage-list"));
+    CHECK(quoted(R"(a\"b)") == RefusalValue::ofText("a%22b"));
+    CHECK(quoted(std::string(40, 'a')) == RefusalValue::ofText(std::string(32, 'a')));
 }
 
 TEST_CASE("a string is compared with a word by its characters and as a whole",

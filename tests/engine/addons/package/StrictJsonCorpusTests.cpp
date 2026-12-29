@@ -2,14 +2,16 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/CanonicalCopyVisitor.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
-#include "engine/addons/package/JsonTextIterator.h"
-#include "engine/addons/package/JsonTokenIterator.h"
+#include "engine/addons/package/JsonShapeDecorator.h"
+#include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/core/Types.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
@@ -19,6 +21,10 @@
 using namespace gdl;
 
 namespace {
+
+using test::CanonicalCopyVisitor;
+using test::SpecimenForm;
+using test::SpecimenValue;
 
 constexpr std::string_view kEveningWalk =
     R"({"format":1,"id":"evening-walk","version":[1,0,0],"api":1,"draft":1,)"
@@ -30,92 +36,58 @@ constexpr std::string_view kEveningWalk =
     R"("min":1,"max":4,"default":2}]})";
 
 constexpr usize kMostBytesOfARefusal = 4'096;
+constexpr std::string_view kAuthor = R"("author":"Sample Author",)";
+constexpr std::string_view kSummary = R"("summary":"A few walkers after two minutes.",)";
 
-struct FieldForm {
-    std::string_view key;
-    AddonWord form = AddonWord::End;
-    AddonWord element = AddonWord::End;
-};
+constexpr JsonKeyRow required(std::string_view key) {
+    return JsonKeyRow{.key = key, .required = true};
+}
 
-constexpr std::array kFieldForms{
-    FieldForm{"format", AddonWord::Integer},
-    FieldForm{"id", AddonWord::String},
-    FieldForm{"version", AddonWord::Array, AddonWord::Integer},
-    FieldForm{"api", AddonWord::Integer},
-    FieldForm{"draft", AddonWord::Integer},
-    FieldForm{"title", AddonWord::String},
-    FieldForm{"author", AddonWord::String},
-    FieldForm{"summary", AddonWord::String},
-    FieldForm{"license", AddonWord::String},
-    FieldForm{"uses", AddonWord::Array, AddonWord::String},
-    FieldForm{"provides", AddonWord::Array, AddonWord::Object},
-    FieldForm{"palette", AddonWord::Array, AddonWord::Object},
-    FieldForm{"settings", AddonWord::Array, AddonWord::Object},
-    FieldForm{"kind", AddonWord::String},
-    FieldForm{"name", AddonWord::String},
-    FieldForm{"list", AddonWord::String},
-    FieldForm{"ref", AddonWord::String},
-    FieldForm{"scope", AddonWord::String},
-    FieldForm{"type", AddonWord::String},
-    FieldForm{"label", AddonWord::String},
-    FieldForm{"min", AddonWord::Integer},
-    FieldForm{"max", AddonWord::Integer},
-    FieldForm{"default", AddonWord::Integer},
-};
+constexpr JsonKeyRow optional(std::string_view key) {
+    return JsonKeyRow{.key = key};
+}
 
-class ManifestWalkVisitor {
-public:
-    explicit ManifestWalkVisitor(const CheckedBytesProxy& manifest)
-        : m_manifest(manifest), m_tokens(JsonTokenIterator::overPackageText(manifest)) {}
+constexpr JsonKeyRow absentWhenEmpty(std::string_view key) {
+    return JsonKeyRow{.key = key, .emptyMark = EmptyMark::MeansAbsent};
+}
 
-    std::optional<PackageRefusal> walk() {
-        visit(FieldForm{"", AddonWord::Object});
-        m_tokens.endDocument();
-        return m_tokens.refusal();
-    }
+SpecimenValue listOf(SpecimenValue item) {
+    return SpecimenValue::holding(SpecimenForm::List, std::move(item));
+}
 
-    usize members() const { return m_members; }
-
-private:
-    void visit(const FieldForm& field) {
-        if (field.form == AddonWord::Object) {
-            visitObject();
-        } else if (field.form == AddonWord::Array) {
-            visitArray(field);
-        } else if (field.form == AddonWord::Integer) {
-            m_tokens.readInteger();
-        } else {
-            m_tokens.readString();
-        }
-    }
-
-    void visitObject() {
-        if (!m_tokens.beginObject()) {
-            return;
-        }
-        while (const std::optional<JsonText> key = m_tokens.nextKey()) {
-            ++m_members;
-            for (const FieldForm& field : kFieldForms) {
-                if (spells(JsonTextIterator(m_manifest, *key), field.key)) {
-                    visit(field);
-                }
-            }
-        }
-    }
-
-    void visitArray(const FieldForm& field) {
-        if (!m_tokens.beginArray()) {
-            return;
-        }
-        while (m_tokens.nextElement()) {
-            visit(FieldForm{field.key, field.element});
-        }
-    }
-
-    CheckedBytesProxy m_manifest;
-    JsonTokenIterator m_tokens;
-    usize m_members = 0;
-};
+SpecimenValue manifestShape() {
+    const SpecimenValue text = SpecimenValue::of(SpecimenForm::String);
+    const SpecimenValue integer = SpecimenValue::of(SpecimenForm::Integer);
+    const SpecimenValue words = SpecimenValue::holding(SpecimenForm::Set, text);
+    const SpecimenValue entry = SpecimenValue::withMembers(
+        {{required("kind"), text}, {required("name"), text}, {required("list"), text}},
+        AddonWord::Provides);
+    const SpecimenValue lent = SpecimenValue::withMembers(
+        {{required("name"), text}, {required("kind"), text}, {required("ref"), text}},
+        AddonWord::Palette);
+    const SpecimenValue setting = SpecimenValue::withMembers({{required("name"), text},
+                                                              {required("scope"), text},
+                                                              {required("type"), text},
+                                                              {optional("label"), text},
+                                                              {optional("min"), integer},
+                                                              {optional("max"), integer},
+                                                              {required("default"), integer}},
+                                                             AddonWord::Settings);
+    return SpecimenValue::withMembers({{required("format"), integer},
+                                       {required("id"), text},
+                                       {required("version"), listOf(integer)},
+                                       {required("api"), integer},
+                                       {optional("draft"), integer},
+                                       {required("title"), text},
+                                       {optional("author"), text},
+                                       {optional("summary"), text},
+                                       {optional("license"), text},
+                                       {absentWhenEmpty("expansions"), words},
+                                       {required("uses"), words},
+                                       {required("provides"), listOf(entry)},
+                                       {absentWhenEmpty("palette"), listOf(lent)},
+                                       {absentWhenEmpty("settings"), listOf(setting)}});
+}
 
 struct JsonVector {
     std::string_view name;
@@ -133,6 +105,20 @@ std::string with(std::string_view sound, std::string_view hostile) {
 
 std::string withVersion(std::string_view number) {
     return with("[1,0,0]", "[" + std::string(number) + ",0,0]");
+}
+
+std::string withSummaryBeforeAuthor() {
+    std::string manifest = with(kAuthor, "");
+    manifest.insert(manifest.find(kSummary) + kSummary.size(), kAuthor);
+    return manifest;
+}
+
+std::string withExpansions(std::string_view list) {
+    return with(R"("uses":)", R"("expansions":)" + std::string(list) + R"(,"uses":)");
+}
+
+std::array<RefusalValue, kMostRefusalValues> keyValue(std::string_view key) {
+    return {RefusalValue::ofText(key)};
 }
 
 std::array<RefusalValue, kMostRefusalValues> byteValue(u8 byte) {
@@ -187,27 +173,35 @@ std::vector<JsonVector> jsonVectors() {
          typeValues("id", AddonWord::String)},
         {"json/wrong-type", with(R"("api":1)", R"("api":"1")"), JsonType, 56,
          typeValues("api", AddonWord::Integer)},
+        {"json/duplicate-key", with(R"("version")", R"("id":"evening-walk","version")"),
+         JsonDuplicateKey, 32, keyValue("id")},
+        {"json/key-order", withSummaryBeforeAuthor(), JsonKeyOrder, 136, keyValue("author")},
+        {"json/set-unsorted", withExpansions(R"(["n64","dc"])"), JsonSetOrder, 201},
+        {"json/empty-optional", withExpansions("[]"), JsonEmptyOptional, 194,
+         keyValue("expansions")},
     };
 }
 
 } // namespace
 
-TEST_CASE("the manifest that the hostile texts are made from is read to its end",
+TEST_CASE("the manifest that the hostile texts are made from is read and written back unchanged",
           "[addons][package]") {
     const test::HostilePackage package =
         test::HostilePackageBuilder().part("addon.json", kEveningWalk).build();
     const test::HostilePackageRecord& record = package.records.at(0);
-    ManifestWalkVisitor walker(
+    CanonicalCopyVisitor visitor(
         CheckedBytesProxy(package.bytes).slice(record.bodyOffset, record.bodyBytes));
     CHECK(kEveningWalk.size() == 447);
-    CHECK(walker.walk() == std::nullopt);
-    CHECK(walker.members() == 26);
+    CHECK(visitor.visit(manifestShape()) == std::nullopt);
+    CHECK(visitor.members() == 26);
+    CHECK(visitor.copy() == kEveningWalk);
 }
 
 TEST_CASE("each hostile text of the strict JSON is refused with its code and its place",
           "[addons][package]") {
     const std::vector<JsonVector> vectors = jsonVectors();
-    REQUIRE(vectors.size() == 23);
+    const SpecimenValue shape = manifestShape();
+    REQUIRE(vectors.size() == 27);
     for (const JsonVector& hostile : vectors) {
         CAPTURE(hostile.name);
         const test::HostilePackage package = test::HostilePackageBuilder()
@@ -219,13 +213,13 @@ TEST_CASE("each hostile text of the strict JSON is refused with its code and its
             CheckedBytesProxy(package.bytes).slice(record.bodyOffset, record.bodyBytes);
 
         test::AllocationLedgerObserver ledger;
-        const std::optional<PackageRefusal> refusal = ManifestWalkVisitor(manifest).walk();
+        const std::optional<PackageRefusal> refusal = CanonicalCopyVisitor(manifest).visit(shape);
         const test::AllocationAccount account = ledger.finish();
 
         CHECK(refusal == PackageRefusal{.code = hostile.code,
                                         .place = hostile.place,
                                         .values = hostile.values});
-        CHECK(ManifestWalkVisitor(manifest).walk() == refusal);
+        CHECK(CanonicalCopyVisitor(manifest).visit(shape) == refusal);
         CHECK(account.totalRequested <= kMostBytesOfARefusal);
     }
 }

@@ -4,6 +4,7 @@
 #include <string>
 #include <string_view>
 
+#include "engine/addons/package/PackageRefusal.h"
 #include "engine/core/Types.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
 
@@ -31,5 +32,6 @@ private:
 bool spells(JsonTextIterator text, std::string_view word);
 bool comesBefore(JsonTextIterator left, JsonTextIterator right);
 void appendCharacters(std::string& out, JsonTextIterator text);
+RefusalValue quotedText(JsonTextIterator text);
 
 } // namespace gdl
