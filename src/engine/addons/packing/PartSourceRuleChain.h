@@ -25,6 +25,7 @@ struct PartSource {
 class PartSourceRuleChain {
 public:
     PartSourceRuleChain(const ProjectFolderListing& listing, std::string_view folderPath);
+    PartSourceRuleChain(ProjectFolderListing&&, std::string_view) = delete;
 
     PartSource sourceOf(const NamedPart& part) const;
 

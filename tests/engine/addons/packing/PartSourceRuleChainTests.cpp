@@ -2,6 +2,7 @@
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -203,4 +204,11 @@ TEST_CASE("a name that a refused entry gives counts as named whatever it looks l
     const std::vector<std::string> parts{"notes.txt", "shared/a b.json", "shared/con.json"};
     CHECK(sources.unnamedFiles(parts).empty());
     CHECK(sources.leftOutFiles(parts).empty());
+}
+
+TEST_CASE("a listing that is given up cannot be searched for parts", "[addons][packing][parts]") {
+    STATIC_CHECK_FALSE(
+        std::is_constructible_v<PartSourceRuleChain, ProjectFolderListing, std::string_view>);
+    STATIC_CHECK(std::is_constructible_v<PartSourceRuleChain, const ProjectFolderListing&,
+                                         std::string_view>);
 }
