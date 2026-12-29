@@ -1,0 +1,9 @@
+add_subdirectory(package)
+
+add_library(engine_addons STATIC
+    AddonCodeFlyweight.h
+    AddonCodeFlyweight.cpp)
+add_library(gdl::engine_addons ALIAS engine_addons)
+target_link_libraries(engine_addons PUBLIC gdl::engine_addon_reader gdl::engine_base)
+gdl_apply_compiler_options(engine_addons)
+set_target_properties(engine_addons PROPERTIES FOLDER "engine")

@@ -681,7 +681,8 @@ add_dependencies(game source_identity)
 find_package(nlohmann_json CONFIG REQUIRED)
 
 find_package(lz4 CONFIG REQUIRED)
-target_link_libraries(game PUBLIC gdl::engine PRIVATE gdl::formats lz4::lz4 nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
+target_link_libraries(game PUBLIC gdl::engine
+    PRIVATE gdl::engine_addons gdl::formats lz4::lz4 nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
 if(GDL_ENABLE_NETPLAY)
     target_link_libraries(game PRIVATE gdl::engine_net)
 endif()

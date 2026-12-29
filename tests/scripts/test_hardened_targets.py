@@ -2,6 +2,7 @@ import pathlib
 import re
 import tempfile
 import unittest
+from typing import Optional
 from unittest import mock
 
 from test_hardened_sources import HARDENED_FOLDERS, OUTSIDE_HEADERS
@@ -112,6 +113,23 @@ def build_findings(root: pathlib.Path) -> list[str]:
 
 FOLDER = "src/engine/io/checked"
 TARGET = HARDENED_FOLDERS[FOLDER]
+READER_FOLDER = "src/engine/addons/package"
+READER_TARGET = HARDENED_FOLDERS[READER_FOLDER]
+
+
+def sound_folder(folder: str, target: str, library: str, name: str) -> dict[str, str]:
+    return {
+        f"{folder}/CMakeLists.txt": (f"add_library({target} STATIC\n    {name}.h\n    {name}.cpp)\n"
+                                     f"add_library(gdl::{target} ALIAS {target})\n"
+                                     f"target_link_libraries({target} PUBLIC {library})\n"
+                                     f"gdl_apply_compiler_options({target})\n"
+                                     f"gdl_harden_target({target})\n"),
+        f"{folder}/.clang-tidy": "---\n",
+        f"{folder}/{name}.h": "#pragma once\n",
+        f"{folder}/{name}.cpp": f"{CHECKED_LIBRARY} // IWYU pragma: keep\n",
+    }
+
+
 TREE = {
     "CMakeLists.txt": 'option(GDL_HARDEN_ALL "Build every target checked" OFF)\n',
     HARDENING_MODULE: ("function(gdl_harden_target target)\n"
@@ -122,25 +140,19 @@ TREE = {
                        "endfunction()\n"),
     "src/engine/CMakeLists.txt": "add_subdirectory(io/checked)\n",
     "tests/AddonTests.cmake": "set(GDL_ADDON_READER_TESTS ViewTests.cpp)\n",
-    f"{FOLDER}/CMakeLists.txt": (f"add_library({TARGET} STATIC\n    View.h\n    View.cpp)\n"
-                                 f"add_library(gdl::{TARGET} ALIAS {TARGET})\n"
-                                 f"target_link_libraries({TARGET} PUBLIC {BASE_LIBRARY})\n"
-                                 f"gdl_apply_compiler_options({TARGET})\n"
-                                 f"gdl_harden_target({TARGET})\n"),
-    f"{FOLDER}/.clang-tidy": "---\n",
-    f"{FOLDER}/View.h": "#pragma once\n",
-    f"{FOLDER}/View.cpp": f"{CHECKED_LIBRARY} // IWYU pragma: keep\n",
+    **sound_folder(FOLDER, TARGET, BASE_LIBRARY, "View"),
 }
 
 
 class HardenedTargetTests(unittest.TestCase):
-    def findings_with(self, changes: dict[str, str]) -> list[str]:
+    def findings_with(self, changes: dict[str, str],
+                      second: Optional[dict[str, str]] = None) -> list[str]:
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             for name, text in {**TREE, **changes}.items():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text, encoding="utf-8")
-            with mock.patch.dict(HARDENED_FOLDERS, {FOLDER: TARGET}, clear=True):
+            with mock.patch.dict(HARDENED_FOLDERS, {FOLDER: TARGET, **(second or {})}, clear=True):
                 return build_findings(root)
 
     def findings_after(self, name: str, before: str, after: str) -> list[str]:
@@ -218,6 +230,21 @@ class HardenedTargetTests(unittest.TestCase):
     def test_only_a_target_that_calls_an_outside_function_links_the_base_library(self):
         with mock.patch.dict(OUTSIDE_HEADERS, clear=True):
             self.assertEqual(self.findings_with({}), [f"{TARGET} links {BASE_LIBRARY}"])
+
+    def test_a_second_hardened_folder_is_held_beside_the_first(self):
+        second = {READER_FOLDER: READER_TARGET}
+        reader = sound_folder(READER_FOLDER, READER_TARGET, f"gdl::{TARGET}", "Word")
+        self.assertEqual(self.findings_with(reader, second), [])
+        self.assertEqual(self.findings_with({**reader, f"{READER_FOLDER}/Loose.h": ""}, second),
+                         [f"{READER_FOLDER}/Loose.h is not built"])
+        self.assertEqual(self.findings_with(
+            sound_folder(READER_FOLDER, READER_TARGET, BASE_LIBRARY, "Word"), second),
+                         [f"{READER_TARGET} links {BASE_LIBRARY}"])
+
+    def test_the_library_around_the_readers_stays_apart_from_the_engine(self):
+        links = words_of("\n".join(build_files(ROOT).values()), "target_link_libraries",
+                         "engine_addons")
+        self.assertEqual(links, ["PUBLIC", f"gdl::{READER_TARGET}", BASE_LIBRARY])
 
     def test_no_other_build_file_changes_the_checked_mode(self):
         for macro in ("_MSVC_STL_HARDENING", "_MSVC_STL_HARDENING_SPAN", "_ITERATOR_DEBUG_LEVEL",

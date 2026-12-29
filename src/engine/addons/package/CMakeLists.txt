@@ -1,0 +1,9 @@
+add_library(engine_addon_reader STATIC
+    AddonCode.h
+    NearestWordVisitor.h
+    NearestWordVisitor.cpp)
+add_library(gdl::engine_addon_reader ALIAS engine_addon_reader)
+target_link_libraries(engine_addon_reader PUBLIC gdl::engine_checked_io)
+gdl_apply_compiler_options(engine_addon_reader)
+gdl_harden_target(engine_addon_reader)
+set_target_properties(engine_addon_reader PROPERTIES FOLDER "engine")

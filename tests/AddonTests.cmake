@@ -9,8 +9,10 @@ set(GDL_ADDON_TESTS
     game/scenes/SyntheticStageBuilderTests.cpp)
 target_sources(tests PRIVATE ${GDL_ADDON_TESTS})
 set(GDL_ADDON_READER_TESTS
+    engine/addons/AddonCodeFlyweightTests.cpp
     engine/addons/package/HostilePackageBuilder.cpp
     engine/addons/package/HostilePackageBuilderTests.cpp
+    engine/addons/package/NearestWordVisitorTests.cpp
     engine/addons/package/PlainIdentityBuilder.cpp
     engine/addons/package/PlainIdentityBuilderTests.cpp
     engine/io/checked/BoundedBufferFactoryTests.cpp

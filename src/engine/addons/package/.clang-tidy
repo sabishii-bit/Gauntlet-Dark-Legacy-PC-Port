@@ -1,0 +1,22 @@
+---
+InheritParentConfig: true
+Checks: >
+  bugprone-unchecked-optional-access,
+  cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  cppcoreguidelines-pro-bounds-constant-array-index,
+  cppcoreguidelines-pro-type-union-access,
+  misc-no-recursion
+WarningsAsErrors: >
+  bugprone-implicit-widening-of-multiplication-result,
+  bugprone-narrowing-conversions,
+  cppcoreguidelines-avoid-c-arrays,
+  cppcoreguidelines-narrowing-conversions,
+  cppcoreguidelines-pro-bounds-array-to-pointer-decay,
+  cppcoreguidelines-pro-bounds-constant-array-index,
+  cppcoreguidelines-pro-bounds-pointer-arithmetic,
+  cppcoreguidelines-pro-type-const-cast,
+  cppcoreguidelines-pro-type-cstyle-cast,
+  cppcoreguidelines-pro-type-reinterpret-cast,
+  cppcoreguidelines-pro-type-union-access,
+  cppcoreguidelines-pro-type-vararg,
+  misc-no-recursion
