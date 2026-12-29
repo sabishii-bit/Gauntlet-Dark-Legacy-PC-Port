@@ -252,7 +252,8 @@ TEST_CASE("the fields of one record differ in their keys", "[addons][package]") 
     CHECK_FALSE(areFieldsTaken(std::array{recordOf("outer", middle)}));
 }
 
-TEST_CASE("no field is older than its kind", "[addons][package]") {
+TEST_CASE("a field's level is neither below its kind's first nor above the build's highest",
+          "[addons][package]") {
     const std::span<const KindLevel> fromTheSecond = std::span(kEveryLevel).last(2);
     const auto fieldOfLevel = [](u16 level) {
         KindField field = plainField("lit");
@@ -263,12 +264,17 @@ TEST_CASE("no field is older than its kind", "[addons][package]") {
     CHECK(areFieldsTaken(fieldOfLevel(3), fromTheSecond));
     CHECK_FALSE(areFieldsTaken(fieldOfLevel(1), fromTheSecond));
     CHECK_FALSE(areFieldsTaken(fieldOfLevel(0)));
+    CHECK_FALSE(areFieldsTaken(fieldOfLevel(4)));
 
     const std::array older = fieldOfLevel(1);
     const KindFieldList nested{older};
     KindField outer = recordOf("outer", nested);
     outer.firstLevel = 2;
     CHECK_FALSE(areFieldsTaken(std::array{outer}, fromTheSecond));
+
+    const std::array newer = fieldOfLevel(4);
+    const KindFieldList beyond{newer};
+    CHECK_FALSE(areFieldsTaken(std::array{recordOf("outer", beyond)}));
 }
 
 TEST_CASE("a closed kind has a number and a name but no level and no field", "[addons][package]") {

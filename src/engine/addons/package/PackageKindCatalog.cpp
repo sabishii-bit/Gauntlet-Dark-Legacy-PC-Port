@@ -62,15 +62,16 @@ bool hasRepeatedKey(std::span<const KindField> fields) {
     return repeated;
 }
 
-FieldSurvey survey(std::span<const KindField> fields, u16 first) {
+FieldSurvey survey(const PackageKind& kind, u16 highest) {
+    const u16 first = firstLevel(kind.levels, highest);
     FieldSurvey result;
-    std::vector<std::span<const KindField>> lists{fields};
+    std::vector<std::span<const KindField>> lists{kind.fields};
     for (usize index = 0; index < lists.size(); ++index) {
         const std::span<const KindField> list = lists.at(index);
         result.sound = result.sound && !hasRepeatedKey(list);
         for (const KindField& field : list) {
-            result.sound =
-                result.sound && field.firstLevel >= first && isMarkedAsItsFormAsks(field);
+            result.sound = result.sound && field.firstLevel >= first &&
+                           field.firstLevel <= highest && isMarkedAsItsFormAsks(field);
             result.holdsDefinition = result.holdsDefinition || (field.form == KindFieldForm::Part &&
                                                                 field.role == PartRole::Definition);
             lists.push_back(field.nested.rows);
@@ -80,7 +81,7 @@ FieldSurvey survey(std::span<const KindField> fields, u16 first) {
 }
 
 bool isSoundOpenRow(const PackageKind& kind, u16 highest) {
-    const FieldSurvey fields = survey(kind.fields, firstLevel(kind.levels, highest));
+    const FieldSurvey fields = survey(kind, highest);
     bool numbered = true;
     for (const KindLevel& row : kind.levels) {
         numbered = numbered && (row.schema != 0) == fields.holdsDefinition;
