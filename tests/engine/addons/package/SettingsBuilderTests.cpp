@@ -140,6 +140,18 @@ TEST_CASE("each scope and each type of a setting has the word that the reader ta
     CHECK_THROWS_AS(SettingsBuilder::wordOf(static_cast<SettingType>(9)), CheckedAccessError);
 }
 
+TEST_CASE("each type and scope of a setting is taken at every level, so each is of the first",
+          "[addons][package]") {
+    for (const SettingTypeRow& row : SettingsBuilder::types()) {
+        CAPTURE(row.word);
+        CHECK(row.firstLevel == 1);
+    }
+    for (const SettingScopeRow& row : SettingsBuilder::scopes()) {
+        CAPTURE(row.word);
+        CHECK(row.firstLevel == 1);
+    }
+}
+
 TEST_CASE("a boolean setting starts true or false", "[addons][package]") {
     const ManifestReading off =
         BuiltManifestFacade::read(settingOf("boolean", R"(,"default":false)"));

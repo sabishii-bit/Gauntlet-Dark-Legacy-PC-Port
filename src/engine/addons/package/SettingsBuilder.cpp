@@ -18,26 +18,18 @@ constexpr std::array kBooleanNeeds{SettingKey::Initial};
 constexpr std::array kIntegerNeeds{SettingKey::Low, SettingKey::High, SettingKey::Initial};
 constexpr std::array kChoiceNeeds{SettingKey::Choices, SettingKey::Initial};
 
-struct SettingTypeRow {
-    std::string_view word;
-    SettingType type = SettingType::Boolean;
-    std::span<const SettingKey> needs;
-};
-
 constexpr std::array kTypes{
-    SettingTypeRow{.word = "boolean", .type = SettingType::Boolean, .needs = kBooleanNeeds},
-    SettingTypeRow{.word = "integer", .type = SettingType::Integer, .needs = kIntegerNeeds},
-    SettingTypeRow{.word = "choice", .type = SettingType::Choice, .needs = kChoiceNeeds},
-};
-
-struct SettingScopeRow {
-    std::string_view word;
-    SettingScope scope = SettingScope::Room;
+    SettingTypeRow{
+        .word = "boolean", .type = SettingType::Boolean, .firstLevel = 1, .needs = kBooleanNeeds},
+    SettingTypeRow{
+        .word = "integer", .type = SettingType::Integer, .firstLevel = 1, .needs = kIntegerNeeds},
+    SettingTypeRow{
+        .word = "choice", .type = SettingType::Choice, .firstLevel = 1, .needs = kChoiceNeeds},
 };
 
 constexpr std::array kScopes{
-    SettingScopeRow{.word = "room", .scope = SettingScope::Room},
-    SettingScopeRow{.word = "player", .scope = SettingScope::Player},
+    SettingScopeRow{.word = "room", .scope = SettingScope::Room, .firstLevel = 1},
+    SettingScopeRow{.word = "player", .scope = SettingScope::Player, .firstLevel = 1},
 };
 
 usize placeOf(SettingKey key) {
@@ -55,6 +47,14 @@ bool belongsTo(SettingKey key, std::span<const SettingKey> needs) {
 } // namespace
 
 SettingsBuilder::SettingsBuilder(const CheckedBytesProxy& text) noexcept : m_text(text) {}
+
+std::span<const SettingTypeRow> SettingsBuilder::types() noexcept {
+    return kTypes;
+}
+
+std::span<const SettingScopeRow> SettingsBuilder::scopes() noexcept {
+    return kScopes;
+}
 
 std::string_view SettingsBuilder::wordOf(SettingScope scope) {
     for (const SettingScopeRow& row : kScopes) {

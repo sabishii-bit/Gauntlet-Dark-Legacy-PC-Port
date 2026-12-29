@@ -9,10 +9,25 @@
 
 namespace gdl::test {
 
+namespace {
+
+std::string spelled(std::span<const SettingKey> keys) {
+    std::string text;
+    for (const SettingKey key : keys) {
+        text += text.empty() ? "" : ",";
+        text += ManifestKeyFlyweight::spelling(key);
+    }
+    return text;
+}
+
+} // namespace
+
 LevelTables LevelTables::of(const PackageKindCatalog& catalog) {
     return {.records = {ManifestKeyFlyweight::manifestRecord(), ManifestKeyFlyweight::gameRecord(),
                         ManifestKeyFlyweight::entryRecord(), ManifestKeyFlyweight::paletteRecord(),
                         ManifestKeyFlyweight::settingRecord()},
+            .settingTypes = SettingsBuilder::types(),
+            .settingScopes = SettingsBuilder::scopes(),
             .modules = ManifestKeyFlyweight::modules(),
             .roles = catalog.roles(),
             .paletteKinds = catalog.paletteKinds(),
@@ -30,6 +45,17 @@ std::string LevelTableDigestVisitor::visit(const LevelTables& tables) const {
                                     KindTablePinVisitor::spelling(row.emptyMark),
                                     row.isMap ? " map" : "");
             }
+        }
+    }
+    for (const SettingTypeRow& row : tables.settingTypes) {
+        if (row.firstLevel <= m_level) {
+            text += std::format("setting-type {} since={} needs={}\n", row.word, row.firstLevel,
+                                spelled(row.needs));
+        }
+    }
+    for (const SettingScopeRow& row : tables.settingScopes) {
+        if (row.firstLevel <= m_level) {
+            text += std::format("setting-scope {} since={}\n", row.word, row.firstLevel);
         }
     }
     KindTablePinVisitor kinds(m_level);

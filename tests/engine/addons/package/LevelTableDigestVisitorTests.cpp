@@ -11,6 +11,8 @@
 #include "engine/addons/package/ManifestKeyFlyweight.h"
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageKindCatalog.h"
+#include "engine/addons/package/PackageManifest.h"
+#include "engine/addons/package/SettingsBuilder.h"
 #include "engine/addons/package/SourceMemberIterator.h"
 #include "engine/io/File.h"
 
@@ -29,6 +31,16 @@ constexpr std::array kHeadRows{
     JsonKeyRow{.key = "later", .firstLevel = 2, .emptyMark = EmptyMark::IsRefused, .isMap = true},
 };
 constexpr std::array kGameRows{JsonKeyRow{.key = "min", .required = true, .firstLevel = 1}};
+constexpr std::array kNumberNeeds{SettingKey::Low, SettingKey::Initial};
+constexpr std::array kSettingTypes{
+    SettingTypeRow{
+        .word = "number", .type = SettingType::Integer, .firstLevel = 1, .needs = kNumberNeeds},
+    SettingTypeRow{.word = "flag", .firstLevel = 2, .needs = {}},
+};
+constexpr std::array kSettingScopes{
+    SettingScopeRow{.word = "seat", .firstLevel = 1},
+    SettingScopeRow{.word = "party", .scope = SettingScope::Player, .firstLevel = 2},
+};
 constexpr std::array kModules{ApiModuleRow{.name = "clock", .firstLevel = 1},
                               ApiModuleRow{.name = "stage", .firstLevel = 2}};
 constexpr std::array kRoles{PartRoleRow{.suffix = ".json", .firstLevel = 1, .cap = 9}};
@@ -39,6 +51,8 @@ constexpr std::array kKinds{PackageKind{.name = "look", .number = 7, .levels = k
 LevelTables plainTables() {
     return {.records = {JsonRecordShape{.rows = kHeadRows},
                         JsonRecordShape{.rows = kGameRows, .record = AddonWord::Game}},
+            .settingTypes = kSettingTypes,
+            .settingScopes = kSettingScopes,
             .modules = kModules,
             .roles = kRoles,
             .paletteKinds = kPaletteKinds,
@@ -57,6 +71,8 @@ TEST_CASE("the tables of a level are one text with a line for each row", "[addon
           "key manifest/id required since=1 empty=not-optional\n"
           "key manifest/list optional since=1 empty=means-absent\n"
           "key game/min required since=1 empty=not-optional\n"
+          "setting-type number since=1 needs=min,default\n"
+          "setting-scope seat since=1\n"
           "kind look number=7 since=1 class=local site=presentation save=none sources= schema=0\n"
           "role definition since=1 suffix=.json\n"
           "palette-kind beast since=1 scopes= lender=optional\n"
@@ -67,6 +83,10 @@ TEST_CASE("the tables of a level are one text with a line for each row", "[addon
           "key manifest/list optional since=1 empty=means-absent\n"
           "key manifest/later optional since=2 empty=is-refused map\n"
           "key game/min required since=1 empty=not-optional\n"
+          "setting-type number since=1 needs=min,default\n"
+          "setting-type flag since=2 needs=\n"
+          "setting-scope seat since=1\n"
+          "setting-scope party since=2\n"
           "kind look number=7 since=1 class=local site=presentation save=none sources= schema=0\n"
           "role definition since=1 suffix=.json\n"
           "palette-kind beast since=1 scopes= lender=optional\n"

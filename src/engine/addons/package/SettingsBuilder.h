@@ -15,9 +15,25 @@
 
 namespace gdl {
 
+struct SettingTypeRow {
+    std::string_view word;
+    SettingType type = SettingType::Boolean;
+    u16 firstLevel = 0;
+    std::span<const SettingKey> needs;
+};
+
+struct SettingScopeRow {
+    std::string_view word;
+    SettingScope scope = SettingScope::Room;
+    u16 firstLevel = 0;
+};
+
 class SettingsBuilder {
 public:
     explicit SettingsBuilder(const CheckedBytesProxy& text) noexcept;
+
+    static std::span<const SettingTypeRow> types() noexcept;
+    static std::span<const SettingScopeRow> scopes() noexcept;
 
     static std::string_view wordOf(SettingScope scope);
     static std::string_view wordOf(SettingType type);
