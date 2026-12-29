@@ -13,7 +13,11 @@ add_library(engine_addons STATIC
     PackageFileAdapter.h
     PackageFileAdapter.cpp
     PackageMemoryAdapter.h
-    PackageMemoryAdapter.cpp)
+    PackageMemoryAdapter.cpp
+    packing/PartSourceRuleChain.h
+    packing/PartSourceRuleChain.cpp
+    packing/ProjectFolderIterator.h
+    packing/ProjectFolderIterator.cpp)
 add_library(gdl::engine_addons ALIAS engine_addons)
 target_link_libraries(engine_addons PUBLIC gdl::engine_addon_reader gdl::engine_base)
 gdl_apply_compiler_options(engine_addons)

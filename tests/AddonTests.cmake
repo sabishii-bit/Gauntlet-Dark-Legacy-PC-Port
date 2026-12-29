@@ -53,6 +53,11 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/SpecimenCatalogFactory.cpp
     engine/addons/package/SpecimenCatalogFactoryTests.cpp
     engine/addons/package/StrictJsonCorpusTests.cpp
+    engine/addons/packing/FolderCorpusTests.cpp
+    engine/addons/packing/HostileFolderBuilder.cpp
+    engine/addons/packing/HostileFolderBuilderTests.cpp
+    engine/addons/packing/PartSourceRuleChainTests.cpp
+    engine/addons/packing/ProjectFolderIteratorTests.cpp
     engine/io/checked/BoundedBufferFactoryTests.cpp
     engine/io/checked/CheckedAccessErrorTests.cpp
     engine/io/checked/CheckedBytesProxyTests.cpp

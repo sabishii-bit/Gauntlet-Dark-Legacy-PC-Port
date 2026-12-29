@@ -58,6 +58,12 @@ TEST_CASE("a path keeps its capitals, its colon and its separators", "[addons][n
               u8"my walks/soir\u00E9e 100%.gwad")) == "my%20walks/soir%C3%A9e%20100%25.gwad");
 }
 
+TEST_CASE("a path's own bytes are given as UTF-8 without an escape", "[addons][names]") {
+    CHECK(FileNameTextAdapter::utf8Of(std::filesystem::path(u8"my walks/soir\u00E9e 100%.gwad")) ==
+          "my walks/soir\xC3\xA9"
+          "e 100%.gwad");
+}
+
 TEST_CASE("16-bit units become UTF-8 before they are escaped", "[addons][names]") {
     CHECK(FileNameTextAdapter::fromUtf16(u"walk me%.gwad") == "walk%20me%25.gwad");
     CHECK(fromUnits({0x007F}) == "%7F");
@@ -90,9 +96,12 @@ TEST_CASE("a unit without its other half becomes the replacement character", "[a
 TEST_CASE("a path with a unit that has no UTF-8 form is still written", "[addons][names]") {
     const std::wstring name{L'a', static_cast<wchar_t>(0xD800), L'b'};
     CHECK(FileNameTextAdapter::fromPath(std::filesystem::path(name)) == "a%EF%BF%BDb");
+    CHECK(FileNameTextAdapter::utf8Of(std::filesystem::path(name)) == "a\xEF\xBF\xBD"
+                                                                      "b");
 }
 #else
 TEST_CASE("a path with bytes that are not UTF-8 is written byte for byte", "[addons][names]") {
     CHECK(FileNameTextAdapter::fromPath(std::filesystem::path("a\xFF\nb")) == "a%FF%0Ab");
+    CHECK(FileNameTextAdapter::utf8Of(std::filesystem::path("a\xFF\nb")) == "a\xFF\nb");
 }
 #endif

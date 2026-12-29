@@ -65,15 +65,30 @@ void appendUtf8(std::string& bytes, u32 character) {
     appendFollowers(bytes, character, followers);
 }
 
+std::string utf8FromUtf16(std::u16string_view units) {
+    std::string bytes;
+    for (usize place = 0; place < units.size(); ++place) {
+        const u32 unit = units.at(place);
+        if (!isHighSurrogate(unit) && !isLowSurrogate(unit)) {
+            appendUtf8(bytes, unit);
+            continue;
+        }
+        const u32 next = place + 1 < units.size() ? units.at(place + 1) : 0;
+        if (!isHighSurrogate(unit) || !isLowSurrogate(next)) {
+            appendUtf8(bytes, kReplacement);
+            continue;
+        }
+        appendUtf8(bytes, kFirstOfPairs + ((unit - kFirstHighSurrogate) << kSurrogateBits) +
+                              (next - kFirstLowSurrogate));
+        ++place;
+    }
+    return bytes;
+}
+
 } // namespace
 
 std::string FileNameTextAdapter::fromPath(const std::filesystem::path& path) {
-#ifdef _WIN32
-    const std::wstring& name = path.native();
-    return fromUtf16(std::u16string(name.begin(), name.end()));
-#else
-    return fromBytes(path.native());
-#endif
+    return fromBytes(utf8Of(path));
 }
 
 std::string FileNameTextAdapter::fromBytes(std::string_view bytes) {
@@ -92,23 +107,16 @@ std::string FileNameTextAdapter::fromBytes(std::string_view bytes) {
 }
 
 std::string FileNameTextAdapter::fromUtf16(std::u16string_view units) {
-    std::string bytes;
-    for (usize place = 0; place < units.size(); ++place) {
-        const u32 unit = units.at(place);
-        if (!isHighSurrogate(unit) && !isLowSurrogate(unit)) {
-            appendUtf8(bytes, unit);
-            continue;
-        }
-        const u32 next = place + 1 < units.size() ? units.at(place + 1) : 0;
-        if (!isHighSurrogate(unit) || !isLowSurrogate(next)) {
-            appendUtf8(bytes, kReplacement);
-            continue;
-        }
-        appendUtf8(bytes, kFirstOfPairs + ((unit - kFirstHighSurrogate) << kSurrogateBits) +
-                              (next - kFirstLowSurrogate));
-        ++place;
-    }
-    return fromBytes(bytes);
+    return fromBytes(utf8FromUtf16(units));
+}
+
+std::string FileNameTextAdapter::utf8Of(const std::filesystem::path& path) {
+#ifdef _WIN32
+    const std::wstring& name = path.native();
+    return utf8FromUtf16(std::u16string(name.begin(), name.end()));
+#else
+    return path.native();
+#endif
 }
 
 } // namespace gdl
