@@ -15,20 +15,28 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/FindingListBuilderTests.cpp
     engine/addons/FindingPlaceAdapterTests.cpp
     engine/addons/FindingTests.cpp
+    engine/addons/package/BuiltStagesFacade.cpp
+    engine/addons/package/ContainerCorpusTests.cpp
     engine/addons/package/HostilePackageBuilder.cpp
     engine/addons/package/HostilePackageBuilderTests.cpp
     engine/addons/package/NameRuleChainTests.cpp
     engine/addons/package/NearestWordVisitorTests.cpp
     engine/addons/package/PackageFactsBuilderTests.cpp
+    engine/addons/package/PackageHeaderBuilderTests.cpp
     engine/addons/package/PackageIdentityBuilderTests.cpp
     engine/addons/package/PackageIdentityTests.cpp
     engine/addons/package/PackageKindCatalogTests.cpp
     engine/addons/package/PackageLimitsTests.cpp
+    engine/addons/package/PackagePartTableTests.cpp
     engine/addons/package/PackageRefusalTests.cpp
     engine/addons/package/PackageTextAdapterTests.cpp
+    engine/addons/package/PartIndexBuilderTests.cpp
+    engine/addons/package/PartNameCorpusTests.cpp
     engine/addons/package/PlainIdentityBuilder.cpp
     engine/addons/package/PlainIdentityBuilderTests.cpp
     engine/addons/package/RefusalObserverTests.cpp
+    engine/addons/package/RefusalVectorVisitor.cpp
+    engine/addons/package/RefusalVectorVisitorTests.cpp
     engine/addons/package/SpecimenCatalogFactory.cpp
     engine/addons/package/SpecimenCatalogFactoryTests.cpp
     engine/io/checked/BoundedBufferFactoryTests.cpp

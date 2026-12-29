@@ -22,6 +22,8 @@ struct RefusalValue {
     AddonWord word = AddonWord::End;
     std::string text{kNoText};
 
+    static RefusalValue ofInteger(u64 value);
+
     bool operator==(const RefusalValue& other) const = default;
 };
 

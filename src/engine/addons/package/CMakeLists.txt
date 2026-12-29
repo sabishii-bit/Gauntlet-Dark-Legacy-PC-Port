@@ -6,6 +6,8 @@ add_library(engine_addon_reader STATIC
     NearestWordVisitor.cpp
     PackageFactsBuilder.h
     PackageFactsBuilder.cpp
+    PackageHeaderBuilder.h
+    PackageHeaderBuilder.cpp
     PackageIdentity.h
     PackageIdentityBuilder.h
     PackageIdentityBuilder.cpp
@@ -13,9 +15,14 @@ add_library(engine_addon_reader STATIC
     PackageKindCatalog.h
     PackageKindCatalog.cpp
     PackageLimits.h
+    PackagePartTable.h
+    PackagePartTable.cpp
     PackageRefusal.h
+    PackageRefusal.cpp
     PackageTextAdapter.h
     PackageTextAdapter.cpp
+    PartIndexBuilder.h
+    PartIndexBuilder.cpp
     RefusalObserver.h
     RefusalObserver.cpp)
 add_library(gdl::engine_addon_reader ALIAS engine_addon_reader)

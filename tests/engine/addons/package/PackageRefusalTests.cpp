@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <limits>
 #include <optional>
 #include <string>
 #include <type_traits>
@@ -58,6 +59,20 @@ TEST_CASE("two refusals are equal only when every member is", "[addons][package]
     CHECK(differsWith([](PackageRefusal& other) { other.values.at(3).word = AddonWord::Plus; }));
     CHECK(differsWith(
         [](PackageRefusal& other) { other.values.at(3).form = RefusalValueForm::Integer; }));
+}
+
+TEST_CASE("an integer value that its field cannot hold is held at the greatest it can",
+          "[addons][package]") {
+    constexpr s64 kMost = std::numeric_limits<s64>::max();
+    const auto integer = [](s64 value) {
+        return RefusalValue{.form = RefusalValueForm::Integer, .integer = value};
+    };
+    CHECK(RefusalValue::ofInteger(0) == integer(0));
+    CHECK(RefusalValue::ofInteger(4'294'967'296) == integer(4'294'967'296));
+    CHECK(RefusalValue::ofInteger(static_cast<u64>(kMost) - 1) == integer(kMost - 1));
+    CHECK(RefusalValue::ofInteger(static_cast<u64>(kMost)) == integer(kMost));
+    CHECK(RefusalValue::ofInteger(static_cast<u64>(kMost) + 1) == integer(kMost));
+    CHECK(RefusalValue::ofInteger(std::numeric_limits<u64>::max()) == integer(kMost));
 }
 
 TEST_CASE("a refusal has room for the values of every error and no more", "[addons][package]") {
