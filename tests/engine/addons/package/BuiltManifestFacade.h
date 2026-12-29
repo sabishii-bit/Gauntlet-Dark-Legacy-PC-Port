@@ -5,12 +5,14 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <vector>
 
 #include "engine/addons/package/JsonTextIterator.h"
+#include "engine/addons/package/KindCheckStrategy.h"
 #include "engine/addons/package/ManifestKeyFlyweight.h"
 #include "engine/addons/package/PackageKind.h"
+#include "engine/addons/package/PackageKindCatalog.h"
 #include "engine/addons/package/PackageManifest.h"
+#include "engine/addons/package/PackagePartTable.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/core/Types.h"
 
@@ -29,6 +31,7 @@ inline constexpr std::array kPaletteKinds{
         .name = "object", .firstLevel = 1, .scopes = kObjectScopes, .lender = LenderRule::Required},
 };
 inline constexpr VersionNumbers kGameUnderTest{1, 2, 0};
+inline const NoKindChecks kNoKindChecks;
 
 struct ManifestTables {
     u16 headerFormat = 1;
@@ -37,19 +40,25 @@ struct ManifestTables {
     std::span<const ApiModuleRow> modules = ManifestKeyFlyweight::modules();
     std::span<const std::string_view> expansions = kExpansionWords;
     std::span<const PaletteKindRow> paletteKinds = kPaletteKinds;
+    std::optional<PackageKindCatalog> kinds = std::nullopt;
+    const KindCheckStrategy& checks = kNoKindChecks;
 };
 
 struct ManifestReading {
     PackageManifest manifest;
     std::optional<PackageRefusal> refusal;
-    std::vector<ManifestKey> unread;
 
     std::string characters(const std::optional<JsonText>& text) const;
 };
 
 class BuiltManifestFacade {
 public:
+    static PackageKindCatalog walkKinds(const ManifestTables& tables = {});
+    static PackagePartTable walkParts();
+
     static ManifestReading read(std::string_view manifest, const ManifestTables& tables = {});
+    static ManifestReading read(std::string_view manifest, const ManifestTables& tables,
+                                const PackagePartTable& parts);
     static std::optional<PackageRefusal> refusalOf(std::span<const u8> package,
                                                    const ManifestTables& tables = {});
 };

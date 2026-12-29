@@ -38,7 +38,11 @@ void PaletteBuilder::build(JsonShapeDecorator& shape, PackageManifest& manifest)
     const usize opening = shape.place();
     while (shape.nextElement()) {
         if (manifest.paletteCount == manifest.palette.size()) {
-            refuseCount(shape, ManifestKey::Palette, opening, manifest.palette.size());
+            refuseCount(shape,
+                        CountFault{.list = ManifestKeyFlyweight::spelling(ManifestKey::Palette),
+                                   .opening = opening,
+                                   .found = manifest.paletteCount + 1,
+                                   .most = manifest.palette.size()});
             return;
         }
         const PaletteEntry entry = readEntry(shape, manifest);

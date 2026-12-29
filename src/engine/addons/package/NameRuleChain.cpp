@@ -6,7 +6,6 @@ namespace gdl {
 
 namespace {
 
-constexpr std::string_view kManifestName = "addon.json";
 constexpr std::string_view kLocalFolder = "local/";
 constexpr std::string_view kSharedFolder = "shared/";
 
@@ -91,7 +90,7 @@ std::optional<PartNameFault> firstPartNameFault(const CheckedBytesProxy& name) {
     if (const std::optional<PartNameFault> fault = spellingFault(name)) {
         return fault;
     }
-    if (!equals(name, kManifestName)) {
+    if (!equals(name, kManifestPartName)) {
         return PartNameFault{.code = AddonCode::IndexFirst};
     }
     return std::nullopt;

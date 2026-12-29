@@ -10,6 +10,8 @@
 
 namespace gdl {
 
+inline constexpr std::string_view kManifestPartName = "addon.json";
+
 enum class PartFolder : u8 { Local, Shared };
 
 struct PartNameFault {

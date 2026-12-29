@@ -1,5 +1,6 @@
 #include <array>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -591,6 +592,44 @@ TEST_CASE("a record's table has room for thirty-two rows", "[addons][package]") 
     CHECK(refusalOfRecord(text, JsonRecordShape{.rows = rows}) == std::nullopt);
     rows.push_back(JsonKeyRow{.key = "zz"});
     CHECK_THROWS_AS(refusalOfRecord(text, JsonRecordShape{.rows = rows}), CheckedAccessError);
+}
+
+TEST_CASE("a record takes the longer table that its first member asks for", "[addons][package]") {
+    constexpr JsonRecordShape kShort{.rows = std::span(kRows).first(1),
+                                     .record = AddonWord::Provides};
+    const auto refusalOfExtended = [kShort](std::string_view text) {
+        ShapedText document(text);
+        JsonShapeDecorator& shape = document.shape();
+        shape.declareLevel(1);
+        shape.beginRecord(kShort);
+        while (const std::optional<usize> member = shape.nextMember()) {
+            shape.readInteger();
+            if (*member == 0) {
+                shape.extendRecord(kRows);
+            }
+        }
+        shape.endDocument();
+        return shape.refusal();
+    };
+    CHECK(refusalOfExtended(R"({"api":1,"title":2,"uses":3})") == std::nullopt);
+    CHECK(refusalOfExtended(R"({"api":1})") == missing(8, "uses", AddonWord::Provides));
+    CHECK(refusalOfExtended(R"({"api":1,"uses":2,"title":3})") ==
+          keyFault(AddonCode::JsonKeyOrder, 18, "title"));
+    CHECK(refusalOfExtended(R"({"title":1})") ==
+          unknown(1, "title", RefusalValue{}, AddonWord::Provides));
+}
+
+TEST_CASE("the table of a record is replaced by a longer one only", "[addons][package]") {
+    ShapedText document(R"({"api":1})");
+    JsonShapeDecorator& shape = document.shape();
+    shape.beginRecord(kManifest);
+    CHECK_THROWS_AS(shape.extendRecord(std::span(kRows).first(4)), CheckedAccessError);
+    const std::vector<JsonKeyRow> tooLong(JsonShapeDecorator::kMostRows + 1);
+    CHECK_THROWS_AS(shape.extendRecord(tooLong), CheckedAccessError);
+
+    ShapedText map("{}");
+    REQUIRE(map.shape().beginMap(kMostKeys));
+    CHECK_THROWS_AS(map.shape().extendRecord(kRows), CheckedAccessError);
 }
 
 TEST_CASE("the keys of a record are judged without asking for memory", "[addons][package]") {

@@ -66,7 +66,11 @@ void SettingsBuilder::build(JsonShapeDecorator& shape, PackageManifest& manifest
     const usize opening = shape.place();
     while (shape.nextElement()) {
         if (manifest.settingCount == manifest.settings.size()) {
-            refuseCount(shape, ManifestKey::Settings, opening, manifest.settings.size());
+            refuseCount(shape,
+                        CountFault{.list = ManifestKeyFlyweight::spelling(ManifestKey::Settings),
+                                   .opening = opening,
+                                   .found = manifest.settingCount + 1,
+                                   .most = manifest.settings.size()});
             return;
         }
         const PackageSetting setting = readSetting(shape, manifest, opening);

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <span>
@@ -37,6 +38,11 @@ constexpr std::string_view kNumberSetting =
     R"("type":"integer","label":"Crowd","min":1,"max":4,"default":2)";
 constexpr std::string_view kStages = R"({"format":1,"levels":{}})";
 constexpr std::string_view kUses = R"("uses":[],)";
+constexpr std::string_view kWalkers =
+    R"({"kind":"stage-list","name":"walkers","list":"shared/stages.json"})";
+constexpr std::string_view kStageList = R"("stage-list")";
+constexpr std::string_view kStagesName = R"("shared/stages.json")";
+constexpr usize kDefinitionCap = 1'048'576;
 
 struct Change {
     std::string_view sound;
@@ -49,12 +55,37 @@ std::string manifestWith(const Change& change) {
     return manifest;
 }
 
-std::vector<u8> packageWith(std::string_view manifest) {
-    return test::HostilePackageBuilder()
-        .part("addon.json", manifest)
-        .part("shared/stages.json", kStages)
-        .build()
-        .bytes;
+struct WrittenPart {
+    std::string name;
+    std::string body;
+};
+
+std::vector<WrittenPart> partNamed(std::string_view name) {
+    return {{.name = std::string(name), .body = std::string(kStages)}};
+}
+
+std::vector<WrittenPart> stages() {
+    return partNamed("shared/stages.json");
+}
+
+std::vector<WrittenPart> stagesAnd(std::string_view name) {
+    std::vector<WrittenPart> parts = stages();
+    parts.push_back(partNamed(name).front());
+    return parts;
+}
+
+std::vector<WrittenPart> stagesAboveTheCap() {
+    return {{.name = "shared/stages.json", .body = std::string(kDefinitionCap + 1, ' ')}};
+}
+
+std::vector<u8> packageWith(std::string_view manifest,
+                            const std::vector<WrittenPart>& parts = stages()) {
+    test::HostilePackageBuilder package;
+    package.part("addon.json", manifest);
+    for (const WrittenPart& part : parts) {
+        package.part(part.name, part.body);
+    }
+    return package.build().bytes;
 }
 
 RefusalVector vectorOf(std::string_view name, const Change& change, AddonCode code,
@@ -146,6 +177,103 @@ std::vector<RefusalVector> listVectors() {
     };
 }
 
+RefusalVector entryVectorOf(std::string_view name, const Change& change, AddonCode code,
+                            const std::vector<WrittenPart>& parts = stages()) {
+    RefusalVector vector = vectorOf(name, change, code);
+    vector.build = [manifest = manifestWith(change), parts = parts] {
+        return packageWith(manifest, parts);
+    };
+    return vector;
+}
+
+Change entriesOf(const std::string& entries) {
+    return Change{.sound = kWalkers, .hostile = entries};
+}
+
+constexpr usize kOneEntryTooMany = 65;
+
+std::string partOfEntry(usize index) {
+    return "shared/p" + std::to_string(index) + ".json";
+}
+
+Change tooManyEntries() {
+    std::string entries;
+    for (usize index = 0; index < kOneEntryTooMany; ++index) {
+        entries += (index == 0 ? "" : ",") +
+                   (R"({"kind":"stage-list","name":"w)" + std::to_string(index)) + R"(","list":")" +
+                   partOfEntry(index) + "\"}";
+    }
+    return entriesOf(entries);
+}
+
+std::vector<WrittenPart> partsOfTooManyEntries() {
+    std::vector<std::string> names;
+    names.reserve(kOneEntryTooMany);
+    for (usize index = 0; index < kOneEntryTooMany; ++index) {
+        names.push_back(partOfEntry(index));
+    }
+    std::ranges::sort(names);
+    std::vector<WrittenPart> parts;
+    parts.reserve(names.size());
+    for (const std::string& name : names) {
+        parts.push_back(partNamed(name).front());
+    }
+    return parts;
+}
+
+Change withSecond(std::string_view name) {
+    return entriesOf(std::string(kWalkers) + R"(,{"kind":"stage-list","name":")" +
+                     std::string(name) + R"(","list":"shared/stages.json"})");
+}
+
+std::vector<RefusalVector> entryVectors() {
+    using enum AddonCode;
+    const auto entry = [](std::string_view name, const Change& change, AddonCode code) {
+        return entryVectorOf(name, change, code);
+    };
+    return {
+        entry("kind-unknown", {kStageList, R"("stage-lits")"}, KindUnknown),
+        entry("kind-prototype", {kStageList, R"("title-backdrop")"}, KindUnavailable),
+        entry("provides-empty", entriesOf(""), ManifestCount),
+        entryVectorOf("provides-65", tooManyEntries(), ManifestCount, partsOfTooManyEntries()),
+        entry("entry-twice", withSecond("walkers"), ManifestDuplicateName),
+        entry("name-upper-case", {R"("walkers")", R"("Walkers")"}, ManifestName),
+        entry("part-missing", {kStagesName, R"("shared/stage.json")"}, ManifestPartMissing),
+        entry("part-twice", withSecond("others"), ManifestPartTwice),
+        entryVectorOf("part-unnamed", entriesOf(std::string(kWalkers)), ManifestPartUnnamed,
+                      stagesAnd("shared/unused.json")),
+        entryVectorOf("definition-suffix", {kStagesName, R"("shared/a.pcm")"}, ManifestPartSuffix,
+                      partNamed("shared/a.pcm")),
+        entryVectorOf("definition-in-local", {kStagesName, R"("local/a.json")"}, ManifestPartFolder,
+                      partNamed("local/a.json")),
+        entryVectorOf("definition-1048577", entriesOf(std::string(kWalkers)), ManifestPartSize,
+                      stagesAboveTheCap()),
+    };
+}
+
+std::vector<RefusalVector> specimenVectors() {
+    using enum AddonCode;
+    const auto entryOf = [](std::string_view kind, std::string_view field) {
+        return entriesOf(R"({"kind":")" + std::string(kind) + R"(","name":"walkers",)" +
+                         std::string(field) + "}");
+    };
+    const auto mapOf = [&entryOf](std::string_view key) {
+        return entryOf("specimen-map",
+                       R"("levels":{")" + std::string(key) + R"(":"shared/stages.json"})");
+    };
+    std::vector<RefusalVector> vectors{
+        entryVectorOf("kind-above-level", entryOf("specimen-late", R"("lit":true)"), KindLevel),
+        entryVectorOf("backdrop-in-shared",
+                      entryOf("specimen-look", R"("look":"shared/stages.json")"),
+                      ManifestPartFolder),
+        entryVectorOf("level-key-bare", mapOf("G1"), KindField),
+        entryVectorOf("level-key-other-game", mapOf("n64:G1"), KindField),
+    };
+    vectors.at(2).word = AddonWord::LevelKey;
+    vectors.at(3).word = AddonWord::Source;
+    return vectors;
+}
+
 std::vector<std::string> none() {
     return {};
 }
@@ -179,6 +307,76 @@ std::vector<GoldenPlace> goldenPlaces() {
         {"VR-65", {R"("draft":1)", R"("draft":2)"}, ApiDraft, 67},
         {"VR-66", {R"("draft":1,)", ""}, ApiDraft, 57},
         {"VR-67", before(kUses, R"("game":{"min":[1,3,0]},)"), GameTooOld, 196},
+    };
+}
+
+struct GoldenEntry {
+    std::string_view sample;
+    Change change;
+    std::optional<usize> column;
+    AddonCode code = AddonCode::End;
+    std::array<RefusalValue, kMostRefusalValues> values{};
+    std::vector<WrittenPart> parts = stages();
+    std::string_view part = kNoText;
+};
+
+std::vector<GoldenEntry> goldenEntries() {
+    using enum AddonCode;
+    const auto text = [](std::string_view characters) { return RefusalValue::ofText(characters); };
+    const auto word = [](AddonWord value) { return RefusalValue::ofWord(value); };
+    const auto number = [](u64 value) { return RefusalValue::ofInteger(value); };
+    const RefusalValue provides = text("provides");
+    const RefusalValue list = text("shared/stages.json");
+    return {
+        {"VR-52",
+         tooManyEntries(),
+         203,
+         ManifestCount,
+         {provides, number(65), number(64)},
+         partsOfTooManyEntries()},
+        {"VR-53", {R"("walkers")", R"("2walkers")"}, 232, ManifestName, {provides, number(0)}},
+        {"VR-54", withSecond("walkers"), 299, ManifestDuplicateName, {provides, text("walkers")}},
+        {"VR-57",
+         {kStagesName, R"("shared/stage.json")"},
+         249,
+         ManifestPartMissing,
+         {text("walkers"), text("shared/stage.json")}},
+        {"VR-58",
+         {kStagesName, R"("shared/stages.luau")"},
+         249,
+         ManifestPartSuffix,
+         {text("shared/stages.luau"), word(AddonWord::Definition)},
+         partNamed("shared/stages.luau")},
+        {"VR-59",
+         {kStagesName, R"("local/stages.json")"},
+         249,
+         ManifestPartFolder,
+         {text("local/stages.json"), word(AddonWord::Shared)},
+         partNamed("local/stages.json")},
+        {"VR-60",
+         entriesOf(std::string(kWalkers)),
+         249,
+         ManifestPartSize,
+         {list, number(kDefinitionCap + 1), number(kDefinitionCap)},
+         stagesAboveTheCap()},
+        {"VR-61", withSecond("others"), 315, ManifestPartTwice, {list}},
+        {"VR-62",
+         entriesOf(std::string(kWalkers)),
+         std::nullopt,
+         ManifestPartUnnamed,
+         {text("shared/unused.json")},
+         stagesAnd("shared/unused.json"),
+         "shared/unused.json"},
+        {"VR-68",
+         {kStageList, R"("stage-lits")"},
+         212,
+         KindUnknown,
+         {text("stage-lits"), text("stage-list")}},
+        {"VR-69",
+         {kStageList, R"("title-backdrop")"},
+         212,
+         KindUnavailable,
+         {text("title-backdrop")}},
     };
 }
 
@@ -262,6 +460,34 @@ TEST_CASE("each hostile palette or setting is refused with its code", "[addons][
     }
 }
 
+TEST_CASE("each hostile entry of a manifest is refused with its code",
+          "[addons][package][corpus]") {
+    const test::RefusalVectorVisitor visitor([](std::span<const u8> bytes, const RefusalVector&) {
+        return BuiltManifestFacade::refusalOf(bytes);
+    });
+    const std::vector<RefusalVector> vectors = entryVectors();
+    CHECK(vectors.size() == 12);
+    for (const RefusalVector& vector : vectors) {
+        CAPTURE(vector.name);
+        CHECK(visitor.visit(vector) == none());
+    }
+}
+
+TEST_CASE("each hostile entry of a kind that only the specimen catalogue has is refused",
+          "[addons][package][corpus]") {
+    const test::ManifestTables tables{.kinds = test::SpecimenCatalogFactory::catalog()};
+    const test::RefusalVectorVisitor visitor(
+        [&tables](std::span<const u8> bytes, const RefusalVector&) {
+            return BuiltManifestFacade::refusalOf(bytes, tables);
+        });
+    const std::vector<RefusalVector> vectors = specimenVectors();
+    CHECK(vectors.size() == 4);
+    for (const RefusalVector& vector : vectors) {
+        CAPTURE(vector.name);
+        CHECK(visitor.visit(vector) == none());
+    }
+}
+
 TEST_CASE("a reference into an expansion that the manifest does not declare is refused",
           "[addons][package][corpus]") {
     const PackageKindCatalog catalog = test::SpecimenCatalogFactory::catalog();
@@ -286,6 +512,20 @@ TEST_CASE("a fault of the head or of a plain field is found where the golden rep
         REQUIRE(refusal.has_value());
         CHECK(refusal->code == golden.code);
         CHECK(refusal->place == golden.column - 1);
+    }
+}
+
+TEST_CASE("a fault of an entry or of its part is told as the golden reports show it",
+          "[addons][package][corpus]") {
+    for (const GoldenEntry& golden : goldenEntries()) {
+        CAPTURE(golden.sample);
+        PackageRefusal expected{
+            .code = golden.code, .part = std::string(golden.part), .values = golden.values};
+        if (golden.column.has_value()) {
+            expected.place = *golden.column - 1;
+        }
+        CHECK(BuiltManifestFacade::refusalOf(
+                  packageWith(manifestWith(golden.change), golden.parts)) == expected);
     }
 }
 

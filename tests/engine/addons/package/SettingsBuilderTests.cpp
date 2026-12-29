@@ -20,7 +20,8 @@ using Refusal = std::optional<PackageRefusal>;
 
 constexpr std::string_view kHead =
     R"({"format":1,"id":"evening-walk","version":[1,0,0],"api":1,"draft":1,"title":"T",)"
-    R"("uses":[],"provides":[],"settings":)";
+    R"("uses":[],"provides":[{"kind":"stage-list","name":"walkers","list":"shared/stages.json"}],)"
+    R"("settings":)";
 constexpr std::string_view kStart = R"({"name":"crowd","scope":"room","type":")";
 constexpr usize kList = kHead.size();
 constexpr usize kSetting = kList + 1;
@@ -90,7 +91,7 @@ PackageRefusal choicesFault(usize place, AddonWord reason) {
 
 TEST_CASE("each type of setting is read into the typed manifest in the list's own order",
           "[addons][package]") {
-    ManifestReading reading = BuiltManifestFacade::read(
+    const ManifestReading reading = BuiltManifestFacade::read(
         withSettings(R"([{"name":"crowd","scope":"room","type":"integer","label":"Crowd \"size\"",)"
                      R"("min":-3,"max":4,"default":-2},)"
                      R"({"name":"calm","scope":"player","type":"boolean","default":true},)"
@@ -123,7 +124,6 @@ TEST_CASE("each type of setting is read into the typed manifest in the list's ow
     CHECK(reading.characters(pace.choices.at(1)) == "fast");
     CHECK(pace.initial == 1);
 
-    reading.manifest.providedCount = 1;
     CHECK(reading.manifest.keepsItsLimits());
 }
 

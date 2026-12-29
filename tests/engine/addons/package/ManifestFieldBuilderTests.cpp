@@ -27,7 +27,8 @@ using Refusal = std::optional<PackageRefusal>;
 
 constexpr std::string_view kHead =
     R"({"format":1,"id":"evening-walk","version":[1,0,0],"api":1,"draft":1,)";
-constexpr std::string_view kEnd = R"("provides":[]})";
+constexpr std::string_view kEnd =
+    R"("provides":[{"kind":"stage-list","name":"walkers","list":"shared/stages.json"}]})";
 constexpr usize kFieldPlace = kHead.size() + 12;
 
 constexpr std::array kModules{ApiModuleRow{.name = "addon", .firstLevel = 1},
@@ -91,7 +92,6 @@ TEST_CASE("the plain fields of a manifest are read into the typed manifest", "[a
     CHECK(manifest.expansions.at(0));
     CHECK(manifest.expansions.at(1));
     CHECK(manifest.moduleCount == 0);
-    CHECK(reading.unread == std::vector{ManifestKey::Provides});
 }
 
 TEST_CASE("an optional field that is left out is absent", "[addons][package]") {

@@ -34,6 +34,7 @@ PackageManifest soundManifest() {
     manifest.bytes = ManifestBytes(std::vector<u8>(kBytes, u8{'a'}));
     manifest.moduleCount = 1;
     manifest.providedCount = 1;
+    manifest.levelPartCount = 1;
     manifest.paletteCount = 1;
     manifest.palette.at(0).lender = LevelKey{};
     manifest.settingCount = 3;
@@ -98,6 +99,8 @@ TEST_CASE("a manifest whose lists and texts keep their limits is sound", "[addon
     PackageManifest full = soundManifest();
     full.moduleCount = 16;
     full.providedCount = 64;
+    full.levelPartCount = kMostLevelParts;
+    full.levelParts.at(254) = LevelPart{.level = {}, .part = 255, .entry = 63, .field = 7};
     full.paletteCount = 64;
     full.settingCount = 16;
     for (usize index = 8; index < full.settings.size(); ++index) {
@@ -111,6 +114,8 @@ TEST_CASE("a list of a manifest that breaks its limit is found", "[addons][packa
         {"no entry", [](PackageManifest& manifest) { manifest.providedCount = 0; }},
         {"65 entries", [](PackageManifest& manifest) { manifest.providedCount = 65; }},
         {"17 modules", [](PackageManifest& manifest) { manifest.moduleCount = 17; }},
+        {"256 parts of levels",
+         [](PackageManifest& manifest) { manifest.levelPartCount = kMostLevelParts + 1; }},
         {"65 palette entries", [](PackageManifest& manifest) { manifest.paletteCount = 65; }},
         {"17 settings", [](PackageManifest& manifest) { manifest.settingCount = 17; }},
         {"9 settings of the room", [](PackageManifest& manifest) { manifest.settingCount = 9; }},
@@ -128,6 +133,10 @@ TEST_CASE("a text of a manifest that lies outside its bytes is found", "[addons]
         {"entry", [](PackageManifest& manifest) { manifest.provided.at(0).name = kOutside; }},
         {"value",
          [](PackageManifest& manifest) { manifest.provided.at(0).values.at(7).text = kOutside; }},
+        {"source of a level",
+         [](PackageManifest& manifest) { manifest.levelParts.at(0).level.source = kOutside; }},
+        {"level",
+         [](PackageManifest& manifest) { manifest.levelParts.at(0).level.level = kOutside; }},
         {"palette", [](PackageManifest& manifest) { manifest.palette.at(0).name = kOutside; }},
         {"source",
          [](PackageManifest& manifest) { manifest.palette.at(0).reference.source = kOutside; }},
@@ -147,6 +156,14 @@ TEST_CASE("a text of a manifest that lies outside its bytes is found", "[addons]
         {"label", [](PackageManifest& manifest) { manifest.settings.at(0).label = kOutside; }},
         {"choice",
          [](PackageManifest& manifest) { manifest.settings.at(2).choices.at(1) = kOutside; }},
+    });
+}
+
+TEST_CASE("a part of a level that belongs to nothing is found", "[addons][package]") {
+    checkAllBroken({
+        {"entry", [](PackageManifest& manifest) { manifest.levelParts.at(0).entry = 1; }},
+        {"field", [](PackageManifest& manifest) { manifest.levelParts.at(0).field = 8; }},
+        {"part", [](PackageManifest& manifest) { manifest.levelParts.at(0).part = 256; }},
     });
 }
 

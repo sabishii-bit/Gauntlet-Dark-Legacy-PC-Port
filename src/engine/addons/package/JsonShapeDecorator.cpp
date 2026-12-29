@@ -73,6 +73,16 @@ bool JsonShapeDecorator::beginRecord(const JsonRecordShape& shape) {
     return true;
 }
 
+void JsonShapeDecorator::extendRecord(std::span<const JsonKeyRow> rows) {
+    if (!goesOn()) {
+        return;
+    }
+    Level& level = m_levels.at(m_depth);
+    demand(level.form == Form::Record && rows.size() >= level.shape.rows.size() &&
+           rows.size() <= kMostRows);
+    level.shape.rows = rows;
+}
+
 bool JsonShapeDecorator::nextMemberIs(std::string_view key) {
     if (!goesOnAtAKey()) {
         return false;

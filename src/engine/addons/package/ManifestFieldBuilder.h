@@ -13,7 +13,14 @@
 
 namespace gdl {
 
-void refuseCount(JsonShapeDecorator& shape, ManifestKey list, usize opening, usize most);
+struct CountFault {
+    std::string_view list;
+    usize opening = 0;
+    usize found = 0;
+    usize most = 0;
+};
+
+void refuseCount(JsonShapeDecorator& shape, const CountFault& fault);
 void refuseDuplicateName(JsonShapeDecorator& shape, std::string_view list,
                          const JsonTextIterator& name);
 std::optional<JsonText> readName(JsonShapeDecorator& shape, const CheckedBytesProxy& text,

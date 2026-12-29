@@ -31,6 +31,17 @@ bool holdEntry(const ManifestBytes& bytes, const ProvidedEntry& entry) {
     return held;
 }
 
+bool levelPartsKeepTheirLimits(const PackageManifest& manifest) {
+    bool kept = true;
+    for (usize index = 0; index < manifest.levelPartCount; ++index) {
+        const LevelPart& named = manifest.levelParts.at(index);
+        kept = kept && manifest.bytes.hold(named.level.source) &&
+               manifest.bytes.hold(named.level.level) && named.entry < manifest.providedCount &&
+               named.field < kMostEntryValues && named.part < PackageLimits::kMostParts;
+    }
+    return kept;
+}
+
 bool holdPaletteEntry(const ManifestBytes& bytes, const PaletteEntry& entry) {
     return bytes.hold(entry.name) && bytes.hold(entry.reference.source) &&
            bytes.hold(entry.reference.scope) && bytes.hold(entry.reference.object) &&
@@ -64,6 +75,7 @@ bool startsInsideItsBounds(const PackageSetting& setting) {
 bool countsKeepTheirLimits(const PackageManifest& manifest) {
     return manifest.moduleCount <= manifest.modules.size() && manifest.providedCount > 0 &&
            manifest.providedCount <= manifest.provided.size() &&
+           manifest.levelPartCount <= manifest.levelParts.size() &&
            manifest.paletteCount <= manifest.palette.size() &&
            manifest.settingCount <= manifest.settings.size();
 }
@@ -94,7 +106,8 @@ std::string ManifestBytes::characters(const JsonText& text) const {
 }
 
 bool PackageManifest::keepsItsLimits() const {
-    if (!countsKeepTheirLimits(*this) || !holdHead(*this) || !settingsKeepTheirLimits(*this)) {
+    if (!countsKeepTheirLimits(*this) || !holdHead(*this) || !levelPartsKeepTheirLimits(*this) ||
+        !settingsKeepTheirLimits(*this)) {
         return false;
     }
     bool held = true;

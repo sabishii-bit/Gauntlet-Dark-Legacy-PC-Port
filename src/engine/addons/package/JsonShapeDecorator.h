@@ -40,6 +40,7 @@ public:
     void declareLevel(u16 level) noexcept;
 
     bool beginRecord(const JsonRecordShape& shape);
+    void extendRecord(std::span<const JsonKeyRow> rows);
     bool nextMemberIs(std::string_view key);
     std::optional<usize> nextMember();
     bool beginMap(usize mostKeys);

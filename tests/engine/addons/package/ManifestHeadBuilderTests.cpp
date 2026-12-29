@@ -14,6 +14,7 @@
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/package/SpecimenCatalogFactory.h"
 #include "engine/core/Types.h"
+#include "engine/io/checked/CheckedAccessError.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
 
 using namespace gdl;
@@ -26,7 +27,9 @@ using test::ManifestTables;
 using test::SpecimenCatalogFactory;
 using Refusal = std::optional<PackageRefusal>;
 
-constexpr std::string_view kRest = R"("title":"T","uses":[],"provides":[]})";
+constexpr std::string_view kRest =
+    R"("title":"T","uses":[],)"
+    R"("provides":[{"kind":"stage-list","name":"walkers","list":"shared/stages.json"}]})";
 
 RefusalValue number(s64 value) {
     return RefusalValue{.form = RefusalValueForm::Integer, .integer = value};
@@ -206,16 +209,16 @@ TEST_CASE("the level is decided before the key after it is judged", "[addons][pa
 
 TEST_CASE("a key is judged by the level that the manifest declares", "[addons][package]") {
     const std::string head = R"({"format":1,"id":"evening-walk","version":[1,0,0],"api":)";
-    const std::string rest = R"("title":"T","uses":[],"provides":[],"assets":[1]})";
+    const std::string rest =
+        R"("title":"T","uses":[],)"
+        R"("provides":[{"kind":"stage-list","name":"walkers","list":"shared/stages.json"}],"assets":[1]})";
     const std::string first = head + R"(1,"draft":1,)" + rest;
     CHECK(refusalOf(first, twoLevels()) ==
           PackageRefusal{.code = AddonCode::ManifestLevelKey,
                          .place = first.find(R"("assets")"),
                          .values = {RefusalValue::ofText("assets"), number(2), number(1)}});
 
-    const ManifestReading second = BuiltManifestFacade::read(head + "2," + rest, twoLevels());
-    CHECK(second.refusal == std::nullopt);
-    CHECK(second.unread == std::vector{ManifestKey::Provides, ManifestKey::Assets});
+    CHECK_THROWS_AS(BuiltManifestFacade::read(head + "2," + rest, twoLevels()), CheckedAccessError);
 }
 
 TEST_CASE("the head ends at the first key that is not its own", "[addons][package]") {

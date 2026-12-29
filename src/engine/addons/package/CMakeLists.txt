@@ -6,6 +6,12 @@ add_library(engine_addon_reader STATIC
     JsonTextIterator.cpp
     JsonTokenIterator.h
     JsonTokenIterator.cpp
+    KindCheckStrategy.h
+    KindCheckStrategy.cpp
+    KindEntryChain.h
+    KindEntryChain.cpp
+    ManifestBuilder.h
+    ManifestBuilder.cpp
     ManifestFieldBuilder.h
     ManifestFieldBuilder.cpp
     ManifestHeadBuilder.h

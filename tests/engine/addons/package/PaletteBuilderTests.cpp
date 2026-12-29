@@ -24,7 +24,8 @@ using Refusal = std::optional<PackageRefusal>;
 
 constexpr std::string_view kHead =
     R"({"format":1,"id":"evening-walk","version":[1,0,0],"api":1,"draft":1,"title":"T",)"
-    R"("uses":[],"provides":[],"palette":)";
+    R"("uses":[],"provides":[{"kind":"stage-list","name":"walkers","list":"shared/stages.json"}],)"
+    R"("palette":)";
 constexpr std::string_view kWalker = R"({"name":"walker","kind":"enemy","ref":"base:enemies#GRU"})";
 constexpr usize kList = kHead.size();
 constexpr usize kEntry = kList + 1;
@@ -66,7 +67,7 @@ PackageRefusal lenderFault(usize place, AddonWord reason) {
 } // namespace
 
 TEST_CASE("the palette is read into the typed manifest in its own order", "[addons][package]") {
-    ManifestReading reading = BuiltManifestFacade::read(withPalette(
+    const ManifestReading reading = BuiltManifestFacade::read(withPalette(
         R"([{"name":"walker","kind":"enemy","ref":"base:enemies#GRU","lender":"base:G1"},)"
         R"({"name":"rock","kind":"object","ref":"base:objects#ROCK_2","lender":"base:B_4"},)"
         R"({"name":"meat","kind":"item","ref":"base:items#MEAT"}])"));
@@ -91,7 +92,6 @@ TEST_CASE("the palette is read into the typed manifest in its own order", "[addo
     CHECK(manifest.palette.at(2).kind == 1);
     CHECK_FALSE(manifest.palette.at(2).lender.has_value());
 
-    reading.manifest.providedCount = 1;
     CHECK(reading.manifest.keepsItsLimits());
 }
 

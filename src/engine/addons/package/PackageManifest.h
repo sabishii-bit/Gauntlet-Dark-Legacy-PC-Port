@@ -15,6 +15,7 @@ using VersionNumbers = std::array<u16, 3>;
 
 inline constexpr usize kMostExpansionWords = 8;
 inline constexpr usize kMostEntryValues = 8;
+inline constexpr usize kMostLevelParts = PackageLimits::kMostParts - 1;
 
 enum class SettingScope : u8 { Room, Player };
 
@@ -41,6 +42,15 @@ struct LevelKey {
     JsonText level;
 
     bool operator==(const LevelKey& other) const = default;
+};
+
+struct LevelPart {
+    LevelKey level;
+    u16 part = 0;
+    u8 entry = 0;
+    u8 field = 0;
+
+    bool operator==(const LevelPart& other) const = default;
 };
 
 struct PaletteReference {
@@ -109,6 +119,8 @@ struct PackageManifest {
 
     std::array<ProvidedEntry, PackageLimits::kMostProvidedEntries> provided{};
     usize providedCount = 0;
+    std::array<LevelPart, kMostLevelParts> levelParts{};
+    usize levelPartCount = 0;
     std::array<PaletteEntry, PackageLimits::kMostPaletteEntries> palette{};
     usize paletteCount = 0;
     std::array<PackageSetting, PackageLimits::kMostSettings> settings{};

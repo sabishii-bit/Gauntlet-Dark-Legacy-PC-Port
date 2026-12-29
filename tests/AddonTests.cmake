@@ -32,6 +32,9 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/JsonShapeDecoratorTests.cpp
     engine/addons/package/JsonTextIteratorTests.cpp
     engine/addons/package/JsonTokenIteratorTests.cpp
+    engine/addons/package/KindCheckStrategyTests.cpp
+    engine/addons/package/KindEntryChainTests.cpp
+    engine/addons/package/ManifestBuilderTests.cpp
     engine/addons/package/ManifestCorpusTests.cpp
     engine/addons/package/ManifestFieldBuilderTests.cpp
     engine/addons/package/ManifestHeadBuilderTests.cpp

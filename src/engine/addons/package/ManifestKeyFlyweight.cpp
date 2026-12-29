@@ -40,6 +40,14 @@ constexpr std::array<std::string_view, 5> kReservedKeys{"requires", "conflicts",
 constexpr std::array kGameRows{
     JsonKeyRow{.key = kLowestGameKey, .required = true, .firstLevel = 1}};
 
+constexpr std::array kEntryRows{JsonKeyRow{.key = "kind", .required = true, .firstLevel = 1},
+                                JsonKeyRow{.key = "name", .required = true, .firstLevel = 1}};
+
+constexpr std::array kEntryKeys{EntryKey::Kind, EntryKey::Name};
+
+static_assert(kEntryKeys.size() == kEntryRows.size());
+static_assert(kEntryKeys.size() == kEntryKeyCount);
+
 constexpr std::array kPaletteRows{
     JsonKeyRow{.key = "name", .required = true, .firstLevel = 1},
     JsonKeyRow{.key = "kind", .required = true, .firstLevel = 1},
@@ -86,6 +94,10 @@ JsonRecordShape ManifestKeyFlyweight::gameRecord() noexcept {
     return JsonRecordShape{.rows = kGameRows, .record = AddonWord::Game};
 }
 
+JsonRecordShape ManifestKeyFlyweight::entryRecord() noexcept {
+    return JsonRecordShape{.rows = kEntryRows, .record = AddonWord::Provides};
+}
+
 JsonRecordShape ManifestKeyFlyweight::paletteRecord() noexcept {
     return JsonRecordShape{.rows = kPaletteRows, .record = AddonWord::Palette};
 }
@@ -96,6 +108,10 @@ JsonRecordShape ManifestKeyFlyweight::settingRecord() noexcept {
 
 ManifestKey ManifestKeyFlyweight::keyOfRow(usize row) {
     return kManifestKeys.at(row);
+}
+
+EntryKey ManifestKeyFlyweight::entryKeyOfRow(usize row) {
+    return kEntryKeys.at(row);
 }
 
 PaletteKey ManifestKeyFlyweight::paletteKeyOfRow(usize row) {

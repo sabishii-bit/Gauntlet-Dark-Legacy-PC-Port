@@ -44,12 +44,12 @@ std::optional<ApiModuleRow> rowOfModule(std::span<const ApiModuleRow> modules,
 
 } // namespace
 
-void refuseCount(JsonShapeDecorator& shape, ManifestKey list, usize opening, usize most) {
-    shape.refuse(PackageRefusal{
-        .code = AddonCode::ManifestCount,
-        .place = opening,
-        .values = {RefusalValue::ofText(ManifestKeyFlyweight::spelling(list)),
-                   RefusalValue::ofInteger(most + 1), RefusalValue::ofInteger(most)}});
+void refuseCount(JsonShapeDecorator& shape, const CountFault& fault) {
+    shape.refuse(PackageRefusal{.code = AddonCode::ManifestCount,
+                                .place = fault.opening,
+                                .values = {RefusalValue::ofText(fault.list),
+                                           RefusalValue::ofInteger(fault.found),
+                                           RefusalValue::ofInteger(fault.most)}});
 }
 
 void refuseDuplicateName(JsonShapeDecorator& shape, std::string_view list,
@@ -181,7 +181,10 @@ void ManifestFieldBuilder::takeModules(JsonShapeDecorator& shape, PackageManifes
     const usize opening = shape.place();
     while (shape.nextElement()) {
         if (manifest.moduleCount == manifest.modules.size()) {
-            refuseCount(shape, ManifestKey::Uses, opening, manifest.modules.size());
+            refuseCount(shape, CountFault{.list = ManifestKeyFlyweight::spelling(ManifestKey::Uses),
+                                          .opening = opening,
+                                          .found = manifest.moduleCount + 1,
+                                          .most = manifest.modules.size()});
             return;
         }
         const std::optional<JsonText> name = shape.readString();

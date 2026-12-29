@@ -27,6 +27,10 @@ enum class ManifestKey : u8 {
     Settings
 };
 
+enum class EntryKey : u8 { Kind, Name };
+
+inline constexpr usize kEntryKeyCount = 2;
+
 enum class PaletteKey : u8 { Name, Kind, Reference, Lender };
 
 enum class SettingKey : u8 { Name, Scope, Type, Label, Low, High, Choices, Initial };
@@ -52,10 +56,12 @@ class ManifestKeyFlyweight {
 public:
     static JsonRecordShape manifestRecord() noexcept;
     static JsonRecordShape gameRecord() noexcept;
+    static JsonRecordShape entryRecord() noexcept;
     static JsonRecordShape paletteRecord() noexcept;
     static JsonRecordShape settingRecord() noexcept;
 
     static ManifestKey keyOfRow(usize row);
+    static EntryKey entryKeyOfRow(usize row);
     static PaletteKey paletteKeyOfRow(usize row);
     static SettingKey settingKeyOfRow(usize row);
     static std::string_view spelling(ManifestKey key);

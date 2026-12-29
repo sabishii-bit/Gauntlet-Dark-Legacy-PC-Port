@@ -62,6 +62,10 @@ TEST_CASE("the records inside the manifest have their keys, their marks and thei
     CHECK(described(game.rows) == Rows{"min required 1"});
     CHECK(game.record == AddonWord::Game);
 
+    const JsonRecordShape entry = ManifestKeyFlyweight::entryRecord();
+    CHECK(described(entry.rows) == Rows{"kind required 1", "name required 1"});
+    CHECK(entry.record == AddonWord::Provides);
+
     const JsonRecordShape palette = ManifestKeyFlyweight::paletteRecord();
     CHECK(described(palette.rows) ==
           Rows{"name required 1", "kind required 1", "ref required 1", "lender optional 1"});
@@ -73,7 +77,7 @@ TEST_CASE("the records inside the manifest have their keys, their marks and thei
                                           "choices optional 1 never empty", "default optional 1"});
     CHECK(setting.record == AddonWord::Settings);
 
-    for (const JsonRecordShape& record : {game, palette, setting}) {
+    for (const JsonRecordShape& record : {game, entry, palette, setting}) {
         CHECK(record.reservedKeys.empty());
     }
 }
@@ -91,6 +95,13 @@ TEST_CASE("each row of the manifest gives the key that is spelled in it", "[addo
         CHECK(ManifestKeyFlyweight::spelling(inOrder.at(row)) == rows[row].key);
     }
     CHECK_THROWS(ManifestKeyFlyweight::keyOfRow(rows.size()));
+}
+
+TEST_CASE("the two keys that every entry has come first, in this order", "[addons][package]") {
+    CHECK(ManifestKeyFlyweight::entryRecord().rows.size() == kEntryKeyCount);
+    CHECK(ManifestKeyFlyweight::entryKeyOfRow(0) == EntryKey::Kind);
+    CHECK(ManifestKeyFlyweight::entryKeyOfRow(1) == EntryKey::Name);
+    CHECK_THROWS(ManifestKeyFlyweight::entryKeyOfRow(kEntryKeyCount));
 }
 
 TEST_CASE("each row of a palette entry and of a setting gives the key that is spelled in it",
@@ -120,7 +131,8 @@ TEST_CASE("the nearest known key can be looked for among all keys of a record",
           "[addons][package]") {
     for (const JsonRecordShape& record :
          {ManifestKeyFlyweight::manifestRecord(), ManifestKeyFlyweight::gameRecord(),
-          ManifestKeyFlyweight::paletteRecord(), ManifestKeyFlyweight::settingRecord()}) {
+          ManifestKeyFlyweight::entryRecord(), ManifestKeyFlyweight::paletteRecord(),
+          ManifestKeyFlyweight::settingRecord()}) {
         CHECK(record.rows.size() <= JsonShapeDecorator::kMostRows);
         for (const JsonKeyRow& row : record.rows) {
             CHECK(row.key.size() <= PackageLimits::kLongestNearestCandidate);
