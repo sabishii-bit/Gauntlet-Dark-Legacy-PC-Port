@@ -6,6 +6,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[2]
 TESTS = ROOT / "tests"
 SUPPORT = TESTS / "TestSupport.h"
 ONE_PROGRAM_FOLDERS = ("engine/addons", "engine/io/checked", "fixtures", "game/addons")
+SET_APART = re.compile(r'\[(?:[.!][^\]"]*|serial|gpu|assets|unpacked)\]')
 READERS = {
     "GDL_TEST_ASSET_DIR": re.compile(r"\bassetOrSkip\("),
     "GDL_TEST_UNPACKED_DIR": re.compile(r"\bunpackedOrSkip\("),
@@ -97,11 +98,19 @@ class TestProgramDefinitionsTests(unittest.TestCase):
             with self.subTest(program=program):
                 self.assertLessEqual(directories_read(sources), definitions(text, program))
 
-    def test_no_case_of_the_reader_program_asks_to_run_alone(self):
+    def test_no_case_of_the_reader_program_is_hidden_or_set_apart(self):
         files = files_reached(program_sources(cmake_text())["addonreadertests"])
         self.assertNotEqual(files, set())
         self.assertEqual([str(path) for path in sorted(files)
-                          if "[serial]" in path.read_text(encoding="utf-8")], [])
+                          if SET_APART.search(path.read_text(encoding="utf-8"))], [])
+
+    def test_a_tag_that_hides_a_case_or_sets_it_apart_is_told_from_the_others(self):
+        for tag in ("[.]", "[.slow]", "[!mayfail]", "[serial]", "[gpu]", "[assets]", "[unpacked]"):
+            with self.subTest(tag=tag):
+                self.assertRegex(f'TEST_CASE("a case", "[package]{tag}")', SET_APART)
+        for text in ('TEST_CASE("a case", "[package][mutation]")', 'holding({"shared/a[.json"})'):
+            with self.subTest(text=text):
+                self.assertNotRegex(text, SET_APART)
 
     def test_the_reader_program_is_checked_and_apart_from_the_game(self):
         text = cmake_text()
@@ -119,6 +128,14 @@ class TestProgramDefinitionsTests(unittest.TestCase):
         self.assertNotEqual(files, [])
         self.assertEqual({name: built.count(name) for name in files},
                          {name: 1 for name in files})
+
+    def test_every_test_file_outside_the_mods_is_built_by_a_program(self):
+        built = {source for sources in program_sources(cmake_text()).values()
+                 for source in sources}
+        files = {path.relative_to(TESTS).as_posix() for path in TESTS.rglob("*Tests.cpp")
+                 if path.relative_to(TESTS).parts[0] != "mods"}
+        self.assertNotEqual(files, set())
+        self.assertEqual(sorted(files - built), [])
 
     def test_no_source_of_a_fixture_library_is_built_by_a_program_too(self):
         text = cmake_text()

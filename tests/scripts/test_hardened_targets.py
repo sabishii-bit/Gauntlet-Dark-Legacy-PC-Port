@@ -19,6 +19,9 @@ CHECKED_MODE_MACRO = re.compile(
 STOP_MACRO = re.compile(r"_MSVC_STL_(?:USE_ABORT_AS_)?DOOM_FUNCTION")
 BUILD_FOLDERS = ("cmake", "src", "tests", "tools")
 FOLDER_SETUP = {"CMakeLists.txt", ".clang-tidy"}
+COMMAND = re.compile(r"\b(\w+)\s*\(")
+TARGET_COMMANDS = {"add_library", "target_link_libraries", "gdl_apply_compiler_options",
+                   "gdl_harden_target", "set_target_properties"}
 
 
 def build_files(root: pathlib.Path) -> dict[str, str]:
@@ -49,6 +52,8 @@ def folder_findings(root: pathlib.Path, folder: str, target: str) -> list[str]:
         findings.append(f"{target} has no source")
     findings += [f"{folder}/{name} is not built" for name in sorted(held - listed)]
     findings += [f"{folder}/{name} is not there" for name in sorted(listed - held)]
+    findings += [f"{folder}/{name} is no .h or .cpp file" for name in sorted(listed)
+                 if not name.endswith((".h", ".cpp"))]
     if not re.search(rf"\bgdl_apply_compiler_options\({target}\).*\bgdl_harden_target\({target}\)",
                      text, re.DOTALL):
         findings.append(f"{target} is not hardened after its options")
@@ -83,6 +88,19 @@ def link_findings(root: pathlib.Path) -> list[str]:
     return findings
 
 
+def command_findings(root: pathlib.Path) -> list[str]:
+    findings = []
+    for name, text in build_files(root).items():
+        pieces = COMMAND.split(text)
+        for command, words in zip(pieces[1::2], pieces[2::2]):
+            if command.lower() == "link_libraries":
+                findings.append(f"{name} calls link_libraries")
+            findings += [f"{name} names {target} in {command}"
+                         for target in HARDENED_FOLDERS.values() if command not in TARGET_COMMANDS
+                         and re.search(rf"(?<!gdl::)(?<![\w.-]){target}(?![\w.-])", words)]
+    return findings
+
+
 def macro_findings(root: pathlib.Path) -> list[str]:
     findings = []
     for name, text in build_files(root).items():
@@ -108,7 +126,8 @@ def build_findings(root: pathlib.Path) -> list[str]:
     findings = []
     for folder, target in HARDENED_FOLDERS.items():
         findings += folder_findings(root, folder, target) + second_build_findings(root, folder)
-    return findings + link_findings(root) + macro_findings(root) + checked_mode_findings(root)
+    return (findings + link_findings(root) + command_findings(root) + macro_findings(root)
+            + checked_mode_findings(root))
 
 
 FOLDER = "src/engine/io/checked"
@@ -180,6 +199,9 @@ class HardenedTargetTests(unittest.TestCase):
                          [f"{FOLDER}/deeper is a folder"])
         self.assertEqual(self.findings_after(lists, "View.h\n", "View.h\n    Gone.cpp\n"),
                          [f"{FOLDER}/Gone.cpp is not there"])
+        self.assertEqual(self.findings_with({
+            lists: TREE[lists].replace("View.h\n", "View.h\n    Loose.cc\n"),
+            f"{FOLDER}/Loose.cc": ""}), [f"{FOLDER}/Loose.cc is no .h or .cpp file"])
         self.assertIn(f"{TARGET} has no source",
                       self.findings_after(lists, "    View.cpp", "    "))
 
@@ -226,6 +248,28 @@ class HardenedTargetTests(unittest.TestCase):
         self.assertEqual(self.findings_with({"src/engine/CMakeLists.txt": (
             f"target_link_libraries({TARGET}\n    PRIVATE nlohmann_json::nlohmann_json)\n")}),
                          [f"{TARGET} links nlohmann_json::nlohmann_json"])
+
+    def test_a_target_gets_nothing_through_another_command(self):
+        lists = f"{FOLDER}/CMakeLists.txt"
+        for name in (lists, "src/engine/CMakeLists.txt", "CMakeLists.txt"):
+            for command, words in (("target_sources", f"{TARGET} PRIVATE ../Outside.cpp"),
+                                   ("set_property", f"TARGET {TARGET} APPEND PROPERTY SOURCES "
+                                                    "../Outside.cpp"),
+                                   ("TARGET_LINK_LIBRARIES", f"{TARGET} PRIVATE gdl::engine")):
+                with self.subTest(name=name, command=command):
+                    self.assertEqual(
+                        self.findings_with({name: f"{TREE[name]}{command}({words})\n"}),
+                        [f"{name} names {TARGET} in {command}"])
+            for command in ("link_libraries", "LINK_LIBRARIES"):
+                with self.subTest(name=name, command=command):
+                    self.assertEqual(
+                        self.findings_with({name: f"{command}(gdl::engine)\n{TREE[name]}"}),
+                        [f"{name} calls link_libraries"])
+        for call in (f"get_target_property(NAME gdl::{TARGET} NAME)",
+                     f"target_sources(loose PRIVATE {TARGET}.cpp)",
+                     f'set_target_properties({TARGET} PROPERTIES FOLDER "engine")'):
+            with self.subTest(call=call):
+                self.assertEqual(self.findings_with({"tests/AddonTests.cmake": f"{call}\n"}), [])
 
     def test_only_a_target_that_calls_an_outside_function_links_the_base_library(self):
         with mock.patch.dict(OUTSIDE_HEADERS, clear=True):
