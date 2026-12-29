@@ -179,6 +179,48 @@ std::string definitionWith(std::string_view what) {
                        what);
 }
 
+std::string longName(usize index) {
+    return std::format("{}{}", std::string(28, 'n'), 1'000 + index);
+}
+
+std::string presetEntry(std::string_view name) {
+    return std::format(R"({{"kind":"room-preset","name":"{}","difficulty":"normal",)"
+                       R"("camera":"shared","friendly-fire":"normal","auto-melee":false,)"
+                       R"("auto-activate":false,"expanded-shop":false,"auto-aim":false}})",
+                       name);
+}
+
+std::string largeManifest(std::string_view lastEntry, usize paletteEntries = 64,
+                          std::string_view summary = "A") {
+    const std::string quotes = replaced(std::string(48, 'q'), "q", R"(\")");
+    std::string provides;
+    std::string palette;
+    for (usize index = 0; index < 64; ++index) {
+        provides += index < 63 ? presetEntry(longName(index)) + "," : std::string(lastEntry);
+    }
+    for (usize index = 0; index < paletteEntries; ++index) {
+        palette += std::format(R"({}{{"name":"{}","kind":"enemy","ref":"base:enemies#{}",)"
+                               R"("lender":"base:{}"}})",
+                               index == 0 ? "" : ",", longName(index), std::string(32, 'O'),
+                               std::string(16, 'L'));
+    }
+    std::string choices;
+    for (usize index = 0; index < 16; ++index) {
+        choices += std::format(R"({}"{}")", index == 0 ? "" : ",", longName(index));
+    }
+    std::string settings;
+    for (usize index = 0; index < 16; ++index) {
+        settings += std::format(R"({}{{"name":"{}","scope":"{}","type":"choice","label":"{}",)"
+                                R"("choices":[{}],"default":"{}"}})",
+                                index == 0 ? "" : ",", longName(index),
+                                index < 8 ? "room" : "player", quotes, choices, longName(0));
+    }
+    return std::format(
+        R"({{"format":1,"id":"abc","version":[1,0,0],"api":1,"draft":1,"title":"A",)"
+        R"("summary":"{}","uses":[],"provides":[{}],"palette":[{}],"settings":[{}]}})",
+        summary, provides, palette, settings);
+}
+
 class ClosedFile {
 public:
     explicit ClosedFile(const std::filesystem::path& path) : m_path(path) {
@@ -441,41 +483,41 @@ TEST_CASE("packing ends as soon as the package grows above its limit", "[addons]
 }
 
 TEST_CASE("a manifest is too large by its canonical text", "[addons][packing]") {
-    const std::string quotes = replaced(std::string(48, 'q'), "q", R"(\")");
-    const std::string longName(28, 'n');
-    std::string provides;
-    std::string palette;
-    for (usize index = 0; index < 64; ++index) {
-        const std::string name = std::format("{}{}", longName, 1'000 + index);
-        const std::string_view comma = index == 0 ? "" : ",";
-        provides += std::format(R"({}{{"kind":"room-preset","name":"{}","difficulty":"normal",)"
-                                R"("camera":"shared","friendly-fire":"normal","auto-melee":false,)"
-                                R"("auto-activate":false,"expanded-shop":false,"auto-aim":false}})",
-                                comma, name);
-        palette += std::format(R"({}{{"name":"{}","kind":"enemy","ref":"base:enemies#{}",)"
-                               R"("lender":"base:{}"}})",
-                               comma, name, std::string(32, 'O'), std::string(16, 'L'));
-    }
-    std::string choices;
-    for (usize index = 0; index < 16; ++index) {
-        choices += std::format(R"({}"{}{}")", index == 0 ? "" : ",", longName, 1'000 + index);
-    }
-    std::string settings;
-    for (usize index = 0; index < 16; ++index) {
-        settings += std::format(R"({}{{"name":"{}{}","scope":"{}","type":"choice","label":"{}",)"
-                                R"("choices":[{}],"default":"{}1000"}})",
-                                index == 0 ? "" : ",", longName, 1'000 + index,
-                                index < 8 ? "room" : "player", quotes, choices, longName);
-    }
-    const std::string manifest = std::format(
-        R"({{"format":1,"id":"abc","version":[1,0,0],"api":1,"draft":1,"title":"A","uses":[],)"
-        R"("provides":[{}],"palette":[{}],"settings":[{}]}})",
-        provides, palette, settings);
+    const std::string manifest = largeManifest(presetEntry(longName(63)));
     REQUIRE(manifest.size() > PackageLimits::kMostManifestBytes);
     HostileFolderBuilder folder("pack-large-manifest");
     folder.file("addon.json", manifest + "\n");
     CHECK(refusedFor(packed(folder)) ==
           Lines{std::format("walk/addon.json:0:0 manifest.too-large size={}", manifest.size())});
+}
+
+TEST_CASE("a manifest of exactly its bound is packed", "[addons][packing]") {
+    constexpr usize kPaletteEntries = 43;
+    const std::string preset = presetEntry(longName(63));
+    const usize shortest = largeManifest(preset, kPaletteEntries, "").size();
+    REQUIRE(shortest < PackageLimits::kMostManifestBytes);
+    const std::string filler(PackageLimits::kMostManifestBytes - shortest, 's');
+    HostileFolderBuilder folder("pack-manifest-bound");
+    folder.file("addon.json", largeManifest(preset, kPaletteEntries, filler));
+    CHECK(packed(folder).findings.empty());
+    folder.file("addon.json", largeManifest(preset, kPaletteEntries, filler + "s"));
+    CHECK(refusedFor(packed(folder)) == Lines{"walk/addon.json:0:0 manifest.too-large size=32769"});
+}
+
+TEST_CASE("a manifest that is too large is told before the errors of the definitions",
+          "[addons][packing]") {
+    const std::string manifest =
+        largeManifest(R"({"kind":"stage-list","name":"walkers","list":"shared/stages.json"})");
+    REQUIRE(manifest.size() > PackageLimits::kMostManifestBytes);
+    const std::string stages = definitionWith(std::format(R"("what":"{}","count":0)", longName(0)));
+    const usize count = stages.find(R"(0,"point")");
+    HostileFolderBuilder folder("pack-large-manifest-definition");
+    folder.file("addon.json", manifest).file("shared/stages.json", stages);
+    CHECK(refusedFor(packed(folder)) ==
+          Lines{std::format("walk/addon.json:0:0 manifest.too-large size={}", manifest.size()),
+                std::format("walk/shared/stages.json:1:{} definition.field offset={} key=count "
+                            "reason=range",
+                            count + 1, count)});
 }
 
 TEST_CASE("what only the intake of the whole package can see is told with the package's place",

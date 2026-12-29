@@ -61,6 +61,7 @@ private:
     void judgeImage();
 
     std::optional<std::vector<u8>> readSource(const ProjectFile& file, u64 mostBytes);
+    void judgeManifestSize();
     void judgeDefinitionSize(usize part);
     void refuseTheLength();
     std::vector<std::string_view> partNames() const;

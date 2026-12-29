@@ -97,6 +97,7 @@ void FolderPackFacade::readDefinitions() {
     PartInWork& manifest = m_parts.front();
     manifest.body = bytesOf(ManifestTextBuilder(rules.kinds, rules.expansions)
                                 .build(m_manifest->manifest, partNames()));
+    judgeManifestSize();
     const DefinitionSiteBuilder sites(m_manifest->manifest, rules.kinds);
     std::vector<Finding> unknownNames;
     rules.checks.beginPackage();
@@ -140,6 +141,16 @@ void FolderPackFacade::readDefinition(PartInWork& part, const DefinitionSite& si
     }
     if (verdict.sound) {
         part.body = bytesOf(text.text());
+    }
+}
+
+void FolderPackFacade::judgeManifestSize() {
+    const PartInWork& manifest = m_parts.front();
+    if (manifest.body.size() > PackageLimits::kMostManifestBytes) {
+        add(PackageRefusal{.code = AddonCode::ManifestTooLarge,
+                           .stage = IntakeStage::S2,
+                           .part = std::string(manifest.name),
+                           .values = {RefusalValue::ofInteger(manifest.body.size())}});
     }
 }
 
