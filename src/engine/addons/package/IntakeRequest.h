@@ -19,7 +19,7 @@ struct IntakeTables {
 
 struct IntakeRequest {
     PackageSource& source;
-    IntakeDepth depth = IntakeDepth::Manifest;
+    IntakeDepth depth = IntakeDepth::Full;
     u64 mostFileBytes = PackageLimits::kMostImportedBytes;
     std::optional<PackageId> expectedId = std::nullopt;
     IntakeTables tables;

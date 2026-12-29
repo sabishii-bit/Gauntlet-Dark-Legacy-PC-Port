@@ -348,8 +348,9 @@ TEST_CASE("a fault of the source becomes a refusal with the stage that was runni
         CHECK(PackageIntakeFacade::read({.source = first, .tables = tables}).refusal ==
               readerFault(fault.code, IntakeStage::S0, AddonWord::S0));
         ThrowingSourceProxy later(bytes, 3, fault.raise);
-        CHECK(PackageIntakeFacade::read({.source = later, .tables = tables}).refusal ==
-              readerFault(fault.code, IntakeStage::S7, AddonWord::S7));
+        CHECK(PackageIntakeFacade::read(
+                  {.source = later, .depth = IntakeDepth::Manifest, .tables = tables})
+                  .refusal == readerFault(fault.code, IntakeStage::S7, AddonWord::S7));
     }
 }
 
@@ -385,8 +386,10 @@ TEST_CASE("each request for memory that fails is answered as missing memory, wit
     std::optional<PackageRefusal> refusal;
     const FailingAllocatorProxy allocator([&] {
         PackageMemoryAdapter source(bytes);
-        IntakeResult result =
-            PackageIntakeFacade::read({.source = source, .expectedId = expected, .tables = tables});
+        IntakeResult result = PackageIntakeFacade::read({.source = source,
+                                                         .depth = IntakeDepth::Manifest,
+                                                         .expectedId = expected,
+                                                         .tables = tables});
         accepted = result.accepted.has_value();
         refusal = std::move(result.refusal);
     });
@@ -481,7 +484,8 @@ TEST_CASE("intake at the depth of the manifest stays below its memory ceiling",
     const IntakeTables tables = BuiltManifestFacade::intakeTables({}, kinds);
     PackageMemoryAdapter source(bytes);
     test::AllocationLedgerObserver ledger;
-    const IntakeResult result = PackageIntakeFacade::read({.source = source, .tables = tables});
+    const IntakeResult result = PackageIntakeFacade::read(
+        {.source = source, .depth = IntakeDepth::Manifest, .tables = tables});
     const test::AllocationAccount account = ledger.finish();
     CHECK(result.accepted.has_value());
     CHECK(account.largestRequest >= 65'536);
