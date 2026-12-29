@@ -369,22 +369,6 @@ SourceRank JsonShapeDecorator::rank() const {
     return rank;
 }
 
-std::vector<JsonText> JsonShapeDecorator::stringsOfElement(usize most) const {
-    std::vector<JsonText> strings;
-    const Level& level = m_levels.at(m_depth);
-    demand(m_readsSource && level.form == Form::List);
-    JsonTokenIterator tokens = m_tokens;
-    tokens.returnTo(level.element);
-    while (strings.size() < most) {
-        const std::optional<JsonText> string = tokens.nextString(m_depth);
-        if (!string.has_value()) {
-            return strings;
-        }
-        strings.push_back(*string);
-    }
-    return strings;
-}
-
 SourceFindings JsonShapeDecorator::takeFindings() {
     keepTokenFault();
     return SourceFindings{.refusals = std::move(m_kept), .complete = !m_gaveUp};

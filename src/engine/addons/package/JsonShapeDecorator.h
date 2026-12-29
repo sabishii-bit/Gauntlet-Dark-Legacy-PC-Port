@@ -61,7 +61,6 @@ public:
 
     bool readsSource() const noexcept;
     SourceRank rank() const;
-    std::vector<JsonText> stringsOfElement(usize most) const;
     SourceFindings takeFindings();
 
 private:

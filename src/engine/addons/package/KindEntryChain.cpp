@@ -120,7 +120,6 @@ KindEntryChain::KindEntryChain(const CheckedBytesProxy& text, const PackageKindC
 }
 
 void KindEntryChain::take(JsonShapeDecorator& shape, PackageManifest& manifest) {
-    const usize list = shape.depth();
     const usize refusals = shape.refusalCount();
     const usize levelParts = manifest.levelPartCount;
     OpenEntry open;
@@ -139,10 +138,6 @@ void KindEntryChain::take(JsonShapeDecorator& shape, PackageManifest& manifest) 
         return;
     }
     manifest.levelPartCount = levelParts;
-    shape.passOver(list);
-    if (shape.readsSource() && shape.depth() == list) {
-        m_sourceParts.noteStringsOfTheElement(shape);
-    }
 }
 
 void KindEntryChain::takeMember(JsonShapeDecorator& shape, usize row, PackageManifest& manifest,
@@ -167,6 +162,10 @@ std::optional<PackageRefusal> KindEntryChain::firstUnnamedPart() const {
         }
     }
     return std::nullopt;
+}
+
+void KindEntryChain::noteNamesOfTheText() {
+    m_sourceParts.noteNamesOfTheText();
 }
 
 void KindEntryChain::giveSourceParts(SourceManifest& manifest) {

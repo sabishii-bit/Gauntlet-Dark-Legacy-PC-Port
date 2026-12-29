@@ -37,10 +37,9 @@ public:
             if (const std::optional<JsonText> name = m_shape.readString()) {
                 indexes.push_back(m_parts.take(m_shape, *name, *name));
             }
-            if (m_shape.passOver(list)) {
-                m_parts.noteStringsOfTheElement(m_shape);
-            }
+            m_shape.passOver(list);
         }
+        m_parts.noteNamesOfTheText();
         findings = m_shape.takeFindings();
         table = m_parts.table();
         m_parts.give(manifest);
@@ -86,6 +85,17 @@ TEST_CASE("a name that no part can have is refused, and the strings beside it ar
           Lines{"name.root@7", "json.type@15 'l' string"});
     CHECK(names.manifest.alsoNamed == Lines{"shared/x.json", "local/y.png"});
     CHECK(names.manifest.parts.size() == 1);
+}
+
+TEST_CASE("no more names are noted than a folder can hold files", "[addons][package]") {
+    std::string text = R"({"l":[1)";
+    for (usize index = 0; index <= PackageLimits::kMostFolderEntries; ++index) {
+        text += R"(,"local/)" + std::to_string(index) + R"(.png")";
+    }
+    const ListedNames names(text + "]}");
+    REQUIRE(names.manifest.alsoNamed.size() == PackageLimits::kMostFolderEntries);
+    CHECK(names.manifest.alsoNamed.front() == "local/0.png");
+    CHECK(names.manifest.alsoNamed.back() == "local/4095.png");
 }
 
 TEST_CASE("a manifest of an author promises that each level names one of its parts",

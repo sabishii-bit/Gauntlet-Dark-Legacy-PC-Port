@@ -105,8 +105,11 @@ SourceFindings ManifestBuilder::buildFromSource(const CheckedBytesProxy& text,
     KindEntryChain entries(text, m_rules.kinds, m_rules.checks, m_rules.expansions, m_parts);
     takeMembers(text, shape, entries, manifest.manifest);
     shape.endDocument();
-    entries.giveSourceParts(manifest);
     SourceFindings findings = shape.takeFindings();
+    if (!findings.refusals.empty()) {
+        entries.noteNamesOfTheText();
+    }
+    entries.giveSourceParts(manifest);
     for (PackageRefusal& refusal : findings.refusals) {
         refusal = inTheManifest(std::move(refusal));
     }

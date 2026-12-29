@@ -37,7 +37,7 @@ public:
 
     std::optional<usize> take(JsonShapeDecorator& shape, const JsonText& entry,
                               const JsonText& name);
-    void noteStringsOfTheElement(const JsonShapeDecorator& shape);
+    void noteNamesOfTheText();
 
     const PackagePartTable& table() const noexcept;
     void give(SourceManifest& manifest);

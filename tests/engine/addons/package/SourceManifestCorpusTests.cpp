@@ -345,9 +345,54 @@ TEST_CASE("an entry of an unknown kind is told once, and the files it names coun
           Lines{at(text, "kind.unknown", R"("stage-lits")", "'stage-lits' 'stage-list'"),
                 at(text, "kind.unavailable", R"("title-backdrop")", "'title-backdrop'"),
                 at(text, "manifest.name", R"("2nd")", "'provides' 1")});
-    CHECK(reading.source.alsoNamed == Lines{"shared/a.json", "local/b.png", "shared/d.json"});
+    CHECK(reading.source.alsoNamed ==
+          Lines{"shared/a.json", "local/b.png", "shared/d.json", "shared/stages.json"});
     CHECK(reading.findings.complete);
     CHECK(reading.source.manifest.providedCount == 1);
+}
+
+TEST_CASE("the files of a list of entries that is cut or cannot be read count as named",
+          "[addons][package]") {
+    const std::string list = "[" + std::string(kEntry) + "]";
+    std::string crowded;
+    Lines crowd;
+    for (usize index = 0; index < 66; ++index) {
+        const std::string number = std::to_string(index);
+        crowd.push_back("shared/s" + number + ".json");
+        crowded += (index == 0 ? "" : ",") + std::string(R"({"kind":"stage-list","name":"w)") +
+                   number + R"(","list":")" + crowd.back() + "\"}";
+    }
+    struct Unread {
+        Change change;
+        Lines codes;
+        Lines named;
+    };
+    const Lines stages{"shared/stages.json"};
+    const std::vector<Unread> cases{
+        {.change = {kEntry, crowded}, .codes = {"manifest.count"}, .named = crowd},
+        {.change = {list, std::string(kEntry)}, .codes = {"json.type"}, .named = stages},
+        {.change = {list, R"("shared/stages.json")"}, .codes = {"json.type"}, .named = stages},
+        {.change = {R"("provides")", R"("provide")"},
+         .codes = {"manifest.unknown-key", "manifest.missing-key"},
+         .named = stages},
+        {.change = before(R"("palette")", R"("provides":["shared/more.json"],)"),
+         .codes = {"json.duplicate-key"},
+         .named = {"shared/stages.json", "shared/more.json"}}};
+    for (const Unread& unread : cases) {
+        const SourceReading reading = BuiltManifestFacade::readSource(walkWith({unread.change}));
+        CAPTURE(unread.codes);
+        Lines codes;
+        for (const std::string& line : ToldRefusalAdapter::told(reading.findings.refusals)) {
+            codes.push_back(line.substr(0, line.find('@')));
+        }
+        CHECK(codes == unread.codes);
+        CHECK(reading.findings.complete);
+        CHECK(reading.source.alsoNamed == unread.named);
+    }
+}
+
+TEST_CASE("a sound manifest notes no names beside its parts", "[addons][package]") {
+    CHECK(BuiltManifestFacade::readSource(kEveningWalk).source.alsoNamed.empty());
 }
 
 TEST_CASE("a part that a folder's manifest names is kept with its entry and its place",

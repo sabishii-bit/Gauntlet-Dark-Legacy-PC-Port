@@ -29,6 +29,7 @@ public:
     void take(JsonShapeDecorator& shape, PackageManifest& manifest);
 
     std::optional<PackageRefusal> firstUnnamedPart() const;
+    void noteNamesOfTheText();
     void giveSourceParts(SourceManifest& manifest);
 
 private:

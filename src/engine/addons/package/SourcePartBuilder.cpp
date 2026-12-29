@@ -2,6 +2,7 @@
 
 #include <utility>
 
+#include "engine/addons/package/JsonTokenIterator.h"
 #include "engine/addons/package/NameRuleChain.h"
 #include "engine/addons/package/PackageLimits.h"
 
@@ -77,12 +78,16 @@ std::optional<usize> SourcePartBuilder::take(JsonShapeDecorator& shape, const Js
     return parts;
 }
 
-void SourcePartBuilder::noteStringsOfTheElement(const JsonShapeDecorator& shape) {
-    const usize most = PackageLimits::kMostFolderEntries - m_alsoNamed.size();
-    for (const JsonText& string : shape.stringsOfElement(most)) {
-        const CheckedBytesProxy written = m_text.slice(string.place, string.length);
-        if (!nameRefusal(written, string.place).has_value()) {
-            m_alsoNamed.push_back(charactersOf(m_text, string));
+void SourcePartBuilder::noteNamesOfTheText() {
+    JsonTokenIterator tokens = JsonTokenIterator::overSourceText(m_text);
+    while (m_alsoNamed.size() < PackageLimits::kMostFolderEntries) {
+        const std::optional<JsonText> string = tokens.nextString(0);
+        if (!string.has_value()) {
+            return;
+        }
+        const CheckedBytesProxy written = m_text.slice((*string).place, (*string).length);
+        if (!nameRefusal(written, (*string).place).has_value()) {
+            m_alsoNamed.push_back(charactersOf(m_text, *string));
         }
     }
 }
