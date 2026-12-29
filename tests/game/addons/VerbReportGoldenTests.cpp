@@ -4,6 +4,7 @@
 #include <format>
 #include <memory>
 #include <regex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,6 +23,7 @@
 #include "RecordedVerbRun.h"
 #include "TestSupport.h"
 #include "game/addons/AddonCheckCommand.h"
+#include "game/addons/AddonRunCommand.h"
 #include "game/addons/AddonVerbFacade.h"
 #include "game/addons/AddonVerbFlyweight.h"
 
@@ -42,7 +44,8 @@ struct GoldenGroup {
 constexpr std::array kPerformedGroups{
     GoldenGroup{.name = "usage", .cases = 14, .input = GoldenInput::None},
     GoldenGroup{.name = "file", .cases = 88, .input = GoldenInput::File},
-    GoldenGroup{.name = "folder", .cases = 13, .input = GoldenInput::Folder}};
+    GoldenGroup{.name = "folder", .cases = 13, .input = GoldenInput::Folder},
+    GoldenGroup{.name = "run", .cases = 2, .input = GoldenInput::Folder}};
 constexpr std::string_view kScratchName = "golden verb reports";
 constexpr std::string_view kNoInput = "nothing";
 constexpr std::string_view kGameVersion = "1.2.0-beta";
@@ -180,9 +183,12 @@ void checkCase(const Json& golden, GoldenInput input) {
     placeInput(golden, scratch, recipe);
     const auto folder = input == GoldenInput::Folder ? folderOf(golden) : nullptr;
     AddonCheckCommand check(std::string(kGameVersion), recipe.intake);
-    const auto recorded = test::recordVerbRun(typedWords(golden, scratch),
-                                              {{.verb = AddonVerb::Check, .command = check}},
-                                              ProgramStart::Sound, kGameVersion);
+    AddonRunCommand run(std::string(kGameVersion),
+                        [](std::span<const std::string_view>) { return std::string(); });
+    const auto recorded = test::recordVerbRun(
+        typedWords(golden, scratch),
+        {{.verb = AddonVerb::Check, .command = check}, {.verb = AddonVerb::Run, .command = run}},
+        ProgramStart::Sound, kGameVersion);
     REQUIRE(recorded.answer.has_value());
     CHECK(recorded.answer->exitCode == golden.at("exit").get<int>());
     CHECK(recorded.answer->continuesAsGame == golden.contains("continues"));

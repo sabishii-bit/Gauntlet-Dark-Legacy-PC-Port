@@ -1,5 +1,6 @@
 #pragma once
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -12,6 +13,8 @@
 #include "game/addons/AddonVerbRequest.h"
 
 namespace gdl::game {
+
+struct RunnableAddon;
 
 struct AcceptedAddon {
     std::string package;
@@ -31,6 +34,7 @@ struct AcceptedAddon {
     u64 bytes = 0;
     u32 intakeRevision = 0;
     std::optional<u32> packRevision = std::nullopt;
+    std::shared_ptr<const RunnableAddon> runnable = nullptr;
 };
 
 class AddonVerbCommand {

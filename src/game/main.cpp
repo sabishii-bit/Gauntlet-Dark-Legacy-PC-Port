@@ -2,6 +2,7 @@
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -33,6 +34,7 @@
 #include "engine/platform/Paths.h"
 
 #include "game/addons/AddonCheckCommand.h"
+#include "game/addons/AddonRunCommand.h"
 #include "game/addons/AddonVerbFacade.h"
 #include "game/addons/AddonVerbFlyweight.h"
 #include "game/app/AssetRoots.h"
@@ -40,6 +42,7 @@
 #include "game/app/Gauntlet.h"
 #include "game/app/LauncherHandOff.h"
 #include "game/app/NativeOnlineIdentity.h"
+#include "game/app/StartDispatchFacade.h"
 #include "game/config/GameConfig.h"
 #include "game/mechanics/MechanicCatalog.h"
 
@@ -52,6 +55,7 @@
 
 namespace {
 
+constexpr int kGameFailure = 1;
 constexpr int kNoAddonVerdict = 3;
 constexpr int kAddonUsageFault = 2;
 
@@ -102,7 +106,11 @@ std::vector<std::string_view> wordsAfterTheName(std::span<const std::string> raw
     return {words.begin(), words.end()};
 }
 
-int performAddonVerb(std::span<const std::string> rawArgs) {
+std::string faultOfTheGameWords(std::span<const std::string_view> words) {
+    return gdl::game::parseCommandLine(words, {}).message;
+}
+
+gdl::game::AddonVerbAnswer performAddonVerb(std::span<const std::string_view> words) {
     using namespace gdl::game;
     std::string numericError;
     const bool sound = NativeOnlineIdentity::prepareProcessNumeric(&numericError);
@@ -110,27 +118,22 @@ int performAddonVerb(std::span<const std::string> rawArgs) {
         gdl::log::error("{}", numericError);
     }
     AddonCheckCommand check(GDL_VERSION);
-    const AddonVerbFacade verbs(stdout, GDL_VERSION,
-                                {{.verb = AddonVerb::Check, .command = check}});
-    const auto answer =
-        verbs.run(wordsAfterTheName(rawArgs), sound ? ProgramStart::Sound : ProgramStart::Failed);
-    if (!answer) {
-        return kNoAddonVerdict;
-    }
-    if (answer->exitCode == kAddonUsageFault) {
+    AddonRunCommand run(GDL_VERSION, &faultOfTheGameWords);
+    const AddonVerbFacade verbs(
+        stdout, GDL_VERSION,
+        {{.verb = AddonVerb::Check, .command = check}, {.verb = AddonVerb::Run, .command = run}});
+    AddonVerbAnswer answer =
+        verbs.run(words, sound ? ProgramStart::Sound : ProgramStart::Failed)
+            .value_or(AddonVerbAnswer{.exitCode = kNoAddonVerdict, .gameWords = {}});
+    if (answer.exitCode == kAddonUsageFault) {
         std::fputs(usageText(), stderr);
         std::fputs("\n", stderr);
     }
-    return answer->exitCode;
+    return answer;
 }
 
-int runGauntlet(std::span<const std::string> rawArgs) {
-    const std::vector<std::string_view> args = wordsAfterTheName(rawArgs);
-    // The launcher may look for an update first; it starts the game again when it is done.
-    if (gdl::game::handOffToLauncher(args, *gdl::game::nativeHandOffSystem())) {
-        return 0;
-    }
-
+int runGauntlet(gdl::game::StartDispatch start) {
+    const std::vector<std::string_view> args(start.gameWords.begin(), start.gameWords.end());
     const auto roots = gdl::game::resolveAssetRoots(gdl::paths::executableDirectory(),
                                                     GDL_DEFAULT_ASSET_DIR, GDL_DEFAULT_DATA_DIR);
     gdl::ApplicationDesc defaults;
@@ -143,6 +146,7 @@ int runGauntlet(std::span<const std::string> rawArgs) {
     gdl::game::GameOptions defaultOptions;
     defaultOptions.unpackedDirectory = roots.assets;
     defaultOptions.dataDirectory = roots.data;
+    defaultOptions.addon = std::move(start.addon);
 
     gdl::game::CommandLineResult parsed =
         gdl::game::parseCommandLine(args, std::move(defaults), std::move(defaultOptions));
@@ -195,19 +199,26 @@ int runGauntlet(std::span<const std::string> rawArgs) {
 int main(int argc, char* argv[]) {
     const std::span<char*> raw(argv, static_cast<gdl::usize>(argc));
     const bool addonVerb = asksForAddonVerb(raw);
-    const int failureCode = addonVerb ? kNoAddonVerdict : 1;
+    int failureCode = addonVerb ? kNoAddonVerdict : kGameFailure;
     try {
         if (addonVerb) {
             gdl::log::setRoute(gdl::log::Route::ErrorStream);
-            return performAddonVerb(programWords(raw));
-        }
-        std::string numericError;
-        if (!gdl::game::NativeOnlineIdentity::prepareProcessNumeric(&numericError)) {
+        } else if (std::string numericError;
+                   !gdl::game::NativeOnlineIdentity::prepareProcessNumeric(&numericError)) {
             std::fputs(numericError.c_str(), stderr);
             std::fputs("\n", stderr);
-            return 1;
+            return kGameFailure;
         }
-        return runGauntlet(programWords(raw));
+        const std::vector<std::string> rawArgs = programWords(raw);
+        const std::vector<std::string_view> words = wordsAfterTheName(rawArgs);
+        gdl::game::StartDispatch start = gdl::game::StartDispatchFacade::dispatch(
+            addonVerb ? std::optional(performAddonVerb(words)) : std::nullopt, words,
+            *gdl::game::nativeHandOffSystem());
+        if (start.action != gdl::game::StartAction::Play) {
+            return start.exitCode;
+        }
+        failureCode = kGameFailure;
+        return runGauntlet(std::move(start));
     } catch (const std::exception& e) {
         std::fputs(e.what(), stderr);
         std::fputs("\n", stderr);

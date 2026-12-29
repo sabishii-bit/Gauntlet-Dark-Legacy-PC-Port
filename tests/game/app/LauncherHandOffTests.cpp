@@ -5,7 +5,6 @@
 #include <functional>
 #include <memory>
 #include <optional>
-#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -17,7 +16,6 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/core/Expected.h"
-#include "engine/core/SpecialMembers.h"
 #include "engine/core/Strings.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
@@ -25,6 +23,7 @@
 #include "engine/platform/Paths.h"
 #include "engine/platform/Process.h"
 
+#include "FakeHandOffSystem.h"
 #include "LogCapture.h"
 #include "TestSupport.h"
 #include "game/app/LauncherHandOff.h"
@@ -37,24 +36,15 @@ namespace {
 
 using namespace gdl;
 using namespace gdl::game;
+using test::FakeHandOffSystem;
+using test::installed;
+using test::kFreshWindowsSettings;
 using Json = nlohmann::json;
 
-/** The game's process id as the fake system gives it. */
-constexpr u32 kGameId = 4242;
-/** The launcher's process id as the fake system gives it. */
-constexpr u32 kLauncherId = 777;
 /** How long a test waits for a started probe to end. */
 constexpr std::chrono::milliseconds kProbeWait{10'000};
 /** A wait well inside a lingering probe's stay. */
 constexpr std::chrono::milliseconds kShortWait{250};
-/** The settings a fresh Windows installation is given, as the launcher writes them. */
-constexpr std::string_view kFreshWindowsSettings = "[launcher]\n"
-                                                   "schema = 1\n"
-                                                   "minLauncher = 1.0.0-beta\n"
-                                                   "program = GauntletDarkLegacy-Launcher.exe\n"
-                                                   "\n"
-                                                   "[updates]\n"
-                                                   "automatic = true\n";
 
 /** Settings that turn automatic updates on and name `program`, or name none when it is absent. */
 std::string settingsNaming(std::optional<std::string_view> program,
@@ -64,70 +54,6 @@ std::string settingsNaming(std::optional<std::string_view> program,
         text += "program = " + std::string(*program) + "\n";
     }
     return text + "\n[updates]\nautomatic = " + std::string(automatic) + "\n";
-}
-
-/** A system whose game lies in `folder`, beside the Windows launcher as a plain file: the files
- * it calls plain are the only ones, its launcher either ends at once or stays, and it records
- * what it was asked to start and how long it was asked to wait. */
-class FakeHandOffSystem final : public HandOffSystem {
-public:
-    explicit FakeHandOffSystem(std::filesystem::path folder) : m_folder(std::move(folder)) {
-        plainFiles.insert(m_folder / kWindowsLauncherName);
-    }
-    ~FakeHandOffSystem() override = default;
-    GDL_NON_COPYABLE_NON_MOVABLE(FakeHandOffSystem);
-
-    HandOffPlatform platform() const override { return hostPlatform; }
-    std::filesystem::path executableDirectory() const override {
-        ++folderReads;
-        return m_folder;
-    }
-    std::string variable(std::string_view name) const override {
-        ++variableReads;
-        return name == kStartedByLauncherVariable ? marker : std::string{};
-    }
-    bool isPlainFile(const std::filesystem::path& path) const override {
-        return plainFiles.contains(path);
-    }
-    Expected<u32, std::string> start(const process::DetachedProgram& program) override {
-        started.push_back(program);
-        if (refusal.has_value()) {
-            return Unexpected{*refusal};
-        }
-        return kLauncherId;
-    }
-    bool startedEndedWithin(std::chrono::milliseconds wait) override {
-        waits.push_back(wait);
-        return launcherEnds;
-    }
-    void allowStartedForeground() override { foregroundAfterWaits.push_back(waits.size()); }
-    u32 processId() const override { return kGameId; }
-
-    HandOffPlatform hostPlatform = HandOffPlatform::Windows;
-    std::string marker; ///< the launcher's marker, empty when unset
-    std::set<std::filesystem::path> plainFiles;
-    std::optional<std::string> refusal; ///< what a start is refused with, when it is
-    bool launcherEnds = false;          ///< whether a started launcher ends within a wait
-    std::vector<process::DetachedProgram> started;
-    std::vector<std::chrono::milliseconds> waits;
-    /** For each grant of the foreground to the launcher, how many waits came before it. */
-    std::vector<usize> foregroundAfterWaits;
-    mutable usize folderReads = 0;   ///< how often the game's folder was asked for
-    mutable usize variableReads = 0; ///< how often the environment was read
-
-private:
-    std::filesystem::path m_folder;
-};
-
-/** A game's scratch folder named `name`, holding launch settings of `settings` when given. */
-std::filesystem::path installed(std::string_view name, std::optional<std::string_view> settings) {
-    const auto folder = test::scratchDirectory(name);
-    if (settings.has_value()) {
-        const auto path = folder / paths::fromUtf8(kLaunchSettingsPath);
-        std::filesystem::create_directories(path.parent_path());
-        writeTextFile(path, *settings);
-    }
-    return folder;
 }
 
 /** A plain start: no argument besides the program's own name. */

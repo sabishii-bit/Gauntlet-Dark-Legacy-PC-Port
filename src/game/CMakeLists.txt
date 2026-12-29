@@ -208,6 +208,8 @@ add_library(game STATIC
     app/CommandLine.cpp
     app/LauncherHandOff.h
     app/LauncherHandOff.cpp
+    app/StartDispatchFacade.h
+    app/StartDispatchFacade.cpp
     app/AssetRoots.h
     app/AssetRoots.cpp
     app/Scenario.h

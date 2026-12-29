@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #ifndef _WIN32
 #include <sys/wait.h>
@@ -67,13 +68,10 @@ Json goldenOf(std::string_view name) {
     return {};
 }
 
-ProgramRun runProgram(const Json& golden, const std::filesystem::path& folder) {
-    const std::string root = paths::genericUtf8(folder);
-    const std::string report = paths::genericUtf8(folder / "report.json");
+ProgramRun runProgram(const std::vector<std::string>& words, const std::filesystem::path& folder) {
     std::string command = inQuotes(paths::fromUtf8(GDL_GAME_PROGRAM).make_preferred().string());
-    for (const Json& argument : golden.at("arguments")) {
-        command += ' ' + inQuotes(withPath(withPath(argument.get<std::string>(), kRootMark, root),
-                                           kReportMark, report));
+    for (const std::string& word : words) {
+        command += ' ' + inQuotes(word);
     }
     command += " > " + inQuotes((folder / "output.txt").string());
     command += " 2> " + inQuotes((folder / "errors.txt").string());
@@ -82,6 +80,24 @@ ProgramRun runProgram(const Json& golden, const std::filesystem::path& folder) {
     run.output = readTextFile(folder / "output.txt");
     run.errors = readTextFile(folder / "errors.txt");
     return run;
+}
+
+ProgramRun runProgram(const Json& golden, const std::filesystem::path& folder) {
+    const std::string root = paths::genericUtf8(folder);
+    const std::string report = paths::genericUtf8(folder / "report.json");
+    std::vector<std::string> words;
+    for (const Json& argument : golden.at("arguments")) {
+        words.push_back(
+            withPath(withPath(argument.get<std::string>(), kRootMark, root), kReportMark, report));
+    }
+    return runProgram(words, folder);
+}
+
+ProgramRun runWithoutAManifest(std::vector<std::string> words) {
+    const auto folder = test::scratchDirectory("addon-program") / "run";
+    std::filesystem::create_directories(folder / "empty");
+    words.insert(words.begin(), {"--addon-run", paths::genericUtf8(folder / "empty")});
+    return runProgram(words, folder);
 }
 
 void checkProgram(std::string_view name) {
@@ -128,4 +144,23 @@ TEST_CASE("the game answers a faulty verb line with its usage beside the finding
           "[game][addons][verbs]") {
     checkProgram("usage-check-without-a-file");
     checkProgram("usage-help-beside-a-verb");
+}
+
+TEST_CASE("the game refuses to run a folder that is no add-on and does not start to play",
+          "[game][addons][verbs]") {
+    const ProgramRun run = runWithoutAManifest({"--setting", "crowd=3", "--frames", "1"});
+    CHECK(run.exitCode == 1);
+    CHECK(run.output.contains("/empty:0:0 error pack.no-manifest\n"));
+    CHECK(run.output.ends_with("/empty:0:0 note check.refused errors=1\n"));
+    CHECK(run.errors.empty());
+}
+
+TEST_CASE("a run whose other words the game does not take is a fault of the usage",
+          "[game][addons][verbs]") {
+    const ProgramRun run = runWithoutAManifest({"--frames", "many"});
+    CHECK(run.exitCode == 2);
+    CHECK(run.output == "-:0:0 note check.usage\n");
+    CHECK(run.errors.contains("--frames: 'many' is not a number"));
+    CHECK(run.errors.contains("gauntlet [options]"));
+    CHECK_FALSE(run.errors.contains(kStartOfTheGame));
 }

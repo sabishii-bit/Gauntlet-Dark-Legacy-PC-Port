@@ -1,6 +1,7 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <new>
 #include <optional>
 #include <stdexcept>
@@ -28,6 +29,7 @@
 #include "game/addons/AddonVerbFacade.h"
 #include "game/addons/AddonVerbFlyweight.h"
 #include "game/addons/AddonVerbRequest.h"
+#include "game/addons/RunnableAddon.h"
 
 namespace {
 
@@ -92,6 +94,14 @@ private:
 
 ScriptedCommand accepting() {
     return ScriptedCommand([](FindingListBuilder&) { return walk(); });
+}
+
+ScriptedCommand acceptingTheRunnable(std::shared_ptr<const RunnableAddon> addon) {
+    return ScriptedCommand([addon = std::move(addon)](FindingListBuilder&) {
+        AcceptedAddon accepted = walk();
+        accepted.runnable = addon;
+        return accepted;
+    });
 }
 
 ScriptedCommand finding(std::vector<AddonCode> codes) {
@@ -452,13 +462,14 @@ TEST_CASE("a program that did not start soundly judges nothing and says so in th
 TEST_CASE("a report that cannot be written makes a failure of any result",
           "[game][addons][verbs]") {
     const std::string report = reportInAMissingFolder();
-    ScriptedCommand run = accepting();
+    ScriptedCommand run = acceptingTheRunnable(std::make_shared<const RunnableAddon>());
     const auto accepted = recordVerbRun({"--addon-run", "walk", "--title", "--report", report},
                                         {{AddonVerb::Run, run}});
     REQUIRE(accepted.answer.has_value());
     CHECK(accepted.answer->exitCode == 3);
     CHECK_FALSE(accepted.answer->continuesAsGame);
     CHECK(accepted.answer->gameWords.empty());
+    CHECK(accepted.answer->runnable == nullptr);
     CHECK(accepted.output == "walk:0:0 note check.failed reason=report\n");
     CHECK_FALSE(accepted.log.empty());
 
@@ -479,12 +490,20 @@ TEST_CASE("a report that cannot be written makes a failure of any result",
 TEST_CASE("only an accepted run goes on as the game, with the words that are left",
           "[game][addons][verbs]") {
     const Words words{"--addon-run", "walk", "--title", "--frames", "3"};
-    ScriptedCommand accepted = accepting();
+    const auto addon = std::make_shared<const RunnableAddon>();
+    ScriptedCommand accepted = acceptingTheRunnable(addon);
     const auto goesOn = recordVerbRun(words, {{AddonVerb::Run, accepted}});
     REQUIRE(goesOn.answer.has_value());
     CHECK(goesOn.answer->exitCode == 0);
     CHECK(goesOn.answer->continuesAsGame);
     CHECK(goesOn.answer->gameWords == Words{"--title", "--frames", "3"});
+    CHECK(goesOn.answer->runnable == addon);
+
+    ScriptedCommand checked = acceptingTheRunnable(addon);
+    const auto stays = recordVerbRun({"--addon-check", "walk"}, {{AddonVerb::Check, checked}});
+    REQUIRE(stays.answer.has_value());
+    CHECK_FALSE(stays.answer->continuesAsGame);
+    CHECK(stays.answer->runnable == nullptr);
 
     ScriptedCommand refused = finding({AddonCode::ManifestExpansion});
     const auto ends = recordVerbRun(words, {{AddonVerb::Run, refused}});
@@ -492,6 +511,7 @@ TEST_CASE("only an accepted run goes on as the game, with the words that are lef
     CHECK(ends.answer->exitCode == 1);
     CHECK_FALSE(ends.answer->continuesAsGame);
     CHECK(ends.answer->gameWords.empty());
+    CHECK(ends.answer->runnable == nullptr);
 }
 
 TEST_CASE("a list that is cut still counts every error and ends with the summary",

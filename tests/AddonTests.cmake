@@ -3,6 +3,7 @@ set(GDL_ADDON_TESTS
     engine/platform/BinaryOutputAdapterTests.cpp
     game/addons/AddonCheckCommandTests.cpp
     game/addons/AddonProgramTests.cpp
+    game/addons/AddonRunCommandTests.cpp
     game/addons/AddonVerbFacadeTests.cpp
     game/addons/AddonVerbFlyweightTests.cpp
     game/addons/AddonVerbRequestBuilderTests.cpp
@@ -12,10 +13,12 @@ set(GDL_ADDON_TESTS
     game/addons/FindingLineBuilderTests.cpp
     game/addons/FolderRecipeFactory.cpp
     game/addons/FolderRecipeFactoryTests.cpp
+    game/addons/GameIntakeFacadeTests.cpp
     game/addons/SampleTextFlyweight.cpp
     game/addons/SourceOverwriteRuleChainTests.cpp
     game/addons/VerbReportBuilderTests.cpp
     game/addons/VerbReportGoldenTests.cpp
+    game/app/StartDispatchFacadeTests.cpp
     game/scenes/StepFixture.cpp
     game/scenes/StepFixtureTests.cpp
     game/scenes/SyntheticStageBuilder.cpp

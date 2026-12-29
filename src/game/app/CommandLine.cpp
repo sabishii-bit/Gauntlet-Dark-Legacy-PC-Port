@@ -159,6 +159,8 @@ const char* usageText() {
            "  --no-validation    force it off (default on in Debug builds)\n"
            "  --frames <n>       quit after n frames (smoke testing)\n"
            "  --addon-check <file|folder> check an add-on and print what is wrong with it\n"
+           "  --addon-run <folder> check an add-on folder and play with it\n"
+           "  --setting <name>=<value> give a setting of the add-on a value (with --addon-run)\n"
            "  --depth <manifest|full> how much of a file is checked (with --addon-check)\n"
            "  --report <file>    also write the findings of an add-on verb as JSON\n"
            "  --version          print the build version and exit\n"

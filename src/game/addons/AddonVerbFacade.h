@@ -2,6 +2,7 @@
 
 #include <cstdio>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -29,6 +30,7 @@ struct AddonVerbAnswer {
     int exitCode = 0;
     bool continuesAsGame = false;
     std::vector<std::string> gameWords;
+    std::shared_ptr<const RunnableAddon> runnable = nullptr;
 };
 
 class AddonVerbFacade {

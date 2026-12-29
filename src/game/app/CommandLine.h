@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -11,6 +12,8 @@
 namespace gdl::game {
 
 enum class CommandLineAction : u8 { Run, ShowHelp, ShowVersion, Fail };
+
+struct RunnableAddon;
 
 struct GameOptions {
     std::string playMovie; ///< play this VQ movie (name without extension) and quit
@@ -26,6 +29,7 @@ struct GameOptions {
     std::string netplayContent;          ///< launcher's SHA-256 of the native asset tree
     bool netplayAutoStart = false; ///< paired-window harness: start when both machines are ready
     bool netplayDropIn = false;
+    std::shared_ptr<const RunnableAddon> addon = nullptr;
 };
 
 struct CommandLineResult {

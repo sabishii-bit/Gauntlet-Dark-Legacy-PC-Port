@@ -247,7 +247,8 @@ AddonVerbAnswer AddonVerbFacade::answer(const AddonVerbRequest& request, Program
         judgement.result == AddonVerbResult::Performed && request.verb == AddonVerb::Run;
     return {.exitCode = exitCodeOf(judgement.result),
             .continuesAsGame = continues,
-            .gameWords = continues ? request.gameWords : std::vector<std::string>{}};
+            .gameWords = continues ? request.gameWords : std::vector<std::string>{},
+            .runnable = continues ? judgement.accepted.value().runnable : nullptr};
 }
 
 AddonVerbAnswer AddonVerbFacade::answerWithoutJudging(AddonWord reason) const noexcept {
