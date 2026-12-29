@@ -217,12 +217,12 @@ class AddonReaderRunTests(unittest.TestCase):
                     self.assertEqual(exit_code, 0)
                     self.assertEqual(calls, [
                         (self.root / "bin" / f"netplaytests{suffix}", [], 60),
-                        (self.root / "bin" / f"addonreadertests{suffix}", [], 300),
+                        (self.root / "bin" / f"addonreadertests{suffix}", [], 60),
                         (self.root / "bin" / f"netplaycheck{suffix}", ["self-test"], 30)])
 
     def test_failed_or_endless_reader_tests_fail_the_run(self):
-        self.assertEqual(self.calls_of_a_run(reader_seconds=299)[0], 0)
-        for ending in ({"reader_code": 1}, {"reader_code": -6}, {"reader_seconds": 301}):
+        self.assertEqual(self.calls_of_a_run(reader_seconds=59)[0], 0)
+        for ending in ({"reader_code": 1}, {"reader_code": -6}, {"reader_seconds": 61}):
             with self.subTest(**ending):
                 self.assertEqual(self.calls_of_a_run(**ending)[0], 1)
 

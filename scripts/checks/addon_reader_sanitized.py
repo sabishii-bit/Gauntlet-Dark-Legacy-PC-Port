@@ -13,7 +13,7 @@ import isolated_tree_builder
 ORDINARY_PRESETS = {"linux-sanitize": "linux-ninja-debug",
                     "windows-sanitize": "windows-ninja-release"}
 HARDENED_FOLDERS = ("src/engine/io/checked", "src/engine/addons/package")
-RUN_TIME_LIMIT_SECONDS = 900
+RUN_TIME_LIMIT_SECONDS = 400
 REPORT_SETTINGS = {"ASAN_OPTIONS": "handle_abort=1:detect_stack_use_after_return=1",
                    "UBSAN_OPTIONS": "print_stacktrace=1"}
 
@@ -66,6 +66,12 @@ def positive(text: str) -> int:
     return value
 
 
+def run_time_limit(mutants: Optional[int], asked: Optional[int]) -> Optional[int]:
+    if asked is not None:
+        return asked
+    return RUN_TIME_LIMIT_SECONDS if mutants is None else None
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(
         description="Build and run the add-on readers' tests alone under the sanitisers.")
@@ -76,6 +82,9 @@ def main(argv=None) -> int:
                         help="mutants a seed for the mutation cases, in place of their own number")
     parser.add_argument("--seed", type=positive, metavar="N",
                         help="a number the mutation cases mix into their own seeds")
+    parser.add_argument("--time-limit", type=positive, metavar="SECONDS",
+                        help=f"longest run of the tests (default: {RUN_TIME_LIMIT_SECONDS}, and "
+                             "none with --mutants)")
     parser.add_argument("--due", action="store_true",
                         help="build nothing; print whether a hardened folder changed since the last tag")
     args = parser.parse_args(argv)
@@ -89,7 +98,7 @@ def main(argv=None) -> int:
     devenv.run(compile_program)
     try:
         devenv.run(program, env=run_environment(args.mutants, args.seed),
-                   timeout=RUN_TIME_LIMIT_SECONDS)
+                   timeout=run_time_limit(args.mutants, args.time_limit))
     except subprocess.TimeoutExpired as error:
         print(error, file=sys.stderr)
         return 1

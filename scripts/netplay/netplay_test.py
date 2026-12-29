@@ -23,7 +23,7 @@ ROOT = devenv.ROOT
 FAST_FAIL = 0xC0000409
 ENDED_BY_ABORT = -6
 READS_PAST_THE_END = ("span", "vector", "array")
-READER_TESTS_TIME_LIMIT_SECONDS = 300
+READER_TESTS_TIME_LIMIT_SECONDS = 60
 
 
 def records(path: pathlib.Path) -> list[dict]:

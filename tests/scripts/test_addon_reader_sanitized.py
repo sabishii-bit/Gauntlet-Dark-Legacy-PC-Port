@@ -101,8 +101,21 @@ class RunTests(TemporaryRootTests):
         self.assertEqual([command for command, _ in self.started],
                          addon_reader_sanitized.commands(self.root, "linux-sanitize", 3))
         self.assertEqual([settings.get("timeout") for _, settings in self.started],
-                         [None, None, 900])
+                         [None, None, 400])
         self.assertEqual(self.started[2][1]["env"], {"PATH": "tools", **REPORTS})
+
+    def test_a_run_with_a_number_of_mutants_ends_only_at_a_limit_it_is_given(self):
+        for arguments, limit in ((("--seed", "5"), 400),
+                                 (("--mutants", "9"), None),
+                                 (("--mutants", "9", "--seed", "5"), None),
+                                 (("--time-limit", "7"), 7),
+                                 (("--seed", "5", "--time-limit", "7"), 7),
+                                 (("--mutants", "9", "--time-limit", "7"), 7)):
+            with self.subTest(arguments=arguments):
+                self.started.clear()
+                self.assertEqual(self.exit_code(*arguments), 0)
+                self.assertEqual([settings.get("timeout") for _, settings in self.started],
+                                 [None, None, limit])
 
     def test_the_mutation_run_is_changed_only_when_asked(self):
         for arguments, asked in (((), {}),
@@ -114,7 +127,7 @@ class RunTests(TemporaryRootTests):
                 self.started.clear()
                 self.assertEqual(self.exit_code(*arguments), 0)
                 self.assertEqual(self.started[2][1]["env"], {"PATH": "tools", **REPORTS, **asked})
-        for option in ("--mutants", "--seed"):
+        for option in ("--mutants", "--seed", "--time-limit"):
             for value in ("0", "-1", "many"):
                 with self.subTest(option=option, value=value):
                     self.started.clear()
@@ -123,7 +136,7 @@ class RunTests(TemporaryRootTests):
 
     def test_a_failed_step_or_an_endless_run_ends_in_one(self):
         for steps, endings in ((1, [1]), (2, [0, 2]), (3, [0, 0, 1]), (3, [0, 0, -6]),
-                               (3, [0, 0, subprocess.TimeoutExpired(["addonreadertests"], 900)])):
+                               (3, [0, 0, subprocess.TimeoutExpired(["addonreadertests"], 400)])):
             with self.subTest(endings=endings):
                 self.started.clear()
                 self.endings = list(endings)
