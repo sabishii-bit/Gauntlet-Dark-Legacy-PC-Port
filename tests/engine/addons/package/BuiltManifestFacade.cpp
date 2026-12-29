@@ -145,6 +145,19 @@ ManifestReading BuiltManifestFacade::read(std::string_view manifest, const Manif
     return reading;
 }
 
+SourceReading BuiltManifestFacade::readSource(std::string_view manifest,
+                                              const ManifestTables& tables) {
+    const std::vector<u8> bytes(manifest.begin(), manifest.end());
+    const PackageKindCatalog kinds = kindsOf(tables);
+    const PackagePartTable noParts;
+    std::optional<u64> askedBytes;
+    SourceReading reading;
+    reading.findings =
+        ManifestBuilder(intakeTables(tables, kinds).manifest, tables.headerFormat, noParts)
+            .buildFromSource(CheckedBytesProxy(bytes), reading.source, askedBytes);
+    return reading;
+}
+
 std::optional<PackageRefusal> BuiltManifestFacade::refusalOf(std::span<const u8> package,
                                                              const ManifestTables& tables) {
     return withoutStamp(intakeOf(package, tables).refusal);

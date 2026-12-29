@@ -14,6 +14,7 @@
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageLimits.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/ToldRefusalAdapter.h"
 #include "engine/core/Types.h"
 #include "engine/io/checked/CheckedAccessError.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
@@ -43,9 +44,10 @@ constexpr usize kMostKeys = 3;
 
 class ShapedText {
 public:
-    explicit ShapedText(std::string_view text)
+    explicit ShapedText(std::string_view text, bool isSource = false)
         : m_bytes(text.begin(), text.end()),
-          m_shape(JsonShapeDecorator::overPackageText(CheckedBytesProxy(m_bytes))) {}
+          m_shape(isSource ? JsonShapeDecorator::overSourceText(CheckedBytesProxy(m_bytes))
+                           : JsonShapeDecorator::overPackageText(CheckedBytesProxy(m_bytes))) {}
 
     JsonShapeDecorator& shape() { return m_shape; }
 
@@ -154,6 +156,10 @@ std::string nestedText(usize depth) {
         text += R"({"n":)";
     }
     return text + "1" + std::string(depth, '}');
+}
+
+std::vector<std::string> toldOf(ShapedText& document) {
+    return test::ToldRefusalAdapter::told(document.shape().takeFindings().refusals);
 }
 
 } // namespace
@@ -658,4 +664,189 @@ TEST_CASE("the row of a key takes over what the field of a kind says of it", "[a
     CHECK(row.required);
     CHECK(row.firstLevel == 3);
     CHECK(row.emptyMark == EmptyMark::IsRefused);
+}
+
+TEST_CASE("a record of an author is given in the order of its rows, and its strays are told first",
+          "[addons][package]") {
+    ShapedText document(R"({"uses":3,"odd":0,"api":1,"uses":9,"class":0,"title":2})", true);
+    JsonShapeDecorator& shape = document.shape();
+    shape.declareLevel(1);
+    REQUIRE(shape.beginRecord(kManifest));
+    CHECK(shape.place() == 0);
+    CHECK(shape.refusal() == std::nullopt);
+    CHECK(shape.refusalCount() == 3);
+    CHECK(shape.nextMemberIs("api"));
+    CHECK(shape.nextMemberIs("api"));
+    for (const s64 expected : {1, 2, 3}) {
+        CHECK(shape.nextMember() == static_cast<usize>(expected - 1));
+        CHECK(shape.readInteger() == expected);
+    }
+    CHECK_FALSE(shape.nextMemberIs("label"));
+    CHECK(shape.nextMember() == std::nullopt);
+    CHECK(shape.depth() == 0);
+    CHECK(shape.endDocument());
+    CHECK(toldOf(document) == std::vector<std::string>{"manifest.unknown-key@10 'odd' manifest",
+                                                       "json.duplicate-key@26 'uses'",
+                                                       "manifest.reserved-key@35 'class'"});
+}
+
+TEST_CASE("the strays of a record whose table grows are told only when the table is known",
+          "[addons][package]") {
+    const std::string text = R"({"label":2,"odd":0,"api":1})";
+    const std::span<const JsonKeyRow> rows(kRows);
+    const JsonRecordShape opening{.rows = rows.first(1), .isKnownLater = true};
+    ShapedText unknown(text, true);
+    unknown.shape().beginRecord(opening);
+    CHECK(unknown.shape().nextMember() == 0U);
+    unknown.shape().readInteger();
+    CHECK(unknown.shape().nextMember() == std::nullopt);
+    CHECK(unknown.shape().refusalCount() == 0);
+
+    ShapedText extended(text, true);
+    JsonShapeDecorator& shape = extended.shape();
+    constexpr std::array kGrown{kRows.at(0), kRows.at(4)};
+    shape.beginRecord(opening);
+    CHECK(shape.nextMember() == 0U);
+    shape.readInteger();
+    shape.extendRecord(kGrown);
+    CHECK(shape.nextMember() == 1U);
+    CHECK(shape.readInteger() == 2);
+    CHECK(shape.nextMember() == std::nullopt);
+    CHECK(toldOf(extended) == std::vector<std::string>{"manifest.unknown-key@11 'odd' manifest"});
+}
+
+TEST_CASE("a refusal of an author's text stands until its reader passes over it",
+          "[addons][package]") {
+    ShapedText document(R"({"api":"x","title":[1,"y",3],"uses":4})", true);
+    JsonShapeDecorator& shape = document.shape();
+    shape.declareLevel(1);
+    shape.beginRecord(kManifest);
+    const usize record = shape.depth();
+    shape.nextMember();
+    CHECK_FALSE(shape.passOver(record));
+    CHECK(shape.readInteger() == std::nullopt);
+    CHECK(shape.refusalCount() == 1);
+    CHECK(shape.nextMember() == std::nullopt);
+    CHECK(shape.passOver(record));
+    CHECK(shape.refusal() == std::nullopt);
+    CHECK(shape.refusalCount() == 1);
+    CHECK(shape.nextMember() == 1U);
+    REQUIRE(shape.beginList());
+    const usize list = shape.depth();
+    std::string read;
+    while (shape.nextElement()) {
+        read += std::to_string(shape.readInteger().value_or(0));
+        read += "/" + std::to_string(shape.elementNumber()) + " ";
+        shape.passOver(list);
+    }
+    CHECK(read == "1/0 0/1 3/2 ");
+    CHECK(shape.nextMember() == 2U);
+    shape.refuse(PackageRefusal{.code = AddonCode::ManifestExpansion, .place = 1});
+    shape.refuse(PackageRefusal{.code = AddonCode::ManifestModule, .place = 2});
+    shape.passOver(record);
+    CHECK(shape.nextMember() == std::nullopt);
+    CHECK(shape.endDocument());
+    CHECK(toldOf(document) == std::vector<std::string>{"json.type@7 'api' integer",
+                                                       "json.type@22 'title' integer",
+                                                       "manifest.expansion@1"});
+}
+
+TEST_CASE("a refusal of a package stands for good, whoever passes over it", "[addons][package]") {
+    ShapedText document(R"({"api":"x"})");
+    JsonShapeDecorator& shape = document.shape();
+    shape.beginRecord(kManifest);
+    shape.nextMember();
+    shape.readInteger();
+    shape.giveUp();
+    CHECK(shape.passOver(1));
+    CHECK(shape.refusal().has_value());
+    CHECK(shape.refusalCount() == 1);
+    CHECK_FALSE(shape.readsSource());
+}
+
+TEST_CASE("refusals are kept in canonical order, however late the reader finds them",
+          "[addons][package]") {
+    ShapedText document(R"({"title":["a","b"],"api":1})", true);
+    JsonShapeDecorator& shape = document.shape();
+    const auto refuseAt = [&shape](u64 place) {
+        const usize depth = shape.depth();
+        shape.refuse(PackageRefusal{.code = AddonCode::ManifestExpansion, .place = place});
+        shape.passOver(depth);
+    };
+    shape.beginRecord(kManifest);
+    refuseAt(1);
+    shape.nextMember();
+    shape.readInteger();
+    refuseAt(2);
+    shape.nextMember();
+    shape.beginList();
+    refuseAt(3);
+    shape.nextElement();
+    shape.readString();
+    refuseAt(4);
+    refuseAt(5);
+    shape.nextElement();
+    shape.readString();
+    CHECK_FALSE(shape.nextElement());
+    refuseAt(6);
+    refuseAt(7);
+    const std::vector<PackageRefusal> kept = shape.takeFindings().refusals;
+    std::vector<u64> places;
+    std::vector<SourceRank> ranks;
+    for (const PackageRefusal& refusal : kept) {
+        places.push_back(refusal.place.value_or(0));
+        ranks.push_back(refusal.source.value_or(SourcePosition{}).rank);
+    }
+    constexpr u32 kAfterTheLast = std::numeric_limits<u32>::max();
+    CHECK(places == std::vector<u64>{1, 2, 3, 4, 5, 6, 7});
+    CHECK(ranks == std::vector<SourceRank>{
+                       {0}, {1}, {2}, {2, 1}, {2, 1}, {2, kAfterTheLast}, {2, kAfterTheLast}});
+}
+
+TEST_CASE("a reader that gives up keeps its refusals and gives nothing more", "[addons][package]") {
+    ShapedText document(R"({"api":"x","title":2})", true);
+    JsonShapeDecorator& shape = document.shape();
+    shape.beginRecord(kManifest);
+    shape.nextMember();
+    shape.readInteger();
+    shape.passOver(1);
+    shape.giveUp();
+    CHECK(shape.nextMember() == std::nullopt);
+    CHECK(shape.passOver(1));
+    CHECK(shape.nextMember() == std::nullopt);
+    const SourceFindings findings = shape.takeFindings();
+    CHECK(findings.refusals.size() == 1);
+    CHECK_FALSE(findings.complete);
+    ShapedText sound("{}", true);
+    CHECK_THROWS_AS(sound.shape().giveUp(), CheckedAccessError);
+}
+
+TEST_CASE("a set of an author with too many elements never closes as if it had been read",
+          "[addons][package]") {
+    std::string text = R"({"api":[)";
+    for (char letter = 'a'; letter <= 'r'; ++letter) {
+        text += (letter == 'a' ? "\"" : ",\"") + std::string(1, letter) + "\"";
+    }
+    const auto readKeptElements = [](JsonShapeDecorator& shape) {
+        shape.beginRecord(kManifest);
+        shape.nextMember();
+        shape.beginSet();
+        const usize set = shape.depth();
+        for (usize index = 0; index < SourceMemberIterator::kMostSetElements + 1; ++index) {
+            REQUIRE(shape.nextElement());
+            shape.readString();
+            shape.takeInOrder();
+        }
+        return set;
+    };
+    ShapedText unrefused(text + "]}", true);
+    readKeptElements(unrefused.shape());
+    CHECK_THROWS_AS(unrefused.shape().nextElement(), CheckedAccessError);
+
+    ShapedText refused(text + "]}", true);
+    const usize set = readKeptElements(refused.shape());
+    refused.shape().refuse(PackageRefusal{.code = AddonCode::ManifestExpansion, .place = 1});
+    refused.shape().passOver(set);
+    CHECK_FALSE(refused.shape().nextElement());
+    CHECK(refused.shape().depth() == set - 1);
 }

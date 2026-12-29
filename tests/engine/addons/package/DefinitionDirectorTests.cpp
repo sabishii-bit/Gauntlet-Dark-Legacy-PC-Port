@@ -16,6 +16,7 @@
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageKindCatalog.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/RecordingBuilder.h"
 #include "engine/addons/package/ReferenceRuleChain.h"
 #include "engine/addons/package/SpecimenCatalogFactory.h"
 #include "engine/core/Types.h"
@@ -29,6 +30,7 @@ using namespace gdl;
 namespace {
 
 using Refusal = std::optional<PackageRefusal>;
+using test::RecordingBuilder;
 
 constexpr std::string_view kPartName = "shared/stages.json";
 constexpr s64 kUnit = 10'000;
@@ -157,67 +159,6 @@ constexpr PackageKind kindWith(std::span<const KindField> fields,
                        .fields = fields,
                        .levels = kLevels};
 }
-
-class RecordingBuilder final : public DefinitionBuilder {
-public:
-    RecordingBuilder() = default;
-    RecordingBuilder(std::string call, DefinitionFault fault)
-        : m_call(std::move(call)), m_fault(fault) {}
-
-    std::optional<DefinitionFault> open(DefinitionForm form,
-                                        const DefinitionMember& member) override {
-        return note("open " + spellingOf(form) + " " + shown(member));
-    }
-    std::optional<DefinitionFault> openLevel(const DefinitionLevel& level) override {
-        return note("level " + std::string(level.source) + " " + std::string(level.name));
-    }
-    std::optional<DefinitionFault> takeNumber(const DefinitionMember& member, s64 number) override {
-        return note(shown(member) + " = " + std::to_string(number));
-    }
-    std::optional<DefinitionFault> takePosition(const DefinitionMember& member,
-                                                const DefinitionPosition& position) override {
-        return note(shown(member) + " = " + std::to_string(position.at(0)) + " " +
-                    std::to_string(position.at(1)) + " " + std::to_string(position.at(2)));
-    }
-    std::optional<DefinitionFault> takeWord(const DefinitionMember& member, usize word) override {
-        return note(shown(member) + " = word " + std::to_string(word));
-    }
-    std::optional<DefinitionFault> takeName(const DefinitionMember& member,
-                                            std::string_view name) override {
-        return note(shown(member) + " = " + std::string(name));
-    }
-    std::optional<DefinitionFault> close(DefinitionForm form,
-                                         const DefinitionMember& member) override {
-        return note("close " + spellingOf(form) + " " + shown(member));
-    }
-    SaveEffect saveEffect() const override { return effect; }
-
-    std::vector<std::string> calls;
-    SaveEffect effect = SaveEffect::None;
-
-private:
-    static std::string spellingOf(DefinitionForm form) {
-        switch (form) {
-        case DefinitionForm::Document: return "document";
-        case DefinitionForm::Record: return "record";
-        case DefinitionForm::List: return "list";
-        case DefinitionForm::Entry: return "entry";
-        case DefinitionForm::LevelMap: return "levels";
-        }
-        return "nothing";
-    }
-    static std::string shown(const DefinitionMember& member) {
-        return std::to_string(member.index) + ":" + std::string(member.field.key) + "@" +
-               std::to_string(member.place);
-    }
-    std::optional<DefinitionFault> note(const std::string& call) {
-        calls.push_back(call);
-        return m_fault.has_value() && call.starts_with(m_call) ? m_fault : std::nullopt;
-    }
-
-    std::string m_call;
-    std::optional<DefinitionFault> m_fault;
-};
 
 class SilentBuilder final : public DefinitionBuilder {
 public:

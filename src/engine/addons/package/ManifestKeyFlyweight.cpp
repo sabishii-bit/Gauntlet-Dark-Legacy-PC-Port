@@ -87,7 +87,8 @@ constexpr std::array<ApiModuleRow, 0> kModules{};
 } // namespace
 
 JsonRecordShape ManifestKeyFlyweight::manifestRecord() noexcept {
-    return JsonRecordShape{.rows = kManifestRows, .reservedKeys = kReservedKeys};
+    return JsonRecordShape{
+        .rows = kManifestRows, .reservedKeys = kReservedKeys, .isKnownLater = true};
 }
 
 JsonRecordShape ManifestKeyFlyweight::gameRecord() noexcept {
@@ -95,7 +96,7 @@ JsonRecordShape ManifestKeyFlyweight::gameRecord() noexcept {
 }
 
 JsonRecordShape ManifestKeyFlyweight::entryRecord() noexcept {
-    return JsonRecordShape{.rows = kEntryRows, .record = AddonWord::Provides};
+    return JsonRecordShape{.rows = kEntryRows, .record = AddonWord::Provides, .isKnownLater = true};
 }
 
 JsonRecordShape ManifestKeyFlyweight::paletteRecord() noexcept {

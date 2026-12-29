@@ -35,58 +35,56 @@ void PaletteBuilder::build(JsonShapeDecorator& shape, PackageManifest& manifest)
     if (!shape.beginList()) {
         return;
     }
-    const usize opening = shape.place();
+    const usize list = shape.depth();
+    CountFault count{.list = ManifestKeyFlyweight::spelling(ManifestKey::Palette),
+                     .opening = shape.place(),
+                     .most = manifest.palette.size()};
+    std::vector<JsonText> names;
     while (shape.nextElement()) {
-        if (manifest.paletteCount == manifest.palette.size()) {
-            refuseCount(shape,
-                        CountFault{.list = ManifestKeyFlyweight::spelling(ManifestKey::Palette),
-                                   .opening = opening,
-                                   .found = manifest.paletteCount + 1,
-                                   .most = manifest.palette.size()});
+        ++count.found;
+        if (count.found > count.most) {
+            refuseCount(shape, count);
             return;
         }
-        const PaletteEntry entry = readEntry(shape, manifest);
-        if (shape.refusal().has_value()) {
-            return;
-        }
-        manifest.palette.at(manifest.paletteCount) = entry;
-        ++manifest.paletteCount;
+        takeEntry(shape, names, manifest);
+        shape.passOver(list);
     }
 }
 
-PaletteEntry PaletteBuilder::readEntry(JsonShapeDecorator& shape,
-                                       const PackageManifest& manifest) const {
+void PaletteBuilder::takeEntry(JsonShapeDecorator& shape, std::vector<JsonText>& names,
+                               PackageManifest& manifest) const {
+    const usize refusals = shape.refusalCount();
     OpenEntry open;
     shape.beginRecord(ManifestKeyFlyweight::paletteRecord());
+    const usize record = shape.depth();
     while (const std::optional<usize> member = shape.nextMember()) {
-        switch (ManifestKeyFlyweight::paletteKeyOfRow(*member)) {
-        case PaletteKey::Name: takeName(shape, manifest, open.entry); break;
+        const PaletteKey key = ManifestKeyFlyweight::paletteKeyOfRow(*member);
+        if (key > PaletteKey::Kind && !open.kindIsKnown) {
+            continue;
+        }
+        switch (key) {
+        case PaletteKey::Name: takeName(shape, names, open.entry); break;
         case PaletteKey::Kind: takeKind(shape, manifest.api, open); break;
         case PaletteKey::Reference: takeReference(shape, manifest, open); break;
         case PaletteKey::Lender: takeLender(shape, open); break;
         }
+        shape.passOver(record);
     }
-    if (open.kind.lender == LenderRule::Required && !open.entry.lender.has_value()) {
+    if (open.kind.lender == LenderRule::Required && !open.lenderIsGiven) {
         shape.refuse(lenderRefusal(shape.place(), nameOf(open.entry), AddonWord::Missing));
     }
-    return open.entry;
+    if (shape.refusalCount() == refusals) {
+        manifest.palette.at(manifest.paletteCount) = open.entry;
+        ++manifest.paletteCount;
+    }
 }
 
-void PaletteBuilder::takeName(JsonShapeDecorator& shape, const PackageManifest& manifest,
+void PaletteBuilder::takeName(JsonShapeDecorator& shape, std::vector<JsonText>& names,
                               PaletteEntry& entry) const {
-    const std::string_view list = ManifestKeyFlyweight::spelling(ManifestKey::Palette);
-    const std::optional<JsonText> name = readName(shape, m_text, list, manifest.paletteCount);
-    if (!name.has_value()) {
-        return;
+    if (const std::optional<JsonText> name = readNewName(
+            shape, m_text, ManifestKeyFlyweight::spelling(ManifestKey::Palette), names)) {
+        entry.name = *name;
     }
-    const JsonTextIterator characters(m_text, *name);
-    for (usize index = 0; index < manifest.paletteCount; ++index) {
-        if (isSame(characters, JsonTextIterator(m_text, manifest.palette.at(index).name))) {
-            refuseDuplicateName(shape, list, characters);
-            return;
-        }
-    }
-    entry.name = *name;
 }
 
 void PaletteBuilder::takeKind(JsonShapeDecorator& shape, u16 level, OpenEntry& open) const {
@@ -100,6 +98,7 @@ void PaletteBuilder::takeKind(JsonShapeDecorator& shape, u16 level, OpenEntry& o
         if (row.firstLevel <= level && spells(characters, row.name)) {
             open.entry.kind = index;
             open.kind = row;
+            open.kindIsKnown = true;
             return;
         }
         ++index;
@@ -133,6 +132,7 @@ void PaletteBuilder::takeReference(JsonShapeDecorator& shape, const PackageManif
 }
 
 void PaletteBuilder::takeLender(JsonShapeDecorator& shape, OpenEntry& open) const {
+    open.lenderIsGiven = true;
     if (open.kind.lender == LenderRule::Refused) {
         shape.refuse(lenderRefusal(shape.place(), nameOf(open.entry), AddonWord::Refused));
         return;
@@ -151,7 +151,7 @@ void PaletteBuilder::takeLender(JsonShapeDecorator& shape, OpenEntry& open) cons
 }
 
 RefusalValue PaletteBuilder::nameOf(const PaletteEntry& entry) const {
-    return quotedText(JsonTextIterator(m_text, entry.name));
+    return nameValue(m_text, entry.name);
 }
 
 } // namespace gdl

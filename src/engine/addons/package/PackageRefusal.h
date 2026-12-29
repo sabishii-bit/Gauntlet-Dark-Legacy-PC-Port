@@ -6,6 +6,7 @@
 #include <string_view>
 
 #include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/PackageLimits.h"
 #include "engine/core/Types.h"
 
 namespace gdl {
@@ -31,12 +32,23 @@ struct RefusalValue {
 
 inline constexpr usize kMostRefusalValues = 4;
 
+using SourceRank = std::array<u32, PackageLimits::kDeepestJson>;
+
+struct SourcePosition {
+    u64 line = 0;
+    u64 column = 0;
+    SourceRank rank{};
+
+    bool operator==(const SourcePosition& other) const = default;
+};
+
 struct PackageRefusal {
     AddonCode code = AddonCode::End;
     IntakeStage stage = IntakeStage::S0;
     std::string part{kNoText};
     std::optional<u64> place = std::nullopt;
     std::array<RefusalValue, kMostRefusalValues> values{};
+    std::optional<SourcePosition> source = std::nullopt;
 
     bool operator==(const PackageRefusal& other) const = default;
 };

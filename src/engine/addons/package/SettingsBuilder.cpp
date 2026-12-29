@@ -43,16 +43,12 @@ usize placeOf(SettingKey key) {
     return static_cast<usize>(key);
 }
 
-bool belongsToEveryType(SettingKey key) {
-    return key < SettingKey::Low;
-}
-
-usize countOfTheRoom(const PackageManifest& manifest) {
-    usize count = 0;
-    for (usize index = 0; index < manifest.settingCount; ++index) {
-        count += manifest.settings.at(index).scope == SettingScope::Room ? 1 : 0;
+bool belongsTo(SettingKey key, std::span<const SettingKey> needs) {
+    bool belongs = key < SettingKey::Low;
+    for (const SettingKey needed : needs) {
+        belongs = belongs || needed == key;
     }
-    return count;
+    return belongs;
 }
 
 } // namespace
@@ -63,110 +59,98 @@ void SettingsBuilder::build(JsonShapeDecorator& shape, PackageManifest& manifest
     if (!shape.beginList()) {
         return;
     }
-    const usize opening = shape.place();
+    const usize list = shape.depth();
+    CountFault count{.list = ManifestKeyFlyweight::spelling(ManifestKey::Settings),
+                     .opening = shape.place(),
+                     .most = manifest.settings.size()};
+    EarlierSettings earlier;
+    earlier.opening = count.opening;
     while (shape.nextElement()) {
-        if (manifest.settingCount == manifest.settings.size()) {
-            refuseCount(shape,
-                        CountFault{.list = ManifestKeyFlyweight::spelling(ManifestKey::Settings),
-                                   .opening = opening,
-                                   .found = manifest.settingCount + 1,
-                                   .most = manifest.settings.size()});
+        ++count.found;
+        if (count.found > count.most) {
+            refuseCount(shape, count);
             return;
         }
-        const PackageSetting setting = readSetting(shape, manifest, opening);
-        if (shape.refusal().has_value()) {
-            return;
+        takeSetting(shape, earlier, manifest);
+        shape.passOver(list);
+    }
+}
+
+void SettingsBuilder::takeSetting(JsonShapeDecorator& shape, EarlierSettings& earlier,
+                                  PackageManifest& manifest) const {
+    const usize list = shape.depth();
+    const usize refusals = shape.refusalCount();
+    OpenSetting open;
+    shape.beginRecord(ManifestKeyFlyweight::settingRecord());
+    const usize record = shape.depth();
+    while (const std::optional<usize> member = shape.nextMember()) {
+        const SettingKey key = ManifestKeyFlyweight::settingKeyOfRow(*member);
+        if (key >= SettingKey::Low && open.needs.empty()) {
+            continue;
         }
-        manifest.settings.at(manifest.settingCount) = setting;
+        if (belongsTo(key, open.needs)) {
+            refuseLacking(shape, open, key, record);
+            const usize before = shape.refusalCount();
+            takeMember(key, shape, earlier, open);
+            open.sound.at(placeOf(key)) = shape.refusalCount() == before;
+        } else {
+            refuseField(shape, open.setting, key);
+        }
+        open.given.at(placeOf(key)) = true;
+        shape.passOver(record);
+    }
+    refuseLacking(shape, open, SettingKey::Initial, list);
+    if (!open.needs.empty() && !open.given.at(placeOf(SettingKey::Initial))) {
+        refuseField(shape, open.setting, SettingKey::Initial);
+    }
+    if (shape.refusalCount() == refusals) {
+        manifest.settings.at(manifest.settingCount) = open.setting;
         ++manifest.settingCount;
     }
 }
 
-PackageSetting SettingsBuilder::readSetting(JsonShapeDecorator& shape,
-                                            const PackageManifest& manifest, usize opening) const {
-    OpenSetting open;
-    shape.beginRecord(ManifestKeyFlyweight::settingRecord());
-    while (const std::optional<usize> member = shape.nextMember()) {
-        const SettingKey key = ManifestKeyFlyweight::settingKeyOfRow(*member);
-        judgeKey(key, shape, open);
-        switch (key) {
-        case SettingKey::Name: takeName(shape, manifest, open.setting); break;
-        case SettingKey::Scope: takeScope(shape, manifest, opening, open.setting); break;
-        case SettingKey::Type: takeType(shape, open); break;
-        default: takeDetail(key, shape, open.setting); break;
-        }
-        open.given.at(placeOf(key)) = true;
-    }
-    if (const std::optional<SettingKey> lacking = firstLacking(open, std::nullopt)) {
-        refuseField(shape, open.setting, *lacking);
-    }
-    return open.setting;
-}
-
-std::optional<SettingKey> SettingsBuilder::firstLacking(const OpenSetting& open,
-                                                        std::optional<SettingKey> end) {
+void SettingsBuilder::refuseLacking(JsonShapeDecorator& shape, OpenSetting& open, SettingKey end,
+                                    usize depth) const {
     for (const SettingKey needed : open.needs) {
-        const bool isDue = !end.has_value() || needed < *end;
-        if (isDue && !open.given.at(placeOf(needed))) {
-            return needed;
+        if (needed < end && !open.given.at(placeOf(needed))) {
+            open.given.at(placeOf(needed)) = true;
+            refuseField(shape, open.setting, needed);
+            shape.passOver(depth);
         }
     }
-    return std::nullopt;
 }
 
-void SettingsBuilder::judgeKey(SettingKey key, JsonShapeDecorator& shape,
-                               const OpenSetting& open) const {
-    bool belongs = belongsToEveryType(key);
-    for (const SettingKey needed : open.needs) {
-        belongs = belongs || needed == key;
-    }
-    if (!belongs) {
-        refuseField(shape, open.setting, key);
-        return;
-    }
-    if (const std::optional<SettingKey> lacking = firstLacking(open, key)) {
-        refuseField(shape, open.setting, *lacking);
-    }
-}
-
-void SettingsBuilder::takeDetail(SettingKey key, JsonShapeDecorator& shape,
-                                 PackageSetting& setting) const {
+void SettingsBuilder::takeMember(SettingKey key, JsonShapeDecorator& shape,
+                                 EarlierSettings& earlier, OpenSetting& open) const {
     switch (key) {
+    case SettingKey::Name: takeName(shape, earlier, open.setting); return;
+    case SettingKey::Scope: takeScope(shape, earlier, open.setting); return;
+    case SettingKey::Type: takeType(shape, open); return;
     case SettingKey::Label:
-        setting.label = readText(shape, m_text, ManifestKeyFlyweight::spelling(key),
-                                 PackageLimits::kLongestLabel);
+        open.setting.label = readText(shape, m_text, ManifestKeyFlyweight::spelling(key),
+                                      PackageLimits::kLongestLabel);
         return;
     case SettingKey::Low:
-        if (const std::optional<s32> low = readNumber(shape, setting)) {
-            setting.low = *low;
+        if (const std::optional<s32> low = readNumber(shape, open.setting)) {
+            open.setting.low = *low;
         }
         return;
-    case SettingKey::High: takeHigh(shape, setting); return;
-    case SettingKey::Choices: takeChoices(shape, setting); return;
-    case SettingKey::Initial: takeInitial(shape, setting); return;
-    default: return;
+    case SettingKey::High: takeHigh(shape, open); return;
+    case SettingKey::Choices: takeChoices(shape, open.setting); return;
+    case SettingKey::Initial: takeInitial(shape, open); return;
     }
 }
 
-void SettingsBuilder::takeName(JsonShapeDecorator& shape, const PackageManifest& manifest,
+void SettingsBuilder::takeName(JsonShapeDecorator& shape, EarlierSettings& earlier,
                                PackageSetting& setting) const {
-    const std::string_view list = ManifestKeyFlyweight::spelling(ManifestKey::Settings);
-    const std::optional<JsonText> name = readName(shape, m_text, list, manifest.settingCount);
-    if (!name.has_value()) {
-        return;
+    if (const std::optional<JsonText> name = readNewName(
+            shape, m_text, ManifestKeyFlyweight::spelling(ManifestKey::Settings), earlier.names)) {
+        setting.name = *name;
     }
-    const JsonTextIterator characters(m_text, *name);
-    for (usize index = 0; index < manifest.settingCount; ++index) {
-        if (isSame(characters, JsonTextIterator(m_text, manifest.settings.at(index).name))) {
-            refuseDuplicateName(shape, list, characters);
-            return;
-        }
-    }
-    setting.name = *name;
 }
 
-void SettingsBuilder::takeScope(JsonShapeDecorator& shape, const PackageManifest& manifest,
-                                usize opening, PackageSetting& setting) const {
+void SettingsBuilder::takeScope(JsonShapeDecorator& shape, EarlierSettings& earlier,
+                                PackageSetting& setting) const {
     const std::optional<JsonText> word = shape.readString();
     if (!word.has_value()) {
         return;
@@ -176,12 +160,12 @@ void SettingsBuilder::takeScope(JsonShapeDecorator& shape, const PackageManifest
             continue;
         }
         setting.scope = row.scope;
+        earlier.ofTheRoom += row.scope == SettingScope::Room ? 1 : 0;
         if (row.scope == SettingScope::Room &&
-            countOfTheRoom(manifest) == PackageLimits::kMostRoomSettings) {
-            shape.refuse(PackageRefusal{
-                .code = AddonCode::SettingRoomCount,
-                .place = opening,
-                .values = {RefusalValue::ofInteger(PackageLimits::kMostRoomSettings + 1)}});
+            earlier.ofTheRoom == PackageLimits::kMostRoomSettings + 1) {
+            shape.refuse(PackageRefusal{.code = AddonCode::SettingRoomCount,
+                                        .place = earlier.opening,
+                                        .values = {RefusalValue::ofInteger(earlier.ofTheRoom)}});
         }
         return;
     }
@@ -203,71 +187,88 @@ void SettingsBuilder::takeType(JsonShapeDecorator& shape, OpenSetting& open) con
     refuseField(shape, open.setting, SettingKey::Type);
 }
 
-void SettingsBuilder::takeHigh(JsonShapeDecorator& shape, PackageSetting& setting) const {
-    const std::optional<s32> high = readNumber(shape, setting);
+void SettingsBuilder::takeHigh(JsonShapeDecorator& shape, OpenSetting& open) const {
+    const std::optional<s32> high = readNumber(shape, open.setting);
     if (!high.has_value()) {
         return;
     }
-    if (*high < setting.low) {
-        refuseBounds(shape, setting, AddonWord::Order);
+    if (open.sound.at(placeOf(SettingKey::Low)) && *high < open.setting.low) {
+        refuseBounds(shape, open.setting, AddonWord::Order);
         return;
     }
-    setting.high = *high;
+    open.setting.high = *high;
 }
 
 void SettingsBuilder::takeChoices(JsonShapeDecorator& shape, PackageSetting& setting) const {
     if (!shape.beginList()) {
         return;
     }
+    const usize list = shape.depth();
     const usize opening = shape.place();
+    usize found = 0;
     while (shape.nextElement()) {
-        if (setting.choiceCount == setting.choices.size()) {
+        ++found;
+        if (found > setting.choices.size()) {
             refuseChoices(shape, setting, opening, AddonWord::Count);
             return;
         }
-        const std::optional<JsonText> choice =
-            readName(shape, m_text, ManifestKeyFlyweight::spelling(SettingKey::Choices),
-                     setting.choiceCount);
-        if (!choice.has_value()) {
-            return;
-        }
-        if (placeOfChoice(setting, *choice).has_value()) {
-            refuseChoices(shape, setting, shape.place(), AddonWord::Repeat);
-            return;
-        }
-        setting.choices.at(setting.choiceCount) = *choice;
-        ++setting.choiceCount;
+        takeChoice(shape, setting);
+        shape.passOver(list);
     }
-    if (setting.choiceCount < PackageLimits::kFewestChoices) {
+    if (found < PackageLimits::kFewestChoices) {
         refuseChoices(shape, setting, opening, AddonWord::Count);
     }
 }
 
-void SettingsBuilder::takeInitial(JsonShapeDecorator& shape, PackageSetting& setting) const {
-    switch (setting.type) {
+void SettingsBuilder::takeChoice(JsonShapeDecorator& shape, PackageSetting& setting) const {
+    const std::optional<JsonText> choice =
+        readName(shape, m_text, ManifestKeyFlyweight::spelling(SettingKey::Choices));
+    if (!choice.has_value()) {
+        return;
+    }
+    if (placeOfChoice(setting, *choice).has_value()) {
+        refuseChoices(shape, setting, shape.place(), AddonWord::Repeat);
+        return;
+    }
+    setting.choices.at(setting.choiceCount) = *choice;
+    ++setting.choiceCount;
+}
+
+void SettingsBuilder::takeInitial(JsonShapeDecorator& shape, OpenSetting& open) const {
+    switch (open.setting.type) {
     case SettingType::Boolean:
         if (const std::optional<bool> initial = shape.readBoolean()) {
-            setting.initial = *initial ? 1 : 0;
+            open.setting.initial = *initial ? 1 : 0;
         }
         return;
-    case SettingType::Integer:
-        if (const std::optional<s32> initial = readNumber(shape, setting)) {
-            setting.initial = *initial;
-            if (*initial < setting.low || *initial > setting.high) {
-                refuseBounds(shape, setting, AddonWord::Default);
-            }
-        }
+    case SettingType::Integer: takeInitialNumber(shape, open); return;
+    case SettingType::Choice: takeInitialChoice(shape, open); return;
+    }
+}
+
+void SettingsBuilder::takeInitialNumber(JsonShapeDecorator& shape, OpenSetting& open) const {
+    const std::optional<s32> initial = readNumber(shape, open.setting);
+    if (!initial.has_value()) {
         return;
-    case SettingType::Choice:
-        if (const std::optional<JsonText> initial = shape.readString()) {
-            const std::optional<usize> place = placeOfChoice(setting, *initial);
-            if (place.has_value()) {
-                setting.initial = static_cast<s32>(*place);
-                return;
-            }
-            refuseChoices(shape, setting, shape.place(), AddonWord::Default);
-        }
+    }
+    open.setting.initial = *initial;
+    const bool boundsAreSound =
+        open.sound.at(placeOf(SettingKey::Low)) && open.sound.at(placeOf(SettingKey::High));
+    if (boundsAreSound && (*initial < open.setting.low || *initial > open.setting.high)) {
+        refuseBounds(shape, open.setting, AddonWord::Default);
+    }
+}
+
+void SettingsBuilder::takeInitialChoice(JsonShapeDecorator& shape, OpenSetting& open) const {
+    const std::optional<JsonText> initial = shape.readString();
+    if (!initial.has_value()) {
         return;
+    }
+    const std::optional<usize> place = placeOfChoice(open.setting, *initial);
+    if (place.has_value()) {
+        open.setting.initial = static_cast<s32>(*place);
+    } else if (open.sound.at(placeOf(SettingKey::Choices))) {
+        refuseChoices(shape, open.setting, shape.place(), AddonWord::Default);
     }
 }
 
@@ -300,24 +301,24 @@ void SettingsBuilder::refuseField(JsonShapeDecorator& shape, const PackageSettin
     shape.refuse(
         PackageRefusal{.code = AddonCode::SettingField,
                        .place = shape.place(),
-                       .values = {quotedText(JsonTextIterator(m_text, setting.name)),
+                       .values = {nameValue(m_text, setting.name),
                                   RefusalValue::ofText(ManifestKeyFlyweight::spelling(key))}});
 }
 
 void SettingsBuilder::refuseBounds(JsonShapeDecorator& shape, const PackageSetting& setting,
                                    AddonWord reason) const {
-    shape.refuse(PackageRefusal{.code = AddonCode::SettingBounds,
-                                .place = shape.place(),
-                                .values = {quotedText(JsonTextIterator(m_text, setting.name)),
-                                           RefusalValue::ofWord(reason)}});
+    shape.refuse(
+        PackageRefusal{.code = AddonCode::SettingBounds,
+                       .place = shape.place(),
+                       .values = {nameValue(m_text, setting.name), RefusalValue::ofWord(reason)}});
 }
 
 void SettingsBuilder::refuseChoices(JsonShapeDecorator& shape, const PackageSetting& setting,
                                     usize place, AddonWord reason) const {
-    shape.refuse(PackageRefusal{.code = AddonCode::SettingChoices,
-                                .place = place,
-                                .values = {quotedText(JsonTextIterator(m_text, setting.name)),
-                                           RefusalValue::ofWord(reason)}});
+    shape.refuse(
+        PackageRefusal{.code = AddonCode::SettingChoices,
+                       .place = place,
+                       .values = {nameValue(m_text, setting.name), RefusalValue::ofWord(reason)}});
 }
 
 } // namespace gdl

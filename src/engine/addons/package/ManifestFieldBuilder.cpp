@@ -42,6 +42,13 @@ std::optional<ApiModuleRow> rowOfModule(std::span<const ApiModuleRow> modules,
     return std::nullopt;
 }
 
+void refuseDuplicateName(JsonShapeDecorator& shape, std::string_view list,
+                         const JsonTextIterator& name) {
+    shape.refuse(PackageRefusal{.code = AddonCode::ManifestDuplicateName,
+                                .place = shape.place(),
+                                .values = {RefusalValue::ofText(list), quotedText(name)}});
+}
+
 } // namespace
 
 void refuseCount(JsonShapeDecorator& shape, const CountFault& fault) {
@@ -52,28 +59,42 @@ void refuseCount(JsonShapeDecorator& shape, const CountFault& fault) {
                                            RefusalValue::ofInteger(fault.most)}});
 }
 
-void refuseDuplicateName(JsonShapeDecorator& shape, std::string_view list,
-                         const JsonTextIterator& name) {
-    shape.refuse(PackageRefusal{.code = AddonCode::ManifestDuplicateName,
-                                .place = shape.place(),
-                                .values = {RefusalValue::ofText(list), quotedText(name)}});
-}
-
 std::optional<JsonText> readName(JsonShapeDecorator& shape, const CheckedBytesProxy& text,
-                                 std::string_view list, usize entry) {
+                                 std::string_view list) {
     const std::optional<JsonText> name = shape.readString();
     if (!name.has_value()) {
         return std::nullopt;
     }
     if (!isWellFormedName(
             WrittenText(text.slice((*name).place, (*name).length), (*name).characters))) {
-        shape.refuse(
-            PackageRefusal{.code = AddonCode::ManifestName,
-                           .place = shape.place(),
-                           .values = {RefusalValue::ofText(list), RefusalValue::ofInteger(entry)}});
+        shape.refuse(PackageRefusal{.code = AddonCode::ManifestName,
+                                    .place = shape.place(),
+                                    .values = {RefusalValue::ofText(list),
+                                               RefusalValue::ofInteger(shape.elementNumber())}});
         return std::nullopt;
     }
     return name;
+}
+
+std::optional<JsonText> readNewName(JsonShapeDecorator& shape, const CheckedBytesProxy& text,
+                                    std::string_view list, std::vector<JsonText>& taken) {
+    const std::optional<JsonText> name = readName(shape, text, list);
+    if (!name.has_value()) {
+        return std::nullopt;
+    }
+    const JsonTextIterator characters(text, *name);
+    for (const JsonText& earlier : taken) {
+        if (isSame(characters, JsonTextIterator(text, earlier))) {
+            refuseDuplicateName(shape, list, characters);
+            return std::nullopt;
+        }
+    }
+    taken.push_back(*name);
+    return name;
+}
+
+RefusalValue nameValue(const CheckedBytesProxy& text, const JsonText& name) {
+    return name.length == 0 ? RefusalValue{} : quotedText(JsonTextIterator(text, name));
 }
 
 std::optional<JsonText> readText(JsonShapeDecorator& shape, const CheckedBytesProxy& text,
@@ -156,21 +177,26 @@ void ManifestFieldBuilder::takeExpansions(JsonShapeDecorator& shape,
     if (!shape.beginSet()) {
         return;
     }
+    const usize set = shape.depth();
     while (shape.nextElement()) {
-        const std::optional<JsonText> word = shape.readString();
-        if (!word.has_value()) {
-            return;
-        }
-        const std::optional<usize> place =
-            placeInTable(m_expansions, JsonTextIterator(m_text, *word));
-        if (!place.has_value()) {
-            shape.refuse(
-                PackageRefusal{.code = AddonCode::ManifestExpansion, .place = shape.place()});
-            return;
-        }
-        if (shape.takeInOrder()) {
-            manifest.expansions.at(*place) = true;
-        }
+        takeExpansion(shape, manifest);
+        shape.passOver(set);
+    }
+}
+
+void ManifestFieldBuilder::takeExpansion(JsonShapeDecorator& shape,
+                                         PackageManifest& manifest) const {
+    const std::optional<JsonText> word = shape.readString();
+    if (!word.has_value()) {
+        return;
+    }
+    const std::optional<usize> place = placeInTable(m_expansions, JsonTextIterator(m_text, *word));
+    if (!place.has_value()) {
+        shape.refuse(PackageRefusal{.code = AddonCode::ManifestExpansion, .place = shape.place()});
+        return;
+    }
+    if (shape.takeInOrder()) {
+        manifest.expansions.at(*place) = true;
     }
 }
 
@@ -178,23 +204,28 @@ void ManifestFieldBuilder::takeModules(JsonShapeDecorator& shape, PackageManifes
     if (!shape.beginSet()) {
         return;
     }
-    const usize opening = shape.place();
+    const usize set = shape.depth();
+    CountFault count{.list = ManifestKeyFlyweight::spelling(ManifestKey::Uses),
+                     .opening = shape.place(),
+                     .most = manifest.modules.size()};
     while (shape.nextElement()) {
-        if (manifest.moduleCount == manifest.modules.size()) {
-            refuseCount(shape, CountFault{.list = ManifestKeyFlyweight::spelling(ManifestKey::Uses),
-                                          .opening = opening,
-                                          .found = manifest.moduleCount + 1,
-                                          .most = manifest.modules.size()});
+        ++count.found;
+        if (count.found > count.most) {
+            refuseCount(shape, count);
             return;
         }
-        const std::optional<JsonText> name = shape.readString();
-        if (!name.has_value() || !offersModule(*name, shape, manifest.api) ||
-            !shape.takeInOrder()) {
-            return;
-        }
-        manifest.modules.at(manifest.moduleCount) = *name;
-        ++manifest.moduleCount;
+        takeModule(shape, manifest);
+        shape.passOver(set);
     }
+}
+
+void ManifestFieldBuilder::takeModule(JsonShapeDecorator& shape, PackageManifest& manifest) const {
+    const std::optional<JsonText> name = shape.readString();
+    if (!name.has_value() || !offersModule(*name, shape, manifest.api) || !shape.takeInOrder()) {
+        return;
+    }
+    manifest.modules.at(manifest.moduleCount) = *name;
+    ++manifest.moduleCount;
 }
 
 bool ManifestFieldBuilder::offersModule(const JsonText& name, JsonShapeDecorator& shape,

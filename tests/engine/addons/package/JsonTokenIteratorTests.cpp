@@ -3,6 +3,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -38,6 +39,19 @@ std::vector<u8> bytesOf(std::string_view text) {
 
 JsonTokenIterator tokensOf(const std::vector<u8>& bytes) {
     return JsonTokenIterator::overPackageText(CheckedBytesProxy(bytes));
+}
+
+JsonTokenIterator sourceTokensOf(const std::vector<u8>& bytes) {
+    return JsonTokenIterator::overSourceText(CheckedBytesProxy(bytes));
+}
+
+Refusal refusalOfSource(std::string_view text) {
+    const std::vector<u8> bytes = bytesOf(text);
+    JsonTokenIterator tokens = sourceTokensOf(bytes);
+    if (tokens.passValue()) {
+        tokens.endDocument();
+    }
+    return tokens.refusal();
 }
 
 RefusalValue textValue(std::string_view text) {
@@ -796,4 +810,119 @@ TEST_CASE("a document is read without asking for memory", "[addons][package]") {
     CHECK(off == false);
     CHECK(number == -12);
     CHECK(account.requests == 0);
+}
+
+TEST_CASE("an author may write white space between any two tokens and inside none",
+          "[addons][package]") {
+    std::string spaced;
+    bool inString = false;
+    for (const char character : kEveryForm) {
+        inString = inString != (character == '"' && !spaced.ends_with('\\'));
+        const bool isStructure = !inString && kStructure.contains(character);
+        spaced +=
+            isStructure ? " \t" + std::string(1, character) + "\r\n" : std::string(1, character);
+    }
+    CHECK(refusalOfSource(spaced) == std::nullopt);
+    CHECK(refusalOfSource(R"({"n":1 2})") == byteFault(AddonCode::JsonByte, 7, '2'));
+    CHECK(refusalOfSource(R"({"n":- 1})") == byteFault(AddonCode::JsonByte, 6, ' '));
+    CHECK(refusalOfSource(R"({"n":tr ue})") == fault(AddonCode::JsonLiteral, 5));
+    CHECK(refusalOfSource("{\"n\":\"a\tb\"}") == byteFault(AddonCode::JsonByte, 7, '\t'));
+    CHECK(refusalOfSource("{\f}") == byteFault(AddonCode::JsonByte, 1, '\f'));
+    CHECK(refusalOfSource("{} {}") == fault(AddonCode::JsonTrailing, 3));
+    CHECK(refusalOfSource(R"({"n":1 ,})") == byteFault(AddonCode::JsonByte, 8, '}'));
+    CHECK(refusalOfSource("{ ") == fault(AddonCode::JsonTruncated, 2));
+}
+
+TEST_CASE("an author may end a fraction in zeros and keeps every other rule of numbers",
+          "[addons][package]") {
+    const auto decimalOf = [](std::string_view number) {
+        const std::vector<u8> bytes = bytesOf(R"({"n": )" + std::string(number) + "}");
+        JsonTokenIterator tokens = sourceTokensOf(bytes);
+        tokens.beginObject();
+        tokens.nextKey();
+        return tokens.readDecimal();
+    };
+    CHECK(decimalOf("12.0") == 120'000);
+    CHECK(decimalOf("1.50") == 15'000);
+    CHECK(decimalOf("-0.2500") == -2'500);
+    const std::vector<u8> whole = bytesOf(R"({"n":12.0})");
+    JsonTokenIterator tokens = sourceTokensOf(whole);
+    tokens.beginObject();
+    tokens.nextKey();
+    CHECK(tokens.readInteger() == std::nullopt);
+    CHECK(tokens.refusal() == typeFault(5, "n", AddonWord::Integer));
+    for (const auto& [number, reason] :
+         {std::pair{"-0", AddonWord::NegativeZero}, std::pair{"-0.0", AddonWord::NegativeZero},
+          std::pair{"1e2", AddonWord::Exponent}, std::pair{"01", AddonWord::LeadingZero},
+          std::pair{"1.", AddonWord::EmptyFraction},
+          std::pair{"1.00000", AddonWord::FractionDigits}}) {
+        CHECK(refusalOfSource(R"({"n":)" + std::string(number) + "}") == numberFault(5, reason));
+    }
+}
+
+TEST_CASE("a value is passed over whole, or its first fault is told", "[addons][package]") {
+    const std::vector<u8> bytes = bytesOf(R"({"a":{"b":[1,{"c":"x"},[]],"d":true},"e":2})");
+    JsonTokenIterator tokens = tokensOf(bytes);
+    tokens.beginObject();
+    tokens.nextKey();
+    CHECK(tokens.passValue());
+    CHECK(tokens.nextKey().has_value());
+    CHECK(tokens.readInteger() == 2);
+    CHECK_FALSE(tokens.nextKey().has_value());
+    CHECK(tokens.endDocument());
+    CHECK_THROWS_AS(tokens.passValue(), CheckedAccessError);
+    CHECK(refusalOfSource(R"({"a":{"b":[1,{"c":"x" "y"}]}})") ==
+          byteFault(AddonCode::JsonByte, 22, '"'));
+    CHECK(refusalOfSource(R"({"a":[[[[[[[0]]]]]]]})") == std::nullopt);
+    CHECK(refusalOfSource(R"({"a":[[[[[[[[0]]]]]]]]})") == fault(AddonCode::JsonDepth, 12));
+}
+
+TEST_CASE("the strings of a value are found at every depth and its keys are not",
+          "[addons][package]") {
+    const std::vector<u8> bytes = bytesOf(R"({"a":[ "1", {"k":"2"}, 3, ["4"]],"b":"5"})");
+    JsonTokenIterator tokens = sourceTokensOf(bytes);
+    tokens.beginObject();
+    tokens.nextKey();
+    std::string found;
+    while (const std::optional<JsonText> string = tokens.nextString(1)) {
+        appendCharacters(found, JsonTextIterator(CheckedBytesProxy(bytes), *string));
+    }
+    CHECK(found == "124");
+    CHECK(tokens.nextKey().has_value());
+}
+
+TEST_CASE("a reader returns to a bookmark and forgets what it refused after it",
+          "[addons][package]") {
+    const std::vector<u8> bytes = bytesOf(R"({"a":[1,"x"],"b":{ },"c":[ ]})");
+    JsonTokenIterator tokens = sourceTokensOf(bytes);
+    const JsonBookmark start = tokens.bookmark();
+    tokens.beginObject();
+    tokens.nextKey();
+    const JsonBookmark value = tokens.bookmark();
+    CHECK(value.place == 1);
+    CHECK_FALSE(tokens.holdsNothing(AddonWord::Array));
+    CHECK_FALSE(tokens.holdsNothing(AddonWord::Object));
+    CHECK(tokens.bookmark() == value);
+    CHECK(tokens.readBoolean() == std::nullopt);
+    REQUIRE(tokens.refusal().has_value());
+    tokens.returnTo(value);
+    CHECK(tokens.refusal() == std::nullopt);
+    CHECK(tokens.passValue());
+    tokens.nextKey();
+    CHECK(tokens.holdsNothing(AddonWord::Object));
+    CHECK_FALSE(tokens.holdsNothing(AddonWord::Array));
+    tokens.passValue();
+    tokens.nextKey();
+    CHECK(tokens.holdsNothing(AddonWord::Array));
+    tokens.returnTo(start);
+    CHECK(tokens.passValue());
+    CHECK(tokens.endDocument());
+}
+
+TEST_CASE("an author's text has the limit of a definition's source", "[addons][package]") {
+    const std::vector<u8> bytes(PackageLimits::kMostDefinitionSourceBytes + 1, ' ');
+    const CheckedBytesProxy text(bytes);
+    CHECK_THROWS_AS(JsonTokenIterator::overSourceText(text), CheckedAccessError);
+    CHECK(JsonTokenIterator::overSourceText(text.slice(0, text.size() - 1)).refusal() ==
+          std::nullopt);
 }

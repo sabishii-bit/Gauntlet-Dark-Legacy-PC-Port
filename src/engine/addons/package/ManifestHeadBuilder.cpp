@@ -98,20 +98,29 @@ ManifestHeadBuilder::ManifestHeadBuilder(const CheckedBytesProxy& text, u16 head
 
 void ManifestHeadBuilder::build(JsonShapeDecorator& shape, PackageManifest& manifest) const {
     shape.beginRecord(ManifestKeyFlyweight::manifestRecord());
-    if (shape.nextMember().has_value()) {
-        takeFormat(shape, manifest);
-    }
-    if (shape.nextMember().has_value()) {
-        takeId(shape, manifest);
-    }
-    if (shape.nextMember().has_value()) {
-        if (const std::optional<PlacedVersion> version =
-                readVersion(shape, ManifestKeyFlyweight::spelling(ManifestKey::Version))) {
-            manifest.version = (*version).numbers;
+    const usize record = shape.depth();
+    while (const std::optional<usize> member = shape.nextMember()) {
+        const ManifestKey key = ManifestKeyFlyweight::keyOfRow(*member);
+        if (key < ManifestKey::Api) {
+            take(key, shape, manifest);
+            shape.passOver(record);
+            continue;
         }
+        if (key == ManifestKey::Api) {
+            takeLevel(shape, manifest);
+            return;
+        }
+        break;
     }
-    if (shape.nextMember().has_value()) {
-        takeLevel(shape, manifest);
+    shape.giveUp();
+}
+
+void ManifestHeadBuilder::take(ManifestKey key, JsonShapeDecorator& shape,
+                               PackageManifest& manifest) const {
+    switch (key) {
+    case ManifestKey::Format: takeFormat(shape, manifest); return;
+    case ManifestKey::Id: takeId(shape, manifest); return;
+    default: takeVersion(shape, manifest); return;
     }
 }
 
@@ -144,12 +153,23 @@ void ManifestHeadBuilder::takeId(JsonShapeDecorator& shape, PackageManifest& man
     manifest.id = *id;
 }
 
+void ManifestHeadBuilder::takeVersion(JsonShapeDecorator& shape, PackageManifest& manifest) {
+    if (const std::optional<PlacedVersion> version =
+            readVersion(shape, ManifestKeyFlyweight::spelling(ManifestKey::Version))) {
+        manifest.version = (*version).numbers;
+    }
+}
+
 void ManifestHeadBuilder::takeLevel(JsonShapeDecorator& shape, PackageManifest& manifest) const {
     if (const std::optional<ApiLevelRow> level = declaredLevel(shape)) {
         manifest.api = (*level).level;
         takeDraft(*level, shape, manifest);
-        shape.declareLevel((*level).level);
+        if (!shape.refusal().has_value()) {
+            shape.declareLevel((*level).level);
+            return;
+        }
     }
+    shape.giveUp();
 }
 
 std::optional<ApiLevelRow> ManifestHeadBuilder::declaredLevel(JsonShapeDecorator& shape) const {

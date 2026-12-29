@@ -12,9 +12,21 @@
 
 namespace gdl {
 
+struct JsonBookmark {
+    usize at = 0;
+    usize place = 0;
+    usize depth = 0;
+    JsonText key{};
+    bool begun = false;
+    bool valueDue = false;
+
+    bool operator==(const JsonBookmark& other) const = default;
+};
+
 class JsonTokenIterator {
 public:
     static JsonTokenIterator overPackageText(const CheckedBytesProxy& text);
+    static JsonTokenIterator overSourceText(const CheckedBytesProxy& text);
 
     bool beginObject();
     std::optional<JsonText> nextKey();
@@ -26,6 +38,12 @@ public:
     std::optional<bool> readBoolean();
     bool endDocument();
 
+    std::optional<JsonText> nextString(usize depth);
+    bool passValue();
+    bool holdsNothing(AddonWord form);
+    JsonBookmark bookmark() const;
+    void returnTo(const JsonBookmark& mark);
+
     usize place() const noexcept;
     const std::optional<PackageRefusal>& refusal() const noexcept;
 
@@ -36,13 +54,18 @@ private:
         JsonText key;
     };
 
-    explicit JsonTokenIterator(const CheckedBytesProxy& text) noexcept;
+    enum class Layout : u8 { Package, Source };
+
+    JsonTokenIterator(const CheckedBytesProxy& text, Layout layout) noexcept;
 
     std::optional<u8> current() const;
     std::optional<u8> advance();
+    void passWhiteSpace();
 
     bool valueStands();
     bool takeValue(AddonWord expected);
+    std::optional<AddonWord> beginValue();
+    std::optional<JsonText> passToken();
     std::optional<AddonWord> scanForm();
     bool openLevel(AddonWord form);
     bool nextItem(u8 closing);
@@ -61,6 +84,7 @@ private:
     void refuseType(AddonWord expected);
 
     CheckedBytesProxy m_text;
+    Layout m_layout;
     usize m_at = 0;
     usize m_place = 0;
     usize m_depth = 0;

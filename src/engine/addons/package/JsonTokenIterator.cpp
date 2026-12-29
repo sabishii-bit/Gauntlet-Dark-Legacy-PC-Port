@@ -63,10 +63,16 @@ void demand(bool kept) {
 
 JsonTokenIterator JsonTokenIterator::overPackageText(const CheckedBytesProxy& text) {
     demand(text.size() <= PackageLimits::kMostDefinitionBytes);
-    return JsonTokenIterator(text);
+    return {text, Layout::Package};
 }
 
-JsonTokenIterator::JsonTokenIterator(const CheckedBytesProxy& text) noexcept : m_text(text) {}
+JsonTokenIterator JsonTokenIterator::overSourceText(const CheckedBytesProxy& text) {
+    demand(text.size() <= PackageLimits::kMostDefinitionSourceBytes);
+    return {text, Layout::Source};
+}
+
+JsonTokenIterator::JsonTokenIterator(const CheckedBytesProxy& text, Layout layout) noexcept
+    : m_text(text), m_layout(layout) {}
 
 bool JsonTokenIterator::beginObject() {
     return takeValue(AddonWord::Object) && openLevel(AddonWord::Object);
@@ -89,6 +95,7 @@ std::optional<JsonText> JsonTokenIterator::nextKey() {
     if (!key.has_value()) {
         return std::nullopt;
     }
+    passWhiteSpace();
     if (current() != ':') {
         refuseBetweenTokens();
         return std::nullopt;
@@ -149,11 +156,58 @@ bool JsonTokenIterator::endDocument() {
         return false;
     }
     demand(!m_valueDue && m_depth == 0);
+    passWhiteSpace();
     if (m_at < m_text.size()) {
         refuse(AddonCode::JsonTrailing, m_at);
         return false;
     }
     return true;
+}
+
+std::optional<JsonText> JsonTokenIterator::nextString(usize depth) {
+    while (!m_refusal.has_value() && (m_valueDue || m_depth > depth)) {
+        if (const std::optional<JsonText> text = passToken()) {
+            return text;
+        }
+    }
+    return std::nullopt;
+}
+
+bool JsonTokenIterator::passValue() {
+    demand(m_valueDue);
+    const usize depth = m_depth;
+    while (nextString(depth).has_value()) {
+    }
+    return !m_refusal.has_value();
+}
+
+bool JsonTokenIterator::holdsNothing(AddonWord form) {
+    const JsonBookmark here = bookmark();
+    const bool opens = form == AddonWord::Object ? beginObject() && !nextKey().has_value()
+                                                 : beginArray() && !nextElement();
+    const bool empty = opens && !m_refusal.has_value();
+    returnTo(here);
+    return empty;
+}
+
+JsonBookmark JsonTokenIterator::bookmark() const {
+    const Level& level = m_levels.at(m_depth);
+    return JsonBookmark{.at = m_at,
+                        .place = m_place,
+                        .depth = m_depth,
+                        .key = level.key,
+                        .begun = level.begun,
+                        .valueDue = m_valueDue};
+}
+
+void JsonTokenIterator::returnTo(const JsonBookmark& mark) {
+    m_at = mark.at;
+    m_place = mark.place;
+    m_depth = mark.depth;
+    m_levels.at(m_depth).key = mark.key;
+    m_levels.at(m_depth).begun = mark.begun;
+    m_valueDue = mark.valueDue;
+    m_refusal = std::nullopt;
 }
 
 usize JsonTokenIterator::place() const noexcept {
@@ -176,7 +230,18 @@ std::optional<u8> JsonTokenIterator::advance() {
     return current();
 }
 
+void JsonTokenIterator::passWhiteSpace() {
+    if (m_layout == Layout::Package) {
+        return;
+    }
+    std::optional<u8> byte = current();
+    while (byte.has_value() && isWhiteSpace(*byte)) {
+        byte = advance();
+    }
+}
+
 bool JsonTokenIterator::valueStands() {
+    passWhiteSpace();
     const std::optional<u8> byte = current();
     if (byte.has_value() && (m_depth == 0 ? *byte == '{' : beginsValue(*byte))) {
         return true;
@@ -190,11 +255,7 @@ bool JsonTokenIterator::takeValue(AddonWord expected) {
         return false;
     }
     demand(m_valueDue);
-    if (!valueStands()) {
-        return false;
-    }
-    m_place = m_at;
-    const std::optional<AddonWord> form = scanForm();
+    const std::optional<AddonWord> form = beginValue();
     if (!form.has_value()) {
         return false;
     }
@@ -205,6 +266,37 @@ bool JsonTokenIterator::takeValue(AddonWord expected) {
     }
     m_valueDue = false;
     return true;
+}
+
+std::optional<AddonWord> JsonTokenIterator::beginValue() {
+    if (!valueStands()) {
+        return std::nullopt;
+    }
+    m_place = m_at;
+    return scanForm();
+}
+
+std::optional<JsonText> JsonTokenIterator::passToken() {
+    if (!m_valueDue) {
+        if (m_levels.at(m_depth).holdsKeys) {
+            nextKey();
+        } else {
+            nextElement();
+        }
+        return std::nullopt;
+    }
+    const std::optional<AddonWord> form = beginValue();
+    if (!form.has_value()) {
+        return std::nullopt;
+    }
+    m_valueDue = false;
+    if (*form == AddonWord::String) {
+        return scanString();
+    }
+    if (*form == AddonWord::Object || *form == AddonWord::Array) {
+        openLevel(*form);
+    }
+    return std::nullopt;
 }
 
 std::optional<AddonWord> JsonTokenIterator::scanForm() {
@@ -234,6 +326,7 @@ bool JsonTokenIterator::openLevel(AddonWord form) {
 }
 
 bool JsonTokenIterator::nextItem(u8 closing) {
+    passWhiteSpace();
     if (current() == closing) {
         m_place = m_at;
         ++m_at;
@@ -249,6 +342,7 @@ bool JsonTokenIterator::nextItem(u8 closing) {
         return false;
     }
     ++m_at;
+    passWhiteSpace();
     return true;
 }
 
@@ -318,7 +412,7 @@ std::optional<AddonWord> JsonTokenIterator::scanNumber() {
         refuseNumber(AddonWord::NegativeZero);
         return std::nullopt;
     }
-    if (decimal && m_text.u8At(m_at - 1) == '0') {
+    if (decimal && m_layout == Layout::Package && m_text.u8At(m_at - 1) == '0') {
         refuseNumber(AddonWord::TrailingZero);
         return std::nullopt;
     }

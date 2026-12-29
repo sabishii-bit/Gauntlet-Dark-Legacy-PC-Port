@@ -3,6 +3,7 @@
 #include <array>
 #include <optional>
 #include <span>
+#include <vector>
 
 #include "engine/addons/package/JsonShapeDecorator.h"
 #include "engine/addons/package/JsonTextIterator.h"
@@ -20,27 +21,37 @@ public:
     void build(JsonShapeDecorator& shape, PackageManifest& manifest) const;
 
 private:
+    struct EarlierSettings {
+        usize opening = 0;
+        usize ofTheRoom = 0;
+        std::vector<JsonText> names;
+    };
+
     struct OpenSetting {
         PackageSetting setting;
         std::span<const SettingKey> needs;
         std::array<bool, kSettingKeyCount> given{};
+        std::array<bool, kSettingKeyCount> sound{};
     };
 
-    PackageSetting readSetting(JsonShapeDecorator& shape, const PackageManifest& manifest,
-                               usize opening) const;
-    static std::optional<SettingKey> firstLacking(const OpenSetting& open,
-                                                  std::optional<SettingKey> end);
-    void judgeKey(SettingKey key, JsonShapeDecorator& shape, const OpenSetting& open) const;
-    void takeDetail(SettingKey key, JsonShapeDecorator& shape, PackageSetting& setting) const;
+    void takeSetting(JsonShapeDecorator& shape, EarlierSettings& earlier,
+                     PackageManifest& manifest) const;
+    void refuseLacking(JsonShapeDecorator& shape, OpenSetting& open, SettingKey end,
+                       usize depth) const;
+    void takeMember(SettingKey key, JsonShapeDecorator& shape, EarlierSettings& earlier,
+                    OpenSetting& open) const;
 
-    void takeName(JsonShapeDecorator& shape, const PackageManifest& manifest,
+    void takeName(JsonShapeDecorator& shape, EarlierSettings& earlier,
                   PackageSetting& setting) const;
-    void takeScope(JsonShapeDecorator& shape, const PackageManifest& manifest, usize opening,
+    void takeScope(JsonShapeDecorator& shape, EarlierSettings& earlier,
                    PackageSetting& setting) const;
     void takeType(JsonShapeDecorator& shape, OpenSetting& open) const;
-    void takeHigh(JsonShapeDecorator& shape, PackageSetting& setting) const;
+    void takeHigh(JsonShapeDecorator& shape, OpenSetting& open) const;
     void takeChoices(JsonShapeDecorator& shape, PackageSetting& setting) const;
-    void takeInitial(JsonShapeDecorator& shape, PackageSetting& setting) const;
+    void takeChoice(JsonShapeDecorator& shape, PackageSetting& setting) const;
+    void takeInitial(JsonShapeDecorator& shape, OpenSetting& open) const;
+    void takeInitialNumber(JsonShapeDecorator& shape, OpenSetting& open) const;
+    void takeInitialChoice(JsonShapeDecorator& shape, OpenSetting& open) const;
 
     std::optional<s32> readNumber(JsonShapeDecorator& shape, const PackageSetting& setting) const;
     std::optional<usize> placeOfChoice(const PackageSetting& setting, const JsonText& text) const;

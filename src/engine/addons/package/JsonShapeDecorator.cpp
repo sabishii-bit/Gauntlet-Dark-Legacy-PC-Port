@@ -10,10 +10,7 @@ namespace gdl {
 
 namespace {
 
-struct PlacedRow {
-    usize index = 0;
-    JsonKeyRow row;
-};
+constexpr u32 kAfterTheLast = std::numeric_limits<u32>::max();
 
 void demand(bool kept) {
     if (!kept) {
@@ -21,15 +18,15 @@ void demand(bool kept) {
     }
 }
 
-std::optional<PlacedRow> rowOf(const JsonRecordShape& shape, const JsonTextIterator& key) {
-    usize index = 0;
-    for (const JsonKeyRow& row : shape.rows) {
-        if (spells(key, row.key)) {
-            return PlacedRow{.index = index, .row = row};
+JsonKeyRow rowAt(std::span<const JsonKeyRow> rows, usize index) {
+    usize place = 0;
+    for (const JsonKeyRow& row : rows) {
+        if (place == index) {
+            return row;
         }
-        ++index;
+        ++place;
     }
-    return std::nullopt;
+    throw CheckedAccessError(AccessFault::Range);
 }
 
 bool isReserved(const JsonRecordShape& shape, const JsonTextIterator& key) {
@@ -51,24 +48,38 @@ RefusalValue nearestKey(const JsonRecordShape& shape, const JsonTextIterator& ke
     return nearest.has_value() ? RefusalValue::ofText(*nearest) : RefusalValue{};
 }
 
+bool isBefore(const PackageRefusal& left, const PackageRefusal& right) {
+    return left.source.has_value() && right.source.has_value() &&
+           (*left.source).rank < (*right.source).rank;
+}
+
 } // namespace
 
-JsonKeyRow JsonKeyRow::of(const KindField& field) noexcept {
-    return JsonKeyRow{.key = field.key,
-                      .required = field.required,
-                      .firstLevel = field.firstLevel,
-                      .emptyMark = field.emptyMark};
-}
-
 JsonShapeDecorator JsonShapeDecorator::overPackageText(const CheckedBytesProxy& text) {
-    return JsonShapeDecorator(text);
+    return {text, JsonTokenIterator::overPackageText(text), false};
 }
 
-JsonShapeDecorator::JsonShapeDecorator(const CheckedBytesProxy& text)
-    : m_text(text), m_tokens(JsonTokenIterator::overPackageText(text)) {}
+JsonShapeDecorator JsonShapeDecorator::overSourceText(const CheckedBytesProxy& text) {
+    JsonShapeDecorator shape(text, JsonTokenIterator::overSourceText(text), true);
+    const JsonBookmark start = shape.m_tokens.bookmark();
+    if (shape.m_tokens.passValue() && shape.m_tokens.endDocument()) {
+        shape.m_tokens.returnTo(start);
+    } else {
+        shape.giveUp();
+    }
+    return shape;
+}
 
-void JsonShapeDecorator::declareLevel(u16 level) noexcept {
+JsonShapeDecorator::JsonShapeDecorator(const CheckedBytesProxy& text, JsonTokenIterator tokens,
+                                       bool readsSource)
+    : m_text(text), m_tokens(std::move(tokens)), m_readsSource(readsSource) {}
+
+void JsonShapeDecorator::declareLevel(u16 level) {
     m_level = level;
+    const Level& open = m_levels.at(m_depth);
+    if (m_readsSource && open.form == Form::Record && open.shape.isKnownLater) {
+        refuseStrays();
+    }
 }
 
 bool JsonShapeDecorator::beginRecord(const JsonRecordShape& shape) {
@@ -77,6 +88,12 @@ bool JsonShapeDecorator::beginRecord(const JsonRecordShape& shape) {
         return false;
     }
     openLevel(Form::Record).shape = shape;
+    if (m_readsSource) {
+        orderMembers();
+        if (!shape.isKnownLater) {
+            refuseStrays();
+        }
+    }
     return true;
 }
 
@@ -88,13 +105,23 @@ void JsonShapeDecorator::extendRecord(std::span<const JsonKeyRow> rows) {
     demand(level.form == Form::Record && rows.size() >= level.shape.rows.size() &&
            rows.size() <= kMostRows);
     level.shape.rows = rows;
+    if (m_readsSource) {
+        orderMembers();
+        refuseStrays();
+    }
 }
 
 bool JsonShapeDecorator::nextMemberIs(std::string_view key) {
     if (!goesOnAtAKey()) {
         return false;
     }
-    demand(m_levels.at(m_depth).form == Form::Record);
+    const Level& level = m_levels.at(m_depth);
+    demand(level.form == Form::Record);
+    if (m_readsSource) {
+        const std::optional<SourceMember> member = m_members.at(m_depth).peek();
+        m_tokens.returnTo(member.has_value() ? (*member).value : m_members.at(m_depth).closing());
+        return member.has_value() && spells(JsonTextIterator(m_text, (*member).value.key), key);
+    }
     if (!m_nextKeyIsKnown) {
         m_nextKey = m_tokens.nextKey();
         m_nextKeyIsKnown = true;
@@ -107,6 +134,9 @@ std::optional<usize> JsonShapeDecorator::nextMember() {
         return std::nullopt;
     }
     demand(m_levels.at(m_depth).form == Form::Record);
+    if (m_readsSource) {
+        return nextMemberInOrder();
+    }
     const std::optional<JsonText> key = m_nextKeyIsKnown ? m_nextKey : m_tokens.nextKey();
     m_nextKeyIsKnown = false;
     if (!key.has_value()) {
@@ -120,7 +150,13 @@ bool JsonShapeDecorator::beginMap(usize mostKeys) {
     if (!goesOnOutsideSets() || !m_tokens.beginObject()) {
         return false;
     }
-    openLevel(Form::Map).mostKeys = mostKeys;
+    Level& level = openLevel(Form::Map);
+    level.mostKeys = mostKeys;
+    if (m_readsSource) {
+        m_members.at(m_depth) = SourceMemberIterator::overMap(m_text, m_tokens, mostKeys);
+        refuseRepeats();
+        m_tokens.returnTo(level.opened);
+    }
     return true;
 }
 
@@ -130,17 +166,18 @@ std::optional<JsonText> JsonShapeDecorator::nextMapKey() {
     }
     Level& level = m_levels.at(m_depth);
     demand(level.form == Form::Map);
+    if (m_readsSource) {
+        return nextKeyInOrder();
+    }
     const std::optional<JsonText> key = m_tokens.nextKey();
     if (!key.has_value()) {
         closeLevel();
         return std::nullopt;
     }
     level.begun = true;
-    for (const JsonText& earlier : level.keys) {
-        if (isSame(JsonTextIterator(m_text, earlier), JsonTextIterator(m_text, *key))) {
-            refuseKey(AddonCode::JsonDuplicateKey, *key);
-            return std::nullopt;
-        }
+    if (repeatsAKey(level, *key)) {
+        refuseKey(AddonCode::JsonDuplicateKey, *key);
+        return std::nullopt;
     }
     m_unordered = key;
     return key;
@@ -158,7 +195,11 @@ bool JsonShapeDecorator::beginSet() {
     if (!goesOnOutsideSets() || !m_tokens.beginArray()) {
         return false;
     }
-    openLevel(Form::Set);
+    const Level& level = openLevel(Form::Set);
+    if (m_readsSource) {
+        m_members.at(m_depth) = SourceMemberIterator::overSet(m_text, m_tokens);
+        m_tokens.returnTo(level.opened);
+    }
     return true;
 }
 
@@ -167,11 +208,17 @@ bool JsonShapeDecorator::nextElement() {
         return false;
     }
     Level& level = m_levels.at(m_depth);
-    if (!m_tokens.nextElement()) {
+    const bool isOrdered = m_readsSource && level.form == Form::Set;
+    if (!(isOrdered ? nextElementInOrder() : m_tokens.nextElement())) {
         closeLevel();
         return false;
     }
+    m_hasClosed = false;
     level.begun = true;
+    ++level.number;
+    if (m_readsSource) {
+        level.element = m_tokens.bookmark();
+    }
     return true;
 }
 
@@ -231,8 +278,51 @@ bool JsonShapeDecorator::endDocument() {
 }
 
 void JsonShapeDecorator::refuse(PackageRefusal refused) {
+    if (refusal().has_value()) {
+        return;
+    }
+    if (m_readsSource) {
+        keep(refused);
+    }
+    m_refusal = std::move(refused);
+}
+
+bool JsonShapeDecorator::passOver(usize depth) {
     if (!refusal().has_value()) {
-        m_refusal = std::move(refused);
+        return false;
+    }
+    if (!m_readsSource) {
+        return true;
+    }
+    keepTokenFault();
+    if (m_gaveUp) {
+        return true;
+    }
+    demand(depth <= m_depth);
+    m_hasClosed = m_hasClosed && depth == m_depth;
+    m_depth = depth;
+    const Level& level = m_levels.at(m_depth);
+    if (level.form == Form::List && level.number > 0) {
+        m_tokens.returnTo(level.element);
+        m_tokens.passValue();
+    } else {
+        m_tokens.returnTo(m_tokens.bookmark());
+    }
+    m_unordered = std::nullopt;
+    m_emptyUnanswered = false;
+    m_refusal = std::nullopt;
+    return true;
+}
+
+void JsonShapeDecorator::giveUp() {
+    if (!m_readsSource) {
+        return;
+    }
+    keepTokenFault();
+    m_gaveUp = true;
+    if (!m_refusal.has_value()) {
+        demand(!m_kept.empty());
+        m_refusal = m_kept.at(m_kept.size() - 1);
     }
 }
 
@@ -242,6 +332,62 @@ usize JsonShapeDecorator::place() const noexcept {
 
 const std::optional<PackageRefusal>& JsonShapeDecorator::refusal() const noexcept {
     return m_refusal.has_value() ? m_refusal : m_tokens.refusal();
+}
+
+usize JsonShapeDecorator::refusalCount() const noexcept {
+    const bool isKept = m_readsSource && m_refusal.has_value();
+    return m_kept.size() + (refusal().has_value() && !isKept ? 1 : 0);
+}
+
+usize JsonShapeDecorator::depth() const noexcept {
+    return m_depth;
+}
+
+usize JsonShapeDecorator::elementNumber() const {
+    usize number = 0;
+    for (usize depth = 1; depth <= m_depth; ++depth) {
+        const Level& level = m_levels.at(depth);
+        if (level.form == Form::List && level.number > 0) {
+            number = level.number - 1;
+        }
+    }
+    return number;
+}
+
+bool JsonShapeDecorator::readsSource() const noexcept {
+    return m_readsSource;
+}
+
+SourceRank JsonShapeDecorator::rank() const {
+    SourceRank rank{};
+    for (usize depth = 1; depth <= m_depth; ++depth) {
+        rank.at(depth - 1) = static_cast<u32>(m_levels.at(depth).number);
+    }
+    if (m_hasClosed && m_depth < rank.size()) {
+        rank.at(m_depth) = kAfterTheLast;
+    }
+    return rank;
+}
+
+std::vector<JsonText> JsonShapeDecorator::stringsOfElement(usize most) const {
+    std::vector<JsonText> strings;
+    const Level& level = m_levels.at(m_depth);
+    demand(m_readsSource && level.form == Form::List);
+    JsonTokenIterator tokens = m_tokens;
+    tokens.returnTo(level.element);
+    while (strings.size() < most) {
+        const std::optional<JsonText> string = tokens.nextString(m_depth);
+        if (!string.has_value()) {
+            return strings;
+        }
+        strings.push_back(*string);
+    }
+    return strings;
+}
+
+SourceFindings JsonShapeDecorator::takeFindings() {
+    keepTokenFault();
+    return SourceFindings{.refusals = std::move(m_kept), .complete = !m_gaveUp};
 }
 
 bool JsonShapeDecorator::goesOnAtAKey() const {
@@ -274,6 +420,8 @@ JsonShapeDecorator::Level& JsonShapeDecorator::openLevel(Form form) {
     level = Level{};
     level.form = form;
     level.opening = place();
+    level.opened = m_tokens.bookmark();
+    m_hasClosed = false;
     return level;
 }
 
@@ -282,7 +430,9 @@ void JsonShapeDecorator::closeLevel() {
         return;
     }
     const Level& level = m_levels.at(m_depth);
+    demand(!m_members.at(m_depth).leavesSomeOut() || !m_kept.empty());
     --m_depth;
+    m_hasClosed = true;
     const JsonKeyRow& member = m_levels.at(m_depth).member;
     if (level.begun) {
         return;
@@ -305,32 +455,41 @@ void JsonShapeDecorator::closeRecord() {
         return;
     }
     --m_depth;
+    m_hasClosed = true;
 }
 
 std::optional<usize> JsonShapeDecorator::judgeKey(const JsonText& key) {
     Level& level = m_levels.at(m_depth);
+    const std::optional<usize> index = knownRow(level.shape, key, level.seen);
+    if (!index.has_value()) {
+        return std::nullopt;
+    }
+    const JsonKeyRow row = rowAt(level.shape.rows, *index);
+    if (!standsInTurn(level, *index, row, key)) {
+        return std::nullopt;
+    }
+    level.seen.at(*index) = true;
+    level.furthest = *index;
+    level.member = row;
+    return index;
+}
+
+std::optional<usize> JsonShapeDecorator::knownRow(const JsonRecordShape& shape, const JsonText& key,
+                                                  const std::array<bool, kMostRows>& seen) {
     const JsonTextIterator characters(m_text, key);
-    const std::optional<PlacedRow> found = rowOf(level.shape, characters);
-    if (found.has_value() && level.seen.at((*found).index)) {
+    const std::optional<usize> row = shape.rowOf(characters);
+    if (row.has_value() && seen.at(*row)) {
         refuseKey(AddonCode::JsonDuplicateKey, key);
         return std::nullopt;
     }
-    if (isReserved(level.shape, characters)) {
+    if (isReserved(shape, characters)) {
         refuseKey(AddonCode::ManifestReservedKey, key);
         return std::nullopt;
     }
-    if (!found.has_value()) {
-        refuseUnknown(level.shape, key);
-        return std::nullopt;
+    if (!row.has_value()) {
+        refuseUnknown(shape, key);
     }
-    const auto& [index, row] = *found;
-    if (!standsInTurn(level, index, row, key)) {
-        return std::nullopt;
-    }
-    level.seen.at(index) = true;
-    level.furthest = index;
-    level.member = row;
-    return index;
+    return row;
 }
 
 bool JsonShapeDecorator::standsInTurn(const Level& level, usize index, const JsonKeyRow& row,
@@ -366,6 +525,144 @@ std::optional<JsonKeyRow> JsonShapeDecorator::firstUnread(const Level& level, us
         ++index;
     }
     return std::nullopt;
+}
+
+void JsonShapeDecorator::orderMembers() {
+    const Level& level = m_levels.at(m_depth);
+    const JsonBookmark here = m_tokens.bookmark();
+    m_tokens.returnTo(level.opened);
+    m_members.at(m_depth) = SourceMemberIterator::overRecord(m_text, m_tokens, level.shape);
+    m_tokens.returnTo(here);
+}
+
+std::optional<usize> JsonShapeDecorator::nextMemberInOrder() {
+    while (!m_gaveUp) {
+        m_hasClosed = false;
+        Level& level = m_levels.at(m_depth);
+        const std::optional<SourceMember> member = m_members.at(m_depth).next();
+        m_tokens.returnTo(member.has_value() ? (*member).value : m_members.at(m_depth).closing());
+        if (!member.has_value()) {
+            refuseUnreadBefore(level.shape.rows.size());
+            --m_depth;
+            m_hasClosed = true;
+            return std::nullopt;
+        }
+        const usize row = (*member).number;
+        if (row < level.dueRow) {
+            continue;
+        }
+        refuseUnreadBefore(row);
+        level.dueRow = row + 1;
+        level.number = level.dueRow;
+        level.member = rowAt(level.shape.rows, row);
+        if (isAboveTheLevel(level.member)) {
+            refuseLevel(level.shape, level.member, (*member).value.key);
+            passOver(m_depth);
+            continue;
+        }
+        const AddonWord form = level.member.isMap ? AddonWord::Object : AddonWord::Array;
+        if (level.member.emptyMark != EmptyMark::MeansAbsent || !m_tokens.holdsNothing(form)) {
+            return row;
+        }
+    }
+    return std::nullopt;
+}
+
+void JsonShapeDecorator::refuseUnreadBefore(usize end) {
+    Level& level = m_levels.at(m_depth);
+    usize index = 0;
+    for (const JsonKeyRow& row : level.shape.rows) {
+        const bool isDue = index >= level.dueRow && index < end;
+        ++index;
+        if (isDue && row.required && !isAboveTheLevel(row)) {
+            level.number = index;
+            refuseMissing(level.shape, row);
+            passOver(m_depth);
+        }
+    }
+}
+
+void JsonShapeDecorator::refuseStrays() {
+    Level& level = m_levels.at(m_depth);
+    const JsonBookmark here = m_tokens.bookmark();
+    const usize number = level.number;
+    level.number = 0;
+    std::array<bool, kMostRows> met{};
+    m_tokens.returnTo(level.opened);
+    while (!m_gaveUp) {
+        const std::optional<JsonText> key = m_tokens.nextKey();
+        if (!key.has_value()) {
+            break;
+        }
+        if (const std::optional<usize> row = knownRow(level.shape, *key, met)) {
+            met.at(*row) = true;
+        }
+        passOver(m_depth);
+        m_tokens.passValue();
+    }
+    level.number = number;
+    m_tokens.returnTo(here);
+}
+
+void JsonShapeDecorator::refuseRepeats() {
+    for (const SourceMember& repeat : m_members.at(m_depth).repeats()) {
+        m_tokens.returnTo(repeat.value);
+        refuseKey(AddonCode::JsonDuplicateKey, repeat.value.key);
+        passOver(m_depth);
+    }
+}
+
+std::optional<JsonText> JsonShapeDecorator::nextKeyInOrder() {
+    Level& level = m_levels.at(m_depth);
+    const std::optional<SourceMember> member = m_members.at(m_depth).next();
+    if (!member.has_value()) {
+        m_tokens.returnTo(m_members.at(m_depth).closing());
+        closeLevel();
+        return std::nullopt;
+    }
+    m_hasClosed = false;
+    m_tokens.returnTo((*member).value);
+    level.begun = true;
+    level.number = (*member).number + 1;
+    m_unordered = (*member).value.key;
+    return m_unordered;
+}
+
+bool JsonShapeDecorator::nextElementInOrder() {
+    const std::optional<SourceMember> member = m_members.at(m_depth).next();
+    m_tokens.returnTo(member.has_value() ? (*member).value : m_members.at(m_depth).closing());
+    return member.has_value();
+}
+
+bool JsonShapeDecorator::repeatsAKey(const Level& level, const JsonText& key) const {
+    bool repeats = false;
+    for (const JsonText& earlier : level.keys) {
+        repeats =
+            repeats || isSame(JsonTextIterator(m_text, earlier), JsonTextIterator(m_text, key));
+    }
+    return repeats;
+}
+
+void JsonShapeDecorator::keep(PackageRefusal refused) {
+    refused.source = SourcePosition{.rank = rank()};
+    m_kept.push_back(std::move(refused));
+    for (usize at = m_kept.size() - 1; at > 0; --at) {
+        PackageRefusal& moved = m_kept.at(at);
+        PackageRefusal& before = m_kept.at(at - 1);
+        if (!isBefore(moved, before)) {
+            break;
+        }
+        std::swap(moved, before);
+    }
+    m_gaveUp = m_gaveUp || m_kept.size() == kMostKeptRefusals;
+}
+
+void JsonShapeDecorator::keepTokenFault() {
+    const std::optional<PackageRefusal>& fault = m_tokens.refusal();
+    if (m_readsSource && !m_refusal.has_value() && fault.has_value()) {
+        m_refusal = *fault;
+        keep(*m_refusal);
+    }
 }
 
 void JsonShapeDecorator::refuseKey(AddonCode code, const JsonText& key) {

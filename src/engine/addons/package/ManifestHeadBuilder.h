@@ -27,8 +27,10 @@ public:
     void build(JsonShapeDecorator& shape, PackageManifest& manifest) const;
 
 private:
+    void take(ManifestKey key, JsonShapeDecorator& shape, PackageManifest& manifest) const;
     void takeFormat(JsonShapeDecorator& shape, PackageManifest& manifest) const;
     void takeId(JsonShapeDecorator& shape, PackageManifest& manifest) const;
+    static void takeVersion(JsonShapeDecorator& shape, PackageManifest& manifest);
     void takeLevel(JsonShapeDecorator& shape, PackageManifest& manifest) const;
     std::optional<ApiLevelRow> declaredLevel(JsonShapeDecorator& shape) const;
 

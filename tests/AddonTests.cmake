@@ -69,6 +69,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/PartStageVisitorTests.cpp
     engine/addons/package/PlainIdentityBuilder.cpp
     engine/addons/package/PlainIdentityBuilderTests.cpp
+    engine/addons/package/RecordingBuilder.cpp
     engine/addons/package/RecordingKindProxy.cpp
     engine/addons/package/RecordingKindProxyTests.cpp
     engine/addons/package/ReferenceRuleChainTests.cpp
@@ -78,9 +79,14 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/ScriptedSourceProxy.cpp
     engine/addons/package/ScriptedSourceProxyTests.cpp
     engine/addons/package/SettingsBuilderTests.cpp
+    engine/addons/package/SourceDefinitionCorpusTests.cpp
+    engine/addons/package/SourceManifestCorpusTests.cpp
+    engine/addons/package/SourceMemberIteratorTests.cpp
+    engine/addons/package/SourcePartBuilderTests.cpp
     engine/addons/package/SpecimenCatalogFactory.cpp
     engine/addons/package/SpecimenCatalogFactoryTests.cpp
     engine/addons/package/StrictJsonCorpusTests.cpp
+    engine/addons/package/ToldRefusalAdapter.cpp
     engine/addons/package/WalkDefinitionBuilder.cpp
     engine/addons/package/WalkDefinitionBuilderTests.cpp
     engine/addons/packing/CanonicalJsonBuilderTests.cpp

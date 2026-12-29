@@ -38,13 +38,17 @@ struct SpecimenMember {
 class CanonicalCopyVisitor {
 public:
     explicit CanonicalCopyVisitor(const CheckedBytesProxy& document);
+    static CanonicalCopyVisitor overSourceText(const CheckedBytesProxy& document);
 
     std::optional<PackageRefusal> visit(const SpecimenValue& document);
+    SourceFindings takeFindings();
 
     const std::string& copy() const noexcept;
     usize members() const noexcept;
 
 private:
+    CanonicalCopyVisitor(const CheckedBytesProxy& document, JsonShapeDecorator shape);
+
     void visitValue(const SpecimenValue& value);
     void visitRecord(const SpecimenValue& value);
     void visitMap(const SpecimenValue& item);

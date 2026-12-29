@@ -34,8 +34,12 @@ class DefinitionDirector {
 public:
     DefinitionDirector(const CheckedBytesProxy& text, const DefinitionRuleSet& rules,
                        DefinitionBuilder& builder);
+    static DefinitionDirector overSourceText(const CheckedBytesProxy& text,
+                                             const DefinitionRuleSet& rules,
+                                             DefinitionBuilder& builder);
 
     std::optional<PackageRefusal> construct();
+    SourceFindings constructAll();
 
 private:
     struct Slot {
@@ -49,9 +53,15 @@ private:
         Slot slot;
         usize opening = 0;
         usize found = 0;
+        usize refusals = 0;
         std::array<std::optional<usize>, JsonShapeDecorator::kMostRows> places{};
     };
 
+    DefinitionDirector(const CheckedBytesProxy& text, const DefinitionRuleSet& rules,
+                       DefinitionBuilder& builder, JsonShapeDecorator shape);
+
+    void walk();
+    void takeStep();
     void takeFormat();
     void walkRecord(const OpenForm& open);
     void walkList(OpenForm& open);
@@ -65,10 +75,11 @@ private:
     void takePosition(const Slot& slot);
 
     void openRecord(DefinitionForm form, const Slot& slot);
-    void openForm(DefinitionForm form, const Slot& slot);
+    void openForm(DefinitionForm form, const Slot& slot, usize refusals);
     bool countsOneMore(OpenForm& open);
     void closeCounted(const OpenForm& open);
     void closeForm(const OpenForm& open);
+    PackageRefusal inTheDefinition(PackageRefusal refusal) const;
 
     std::optional<LevelKey> readLevel(const JsonText& written);
     std::optional<DefinitionFault> openLevel(const LevelKey& level);

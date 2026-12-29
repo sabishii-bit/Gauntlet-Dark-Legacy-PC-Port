@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <span>
@@ -13,10 +14,14 @@
 #include "engine/addons/package/CanonicalCopyVisitor.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
 #include "engine/addons/package/JsonShapeDecorator.h"
+#include "engine/addons/package/PackageHeaderBuilder.h"
 #include "engine/addons/package/PackageKind.h"
+#include "engine/addons/package/PackagePartTable.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/PartIndexBuilder.h"
 #include "engine/addons/package/RefusalVector.h"
 #include "engine/addons/package/RefusalVectorVisitor.h"
+#include "engine/addons/package/ToldRefusalAdapter.h"
 #include "engine/core/Types.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
 
@@ -201,6 +206,25 @@ std::vector<RefusalVector> jsonVectors() {
     };
 }
 
+std::vector<std::string> refusalsOfSource(std::string_view manifest) {
+    const std::vector<u8> bytes(manifest.begin(), manifest.end());
+    CanonicalCopyVisitor visitor = CanonicalCopyVisitor::overSourceText(CheckedBytesProxy(bytes));
+    visitor.visit(manifestShape());
+    return test::ToldRefusalAdapter::told(visitor.takeFindings().refusals);
+}
+
+std::string manifestOf(const RefusalVector& vector) {
+    const std::vector<u8> package = vector.build();
+    const CheckedBytesProxy view(package);
+    PackageHeader header;
+    PackagePartTable table;
+    REQUIRE_FALSE(PackageHeaderBuilder(package.size(), package.size()).build(view, header));
+    REQUIRE_FALSE(PartIndexBuilder(package.size(), header).build(view, table));
+    const PackagePart& manifest = table.parts.at(0);
+    const auto body = std::span(package).subspan(manifest.place, manifest.bytes);
+    return {body.begin(), body.end()};
+}
+
 std::vector<std::string> none() {
     return {};
 }
@@ -232,4 +256,45 @@ TEST_CASE("each hostile text of the strict JSON is refused with its code and its
         CAPTURE(vector.name);
         CHECK(visitor.visit(vector) == none());
     }
+}
+
+TEST_CASE("an author's layout frees the spacing, the orders and the last zero, and nothing else",
+          "[addons][package][corpus]") {
+    const std::array<std::string_view, 5> free{"json/whitespace", "json/trailing-newline",
+                                               "json/key-order", "json/set-unsorted",
+                                               "json/empty-optional"};
+    for (const RefusalVector& vector : jsonVectors()) {
+        CAPTURE(vector.name);
+        const std::vector<std::string> told = refusalsOfSource(manifestOf(vector));
+        if (std::ranges::contains(free, vector.name)) {
+            CHECK(told == none());
+        } else if (vector.name == "json/nesting-bomb") {
+            CHECK(told == std::vector<std::string>{"json.depth@24"});
+        } else if (vector.name == "json/trailing-zero") {
+            CHECK(told == std::vector<std::string>{"json.type@43 'version' integer"});
+        } else {
+            CHECK(told == std::vector{test::ToldRefusalAdapter::told(PackageRefusal{
+                              .code = vector.code,
+                              .place = vector.detail.value_or(test::RefusalDetail{}).place,
+                              .values = vector.detail.value_or(test::RefusalDetail{}).values})});
+        }
+    }
+}
+
+TEST_CASE("an author's text in any layout has one canonical text", "[addons][package]") {
+    const std::vector<std::string> layouts{
+        std::string(kEveningWalk), "\r\n" + withSummaryBeforeAuthor() + " \t\r\n",
+        with(R"("api":1,"draft":1)", "\"draft\" : 1 ,\n\t\"api\" :1"), withExpansions("[ ]")};
+    for (const std::string& layout : layouts) {
+        const std::vector<u8> bytes(layout.begin(), layout.end());
+        CanonicalCopyVisitor visitor =
+            CanonicalCopyVisitor::overSourceText(CheckedBytesProxy(bytes));
+        CHECK(visitor.visit(manifestShape()) == std::nullopt);
+        CHECK(visitor.copy() == kEveningWalk);
+    }
+    const std::string sets = withExpansions(R"([ "n64" , "dc" ])");
+    const std::vector<u8> bytes(sets.begin(), sets.end());
+    CanonicalCopyVisitor visitor = CanonicalCopyVisitor::overSourceText(CheckedBytesProxy(bytes));
+    CHECK(visitor.visit(manifestShape()) == std::nullopt);
+    CHECK(visitor.copy() == withExpansions(R"(["dc","n64"])"));
 }

@@ -2,8 +2,10 @@
 
 #include <span>
 #include <string_view>
+#include <vector>
 
 #include "engine/addons/package/JsonShapeDecorator.h"
+#include "engine/addons/package/JsonTextIterator.h"
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageManifest.h"
 #include "engine/core/Types.h"
@@ -22,10 +24,13 @@ private:
     struct OpenEntry {
         PaletteEntry entry;
         PaletteKindRow kind;
+        bool kindIsKnown = false;
+        bool lenderIsGiven = false;
     };
 
-    PaletteEntry readEntry(JsonShapeDecorator& shape, const PackageManifest& manifest) const;
-    void takeName(JsonShapeDecorator& shape, const PackageManifest& manifest,
+    void takeEntry(JsonShapeDecorator& shape, std::vector<JsonText>& names,
+                   PackageManifest& manifest) const;
+    void takeName(JsonShapeDecorator& shape, std::vector<JsonText>& names,
                   PaletteEntry& entry) const;
     void takeKind(JsonShapeDecorator& shape, u16 level, OpenEntry& open) const;
     void takeReference(JsonShapeDecorator& shape, const PackageManifest& manifest,

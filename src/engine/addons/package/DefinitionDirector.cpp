@@ -44,28 +44,25 @@ bool holdsFields(DefinitionForm form) {
 
 DefinitionDirector::DefinitionDirector(const CheckedBytesProxy& text,
                                        const DefinitionRuleSet& rules, DefinitionBuilder& builder)
+    : DefinitionDirector(text, rules, builder, JsonShapeDecorator::overPackageText(text)) {}
+
+DefinitionDirector DefinitionDirector::overSourceText(const CheckedBytesProxy& text,
+                                                      const DefinitionRuleSet& rules,
+                                                      DefinitionBuilder& builder) {
+    return {text, rules, builder, JsonShapeDecorator::overSourceText(text)};
+}
+
+DefinitionDirector::DefinitionDirector(const CheckedBytesProxy& text,
+                                       const DefinitionRuleSet& rules, DefinitionBuilder& builder,
+                                       JsonShapeDecorator shape)
     : m_text(text), m_rules(rules), m_level(levelOf(rules.kind, rules.level)), m_builder(builder),
-      m_shape(JsonShapeDecorator::overPackageText(text)) {}
+      m_shape(std::move(shape)) {}
 
 std::optional<PackageRefusal> DefinitionDirector::construct() {
-    m_shape.declareLevel(m_rules.level);
-    openRecord(DefinitionForm::Document,
-               Slot{.fields = m_rules.fields, .index = m_rules.partField});
-    while (m_depth > 0 && !m_shape.refusal().has_value()) {
-        OpenForm& open = m_open.at(m_depth - 1);
-        switch (open.form) {
-        case DefinitionForm::List: walkList(open); break;
-        case DefinitionForm::LevelMap: walkLevelMap(open); break;
-        default: walkRecord(open);
-        }
-    }
-    m_shape.endDocument();
-    const std::optional<PackageRefusal>& refused = m_shape.refusal();
-    if (refused.has_value()) {
-        PackageRefusal refusal = *refused;
-        refusal.stage = IntakeStage::S5;
-        refusal.part = std::string(m_rules.partName);
-        return refusal;
+    walk();
+    const std::optional<PackageRefusal>& refusal = m_shape.refusal();
+    if (refusal.has_value()) {
+        return inTheDefinition(*refusal);
     }
     if (m_builder.saveEffect() > m_rules.kind.saveEffect) {
         return PackageRefusal{.code = AddonCode::IntakeInternal,
@@ -73,6 +70,36 @@ std::optional<PackageRefusal> DefinitionDirector::construct() {
                               .values = {RefusalValue::ofWord(AddonWord::S5)}};
     }
     return std::nullopt;
+}
+
+SourceFindings DefinitionDirector::constructAll() {
+    walk();
+    SourceFindings findings = m_shape.takeFindings();
+    for (PackageRefusal& refusal : findings.refusals) {
+        refusal = inTheDefinition(std::move(refusal));
+    }
+    return findings;
+}
+
+void DefinitionDirector::walk() {
+    m_shape.declareLevel(m_rules.level);
+    openRecord(DefinitionForm::Document,
+               Slot{.fields = m_rules.fields, .index = m_rules.partField});
+    m_shape.passOver(m_depth);
+    while (m_depth > 0 && !m_shape.refusal().has_value()) {
+        takeStep();
+        m_shape.passOver(m_depth);
+    }
+    m_shape.endDocument();
+}
+
+void DefinitionDirector::takeStep() {
+    OpenForm& open = m_open.at(m_depth - 1);
+    switch (open.form) {
+    case DefinitionForm::List: walkList(open); return;
+    case DefinitionForm::LevelMap: walkLevelMap(open); return;
+    default: walkRecord(open);
+    }
 }
 
 void DefinitionDirector::takeFormat() {
@@ -107,6 +134,8 @@ void DefinitionDirector::walkList(OpenForm& open) {
     }
     if (countsOneMore(open)) {
         openRecord(DefinitionForm::Entry, open.slot);
+    } else {
+        closeForm(open);
     }
 }
 
@@ -117,6 +146,7 @@ void DefinitionDirector::walkLevelMap(OpenForm& open) {
         return;
     }
     if (!countsOneMore(open)) {
+        closeForm(open);
         return;
     }
     const std::optional<LevelKey> level = readLevel(*written);
@@ -131,6 +161,7 @@ void DefinitionDirector::walkLevelMap(OpenForm& open) {
 }
 
 void DefinitionDirector::takeValue(const Slot& slot) {
+    const usize refusals = m_shape.refusalCount();
     switch (fieldAt(slot.fields, slot.index).form) {
     case KindFieldForm::PaletteName:
     case KindFieldForm::Name: takeName(slot); return;
@@ -142,12 +173,12 @@ void DefinitionDirector::takeValue(const Slot& slot) {
     case KindFieldForm::Record: openRecord(DefinitionForm::Record, slot); return;
     case KindFieldForm::RecordList:
         if (m_shape.beginList()) {
-            openForm(DefinitionForm::List, slot);
+            openForm(DefinitionForm::List, slot, refusals);
         }
         return;
     case KindFieldForm::LevelMap:
         if (m_shape.beginMap(static_cast<usize>(fieldAt(slot.fields, slot.index).high))) {
-            openForm(DefinitionForm::LevelMap, slot);
+            openForm(DefinitionForm::LevelMap, slot, refusals);
         }
         return;
     case KindFieldForm::Part: throw CheckedAccessError(AccessFault::Range);
@@ -242,6 +273,7 @@ void DefinitionDirector::takePosition(const Slot& slot) {
 }
 
 void DefinitionDirector::openRecord(DefinitionForm form, const Slot& slot) {
+    const usize refusals = m_shape.refusalCount();
     std::vector<JsonKeyRow>& rows = m_rows.at(m_depth);
     rows.clear();
     if (form == DefinitionForm::Document) {
@@ -250,21 +282,32 @@ void DefinitionDirector::openRecord(DefinitionForm form, const Slot& slot) {
     for (const KindField& field : fieldAt(slot.fields, slot.index).nested.rows) {
         rows.push_back(JsonKeyRow::of(field));
     }
-    if (m_shape.beginRecord(JsonRecordShape{.rows = rows, .record = AddonWord::Definition})) {
-        openForm(form, slot);
+    if (m_shape.beginRecord(JsonRecordShape{.rows = rows,
+                                            .record = AddonWord::Definition,
+                                            .isKnownLater = form == DefinitionForm::Document})) {
+        openForm(form, slot, refusals);
     }
 }
 
-void DefinitionDirector::openForm(DefinitionForm form, const Slot& slot) {
+void DefinitionDirector::openForm(DefinitionForm form, const Slot& slot, usize refusals) {
     const usize opening = m_shape.place();
     if (form == DefinitionForm::Document) {
         takeFormat();
-    }
-    if (m_shape.refusal().has_value()) {
-        return;
+        if (m_shape.refusal().has_value()) {
+            m_shape.giveUp();
+            return;
+        }
+        m_shape.extendRecord(m_rows.at(0));
     }
     judge(m_builder.open(form, memberAt(slot, opening)), slot, opening);
-    m_open.at(m_depth) = OpenForm{.form = form, .slot = slot, .opening = opening};
+    if (m_shape.refusal().has_value()) {
+        if (form == DefinitionForm::Document) {
+            m_shape.giveUp();
+        }
+        return;
+    }
+    m_open.at(m_depth) =
+        OpenForm{.form = form, .slot = slot, .opening = opening, .refusals = refusals};
     ++m_depth;
 }
 
@@ -290,14 +333,23 @@ void DefinitionDirector::closeCounted(const OpenForm& open) {
 }
 
 void DefinitionDirector::closeForm(const OpenForm& open) {
-    if (m_shape.refusal().has_value()) {
+    if (m_shape.refusal().has_value() && !m_shape.readsSource()) {
         return;
     }
     const DefinitionMember member{.index = open.slot.index,
                                   .place = open.opening,
                                   .field = fieldAt(open.slot.fields, open.slot.index)};
-    judge(m_builder.close(open.form, member), open.slot, open.opening);
+    const std::optional<DefinitionFault> fault = m_builder.close(open.form, member);
+    if (m_shape.refusalCount() == open.refusals) {
+        judge(fault, open.slot, open.opening);
+    }
     --m_depth;
+}
+
+PackageRefusal DefinitionDirector::inTheDefinition(PackageRefusal refusal) const {
+    refusal.stage = IntakeStage::S5;
+    refusal.part = std::string(m_rules.partName);
+    return refusal;
 }
 
 std::optional<LevelKey> DefinitionDirector::readLevel(const JsonText& written) {

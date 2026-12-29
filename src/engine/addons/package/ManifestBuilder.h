@@ -12,6 +12,7 @@
 #include "engine/addons/package/PackageManifest.h"
 #include "engine/addons/package/PackagePartTable.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/SourcePartBuilder.h"
 #include "engine/core/Types.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
 
@@ -36,6 +37,8 @@ public:
                                         PackageManifest& manifest) const;
     std::optional<PackageRefusal> build(const CheckedBytesProxy& text, PackageManifest& manifest,
                                         std::optional<u64>& askedBytes) const;
+    SourceFindings buildFromSource(const CheckedBytesProxy& text, SourceManifest& manifest,
+                                   std::optional<u64>& askedBytes) const;
 
 private:
     void takeMembers(const CheckedBytesProxy& text, JsonShapeDecorator& shape,

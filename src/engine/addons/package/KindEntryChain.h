@@ -14,6 +14,7 @@
 #include "engine/addons/package/PackageManifest.h"
 #include "engine/addons/package/PackagePartTable.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/SourcePartBuilder.h"
 #include "engine/core/Types.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
 
@@ -23,11 +24,12 @@ class KindEntryChain {
 public:
     KindEntryChain(const CheckedBytesProxy& text, const PackageKindCatalog& kinds,
                    const KindCheckStrategy& checks, std::span<const std::string_view> expansions,
-                   const PackagePartTable& parts) noexcept;
+                   const PackagePartTable& parts);
 
     void take(JsonShapeDecorator& shape, PackageManifest& manifest);
 
     std::optional<PackageRefusal> firstUnnamedPart() const;
+    void giveSourceParts(SourceManifest& manifest);
 
 private:
     struct OpenEntry {
@@ -35,11 +37,13 @@ private:
         PackageKind kind;
         KindLevel level;
         std::vector<JsonKeyRow> rows;
+        bool kindIsKnown = false;
     };
 
+    void takeMember(JsonShapeDecorator& shape, usize row, PackageManifest& manifest,
+                    OpenEntry& open);
     void takeKind(JsonShapeDecorator& shape, u16 api, OpenEntry& open) const;
-    void takeName(JsonShapeDecorator& shape, const PackageManifest& manifest,
-                  OpenEntry& open) const;
+    void takeName(JsonShapeDecorator& shape, OpenEntry& open);
     void takeField(JsonShapeDecorator& shape, usize index, PackageManifest& manifest,
                    OpenEntry& open);
 
@@ -52,7 +56,10 @@ private:
                                       std::string_view field, const JsonText& written,
                                       const PackageManifest& manifest) const;
 
-    std::optional<PackageRefusal> partFault(usize index, PackageClass packageClass,
+    const PackagePartTable& partsOf(const JsonShapeDecorator& shape) const noexcept;
+    std::optional<usize> indexOfPart(JsonShapeDecorator& shape, const OpenEntry& open,
+                                     const JsonText& written) const;
+    std::optional<PackageRefusal> partFault(const PackagePart& part, PackageClass packageClass,
                                             PartRole role) const;
     void judgeEntry(JsonShapeDecorator& shape, const PackageManifest& manifest,
                     const OpenEntry& open) const;
@@ -66,6 +73,8 @@ private:
     std::span<const std::string_view> m_expansions;
     const PackagePartTable& m_parts;
     std::array<bool, PackageLimits::kMostParts> m_named{};
+    std::vector<std::vector<JsonText>> m_names;
+    SourcePartBuilder m_sourceParts;
 };
 
 } // namespace gdl

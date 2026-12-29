@@ -8,6 +8,7 @@
 
 #include "engine/addons/package/AcceptedPackage.h"
 #include "engine/addons/package/IntakeRequest.h"
+#include "engine/addons/package/JsonShapeDecorator.h"
 #include "engine/addons/package/JsonTextIterator.h"
 #include "engine/addons/package/KindCheckStrategy.h"
 #include "engine/addons/package/ManifestKeyFlyweight.h"
@@ -19,6 +20,7 @@
 #include "engine/addons/package/PackagePartTable.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/package/RefusalVector.h"
+#include "engine/addons/package/SourcePartBuilder.h"
 #include "engine/core/Types.h"
 
 namespace gdl::test {
@@ -61,6 +63,11 @@ struct ManifestReading {
     std::string characters(const std::optional<JsonText>& text) const;
 };
 
+struct SourceReading {
+    SourceManifest source;
+    SourceFindings findings;
+};
+
 class BuiltManifestFacade {
 public:
     static PackageKindCatalog walkKinds(const ManifestTables& tables = {});
@@ -71,6 +78,7 @@ public:
     static ManifestReading read(std::string_view manifest, const ManifestTables& tables = {});
     static ManifestReading read(std::string_view manifest, const ManifestTables& tables,
                                 const PackagePartTable& parts);
+    static SourceReading readSource(std::string_view manifest, const ManifestTables& tables = {});
     static std::optional<PackageRefusal> refusalOf(std::span<const u8> package,
                                                    const ManifestTables& tables = {});
 

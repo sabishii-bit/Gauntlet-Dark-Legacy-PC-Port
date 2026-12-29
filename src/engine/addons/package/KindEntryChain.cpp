@@ -109,28 +109,52 @@ RefusalValue missingPartName(const std::string& name, const CheckedBytesProxy& w
 KindEntryChain::KindEntryChain(const CheckedBytesProxy& text, const PackageKindCatalog& kinds,
                                const KindCheckStrategy& checks,
                                std::span<const std::string_view> expansions,
-                               const PackagePartTable& parts) noexcept
-    : m_text(text), m_kinds(kinds), m_checks(checks), m_expansions(expansions), m_parts(parts) {}
+                               const PackagePartTable& parts)
+    : m_text(text), m_kinds(kinds), m_checks(checks), m_expansions(expansions), m_parts(parts),
+      m_sourceParts(text) {
+    for (const PackageKind& kind : kinds.all()) {
+        while (m_names.size() <= kind.number) {
+            m_names.emplace_back();
+        }
+    }
+}
 
 void KindEntryChain::take(JsonShapeDecorator& shape, PackageManifest& manifest) {
+    const usize list = shape.depth();
+    const usize refusals = shape.refusalCount();
+    const usize levelParts = manifest.levelPartCount;
     OpenEntry open;
     shape.beginRecord(ManifestKeyFlyweight::entryRecord());
+    const usize record = shape.depth();
     while (const std::optional<usize> member = shape.nextMember()) {
-        if (*member >= kEntryKeyCount) {
-            takeField(shape, *member - kEntryKeyCount, manifest, open);
-            continue;
-        }
-        switch (ManifestKeyFlyweight::entryKeyOfRow(*member)) {
-        case EntryKey::Kind: takeKind(shape, manifest.api, open); break;
-        case EntryKey::Name: takeName(shape, manifest, open); break;
-        }
+        takeMember(shape, *member, manifest, open);
+        shape.passOver(record);
     }
-    if (shape.refusal().has_value()) {
+    if (shape.refusalCount() == refusals) {
+        judgeEntry(shape, manifest, open);
+    }
+    if (shape.refusalCount() == refusals) {
+        manifest.provided.at(manifest.providedCount) = open.entry;
+        ++manifest.providedCount;
         return;
     }
-    judgeEntry(shape, manifest, open);
-    manifest.provided.at(manifest.providedCount) = open.entry;
-    ++manifest.providedCount;
+    manifest.levelPartCount = levelParts;
+    shape.passOver(list);
+    if (shape.readsSource() && shape.depth() == list) {
+        m_sourceParts.noteStringsOfTheElement(shape);
+    }
+}
+
+void KindEntryChain::takeMember(JsonShapeDecorator& shape, usize row, PackageManifest& manifest,
+                                OpenEntry& open) {
+    if (row >= kEntryKeyCount) {
+        takeField(shape, row - kEntryKeyCount, manifest, open);
+        return;
+    }
+    switch (ManifestKeyFlyweight::entryKeyOfRow(row)) {
+    case EntryKey::Kind: takeKind(shape, manifest.api, open); return;
+    case EntryKey::Name: takeName(shape, open); return;
+    }
 }
 
 std::optional<PackageRefusal> KindEntryChain::firstUnnamedPart() const {
@@ -143,6 +167,10 @@ std::optional<PackageRefusal> KindEntryChain::firstUnnamedPart() const {
         }
     }
     return std::nullopt;
+}
+
+void KindEntryChain::giveSourceParts(SourceManifest& manifest) {
+    m_sourceParts.give(manifest);
 }
 
 void KindEntryChain::takeKind(JsonShapeDecorator& shape, u16 api, OpenEntry& open) const {
@@ -179,26 +207,18 @@ void KindEntryChain::takeKind(JsonShapeDecorator& shape, u16 api, OpenEntry& ope
     open.kind = kind;
     open.level = *level;
     open.rows = rowsOf(kind);
+    open.kindIsKnown = true;
     shape.extendRecord(open.rows);
 }
 
-void KindEntryChain::takeName(JsonShapeDecorator& shape, const PackageManifest& manifest,
-                              OpenEntry& open) const {
+void KindEntryChain::takeName(JsonShapeDecorator& shape, OpenEntry& open) {
     const std::string_view list = ManifestKeyFlyweight::spelling(ManifestKey::Provides);
-    const std::optional<JsonText> name = readName(shape, m_text, list, manifest.providedCount);
-    if (!name.has_value()) {
-        return;
+    const std::optional<JsonText> name =
+        open.kindIsKnown ? readNewName(shape, m_text, list, m_names.at(open.entry.kind))
+                         : readName(shape, m_text, list);
+    if (name.has_value()) {
+        open.entry.name = *name;
     }
-    const JsonTextIterator characters(m_text, *name);
-    for (usize index = 0; index < manifest.providedCount; ++index) {
-        const ProvidedEntry& earlier = manifest.provided.at(index);
-        if (earlier.kind == open.entry.kind &&
-            isSame(characters, JsonTextIterator(m_text, earlier.name))) {
-            refuseDuplicateName(shape, list, characters);
-            return;
-        }
-    }
-    open.entry.name = *name;
 }
 
 void KindEntryChain::takeField(JsonShapeDecorator& shape, usize index, PackageManifest& manifest,
@@ -237,25 +257,45 @@ EntryValue KindEntryChain::readPart(JsonShapeDecorator& shape, const OpenEntry& 
     if (!text.has_value()) {
         return EntryValue{};
     }
-    const JsonTextIterator characters(m_text, *text);
-    std::string name;
-    appendCharacters(name, characters);
-    const std::optional<usize> index = m_parts.indexOfPart(name);
+    const std::optional<usize> index = shape.readsSource()
+                                           ? m_sourceParts.take(shape, open.entry.name, *text)
+                                           : indexOfPart(shape, open, *text);
     if (!index.has_value()) {
-        const CheckedBytesProxy written = m_text.slice((*text).place, (*text).length);
-        shape.refuse(
-            PackageRefusal{.code = AddonCode::ManifestPartMissing,
-                           .place = shape.place(),
-                           .values = {nameOf(open), missingPartName(name, written, characters)}});
         return EntryValue{};
     }
-    if (std::optional<PackageRefusal> fault = partFault(*index, open.kind.packageClass, role)) {
+    const PackagePart& part = partsOf(shape).parts.at(*index);
+    std::optional<PackageRefusal> fault = partFault(part, open.kind.packageClass, role);
+    if (!fault.has_value() && m_named.at(*index)) {
+        fault = PackageRefusal{.code = AddonCode::ManifestPartTwice,
+                               .values = {RefusalValue::ofText(part.name)}};
+    }
+    if (fault.has_value()) {
         (*fault).place = shape.place();
         shape.refuse(std::move(*fault));
         return EntryValue{};
     }
     m_named.at(*index) = true;
     return EntryValue{.given = true, .number = static_cast<s64>(*index), .text = *text};
+}
+
+const PackagePartTable& KindEntryChain::partsOf(const JsonShapeDecorator& shape) const noexcept {
+    return shape.readsSource() ? m_sourceParts.table() : m_parts;
+}
+
+std::optional<usize> KindEntryChain::indexOfPart(JsonShapeDecorator& shape, const OpenEntry& open,
+                                                 const JsonText& written) const {
+    const JsonTextIterator characters(m_text, written);
+    std::string name;
+    appendCharacters(name, characters);
+    const std::optional<usize> index = m_parts.indexOfPart(name);
+    if (!index.has_value()) {
+        const CheckedBytesProxy bytes = m_text.slice(written.place, written.length);
+        shape.refuse(
+            PackageRefusal{.code = AddonCode::ManifestPartMissing,
+                           .place = shape.place(),
+                           .values = {nameOf(open), missingPartName(name, bytes, characters)}});
+    }
+    return index;
 }
 
 EntryValue KindEntryChain::readLevelMap(JsonShapeDecorator& shape, const OpenEntry& open,
@@ -269,6 +309,7 @@ EntryValue KindEntryChain::readLevelMap(JsonShapeDecorator& shape, const OpenEnt
     if (!shape.beginMap(most)) {
         return EntryValue{};
     }
+    const usize map = shape.depth();
     CountFault count{.list = field.key, .opening = shape.place(), .most = most};
     while (const std::optional<JsonText> written = shape.nextMapKey()) {
         ++count.found;
@@ -277,17 +318,19 @@ EntryValue KindEntryChain::readLevelMap(JsonShapeDecorator& shape, const OpenEnt
             return EntryValue{};
         }
         const std::optional<LevelKey> level = readLevel(shape, open, field.key, *written, manifest);
-        shape.takeInOrder();
-        const EntryValue part = readPart(shape, open, value.role);
-        if (!level.has_value() || !part.given) {
-            return EntryValue{};
+        if (!shape.passOver(map)) {
+            shape.takeInOrder();
         }
-        manifest.levelParts.at(manifest.levelPartCount) =
-            LevelPart{.level = *level,
-                      .part = static_cast<u16>(part.number),
-                      .entry = static_cast<u8>(manifest.providedCount),
-                      .field = static_cast<u8>(index)};
-        ++manifest.levelPartCount;
+        const EntryValue part = readPart(shape, open, value.role);
+        if (level.has_value() && part.given) {
+            manifest.levelParts.at(manifest.levelPartCount) =
+                LevelPart{.level = *level,
+                          .part = static_cast<u16>(part.number),
+                          .entry = static_cast<u8>(manifest.providedCount),
+                          .field = static_cast<u8>(index)};
+            ++manifest.levelPartCount;
+        }
+        shape.passOver(map);
     }
     if (std::cmp_less(count.found, field.low)) {
         refuseCount(shape, count);
@@ -321,9 +364,8 @@ std::optional<LevelKey> KindEntryChain::readLevel(JsonShapeDecorator& shape, con
     return std::nullopt;
 }
 
-std::optional<PackageRefusal> KindEntryChain::partFault(usize index, PackageClass packageClass,
-                                                        PartRole role) const {
-    const PackagePart& part = m_parts.parts.at(index);
+std::optional<PackageRefusal>
+KindEntryChain::partFault(const PackagePart& part, PackageClass packageClass, PartRole role) const {
     const PartRoleRow& row = rowOfRole(m_kinds.roles(), role);
     const RefusalValue name = RefusalValue::ofText(part.name);
     if (!endsWith(part.name, row.suffix)) {
@@ -341,15 +383,13 @@ std::optional<PackageRefusal> KindEntryChain::partFault(usize index, PackageClas
                               .values = {name, RefusalValue::ofInteger(part.bytes),
                                          RefusalValue::ofInteger(row.cap)}};
     }
-    if (m_named.at(index)) {
-        return PackageRefusal{.code = AddonCode::ManifestPartTwice, .values = {name}};
-    }
     return std::nullopt;
 }
 
 void KindEntryChain::judgeEntry(JsonShapeDecorator& shape, const PackageManifest& manifest,
                                 const OpenEntry& open) const {
-    const std::optional<KindEntryFault> fault = m_checks.checkEntry(open.entry, manifest, m_parts);
+    const std::optional<KindEntryFault> fault =
+        m_checks.checkEntry(open.entry, manifest, partsOf(shape));
     if (!fault.has_value()) {
         return;
     }
@@ -369,7 +409,7 @@ void KindEntryChain::refuseField(JsonShapeDecorator& shape, const OpenEntry& ope
 }
 
 RefusalValue KindEntryChain::nameOf(const OpenEntry& open) const {
-    return quotedText(JsonTextIterator(m_text, open.entry.name));
+    return nameValue(m_text, open.entry.name);
 }
 
 } // namespace gdl

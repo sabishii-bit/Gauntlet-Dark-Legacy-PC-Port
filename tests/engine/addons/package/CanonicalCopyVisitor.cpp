@@ -32,12 +32,24 @@ SpecimenValue SpecimenValue::withMembers(const std::vector<SpecimenMember>& memb
 }
 
 CanonicalCopyVisitor::CanonicalCopyVisitor(const CheckedBytesProxy& document)
-    : m_document(document), m_shape(JsonShapeDecorator::overPackageText(document)) {}
+    : CanonicalCopyVisitor(document, JsonShapeDecorator::overPackageText(document)) {}
+
+CanonicalCopyVisitor CanonicalCopyVisitor::overSourceText(const CheckedBytesProxy& document) {
+    return {document, JsonShapeDecorator::overSourceText(document)};
+}
+
+CanonicalCopyVisitor::CanonicalCopyVisitor(const CheckedBytesProxy& document,
+                                           JsonShapeDecorator shape)
+    : m_document(document), m_shape(std::move(shape)) {}
 
 std::optional<PackageRefusal> CanonicalCopyVisitor::visit(const SpecimenValue& document) {
     visitValue(document);
     m_shape.endDocument();
     return m_shape.refusal();
+}
+
+SourceFindings CanonicalCopyVisitor::takeFindings() {
+    return m_shape.takeFindings();
 }
 
 const std::string& CanonicalCopyVisitor::copy() const noexcept {
