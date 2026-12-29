@@ -23,14 +23,17 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/FindingTests.cpp
     engine/addons/PackageFileAdapterTests.cpp
     engine/addons/PackageMemoryAdapterTests.cpp
+    engine/addons/package/AcceptedPackageTests.cpp
     engine/addons/package/BuiltManifestFacade.cpp
-    engine/addons/package/BuiltStagesFacade.cpp
     engine/addons/package/CanonicalCopyVisitor.cpp
     engine/addons/package/ContainerCorpusTests.cpp
     engine/addons/package/DefinitionDirectorTests.cpp
+    engine/addons/package/FailingAllocatorProxy.cpp
+    engine/addons/package/FailingAllocatorProxyTests.cpp
     engine/addons/package/HostilePackageBuilder.cpp
     engine/addons/package/HostilePackageBuilderTests.cpp
     engine/addons/package/IdentityCorpusTests.cpp
+    engine/addons/package/IntakeRequestTests.cpp
     engine/addons/package/JsonShapeDecoratorTests.cpp
     engine/addons/package/JsonTextIteratorTests.cpp
     engine/addons/package/JsonTokenIteratorTests.cpp
@@ -48,6 +51,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/PackageHeaderBuilderTests.cpp
     engine/addons/package/PackageIdentityBuilderTests.cpp
     engine/addons/package/PackageIdentityTests.cpp
+    engine/addons/package/PackageIntakeFacadeTests.cpp
     engine/addons/package/PackageKindCatalogTests.cpp
     engine/addons/package/PackageLimitsTests.cpp
     engine/addons/package/PackageManifestTests.cpp
@@ -60,6 +64,8 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/PartNameCorpusTests.cpp
     engine/addons/package/PlainIdentityBuilder.cpp
     engine/addons/package/PlainIdentityBuilderTests.cpp
+    engine/addons/package/RecordingKindProxy.cpp
+    engine/addons/package/RecordingKindProxyTests.cpp
     engine/addons/package/ReferenceRuleChainTests.cpp
     engine/addons/package/RefusalObserverTests.cpp
     engine/addons/package/RefusalVectorVisitor.cpp

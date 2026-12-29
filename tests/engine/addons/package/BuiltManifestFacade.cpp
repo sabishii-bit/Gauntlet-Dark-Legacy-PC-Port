@@ -1,12 +1,13 @@
 #include "engine/addons/package/BuiltManifestFacade.h"
 
 #include <stdexcept>
+#include <utility>
 #include <vector>
 
+#include "engine/addons/PackageMemoryAdapter.h"
 #include "engine/addons/package/ManifestBuilder.h"
 #include "engine/addons/package/NameRuleChain.h"
-#include "engine/addons/package/PackageHeaderBuilder.h"
-#include "engine/addons/package/PartIndexBuilder.h"
+#include "engine/addons/package/PackageIntakeFacade.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
 
 namespace gdl::test {
@@ -23,11 +24,17 @@ constexpr std::array kStageListFields{KindField{.key = "list",
 constexpr std::array kStageListLevels{KindLevel{.level = 1, .schema = 1},
                                       KindLevel{.level = 2, .schema = 1}};
 
+bool isOfTheManifest(const PackageRefusal& refusal) {
+    return (refusal.stage == IntakeStage::S3 || refusal.stage == IntakeStage::S4) &&
+           refusal.code != AddonCode::IntakeBounds && refusal.code != AddonCode::IntakeMemory &&
+           refusal.code != AddonCode::IntakeInternal;
+}
+
 std::optional<PackageRefusal> withoutStamp(std::optional<PackageRefusal> refusal) {
-    if (!refusal.has_value()) {
+    if (!refusal.has_value() || !isOfTheManifest(*refusal)) {
         return refusal;
     }
-    if (refusal->stage != IntakeStage::S3 || refusal->part.empty()) {
+    if (refusal->part.empty()) {
         throw std::logic_error("a refusal of the manifest does not say where it stands");
     }
     refusal->stage = IntakeStage::S0;
@@ -35,22 +42,6 @@ std::optional<PackageRefusal> withoutStamp(std::optional<PackageRefusal> refusal
         refusal->part.clear();
     }
     return refusal;
-}
-
-ManifestReading readingOf(const CheckedBytesProxy& text, const ManifestTables& tables,
-                          const PackagePartTable& parts) {
-    const PackageKindCatalog kinds =
-        tables.kinds.has_value() ? *tables.kinds : BuiltManifestFacade::walkKinds(tables);
-    const ManifestRuleSet rules{.levels = tables.levels,
-                                .modules = tables.modules,
-                                .expansions = tables.expansions,
-                                .game = tables.game,
-                                .kinds = kinds,
-                                .checks = tables.checks};
-    ManifestReading reading;
-    reading.refusal = withoutStamp(
-        ManifestBuilder(rules, tables.headerFormat, parts).build(text, reading.manifest));
-    return reading;
 }
 
 } // namespace
@@ -78,6 +69,21 @@ PackageKindCatalog BuiltManifestFacade::walkKinds(const ManifestTables& tables) 
     return kinds;
 }
 
+PackageKindCatalog BuiltManifestFacade::kindsOf(const ManifestTables& tables) {
+    return tables.kinds.has_value() ? *tables.kinds : walkKinds(tables);
+}
+
+IntakeTables BuiltManifestFacade::intakeTables(const ManifestTables& tables,
+                                               const PackageKindCatalog& kinds) {
+    return IntakeTables{.manifest = ManifestRuleSet{.levels = tables.levels,
+                                                    .modules = tables.modules,
+                                                    .expansions = tables.expansions,
+                                                    .game = tables.game,
+                                                    .kinds = kinds,
+                                                    .checks = tables.checks},
+                        .revision = tables.revision};
+}
+
 PackagePartTable BuiltManifestFacade::walkParts() {
     return PackagePartTable{
         .parts = {PackagePart{.name = std::string(kManifestPartName)},
@@ -91,24 +97,42 @@ ManifestReading BuiltManifestFacade::read(std::string_view manifest, const Manif
 ManifestReading BuiltManifestFacade::read(std::string_view manifest, const ManifestTables& tables,
                                           const PackagePartTable& parts) {
     const std::vector<u8> bytes(manifest.begin(), manifest.end());
-    return readingOf(CheckedBytesProxy(bytes), tables, parts);
+    const PackageKindCatalog kinds = kindsOf(tables);
+    ManifestReading reading;
+    reading.refusal =
+        ManifestBuilder(intakeTables(tables, kinds).manifest, tables.headerFormat, parts)
+            .build(CheckedBytesProxy(bytes), reading.manifest);
+    if (reading.refusal.has_value() && reading.refusal->stage != IntakeStage::S3) {
+        throw std::logic_error("a refusal of the manifest names another stage");
+    }
+    reading.refusal = withoutStamp(std::move(reading.refusal));
+    return reading;
 }
 
 std::optional<PackageRefusal> BuiltManifestFacade::refusalOf(std::span<const u8> package,
                                                              const ManifestTables& tables) {
-    const CheckedBytesProxy window(package);
-    PackageHeader header;
-    PackagePartTable table;
-    std::optional<PackageRefusal> refusal =
-        PackageHeaderBuilder(package.size(), package.size()).build(window, header);
-    if (!refusal.has_value()) {
-        refusal = PartIndexBuilder(package.size(), header).build(window, table);
-    }
-    if (refusal.has_value()) {
-        return refusal;
-    }
-    const PackagePart& manifest = table.parts.front();
-    return readingOf(window.slice(manifest.place, manifest.bytes), tables, table).refusal;
+    return withoutStamp(intakeOf(package, tables).refusal);
+}
+
+IntakeResult BuiltManifestFacade::intakeOf(std::span<const u8> package,
+                                           const ManifestTables& tables,
+                                           const std::optional<PackageId>& expectedId) {
+    const PackageKindCatalog kinds = kindsOf(tables);
+    PackageMemoryAdapter source(package);
+    return PackageIntakeFacade::read(IntakeRequest{
+        .source = source, .expectedId = expectedId, .tables = intakeTables(tables, kinds)});
+}
+
+std::optional<PackageRefusal> BuiltManifestFacade::answerTo(std::span<const u8> package,
+                                                            const RefusalVector& vector) {
+    const PackageKindCatalog kinds = walkKinds();
+    PackageMemoryAdapter source(package);
+    return PackageIntakeFacade::read(IntakeRequest{.source = source,
+                                                   .depth = vector.depth,
+                                                   .mostFileBytes = vector.mostFileBytes,
+                                                   .expectedId = vector.expectedId,
+                                                   .tables = intakeTables({}, kinds)})
+        .refusal;
 }
 
 } // namespace gdl::test

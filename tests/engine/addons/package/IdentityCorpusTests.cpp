@@ -7,9 +7,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/package/AcceptedPackage.h"
 #include "engine/addons/package/AddonCode.h"
-#include "engine/addons/package/BuiltStagesFacade.h"
+#include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
+#include "engine/addons/package/IntakeRequest.h"
 #include "engine/addons/package/PackageIdentity.h"
 #include "engine/addons/package/PlainIdentityBuilder.h"
 #include "engine/addons/package/RefusalVector.h"
@@ -17,7 +19,7 @@
 #include "engine/core/Types.h"
 
 using namespace gdl;
-using test::BuiltStagesFacade;
+using test::BuiltManifestFacade;
 using test::HostilePackage;
 using test::HostilePackageBuilder;
 using test::RefusalVector;
@@ -72,11 +74,16 @@ std::vector<RefusalVector> identityVectors() {
         RefusalVector{.name = "identity/altered-unopened-part",
                       .build = withBitFlippedInTheDefinition,
                       .code = FileIdentity,
+                      .depth = IntakeDepth::Manifest,
                       .expectedId = soundId},
         RefusalVector{.name = "identity/altered-and-broken",
                       .build = withLastQuotationMarkOverwritten,
                       .code = FileIdentity,
                       .expectedId = soundId},
+        RefusalVector{.name = "identity/broken-as-expected",
+                      .build = withLastQuotationMarkOverwritten,
+                      .code = JsonTruncated,
+                      .expectedId = idOf(withLastQuotationMarkOverwritten())},
         RefusalVector{.name = "identity/too-large-with-id",
                       .build = bytesOf(sound),
                       .code = FileTooLarge,
@@ -95,10 +102,10 @@ TEST_CASE("each file that is not the expected one is refused with its code",
           "[addons][package][corpus]") {
     const test::RefusalVectorVisitor visitor(
         [](std::span<const u8> bytes, const RefusalVector& vector) {
-            return BuiltStagesFacade::refusalOf(bytes, vector.mostFileBytes, vector.expectedId);
+            return BuiltManifestFacade::answerTo(bytes, vector);
         });
     const std::vector<RefusalVector> vectors = identityVectors();
-    CHECK(vectors.size() == 4);
+    CHECK(vectors.size() == 5);
     for (const RefusalVector& vector : vectors) {
         CAPTURE(vector.name);
         CHECK(visitor.visit(vector) == none());
@@ -108,5 +115,8 @@ TEST_CASE("each file that is not the expected one is refused with its code",
 TEST_CASE("the package behind the identity vectors is accepted with its own id",
           "[addons][package][corpus]") {
     const Bytes sound = stageListPackage().bytes;
-    CHECK_FALSE(BuiltStagesFacade::refusalOf(sound, sound.size(), idOf(sound)).has_value());
+    const IntakeResult result = BuiltManifestFacade::intakeOf(sound, {}, idOf(sound));
+    CHECK_FALSE(result.refusal.has_value());
+    REQUIRE(result.accepted.has_value());
+    CHECK(result.accepted->identity.id == idOf(sound));
 }

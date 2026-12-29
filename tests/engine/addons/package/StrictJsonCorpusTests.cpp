@@ -9,14 +9,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/CanonicalCopyVisitor.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
 #include "engine/addons/package/JsonShapeDecorator.h"
-#include "engine/addons/package/PackageHeaderBuilder.h"
 #include "engine/addons/package/PackageKind.h"
-#include "engine/addons/package/PackagePartTable.h"
 #include "engine/addons/package/PackageRefusal.h"
-#include "engine/addons/package/PartIndexBuilder.h"
 #include "engine/addons/package/RefusalVector.h"
 #include "engine/addons/package/RefusalVectorVisitor.h"
 #include "engine/core/Types.h"
@@ -100,24 +98,6 @@ std::vector<u8> packageWith(std::string_view manifest) {
         .part("shared/stages.json", R"({"format":1})")
         .build()
         .bytes;
-}
-
-std::optional<PackageRefusal> refusalOfManifest(std::span<const u8> bytes,
-                                                const RefusalVector& vector,
-                                                const SpecimenValue& shape) {
-    const CheckedBytesProxy package(bytes);
-    PackageHeader header;
-    if (std::optional<PackageRefusal> refusal =
-            PackageHeaderBuilder(bytes.size(), vector.mostFileBytes).build(package, header)) {
-        return refusal;
-    }
-    PackagePartTable table;
-    if (std::optional<PackageRefusal> refusal =
-            PartIndexBuilder(bytes.size(), header).build(package, table)) {
-        return refusal;
-    }
-    const PackagePart& manifest = table.parts.at(0);
-    return CanonicalCopyVisitor(package.slice(manifest.place, manifest.bytes)).visit(shape);
 }
 
 std::string with(std::string_view sound, std::string_view hostile) {
@@ -243,8 +223,8 @@ TEST_CASE("the manifest that the hostile texts are made from is read and written
 TEST_CASE("each hostile text of the strict JSON is refused with its code and its place",
           "[addons][package][corpus]") {
     const test::RefusalVectorVisitor visitor(
-        [shape = manifestShape()](std::span<const u8> bytes, const RefusalVector& vector) {
-            return refusalOfManifest(bytes, vector, shape);
+        [](std::span<const u8> bytes, const RefusalVector& vector) {
+            return test::BuiltManifestFacade::answerTo(bytes, vector);
         });
     const std::vector<RefusalVector> vectors = jsonVectors();
     CHECK(vectors.size() == 27);

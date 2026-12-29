@@ -1,5 +1,6 @@
 #include <array>
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -8,15 +9,16 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/addons/package/AddonCode.h"
-#include "engine/addons/package/BuiltStagesFacade.h"
+#include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
 #include "engine/addons/package/PackageLimits.h"
+#include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/package/RefusalVector.h"
 #include "engine/addons/package/RefusalVectorVisitor.h"
 #include "engine/core/Types.h"
 
 using namespace gdl;
-using test::BuiltStagesFacade;
+using test::BuiltManifestFacade;
 using test::HostilePackageBuilder;
 using test::RefusalVector;
 
@@ -136,7 +138,7 @@ std::vector<std::string> none() {
 void checkEach(const std::vector<RefusalVector>& vectors) {
     const test::RefusalVectorVisitor visitor(
         [](std::span<const u8> bytes, const RefusalVector& vector) {
-            return BuiltStagesFacade::refusalOf(bytes, vector.mostFileBytes);
+            return BuiltManifestFacade::answerTo(bytes, vector);
         });
     for (const RefusalVector& vector : vectors) {
         CAPTURE(vector.name);
@@ -146,12 +148,13 @@ void checkEach(const std::vector<RefusalVector>& vectors) {
 
 } // namespace
 
-TEST_CASE("the packages that the hostile ones are made from pass header and index",
+TEST_CASE("the packages that the hostile ones are made from reach the manifest",
           "[addons][package][corpus]") {
     for (const HostilePackageBuilder& sound : {valid(), manifestAlone()}) {
-        CHECK_FALSE(
-            BuiltStagesFacade::refusalOf(sound.build().bytes, PackageLimits::kMostImportedBytes)
-                .has_value());
+        const std::optional<PackageRefusal> refusal =
+            BuiltManifestFacade::intakeOf(sound.build().bytes).refusal;
+        REQUIRE(refusal.has_value());
+        CHECK(refusal->stage == IntakeStage::S3);
     }
 }
 

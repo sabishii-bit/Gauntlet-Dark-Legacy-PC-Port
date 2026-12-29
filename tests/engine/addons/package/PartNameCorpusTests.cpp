@@ -1,3 +1,4 @@
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -6,15 +7,15 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/addons/package/AddonCode.h"
-#include "engine/addons/package/BuiltStagesFacade.h"
+#include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
-#include "engine/addons/package/PackageLimits.h"
+#include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/package/RefusalVector.h"
 #include "engine/addons/package/RefusalVectorVisitor.h"
 #include "engine/core/Types.h"
 
 using namespace gdl;
-using test::BuiltStagesFacade;
+using test::BuiltManifestFacade;
 using test::RefusalVector;
 
 namespace {
@@ -62,7 +63,7 @@ TEST_CASE("each hostile part name is refused with its code inside a package",
           "[addons][package][corpus]") {
     const test::RefusalVectorVisitor visitor(
         [](std::span<const u8> bytes, const RefusalVector& vector) {
-            return BuiltStagesFacade::refusalOf(bytes, vector.mostFileBytes);
+            return BuiltManifestFacade::answerTo(bytes, vector);
         });
     const std::vector<RefusalVector> vectors = nameVectors();
     CHECK(vectors.size() == 17);
@@ -72,9 +73,10 @@ TEST_CASE("each hostile part name is refused with its code inside a package",
     }
 }
 
-TEST_CASE("the package around the hostile names is sound with a sound name",
+TEST_CASE("the package around the hostile names reaches the manifest with a sound name",
           "[addons][package][corpus]") {
-    CHECK_FALSE(BuiltStagesFacade::refusalOf(packageWithPart("local/a.qoi"),
-                                             PackageLimits::kMostImportedBytes)
-                    .has_value());
+    const std::optional<PackageRefusal> refusal =
+        BuiltManifestFacade::intakeOf(packageWithPart("local/a.qoi")).refusal;
+    REQUIRE(refusal.has_value());
+    CHECK(refusal->stage == IntakeStage::S3);
 }

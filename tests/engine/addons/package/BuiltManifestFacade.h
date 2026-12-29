@@ -6,14 +6,19 @@
 #include <string>
 #include <string_view>
 
+#include "engine/addons/package/AcceptedPackage.h"
+#include "engine/addons/package/IntakeRequest.h"
 #include "engine/addons/package/JsonTextIterator.h"
 #include "engine/addons/package/KindCheckStrategy.h"
 #include "engine/addons/package/ManifestKeyFlyweight.h"
+#include "engine/addons/package/PackageIdentity.h"
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageKindCatalog.h"
+#include "engine/addons/package/PackageLimits.h"
 #include "engine/addons/package/PackageManifest.h"
 #include "engine/addons/package/PackagePartTable.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/RefusalVector.h"
 #include "engine/core/Types.h"
 
 namespace gdl::test {
@@ -42,6 +47,7 @@ struct ManifestTables {
     std::span<const PaletteKindRow> paletteKinds = kPaletteKinds;
     std::optional<PackageKindCatalog> kinds = std::nullopt;
     const KindCheckStrategy& checks = kNoKindChecks;
+    u32 revision = PackageLimits::kIntakeRevision;
 };
 
 struct ManifestReading {
@@ -54,6 +60,8 @@ struct ManifestReading {
 class BuiltManifestFacade {
 public:
     static PackageKindCatalog walkKinds(const ManifestTables& tables = {});
+    static PackageKindCatalog kindsOf(const ManifestTables& tables);
+    static IntakeTables intakeTables(const ManifestTables& tables, const PackageKindCatalog& kinds);
     static PackagePartTable walkParts();
 
     static ManifestReading read(std::string_view manifest, const ManifestTables& tables = {});
@@ -61,6 +69,11 @@ public:
                                 const PackagePartTable& parts);
     static std::optional<PackageRefusal> refusalOf(std::span<const u8> package,
                                                    const ManifestTables& tables = {});
+
+    static IntakeResult intakeOf(std::span<const u8> package, const ManifestTables& tables = {},
+                                 const std::optional<PackageId>& expectedId = std::nullopt);
+    static std::optional<PackageRefusal> answerTo(std::span<const u8> package,
+                                                  const RefusalVector& vector);
 };
 
 } // namespace gdl::test

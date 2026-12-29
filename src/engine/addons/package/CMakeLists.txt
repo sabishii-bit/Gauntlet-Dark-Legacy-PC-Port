@@ -1,8 +1,11 @@
 add_library(engine_addon_reader STATIC
+    AcceptedPackage.h
+    AcceptedPackage.cpp
     AddonCode.h
     DefinitionBuilder.h
     DefinitionDirector.h
     DefinitionDirector.cpp
+    IntakeRequest.h
     JsonShapeDecorator.h
     JsonShapeDecorator.cpp
     JsonTextIterator.h
@@ -34,6 +37,8 @@ add_library(engine_addon_reader STATIC
     PackageIdentity.h
     PackageIdentityBuilder.h
     PackageIdentityBuilder.cpp
+    PackageIntakeFacade.h
+    PackageIntakeFacade.cpp
     PackageKind.h
     PackageKindCatalog.h
     PackageKindCatalog.cpp

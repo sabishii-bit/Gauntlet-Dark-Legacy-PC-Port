@@ -44,6 +44,9 @@ constexpr std::string_view kWalkers =
     R"({"kind":"stage-list","name":"walkers","list":"shared/stages.json"})";
 constexpr std::string_view kStageList = R"("stage-list")";
 constexpr std::string_view kStagesName = R"("shared/stages.json")";
+constexpr std::string_view kEnemyReference = R"("enemy","ref":"base:enemies#GRU")";
+constexpr std::string_view kPalette =
+    R"("palette":[{"name":"walker","kind":"enemy","ref":"base:enemies#GRU"}],)";
 constexpr usize kDefinitionCap = 1'048'576;
 constexpr std::string_view kLanternRoom =
     R"({"format":1,"id":"lantern-room","version":[1,0,0],"api":1,"draft":1,)"
@@ -58,10 +61,13 @@ struct Change {
     std::string hostile;
 };
 
-std::string manifestWith(const Change& change, std::string_view sound = kEveningWalk) {
-    std::string manifest(sound);
+std::string changed(std::string manifest, const Change& change) {
     manifest.replace(manifest.find(change.sound), change.sound.size(), change.hostile);
     return manifest;
+}
+
+std::string manifestWith(const Change& change, std::string_view sound = kEveningWalk) {
+    return changed(std::string(sound), change);
 }
 
 struct WrittenPart {
@@ -301,6 +307,29 @@ std::vector<RefusalVector> gameVectors() {
     };
 }
 
+RefusalVector sharedExpansionEarly() {
+    const std::string declared = manifestWith(before(kUses, R"("expansions":["n64"],)"));
+    return RefusalVector{
+        .name = "manifest/shared-expansion-early",
+        .build =
+            [manifest =
+                 changed(declared, {kEnemyReference, R"("specimen-beast","ref":"n64:beasts#A")"})] {
+                return packageWith(manifest);
+            },
+        .code = AddonCode::ExpansionShared};
+}
+
+RefusalVector localWithRoomSetting() {
+    const std::string local = manifestWith(
+        entriesOf(R"({"kind":"specimen-look","name":"walkers","look":"local/look.json"})"));
+    return RefusalVector{.name = "manifest/local-with-room-setting",
+                         .build =
+                             [manifest = changed(local, {kPalette, ""})] {
+                                 return packageWith(manifest, partNamed("local/look.json"));
+                             },
+                         .code = AddonCode::ClassSharedEntry};
+}
+
 std::vector<std::string> none() {
     return {};
 }
@@ -432,7 +461,7 @@ std::vector<GoldenRefusal> goldenRefusals() {
          PaletteRef,
          {walker, RefusalValue::ofInteger(0)}},
         {"VR-75",
-         {R"("enemy","ref":"base:enemies#GRU")", R"("object","ref":"base:objects#ROCK")"},
+         {kEnemyReference, R"("object","ref":"base:objects#ROCK")"},
          341,
          PaletteLender,
          {walker, RefusalValue::ofWord(AddonWord::Missing)}},
@@ -502,7 +531,8 @@ TEST_CASE("each hostile entry of a manifest is refused with its code",
 
 TEST_CASE("each hostile entry of a kind that only the specimen catalogue has is refused",
           "[addons][package][corpus]") {
-    const test::ManifestTables tables{.kinds = test::SpecimenCatalogFactory::catalog()};
+    const test::ManifestTables tables{.levels = test::SpecimenCatalogFactory::levels(),
+                                      .kinds = test::SpecimenCatalogFactory::catalog()};
     const test::RefusalVectorVisitor visitor(
         [&tables](std::span<const u8> bytes, const RefusalVector&) {
             return BuiltManifestFacade::refusalOf(bytes, tables);
@@ -558,7 +588,7 @@ TEST_CASE("a fault of a kind of the game is told as the golden reports show it",
                                     RefusalValue::ofWord(AddonWord::NonePresent)}});
 }
 
-TEST_CASE("a reference into an expansion that the manifest does not declare is refused",
+TEST_CASE("a reference into an expansion is refused undeclared, and declared at this level too",
           "[addons][package][corpus]") {
     const PackageKindCatalog catalog = test::SpecimenCatalogFactory::catalog();
     const test::ManifestTables tables{.paletteKinds = catalog.paletteKinds()};
@@ -567,10 +597,20 @@ TEST_CASE("a reference into an expansion that the manifest does not declare is r
             return BuiltManifestFacade::refusalOf(bytes, tables);
         });
     const RefusalVector vector = vectorOf(
-        "expansion-undeclared",
-        {R"("enemy","ref":"base:enemies#GRU")", R"("specimen-beast","ref":"n64:beasts#A")"},
+        "expansion-undeclared", {kEnemyReference, R"("specimen-beast","ref":"n64:beasts#A")"},
         AddonCode::ExpansionUndeclared);
     CHECK(visitor.visit(vector) == none());
+    CHECK(visitor.visit(sharedExpansionEarly()) == none());
+}
+
+TEST_CASE("a room setting that nothing shared reads is refused", "[addons][package][corpus]") {
+    const test::ManifestTables tables{.levels = test::SpecimenCatalogFactory::levels(),
+                                      .kinds = test::SpecimenCatalogFactory::catalog()};
+    const test::RefusalVectorVisitor visitor(
+        [&tables](std::span<const u8> bytes, const RefusalVector&) {
+            return BuiltManifestFacade::refusalOf(bytes, tables);
+        });
+    CHECK(visitor.visit(localWithRoomSetting()) == none());
 }
 
 TEST_CASE("a fault of the head or of a plain field is found where the golden reports show it",

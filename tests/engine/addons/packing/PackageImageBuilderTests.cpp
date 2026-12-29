@@ -10,7 +10,7 @@
 
 #include "engine/addons/PackageMemoryAdapter.h"
 #include "engine/addons/package/AddonCode.h"
-#include "engine/addons/package/BuiltStagesFacade.h"
+#include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
 #include "engine/addons/package/PackageHeaderBuilder.h"
 #include "engine/addons/package/PackageLimits.h"
@@ -26,7 +26,7 @@
 #include "fixtures/AllocationLedgerObserver.h"
 
 using namespace gdl;
-using test::BuiltStagesFacade;
+using test::BuiltManifestFacade;
 using test::HostilePackageBuilder;
 using test::SyntheticBytes;
 
@@ -230,8 +230,7 @@ TEST_CASE("parts that no package may hold are refused as the reader would refuse
                 .build(viewsOf(refused.parts), image);
         REQUIRE(refusal.has_value());
         CHECK(refusal->code == refused.code);
-        CHECK(refusal == BuiltStagesFacade::refusalOf(writtenInOrder(refused.parts),
-                                                      PackageLimits::kMostImportedBytes));
+        CHECK(refusal == BuiltManifestFacade::intakeOf(writtenInOrder(refused.parts)).refusal);
         CHECK(image == Bytes{1, 2, 3});
     }
     CHECK_FALSE(builtFrom(withPart(longestName)).refusal.has_value());

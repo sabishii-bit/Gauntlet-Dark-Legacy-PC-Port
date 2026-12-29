@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/IntakeRequest.h"
 #include "engine/addons/package/PackageIdentity.h"
 #include "engine/addons/package/PackageLimits.h"
 #include "engine/addons/package/PackageRefusal.h"
@@ -25,6 +26,7 @@ struct RefusalVector {
     AddonCode code = AddonCode::End;
     AddonWord word = AddonWord::End;
     std::optional<RefusalDetail> detail = std::nullopt;
+    IntakeDepth depth = IntakeDepth::Manifest;
     u64 mostFileBytes = PackageLimits::kMostImportedBytes;
     std::optional<PackageId> expectedId = std::nullopt;
     u32 revision = 1;

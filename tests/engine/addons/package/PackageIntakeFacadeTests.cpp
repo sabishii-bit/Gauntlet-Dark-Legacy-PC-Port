@@ -1,0 +1,298 @@
+#include <array>
+#include <functional>
+#include <new>
+#include <optional>
+#include <set>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "engine/addons/PackageMemoryAdapter.h"
+#include "engine/addons/package/AcceptedPackage.h"
+#include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/BuiltManifestFacade.h"
+#include "engine/addons/package/FailingAllocatorProxy.h"
+#include "engine/addons/package/HostilePackageBuilder.h"
+#include "engine/addons/package/IntakeRequest.h"
+#include "engine/addons/package/PackageIdentity.h"
+#include "engine/addons/package/PackageIntakeFacade.h"
+#include "engine/addons/package/PackageKind.h"
+#include "engine/addons/package/PackageKindCatalog.h"
+#include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/PackageSource.h"
+#include "engine/addons/package/PlainIdentityBuilder.h"
+#include "engine/addons/package/RecordingKindProxy.h"
+#include "engine/addons/package/RefusalVectorVisitor.h"
+#include "engine/addons/package/ScriptedSourceProxy.h"
+#include "engine/addons/package/SpecimenCatalogFactory.h"
+#include "engine/core/Types.h"
+#include "engine/io/checked/CheckedAccessError.h"
+
+#include "fixtures/AllocationLedgerObserver.h"
+
+using namespace gdl;
+using test::BuiltManifestFacade;
+using test::FailingAllocatorProxy;
+using test::HostilePackageBuilder;
+
+namespace {
+
+using Bytes = std::vector<u8>;
+
+constexpr std::string_view kEveningWalk =
+    R"({"format":1,"id":"evening-walk","version":[1,0,0],"api":1,"draft":1,)"
+    R"("title":"Evening Walk","uses":[],)"
+    R"("provides":[{"kind":"stage-list","name":"walkers","list":"shared/stages.json"}],)"
+    R"("palette":[{"name":"walker","kind":"enemy","ref":"base:enemies#GRU"}]})";
+constexpr usize kLongDefinition = 200'000;
+constexpr usize kLargestManifestRequest = 131'072 + test::IntakeMemoryCeiling::kLibraryAddition;
+
+Bytes walkWith(std::string_view definition) {
+    return HostilePackageBuilder()
+        .part("addon.json", kEveningWalk)
+        .part("shared/stages.json", definition)
+        .build()
+        .bytes;
+}
+
+Bytes longWalk() {
+    return walkWith(std::string(kLongDefinition, '\x01'));
+}
+
+PackageId idOf(std::span<const u8> bytes) {
+    return PackageId{.bytes = test::PlainIdentityBuilder(bytes).build().id};
+}
+
+PackageRefusal readerFault(AddonCode code, IntakeStage stage, AddonWord word) {
+    return PackageRefusal{.code = code, .stage = stage, .values = {RefusalValue::ofWord(word)}};
+}
+
+struct Fault {
+    AddonCode code;
+    std::function<void()> raise;
+};
+
+std::vector<Fault> faults() {
+    using enum AddonCode;
+    return {
+        {.code = IntakeBounds, .raise = [] { throw CheckedAccessError(AccessFault::Range); }},
+        {.code = IntakeBounds, .raise = [] { throw std::out_of_range("scripted"); }},
+        {.code = IntakeMemory, .raise = [] { throw std::bad_alloc(); }},
+        {.code = IntakeInternal, .raise = [] { throw std::runtime_error("scripted"); }},
+        {.code = IntakeInternal, .raise = [] { throw 7; }},
+    };
+}
+
+class ThrowingSourceProxy final : public PackageSource {
+public:
+    ThrowingSourceProxy(std::span<const u8> bytes, usize failingRead, std::function<void()> raise)
+        : m_subject(bytes), m_failingRead(failingRead), m_raise(std::move(raise)) {}
+
+    SourceByteCount fileBytes() override { return m_subject.fileBytes(); }
+
+    SourceByteCount read(std::span<u8> window) override {
+        if (m_subject.readsAsked() + 1 == m_failingRead) {
+            m_raise();
+        }
+        return m_subject.read(window);
+    }
+
+private:
+    test::ScriptedSourceProxy m_subject;
+    usize m_failingRead;
+    std::function<void()> m_raise;
+};
+
+} // namespace
+
+TEST_CASE("a package accepted at the depth of the manifest says what it is", "[addons][package]") {
+    const Bytes bytes = longWalk();
+    const test::PlainIdentity plain = test::PlainIdentityBuilder(bytes).build();
+    const IntakeResult result = BuiltManifestFacade::intakeOf(bytes);
+    CHECK_FALSE(result.refusal.has_value());
+    REQUIRE(result.accepted.has_value());
+    const AcceptedPackage& package = *result.accepted;
+
+    CHECK(package.identity.id.bytes == plain.id);
+    Bytes hashes;
+    for (const std::array<u8, 32>& hash : plain.chunkHashes) {
+        hashes.insert(hashes.end(), hash.begin(), hash.end());
+    }
+    CHECK(plain.chunkHashes.size() == 4);
+    CHECK(package.identity.chunkTable.hashes == hashes);
+    REQUIRE(package.parts.parts.size() == 2);
+    CHECK(package.parts.parts[0].name == "addon.json");
+    CHECK(package.parts.parts[1].name == "shared/stages.json");
+    CHECK(package.parts.parts[1].bytes == kLongDefinition);
+    CHECK(package.manifest.bytes.characters(package.manifest.title) == "Evening Walk");
+    CHECK(package.manifest.paletteCount == 1);
+    CHECK(package.facts == PackageFacts{.packageClass = PackageClass::Shared,
+                                        .kinds = 2,
+                                        .saveEffect = SaveEffect::Play,
+                                        .saveEffectIsUpperBound = true});
+    CHECK(package.intakeRevision == 1);
+}
+
+TEST_CASE("the depth of the manifest checks each entry once and reads no definition",
+          "[addons][package]") {
+    const test::RecordingKindProxy checks(test::kNoKindChecks);
+    const Bytes bytes = walkWith("\x01\xff{");
+    CHECK(BuiltManifestFacade::intakeOf(bytes, {.checks = checks}).accepted.has_value());
+    REQUIRE(checks.entries().size() == 1);
+    CHECK(checks.entries()[0].kind == 1);
+}
+
+TEST_CASE("the two examples of the container are refused for their level and for their kind",
+          "[addons][package]") {
+    const IntakeResult stable =
+        BuiltManifestFacade::intakeOf(HostilePackageBuilder::stableExample().build().bytes);
+    CHECK_FALSE(stable.accepted.has_value());
+    REQUIRE(stable.refusal.has_value());
+    CHECK(stable.refusal->code == AddonCode::ApiDraft);
+    CHECK(stable.refusal->stage == IntakeStage::S3);
+
+    const IntakeResult draft =
+        BuiltManifestFacade::intakeOf(HostilePackageBuilder::draftExample().build().bytes);
+    CHECK_FALSE(draft.accepted.has_value());
+    REQUIRE(draft.refusal.has_value());
+    CHECK(draft.refusal->code == AddonCode::KindUnavailable);
+    CHECK(draft.refusal->stage == IntakeStage::S3);
+}
+
+TEST_CASE("a refusal names the stage that gave it", "[addons][package]") {
+    const Bytes sound = walkWith("{}");
+    const PackageKindCatalog kinds = BuiltManifestFacade::walkKinds();
+    const IntakeTables tables = BuiltManifestFacade::intakeTables({}, kinds);
+    test::ScriptedSourceProxy unreadable(sound);
+    unreadable.refuseRead(1, 5);
+    CHECK(PackageIntakeFacade::read({.source = unreadable, .tables = tables}).refusal ==
+          PackageRefusal{.code = AddonCode::FileUnreadable,
+                         .stage = IntakeStage::S0,
+                         .values = {RefusalValue::ofInteger(5)}});
+
+    PackageMemoryAdapter large(sound);
+    CHECK(PackageIntakeFacade::read(
+              {.source = large, .mostFileBytes = sound.size() - 1, .tables = tables})
+              .refusal.value()
+              .stage == IntakeStage::S1);
+
+    const Bytes slack =
+        HostilePackageBuilder::stableExample().slackAfterRecords(std::array<u8, 1>{}).build().bytes;
+    CHECK(BuiltManifestFacade::intakeOf(slack).refusal.value().stage == IntakeStage::S2);
+
+    const PackageId other{};
+    CHECK(BuiltManifestFacade::intakeOf(sound, {}, other).refusal.value().stage == IntakeStage::S7);
+}
+
+TEST_CASE("a fault of a kind's check becomes a refusal and ends the read at once",
+          "[addons][package]") {
+    const Bytes bytes = longWalk();
+    const PackageKindCatalog kinds = BuiltManifestFacade::walkKinds();
+    for (const Fault& fault : faults()) {
+        CAPTURE(static_cast<int>(fault.code));
+        test::RecordingKindProxy checks(test::kNoKindChecks);
+        checks.beforeEachEntry(fault.raise);
+        test::ScriptedSourceProxy source(bytes);
+        const IntakeResult result = PackageIntakeFacade::read(
+            {.source = source,
+             .expectedId = idOf(bytes),
+             .tables = BuiltManifestFacade::intakeTables({.checks = checks}, kinds)});
+        CHECK_FALSE(result.accepted.has_value());
+        CHECK(result.refusal == readerFault(fault.code, IntakeStage::S3, AddonWord::S3));
+        CHECK(source.readsAsked() == 1);
+    }
+}
+
+TEST_CASE("a fault of the source becomes a refusal with the stage that was running",
+          "[addons][package]") {
+    const Bytes bytes = longWalk();
+    const PackageKindCatalog kinds = BuiltManifestFacade::walkKinds();
+    const IntakeTables tables = BuiltManifestFacade::intakeTables({}, kinds);
+    for (const Fault& fault : faults()) {
+        CAPTURE(static_cast<int>(fault.code));
+        ThrowingSourceProxy first(bytes, 1, fault.raise);
+        CHECK(PackageIntakeFacade::read({.source = first, .tables = tables}).refusal ==
+              readerFault(fault.code, IntakeStage::S0, AddonWord::S0));
+        ThrowingSourceProxy later(bytes, 3, fault.raise);
+        CHECK(PackageIntakeFacade::read({.source = later, .tables = tables}).refusal ==
+              readerFault(fault.code, IntakeStage::S7, AddonWord::S7));
+    }
+}
+
+TEST_CASE("tables that break a promise are a fault of the reader and not of the package",
+          "[addons][package]") {
+    const Bytes bytes = walkWith("{}");
+    const IntakeResult unnumbered = BuiltManifestFacade::intakeOf(bytes, {.revision = 0});
+    CHECK_FALSE(unnumbered.accepted.has_value());
+    CHECK(unnumbered.refusal ==
+          readerFault(AddonCode::IntakeInternal, IntakeStage::S7, AddonWord::S7));
+    CHECK(BuiltManifestFacade::intakeOf(bytes, {.revision = 9}).accepted.value().intakeRevision ==
+          9);
+
+    const PackageKindCatalog kinds = test::SpecimenCatalogFactory::catalog();
+    test::ScriptedSourceProxy source(bytes);
+    CHECK(PackageIntakeFacade::read(
+              {.source = source, .tables = BuiltManifestFacade::intakeTables({}, kinds)})
+              .refusal == readerFault(AddonCode::IntakeInternal, IntakeStage::S0, AddonWord::S0));
+    CHECK(source.lengthsAsked() == 0);
+}
+
+TEST_CASE("each request for memory that fails is answered as missing memory", "[addons][package]") {
+    if (!FailingAllocatorProxy::mayRefuse()) {
+        SKIP("a refused request ends the program with this library's debug containers");
+    }
+    const Bytes bytes = longWalk();
+    const PackageKindCatalog kinds = BuiltManifestFacade::walkKinds();
+    const IntakeTables tables = BuiltManifestFacade::intakeTables({}, kinds);
+    const PackageId expected = idOf(bytes);
+    bool accepted = false;
+    std::optional<PackageRefusal> refusal;
+    const FailingAllocatorProxy allocator([&] {
+        PackageMemoryAdapter source(bytes);
+        IntakeResult result =
+            PackageIntakeFacade::read({.source = source, .expectedId = expected, .tables = tables});
+        accepted = result.accepted.has_value();
+        refusal = std::move(result.refusal);
+    });
+
+    const usize requests = allocator.runServingAll().requests;
+    CHECK(accepted);
+    REQUIRE(requests > 4);
+    std::set<IntakeStage> stages;
+    for (usize request = 1; request <= requests; ++request) {
+        CAPTURE(request);
+        allocator.runRefusing(request);
+        CHECK_FALSE(accepted);
+        REQUIRE(refusal.has_value());
+        CHECK(refusal->code == AddonCode::IntakeMemory);
+        CHECK(refusal->values[0].form == RefusalValueForm::Word);
+        CHECK(refusal->values[1] == RefusalValue{});
+        stages.insert(refusal->stage);
+    }
+    CHECK(stages == std::set<IntakeStage>{IntakeStage::S0, IntakeStage::S2, IntakeStage::S3,
+                                          IntakeStage::S7});
+    allocator.runServingAll();
+    CHECK(accepted);
+    CHECK_FALSE(refusal.has_value());
+}
+
+TEST_CASE("intake at the depth of the manifest stays below its memory ceiling",
+          "[addons][package]") {
+    const Bytes bytes = longWalk();
+    const PackageKindCatalog kinds = BuiltManifestFacade::walkKinds();
+    const IntakeTables tables = BuiltManifestFacade::intakeTables({}, kinds);
+    PackageMemoryAdapter source(bytes);
+    test::AllocationLedgerObserver ledger;
+    const IntakeResult result = PackageIntakeFacade::read({.source = source, .tables = tables});
+    const test::AllocationAccount account = ledger.finish();
+    CHECK(result.accepted.has_value());
+    CHECK(account.largestRequest >= 65'536);
+    CHECK(account.largestRequest <= kLargestManifestRequest);
+    CHECK(std::cmp_less(account.peakLive - account.stillLive,
+                        test::IntakeMemoryCeiling::kWorkingSet));
+}
