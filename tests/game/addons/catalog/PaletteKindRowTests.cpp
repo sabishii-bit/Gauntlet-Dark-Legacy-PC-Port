@@ -38,7 +38,7 @@ constexpr std::array kSamples{
     PaletteSample{
         .kind = "item", .scope = "items", .object = "MEAT", .lender = LenderRule::Refused},
     PaletteSample{.kind = "generator", .scope = "generators", .object = "SPECIAL"},
-    PaletteSample{.kind = "great-one", .scope = "great-ones", .object = "GARGOYLE_EAGL"},
+    PaletteSample{.kind = "great-one", .scope = "great-ones", .object = "GOLEM"},
     PaletteSample{
         .kind = "object", .scope = "objects", .object = "ROCK", .lender = LenderRule::Required},
 };
