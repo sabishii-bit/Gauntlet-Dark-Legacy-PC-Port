@@ -18,6 +18,8 @@
 #include "TestSupport.h"
 
 #ifdef _WIN32
+#include <cerrno>
+
 #include <io.h>
 #include <sys/locking.h>
 #endif
@@ -118,6 +120,8 @@ TEST_CASE("a read and a write that the system refuses carry a number", "[io][fil
     FileStream stream(refusesReads);
     CHECK(systemErrorOf([&] { stream.read(bytes); }) > 0);
     CHECK(systemErrorOf([&] { writeFile(refusesWrites, bytes); }) > 0);
+    const std::vector<u8> largerThanTheStreamBuffer(usize{1} << 20U);
+    CHECK(systemErrorOf([&] { writeFile(refusesWrites, largerThanTheStreamBuffer); }) > 0);
 }
 
 TEST_CASE("replacing a file with bytes writes every byte value", "[io][file]") {
@@ -149,7 +153,11 @@ TEST_CASE("a failed replacement leaves the old file and no temporary", "[io][fil
     const auto folder = dir / "folder";
     std::filesystem::create_directory(folder);
     writeFile(folder / "keep.bin", old);
-    CHECK(systemErrorOf([&] { replaceFile(folder, replacement); }) > 0);
+    const auto refusedRename = systemErrorOf([&] { replaceFile(folder, replacement); });
+    CHECK(refusedRename > 0);
+#ifdef _WIN32
+    CHECK(refusedRename == EACCES);
+#endif
     CHECK(readFile(folder / "keep.bin") == old);
     CHECK(readFile(dir / "data.bin") == old);
     CHECK(entriesIn(dir) == 2);
