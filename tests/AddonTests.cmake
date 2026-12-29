@@ -40,6 +40,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/FindingTests.cpp
     engine/addons/PackageFileAdapterTests.cpp
     engine/addons/PackageMemoryAdapterTests.cpp
+    engine/addons/package/AcceptancePinsTests.cpp
     engine/addons/package/AcceptedPackageTests.cpp
     engine/addons/package/BuiltManifestFacade.cpp
     engine/addons/package/CanonicalCopyVisitor.cpp
@@ -57,6 +58,10 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/JsonTokenIteratorTests.cpp
     engine/addons/package/KindCheckStrategyTests.cpp
     engine/addons/package/KindEntryChainTests.cpp
+    engine/addons/package/KindTablePinVisitor.cpp
+    engine/addons/package/KindTablePinVisitorTests.cpp
+    engine/addons/package/LevelTableDigestVisitor.cpp
+    engine/addons/package/LevelTableDigestVisitorTests.cpp
     engine/addons/package/LookAlikeCorpusTests.cpp
     engine/addons/package/ManifestBuilderTests.cpp
     engine/addons/package/ManifestCorpusTests.cpp
@@ -137,5 +142,7 @@ set(GDL_ADDON_READER_TESTS
     game/addons/catalog/RoomPresetCheckStrategyTests.cpp
     game/addons/catalog/StageListBuilderTests.cpp
     game/addons/catalog/StageListCheckStrategyTests.cpp)
+set_source_files_properties(engine/addons/package/LevelTableDigestVisitorTests.cpp PROPERTIES
+    COMPILE_DEFINITIONS GDL_TEST_ADDON_VECTOR_DIR="${PROJECT_SOURCE_DIR}/tests/scripts/data/addons")
 set_source_files_properties(engine/addons/package/RefusalCoverageTests.cpp PROPERTIES
     COMPILE_DEFINITIONS GDL_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
