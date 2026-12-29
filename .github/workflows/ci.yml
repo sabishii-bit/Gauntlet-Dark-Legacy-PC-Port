@@ -85,6 +85,8 @@ jobs:
         run: python3 scripts/setup.py --yes --test
       - name: Expansion audio without optional backend
         run: python3 scripts/checks/expansion_audio.py
+      - name: Reader tests under the sanitisers
+        run: python3 scripts/checks/addon_reader_sanitized.py
       # The GPU tier on a software Vulkan device under a virtual display: best effort, as
       # what lavapipe can do differs between Mesa releases.
       - name: GPU tests (lavapipe under Xvfb)

@@ -58,7 +58,8 @@ class ExpansionAudioTests(unittest.TestCase):
                             {"CMAKE_BUILD_TYPE": "RelWithDebInfo"},
                             {"VCPKG_TARGET_TRIPLET": "x64-windows-static"}):
                 with self.subTest(changes=changes), mock.patch.object(
-                        expansion_audio, "read_cache", side_effect=[valid, {**valid, **changes}]):
+                        expansion_audio.isolated_tree_builder, "read_cache",
+                        side_effect=[valid, {**valid, **changes}]):
                     with self.assertRaises(ValueError):
                         expansion_audio.commands(root, "linux-ninja-debug", 4)
 
@@ -111,19 +112,6 @@ class ExpansionAudioTests(unittest.TestCase):
                 with self.subTest(executable=executable, version=version), self.assertRaisesRegex(
                         ValueError, "different detected C\\+\\+ compiler"):
                     expansion_audio.commands(root, "windows-ninja-release", 4)
-
-    def test_unresolved_or_missing_detected_compiler_cannot_prove_equivalence(self):
-        with tempfile.TemporaryDirectory() as directory:
-            binary = pathlib.Path(directory)
-            with self.assertRaises(ValueError):
-                expansion_audio.compiler_identity(binary, {})
-            record = binary / "CMakeFiles/3.31.6/CMakeCXXCompiler.cmake"
-            record.parent.mkdir(parents=True)
-            record.write_text('set(CMAKE_CXX_COMPILER "cl")\n'
-                              'set(CMAKE_CXX_COMPILER_ID "MSVC")\n'
-                              'set(CMAKE_CXX_COMPILER_VERSION "19.44")\n', encoding="utf-8")
-            with self.assertRaises(ValueError):
-                expansion_audio.compiler_identity(binary, {})
 
     def test_main_runs_all_steps_through_shared_developer_environment(self):
         with mock.patch.object(expansion_audio.build, "build_presets",
