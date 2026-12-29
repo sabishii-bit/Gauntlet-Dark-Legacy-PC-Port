@@ -25,6 +25,8 @@ add_library(engine_addon_reader STATIC
     NameRuleChain.cpp
     NearestWordVisitor.h
     NearestWordVisitor.cpp
+    PackageClassRuleChain.h
+    PackageClassRuleChain.cpp
     PackageFactsBuilder.h
     PackageFactsBuilder.cpp
     PackageHeaderBuilder.h

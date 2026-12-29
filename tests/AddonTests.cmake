@@ -43,6 +43,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/ManifestKeyFlyweightTests.cpp
     engine/addons/package/NameRuleChainTests.cpp
     engine/addons/package/NearestWordVisitorTests.cpp
+    engine/addons/package/PackageClassRuleChainTests.cpp
     engine/addons/package/PackageFactsBuilderTests.cpp
     engine/addons/package/PackageHeaderBuilderTests.cpp
     engine/addons/package/PackageIdentityBuilderTests.cpp
