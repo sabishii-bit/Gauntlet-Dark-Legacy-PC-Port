@@ -9,6 +9,7 @@
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
+#include "engine/addons/package/MutationBaseFactory.h"
 #include "engine/addons/package/PackageFactsBuilder.h"
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PlainIdentityBuilder.h"
@@ -198,18 +199,17 @@ LookAlike everySpecimenKind() {
 }
 
 LookAlike everyGameKind() {
-    std::string manifest =
-        manifestOf(entryOf("stage-list", "walkers", R"("list":"shared/stages.json")") + "," +
-                   presetOf("rules"));
-    manifest.insert(manifest.size() - 1,
-                    R"(,"palette":[{"name":"walker","kind":"enemy","ref":"base:enemies#GRU"}],)"
-                    R"("settings":[{"name":"slow","scope":"player","type":"boolean",)"
-                    R"("label":"Slow","default":true}])");
     return LookAlike{.name = "accept/every-kind-of-the-game",
-                     .bytes = packageOf(manifest, {{.name = "shared/stages.json",
-                                                    .body = std::string(test::kWalkDefinition)}}),
+                     .bytes = test::MutationBaseFactory::everyKind().bytes,
                      .parts = 2,
                      .kinds = kGameStageListBit | kPresetBit};
+}
+
+LookAlike smallest() {
+    return LookAlike{.name = "accept/smallest",
+                     .bytes = test::MutationBaseFactory::smallest().bytes,
+                     .parts = 1,
+                     .kinds = kPresetBit};
 }
 
 std::vector<LookAlike> gameLookAlikes() {
@@ -220,7 +220,7 @@ std::vector<LookAlike> gameLookAlikes() {
                          .kinds = kPresetBit};
     };
     return {
-        preset("smallest", manifestOf(presetOf("a"))),
+        smallest(),
         preset("name-is-a-word", manifestOf(presetOf("null") + "," + presetOf("true") + "," +
                                             presetOf("self") + "," + presetOf("local"))),
         preset("title-is-a-text-identifier", manifestOf(presetOf("a"), "soundtrack.darkLegacy")),

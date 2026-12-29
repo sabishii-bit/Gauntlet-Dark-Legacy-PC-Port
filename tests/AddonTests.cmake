@@ -56,6 +56,8 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/HostilePackageBuilderTests.cpp
     engine/addons/package/IdentityCorpusTests.cpp
     engine/addons/package/IntakeRequestTests.cpp
+    engine/addons/package/JsonLandmarkBuilder.cpp
+    engine/addons/package/JsonLandmarkBuilderTests.cpp
     engine/addons/package/JsonShapeDecoratorTests.cpp
     engine/addons/package/JsonTextIteratorTests.cpp
     engine/addons/package/JsonTokenIteratorTests.cpp
@@ -71,6 +73,10 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/ManifestFieldBuilderTests.cpp
     engine/addons/package/ManifestHeadBuilderTests.cpp
     engine/addons/package/ManifestKeyFlyweightTests.cpp
+    engine/addons/package/MutationBaseFactory.cpp
+    engine/addons/package/MutationBaseFactoryTests.cpp
+    engine/addons/package/MutationOracleChain.cpp
+    engine/addons/package/MutationOracleChainTests.cpp
     engine/addons/package/NameRuleChainTests.cpp
     engine/addons/package/NearestWordVisitorTests.cpp
     engine/addons/package/PackageClassRuleChainTests.cpp
@@ -82,6 +88,10 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/PackageKindCatalogTests.cpp
     engine/addons/package/PackageLimitsTests.cpp
     engine/addons/package/PackageManifestTests.cpp
+    engine/addons/package/PackageMutantIterator.cpp
+    engine/addons/package/PackageMutantIteratorTests.cpp
+    engine/addons/package/PackageMutationStrategy.cpp
+    engine/addons/package/PackageMutationStrategyTests.cpp
     engine/addons/package/PackagePartTableTests.cpp
     engine/addons/package/PackageRefusalTests.cpp
     engine/addons/package/PackageRuleChainTests.cpp
@@ -105,6 +115,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/RefusalVectorVisitor.cpp
     engine/addons/package/RefusalVectorVisitorTests.cpp
     engine/addons/package/ScriptedSourceProxyTests.cpp
+    engine/addons/package/SeededMutationTests.cpp
     engine/addons/package/SettingsBuilderTests.cpp
     engine/addons/package/SourceDefinitionCorpusTests.cpp
     engine/addons/package/SourceManifestCorpusTests.cpp

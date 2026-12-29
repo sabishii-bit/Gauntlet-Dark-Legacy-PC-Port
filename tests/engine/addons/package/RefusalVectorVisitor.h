@@ -24,6 +24,7 @@ struct IntakeMemoryCeiling {
 #endif
     static constexpr usize kWorkingSet = 2'097'152;
     static constexpr usize kLargestRequest = PackageLimits::kMostDefinitionBytes + kLibraryAddition;
+    static constexpr usize kLargestManifestRequest = 131'072 + kLibraryAddition;
 };
 
 class RefusalVectorVisitor {

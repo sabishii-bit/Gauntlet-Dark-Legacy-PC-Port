@@ -53,7 +53,6 @@ constexpr std::string_view kEveningWalk =
 constexpr usize kLongDefinition = 200'000;
 constexpr usize kLongestDefinition = 1'048'576;
 constexpr std::array kDepths{IntakeDepth::Manifest, IntakeDepth::Definitions, IntakeDepth::Full};
-constexpr usize kLargestManifestRequest = 131'072 + test::IntakeMemoryCeiling::kLibraryAddition;
 constexpr usize kChunkTableOfTheLongWalk = usize{4} * 32;
 constexpr usize kChunkTableOfTwoChunks = usize{2} * 32;
 
@@ -475,7 +474,7 @@ TEST_CASE("intake at the depth of the manifest stays below its memory ceiling",
     const test::AllocationAccount account = ledger.finish();
     CHECK(result.accepted.has_value());
     CHECK(account.largestRequest >= 65'536);
-    CHECK(account.largestRequest <= kLargestManifestRequest);
+    CHECK(account.largestRequest <= test::IntakeMemoryCeiling::kLargestManifestRequest);
     CHECK(std::cmp_less(account.peakLive - account.stillLive,
                         test::IntakeMemoryCeiling::kWorkingSet));
 }
