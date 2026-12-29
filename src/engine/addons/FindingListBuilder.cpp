@@ -1,5 +1,6 @@
 #include "engine/addons/FindingListBuilder.h"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <utility>
@@ -8,11 +9,16 @@
 #include "engine/addons/AddonCodeFlyweight.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/PackageLimits.h"
 #include "engine/core/Types.h"
 
 namespace gdl {
 
 namespace {
+
+bool isError(const Finding& finding) {
+    return AddonCodeFlyweight::row(finding.code).severity == AddonCodeSeverity::Error;
+}
 
 std::optional<AddonWord> failureReasonOf(AddonCode code) {
     switch (code) {
@@ -32,7 +38,8 @@ FindingListBuilder::FindingListBuilder(std::string judgedPath)
     : m_judgedPath(std::move(judgedPath)) {}
 
 void FindingListBuilder::add(Finding finding) {
-    if (AddonCodeFlyweight::row(finding.code).severity == AddonCodeSeverity::Error) {
+    const bool addsAnError = isError(finding);
+    if (addsAnError) {
         ++m_errors;
         if (!m_firstError) {
             m_firstError = finding.code;
@@ -41,9 +48,13 @@ void FindingListBuilder::add(Finding finding) {
             m_failureReason = failureReasonOf(finding.code);
         }
     }
-    if (m_listed.size() == kMostListedFindings) {
+    if (m_listed.size() == PackageLimits::kMostFindings) {
         m_truncated = true;
-        return;
+        const auto lastNote = std::ranges::find_last_if_not(m_listed, isError);
+        if (!addsAnError || lastNote.empty()) {
+            return;
+        }
+        m_listed.erase(lastNote.begin());
     }
     m_listed.push_back(std::move(finding));
 }

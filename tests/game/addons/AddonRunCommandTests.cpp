@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <filesystem>
 #include <optional>
 #include <span>
@@ -7,6 +8,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
 
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingListBuilder.h"
@@ -15,9 +17,11 @@
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageIdentityBuilder.h"
 #include "engine/addons/package/PackageIntakeFacade.h"
+#include "engine/addons/package/PackageLimits.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/packing/HostileFolderBuilder.h"
 #include "engine/core/Types.h"
+#include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 
 #include "FolderRecipeFactory.h"
@@ -35,6 +39,7 @@ namespace {
 using namespace gdl;
 using namespace gdl::game;
 using Sample = test::SampleTextFlyweight;
+using Json = nlohmann::json;
 using Assignments = std::vector<AddonSettingAssignment>;
 using Words = std::vector<std::string>;
 
@@ -188,6 +193,33 @@ TEST_CASE("every faulty setting is told, in the order of the command line",
     CHECK_FALSE(run.accepted.has_value());
     CHECK(run.findings == std::vector{valueFault("pace", AddonWord::Choice), undeclared("crowed"),
                                       valueFault("crowd", AddonWord::Bounds)});
+}
+
+TEST_CASE("a faulty setting is told although the notes of its folder fill the list",
+          "[game][addons][verbs]") {
+    test::HostileFolderBuilder folder("addon-run");
+    test::FolderRecipeFactory::create("evening-walk-folder", folder);
+    folder.emptyFiles(PackageLimits::kMostFindings);
+    const test::HostileFolderBuilder place("addon-run-report");
+    const auto file = place.path() / "report.json";
+    AddonRunCommand command{std::string(kGameVersion), &soundGameWords};
+
+    const auto run = test::recordVerbRun({"--addon-run", paths::utf8(folder.path()), "--setting",
+                                          "crowed=3", "--report", paths::utf8(file)},
+                                         {{.verb = AddonVerb::Run, .command = command}});
+
+    REQUIRE(run.answer.has_value());
+    CHECK(run.answer->exitCode == 1);
+    CHECK(run.output.contains(":0:0 error setting.undeclared name=crowed\n"));
+    CHECK(run.output.ends_with(" note check.refused errors=1\n"));
+    const Json report = Json::parse(readTextFile(file));
+    const Json& findings = report.at("findings");
+    const auto firstError = std::ranges::find_if(
+        findings, [](const Json& finding) { return finding.at("severity") == "error"; });
+    REQUIRE(firstError != findings.end());
+    CHECK(firstError->at("code") == "setting.undeclared");
+    CHECK(firstError->at("values") == Json{{"name", "crowed"}});
+    CHECK(report.at("refusal") == firstError->at("code"));
 }
 
 TEST_CASE("a refused folder tells its own errors and nothing of the settings",

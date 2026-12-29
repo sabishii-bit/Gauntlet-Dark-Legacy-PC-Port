@@ -13,6 +13,7 @@
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/PackageLimits.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/packing/FolderPackFacade.h"
 #include "engine/addons/packing/HostileFolderBuilder.h"
@@ -181,6 +182,29 @@ TEST_CASE("a package that cannot be written gives the system's number and leaves
 
     CHECK(namesIn(place.path()) == Names{"taken.gwad", "walk"});
     CHECK(namesIn(place.path() / "taken.gwad").empty());
+}
+
+TEST_CASE("a package that cannot be written is told although the notes of its folder fill the list",
+          "[game][addons][verbs]") {
+    const test::HostileFolderBuilder place("addon-pack");
+    test::HostileFolderBuilder walk("addon-pack/walk");
+    test::FolderRecipeFactory::create("evening-walk-folder", walk);
+    walk.emptyFiles(PackageLimits::kMostFindings);
+    const auto report = place.path() / "report.json";
+    const std::string folder = paths::genericUtf8(walk.path());
+    const std::string lost = paths::genericUtf8(place.path() / "not-there" / "walk.gwad");
+
+    const auto run =
+        packRun({"--addon-pack", folder, lost, "--report", paths::genericUtf8(report)});
+
+    REQUIRE(run.answer.has_value());
+    CHECK(run.answer->exitCode == 3);
+    const std::string judged = FileNameTextAdapter::fromBytes(folder);
+    CHECK(run.output.contains(" note pack.left-out "));
+    CHECK(run.output.ends_with(
+        "\n" + FileNameTextAdapter::fromBytes(lost) + ":0:0 error pack.output os=2\n" + judged +
+        ":0:0 note check.truncated\n" + judged + ":0:0 note check.failed reason=io\n"));
+    CHECK(readTextFile(report).contains(R"("code":"pack.output","values":{"os":2})"));
 }
 
 TEST_CASE("a package may not take the place of a source of its folder", "[game][addons][verbs]") {

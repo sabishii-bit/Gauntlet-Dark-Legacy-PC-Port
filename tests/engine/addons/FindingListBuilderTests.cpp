@@ -20,6 +20,27 @@ Finding findingAt(AddonCode code, u64 column) {
     return Finding{.path = "walk/addon.json", .place = {.line = 1, .column = column}, .code = code};
 }
 
+std::vector<Finding> placedFindings(AddonCode code, u64 count) {
+    std::vector<Finding> findings;
+    for (u64 column = 1; column <= count; ++column) {
+        findings.push_back(findingAt(code, column));
+    }
+    return findings;
+}
+
+FindingListBuilder listWith(const std::vector<Finding>& findings) {
+    FindingListBuilder builder("walk");
+    for (const Finding& finding : findings) {
+        builder.add(finding);
+    }
+    return builder;
+}
+
+std::vector<Finding> truncated(std::vector<Finding> listed) {
+    listed.push_back(Finding{.path = "walk", .code = AddonCode::CheckTruncated});
+    return listed;
+}
+
 FindingListBuilder listOf(const std::vector<AddonCode>& codes) {
     FindingListBuilder builder("walk");
     for (const AddonCode code : codes) {
@@ -100,6 +121,56 @@ TEST_CASE("the errors that are not listed are counted and judged too", "[addons]
     CHECK(builder.verdict() == FindingVerdict::Refused);
     builder.add(findingAt(AddonCode::IntakeMemory, 1));
     CHECK(builder.verdict() == FindingVerdict::Failed);
+}
+
+TEST_CASE("an error that comes to a full list takes a place from the last listed note",
+          "[addons][findings]") {
+    std::vector<Finding> expected = placedFindings(AddonCode::PackLeftOut, 100);
+    FindingListBuilder builder = listWith(expected);
+
+    const Finding output = findingAt(AddonCode::PackOutput, 101);
+    builder.add(output);
+    expected.pop_back();
+    expected.push_back(output);
+    CHECK(builder.build() == truncated(expected));
+
+    const Finding setting = findingAt(AddonCode::SettingUndeclared, 102);
+    builder.add(setting);
+    expected.erase(expected.begin() + 98);
+    expected.push_back(setting);
+    CHECK(builder.build() == truncated(expected));
+
+    builder.add(findingAt(AddonCode::PackLeftOut, 103));
+    CHECK(builder.build() == truncated(expected));
+    CHECK(builder.errors() == 2);
+    CHECK(builder.firstError() == AddonCode::PackOutput);
+}
+
+TEST_CASE("the errors before and behind a displaced note keep their order", "[addons][findings]") {
+    std::vector<Finding> expected = placedFindings(AddonCode::DefinitionPalette, 100);
+    expected.at(0).code = AddonCode::PackLeftOut;
+    expected.at(2).code = AddonCode::PackLeftOut;
+    FindingListBuilder builder = listWith(expected);
+
+    for (const auto& [column, place] : {std::pair<u64, s64>{101, 2}, {102, 0}}) {
+        CAPTURE(column);
+        const Finding late = findingAt(AddonCode::SettingValue, column);
+        builder.add(late);
+        expected.erase(expected.begin() + place);
+        expected.push_back(late);
+        CHECK(builder.build() == truncated(expected));
+    }
+
+    builder.add(findingAt(AddonCode::SettingValue, 103));
+    CHECK(builder.build() == truncated(expected));
+}
+
+TEST_CASE("a list full of errors keeps the first hundred", "[addons][findings]") {
+    const std::vector<Finding> errors = placedFindings(AddonCode::DefinitionPalette, 100);
+    FindingListBuilder builder = listWith(errors);
+    builder.add(findingAt(AddonCode::ManifestId, 101));
+    CHECK(builder.build() == truncated(errors));
+    CHECK(builder.errors() == 101);
 }
 
 TEST_CASE("only an error refuses, and a fault of the machine or the program fails instead",

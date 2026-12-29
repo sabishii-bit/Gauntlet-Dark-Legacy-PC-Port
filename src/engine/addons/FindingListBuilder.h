@@ -10,8 +10,6 @@
 
 namespace gdl {
 
-inline constexpr usize kMostListedFindings = 100;
-
 enum class FindingVerdict : u8 { Accepted, Refused, Failed };
 
 class FindingListBuilder {
