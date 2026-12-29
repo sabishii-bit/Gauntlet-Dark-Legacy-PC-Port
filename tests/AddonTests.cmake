@@ -17,6 +17,7 @@ set(GDL_ADDON_TESTS
     game/addons/GameIntakeFacadeTests.cpp
     game/addons/SampleTextFlyweight.cpp
     game/addons/SourceOverwriteRuleChainTests.cpp
+    game/addons/VerbCodeListTests.cpp
     game/addons/VerbReportBuilderTests.cpp
     game/addons/VerbReportGoldenTests.cpp
     game/app/StartDispatchFacadeTests.cpp
@@ -27,7 +28,8 @@ set(GDL_ADDON_TESTS
 target_sources(tests PRIVATE ${GDL_ADDON_TESTS})
 set_source_files_properties(game/addons/AddonProgramTests.cpp PROPERTIES COMPILE_DEFINITIONS
     "GDL_GAME_PROGRAM=\"$<TARGET_FILE:gauntlet>\";GDL_TEST_ADDON_VECTOR_DIR=\"${PROJECT_SOURCE_DIR}/tests/scripts/data/addons\"")
-set_source_files_properties(game/addons/VerbReportGoldenTests.cpp PROPERTIES COMPILE_DEFINITIONS
+set_source_files_properties(game/addons/VerbCodeListTests.cpp game/addons/VerbReportGoldenTests.cpp
+    PROPERTIES COMPILE_DEFINITIONS
     GDL_TEST_ADDON_VECTOR_DIR="${PROJECT_SOURCE_DIR}/tests/scripts/data/addons")
 set(GDL_ADDON_FIXTURES
     engine/addons/package/HostilePackageBuilder.cpp
