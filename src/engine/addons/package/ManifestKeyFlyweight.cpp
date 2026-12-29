@@ -63,6 +63,14 @@ constexpr std::array kSettingRows{
     JsonKeyRow{.key = "default", .firstLevel = 1},
 };
 
+constexpr std::array kSettingKeys{
+    SettingKey::Name, SettingKey::Scope, SettingKey::Type,    SettingKey::Label,
+    SettingKey::Low,  SettingKey::High,  SettingKey::Choices, SettingKey::Initial,
+};
+
+static_assert(kSettingKeys.size() == kSettingRows.size());
+static_assert(kSettingKeys.size() == kSettingKeyCount);
+
 constexpr std::array kLevels{
     ApiLevelRow{.level = 1, .state = ApiLevelState::Provisional, .draft = 1}};
 
@@ -94,8 +102,16 @@ PaletteKey ManifestKeyFlyweight::paletteKeyOfRow(usize row) {
     return kPaletteKeys.at(row);
 }
 
+SettingKey ManifestKeyFlyweight::settingKeyOfRow(usize row) {
+    return kSettingKeys.at(row);
+}
+
 std::string_view ManifestKeyFlyweight::spelling(ManifestKey key) {
     return kManifestRows.at(static_cast<usize>(key)).key;
+}
+
+std::string_view ManifestKeyFlyweight::spelling(SettingKey key) {
+    return kSettingRows.at(static_cast<usize>(key)).key;
 }
 
 std::span<const ApiLevelRow> ManifestKeyFlyweight::levels() noexcept {

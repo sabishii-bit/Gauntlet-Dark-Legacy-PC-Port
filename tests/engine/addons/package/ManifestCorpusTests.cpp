@@ -29,8 +29,12 @@ constexpr std::string_view kEveningWalk =
     R"("title":"Evening Walk","author":"Sample Author",)"
     R"("summary":"A few walkers after two minutes.","license":"CC0-1.0","uses":[],)"
     R"("provides":[{"kind":"stage-list","name":"walkers","list":"shared/stages.json"}],)"
-    R"("palette":[{"name":"walker","kind":"enemy","ref":"base:enemies#GRU"}]})";
+    R"("palette":[{"name":"walker","kind":"enemy","ref":"base:enemies#GRU"}],)"
+    R"("settings":[{"name":"crowd","scope":"room","type":"integer","label":"Crowd",)"
+    R"("min":1,"max":4,"default":2}]})";
 constexpr std::string_view kReference = R"("base:enemies#GRU")";
+constexpr std::string_view kNumberSetting =
+    R"("type":"integer","label":"Crowd","min":1,"max":4,"default":2)";
 constexpr std::string_view kStages = R"({"format":1,"levels":{}})";
 constexpr std::string_view kUses = R"("uses":[],)";
 
@@ -102,11 +106,43 @@ std::vector<RefusalVector> manifestVectors() {
     };
 }
 
+std::string choiceSetting(std::string_view choices, std::string_view initial) {
+    return R"("type":"choice","label":"Crowd","choices":)" + std::string(choices) +
+           R"(,"default":)" + std::string(initial);
+}
+
+Change nineOfTheRoom() {
+    std::string settings;
+    for (char letter = 'a'; letter <= 'h'; ++letter) {
+        settings += R"({"name":")" + std::string(1, letter) +
+                    R"(","scope":"room","type":"boolean","default":true},)";
+    }
+    return Change{.sound = R"({"name":"crowd")", .hostile = settings + R"({"name":"crowd")"};
+}
+
 std::vector<RefusalVector> listVectors() {
     using enum AddonCode;
     return {
         vectorOf("palette-kind-unknown", {R"("enemy")", R"("enmy")"}, PaletteKind),
         vectorOf("reference-traversal", {kReference, R"("base:../x#Y")"}, PaletteRef),
+        vectorOf("setting-out-of-32-bits", {R"("max":4)", R"("max":4294967296)"}, SettingBounds,
+                 AddonWord::Range),
+        vectorOf("setting-min-above-max", {R"("min":1)", R"("min":5)"}, SettingBounds,
+                 AddonWord::Order),
+        vectorOf("setting-default-outside", {R"("default":2)", R"("default":9)"}, SettingBounds,
+                 AddonWord::Default),
+        vectorOf("setting-one-choice", {kNumberSetting, choiceSetting(R"(["few"])", R"("few")")},
+                 SettingChoices, AddonWord::Count),
+        vectorOf("setting-choice-twice",
+                 {kNumberSetting, choiceSetting(R"(["few","few"])", R"("few")")}, SettingChoices,
+                 AddonWord::Repeat),
+        vectorOf("setting-default-not-a-choice",
+                 {kNumberSetting, choiceSetting(R"(["few","many"])", R"("none")")}, SettingChoices,
+                 AddonWord::Default),
+        vectorOf("setting-nine-room", nineOfTheRoom(), SettingRoomCount),
+        vectorOf("setting-min-on-boolean",
+                 {kNumberSetting, R"("type":"boolean","label":"Crowd","min":1,"default":true)"},
+                 SettingField),
     };
 }
 
@@ -157,6 +193,7 @@ struct GoldenRefusal {
 std::vector<GoldenRefusal> goldenRefusals() {
     using enum AddonCode;
     const RefusalValue walker = RefusalValue::ofText("walker");
+    const RefusalValue crowd = RefusalValue::ofText("crowd");
     return {
         {"VR-72", {R"("enemy")", R"("enmy")"}, 307, PaletteKind, {walker}},
         {"VR-73",
@@ -174,6 +211,22 @@ std::vector<GoldenRefusal> goldenRefusals() {
          341,
          PaletteLender,
          {walker, RefusalValue::ofWord(AddonWord::Missing)}},
+        {"VR-76",
+         {kNumberSetting, R"("type":"boolean","label":"Crowd","min":1,"default":true)"},
+         418,
+         SettingField,
+         {crowd, RefusalValue::ofText("min")}},
+        {"VR-77",
+         {R"("default":2)", R"("default":9)"},
+         444,
+         SettingBounds,
+         {crowd, RefusalValue::ofWord(AddonWord::Default)}},
+        {"VR-78",
+         {kNumberSetting, choiceSetting(R"(["few"])", R"("few")")},
+         427,
+         SettingChoices,
+         {crowd, RefusalValue::ofWord(AddonWord::Count)}},
+        {"VR-79", nineOfTheRoom(), 353, SettingRoomCount, {RefusalValue::ofInteger(9)}},
     };
 }
 
@@ -197,12 +250,12 @@ TEST_CASE("each hostile head or plain field of a manifest is refused with its co
     }
 }
 
-TEST_CASE("each hostile palette is refused with its code", "[addons][package][corpus]") {
+TEST_CASE("each hostile palette or setting is refused with its code", "[addons][package][corpus]") {
     const test::RefusalVectorVisitor visitor([](std::span<const u8> bytes, const RefusalVector&) {
         return BuiltManifestFacade::refusalOf(bytes);
     });
     const std::vector<RefusalVector> vectors = listVectors();
-    CHECK(vectors.size() == 2);
+    CHECK(vectors.size() == 10);
     for (const RefusalVector& vector : vectors) {
         CAPTURE(vector.name);
         CHECK(visitor.visit(vector) == none());
@@ -236,7 +289,7 @@ TEST_CASE("a fault of the head or of a plain field is found where the golden rep
     }
 }
 
-TEST_CASE("a fault of the palette is told as the golden reports show it",
+TEST_CASE("a fault of the palette or of a setting is told as the golden reports show it",
           "[addons][package][corpus]") {
     for (const GoldenRefusal& golden : goldenRefusals()) {
         CAPTURE(golden.sample);

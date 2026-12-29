@@ -76,6 +76,23 @@ std::optional<JsonText> readName(JsonShapeDecorator& shape, const CheckedBytesPr
     return name;
 }
 
+std::optional<JsonText> readText(JsonShapeDecorator& shape, const CheckedBytesProxy& text,
+                                 std::string_view key, usize longest) {
+    const std::optional<JsonText> read = shape.readString();
+    if (!read.has_value()) {
+        return std::nullopt;
+    }
+    const WrittenText written(text.slice((*read).place, (*read).length), (*read).characters);
+    if (const std::optional<AddonWord> fault = textFault(written, longest)) {
+        shape.refuse(
+            PackageRefusal{.code = AddonCode::ManifestText,
+                           .place = shape.place(),
+                           .values = {RefusalValue::ofText(key), RefusalValue::ofWord(*fault)}});
+        return std::nullopt;
+    }
+    return read;
+}
+
 ManifestFieldBuilder::ManifestFieldBuilder(const CheckedBytesProxy& text,
                                            const VersionNumbers& game,
                                            std::span<const std::string_view> expansions,
@@ -87,13 +104,13 @@ bool ManifestFieldBuilder::take(ManifestKey key, JsonShapeDecorator& shape,
     switch (key) {
     case ManifestKey::Title: takeTitle(shape, manifest); return true;
     case ManifestKey::Author:
-        manifest.author = readText(key, PackageLimits::kLongestAuthor, shape);
+        manifest.author = readField(key, PackageLimits::kLongestAuthor, shape);
         return true;
     case ManifestKey::Summary:
-        manifest.summary = readText(key, PackageLimits::kLongestSummary, shape);
+        manifest.summary = readField(key, PackageLimits::kLongestSummary, shape);
         return true;
     case ManifestKey::License:
-        manifest.license = readText(key, PackageLimits::kLongestLicense, shape);
+        manifest.license = readField(key, PackageLimits::kLongestLicense, shape);
         return true;
     case ManifestKey::Game: takeGame(shape, manifest); return true;
     case ManifestKey::Expansions: takeExpansions(shape, manifest); return true;
@@ -102,27 +119,14 @@ bool ManifestFieldBuilder::take(ManifestKey key, JsonShapeDecorator& shape,
     }
 }
 
-std::optional<JsonText> ManifestFieldBuilder::readText(ManifestKey key, usize longest,
-                                                       JsonShapeDecorator& shape) const {
-    const std::optional<JsonText> text = shape.readString();
-    if (!text.has_value()) {
-        return std::nullopt;
-    }
-    const WrittenText written(m_text.slice((*text).place, (*text).length), (*text).characters);
-    if (const std::optional<AddonWord> fault = textFault(written, longest)) {
-        shape.refuse(
-            PackageRefusal{.code = AddonCode::ManifestText,
-                           .place = shape.place(),
-                           .values = {RefusalValue::ofText(ManifestKeyFlyweight::spelling(key)),
-                                      RefusalValue::ofWord(*fault)}});
-        return std::nullopt;
-    }
-    return text;
+std::optional<JsonText> ManifestFieldBuilder::readField(ManifestKey key, usize longest,
+                                                        JsonShapeDecorator& shape) const {
+    return readText(shape, m_text, ManifestKeyFlyweight::spelling(key), longest);
 }
 
 void ManifestFieldBuilder::takeTitle(JsonShapeDecorator& shape, PackageManifest& manifest) const {
     if (const std::optional<JsonText> title =
-            readText(ManifestKey::Title, PackageLimits::kLongestTitle, shape)) {
+            readField(ManifestKey::Title, PackageLimits::kLongestTitle, shape)) {
         manifest.title = *title;
     }
 }

@@ -93,7 +93,8 @@ TEST_CASE("each row of the manifest gives the key that is spelled in it", "[addo
     CHECK_THROWS(ManifestKeyFlyweight::keyOfRow(rows.size()));
 }
 
-TEST_CASE("each row of a palette entry gives its key", "[addons][package]") {
+TEST_CASE("each row of a palette entry and of a setting gives the key that is spelled in it",
+          "[addons][package]") {
     const std::vector<PaletteKey> palette{PaletteKey::Name, PaletteKey::Kind, PaletteKey::Reference,
                                           PaletteKey::Lender};
     REQUIRE(ManifestKeyFlyweight::paletteRecord().rows.size() == palette.size());
@@ -101,6 +102,18 @@ TEST_CASE("each row of a palette entry gives its key", "[addons][package]") {
         CHECK(ManifestKeyFlyweight::paletteKeyOfRow(row) == palette.at(row));
     }
     CHECK_THROWS(ManifestKeyFlyweight::paletteKeyOfRow(palette.size()));
+
+    using enum SettingKey;
+    const std::vector<SettingKey> settings{Name, Scope, Type, Label, Low, High, Choices, Initial};
+    const std::span<const JsonKeyRow> rows = ManifestKeyFlyweight::settingRecord().rows;
+    REQUIRE(rows.size() == settings.size());
+    CHECK(settings.size() == kSettingKeyCount);
+    for (usize row = 0; row < rows.size(); ++row) {
+        CAPTURE(rows[row].key);
+        CHECK(ManifestKeyFlyweight::settingKeyOfRow(row) == settings.at(row));
+        CHECK(ManifestKeyFlyweight::spelling(settings.at(row)) == rows[row].key);
+    }
+    CHECK_THROWS(ManifestKeyFlyweight::settingKeyOfRow(rows.size()));
 }
 
 TEST_CASE("the nearest known key can be looked for among all keys of a record",

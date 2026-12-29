@@ -29,6 +29,10 @@ enum class ManifestKey : u8 {
 
 enum class PaletteKey : u8 { Name, Kind, Reference, Lender };
 
+enum class SettingKey : u8 { Name, Scope, Type, Label, Low, High, Choices, Initial };
+
+inline constexpr usize kSettingKeyCount = 8;
+
 enum class ApiLevelState : u8 { Provisional, Stable };
 
 struct ApiLevelRow {
@@ -53,7 +57,9 @@ public:
 
     static ManifestKey keyOfRow(usize row);
     static PaletteKey paletteKeyOfRow(usize row);
+    static SettingKey settingKeyOfRow(usize row);
     static std::string_view spelling(ManifestKey key);
+    static std::string_view spelling(SettingKey key);
 
     static std::span<const ApiLevelRow> levels() noexcept;
     static std::span<const ApiModuleRow> modules() noexcept;

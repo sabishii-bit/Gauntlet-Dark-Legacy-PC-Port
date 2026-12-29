@@ -60,6 +60,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/RefusalVectorVisitorTests.cpp
     engine/addons/package/ScriptedSourceProxy.cpp
     engine/addons/package/ScriptedSourceProxyTests.cpp
+    engine/addons/package/SettingsBuilderTests.cpp
     engine/addons/package/SpecimenCatalogFactory.cpp
     engine/addons/package/SpecimenCatalogFactoryTests.cpp
     engine/addons/package/StrictJsonCorpusTests.cpp

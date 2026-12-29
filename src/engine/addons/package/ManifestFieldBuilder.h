@@ -18,6 +18,8 @@ void refuseDuplicateName(JsonShapeDecorator& shape, std::string_view list,
                          const JsonTextIterator& name);
 std::optional<JsonText> readName(JsonShapeDecorator& shape, const CheckedBytesProxy& text,
                                  std::string_view list, usize entry);
+std::optional<JsonText> readText(JsonShapeDecorator& shape, const CheckedBytesProxy& text,
+                                 std::string_view key, usize longest);
 
 class ManifestFieldBuilder {
 public:
@@ -28,8 +30,8 @@ public:
     bool take(ManifestKey key, JsonShapeDecorator& shape, PackageManifest& manifest) const;
 
 private:
-    std::optional<JsonText> readText(ManifestKey key, usize longest,
-                                     JsonShapeDecorator& shape) const;
+    std::optional<JsonText> readField(ManifestKey key, usize longest,
+                                      JsonShapeDecorator& shape) const;
     void takeTitle(JsonShapeDecorator& shape, PackageManifest& manifest) const;
     void takeGame(JsonShapeDecorator& shape, PackageManifest& manifest) const;
     void takeExpansions(JsonShapeDecorator& shape, PackageManifest& manifest) const;

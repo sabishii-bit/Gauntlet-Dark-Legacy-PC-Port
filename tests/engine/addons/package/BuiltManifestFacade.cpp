@@ -9,6 +9,7 @@
 #include "engine/addons/package/PackagePartTable.h"
 #include "engine/addons/package/PaletteBuilder.h"
 #include "engine/addons/package/PartIndexBuilder.h"
+#include "engine/addons/package/SettingsBuilder.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
 
 namespace gdl::test {
@@ -35,6 +36,7 @@ ManifestReading readingOf(const CheckedBytesProxy& text, const ManifestTables& t
     JsonShapeDecorator shape = JsonShapeDecorator::overPackageText(text);
     const ManifestFieldBuilder fields(text, tables.game, tables.expansions, tables.modules);
     const PaletteBuilder palette(text, tables.paletteKinds, tables.expansions);
+    const SettingsBuilder settings(text);
     ManifestHeadBuilder(text, tables.headerFormat, tables.levels).build(shape, reading.manifest);
     while (const std::optional<usize> member = shape.nextMember()) {
         const ManifestKey key = ManifestKeyFlyweight::keyOfRow(*member);
@@ -43,6 +45,10 @@ ManifestReading readingOf(const CheckedBytesProxy& text, const ManifestTables& t
         }
         if (key == ManifestKey::Palette) {
             palette.build(shape, reading.manifest);
+            continue;
+        }
+        if (key == ManifestKey::Settings) {
+            settings.build(shape, reading.manifest);
             continue;
         }
         reading.unread.push_back(key);
