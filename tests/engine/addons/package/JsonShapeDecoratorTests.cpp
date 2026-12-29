@@ -253,6 +253,53 @@ TEST_CASE("the faults of a definition's keys are faults of its fields", "[addons
           keyFault(AddonCode::JsonKeyOrder, 18, "title"));
 }
 
+TEST_CASE("the next key of a record can be asked for before it is judged", "[addons][package]") {
+    ShapedText document(R"({"api":1,"class":2})");
+    JsonShapeDecorator& shape = document.shape();
+    REQUIRE(shape.beginRecord(kManifest));
+    CHECK(shape.nextMemberIs("api"));
+    CHECK_FALSE(shape.nextMemberIs("title"));
+    CHECK(shape.nextMember() == 0);
+    CHECK(shape.readInteger() == 1);
+    CHECK(shape.nextMemberIs("class"));
+    CHECK_FALSE(shape.refusal().has_value());
+    CHECK(shape.nextMember() == std::nullopt);
+    CHECK(shape.refusal() == keyFault(AddonCode::ManifestReservedKey, 9, "class"));
+}
+
+TEST_CASE("a record whose end was looked at still misses its required keys", "[addons][package]") {
+    ShapedText cut(R"({"api":1})");
+    REQUIRE(cut.shape().beginRecord(kManifest));
+    REQUIRE(cut.shape().nextMember() == 0);
+    REQUIRE(cut.shape().readInteger() == 1);
+    CHECK_FALSE(cut.shape().nextMemberIs("uses"));
+    CHECK_FALSE(cut.shape().nextMemberIs("uses"));
+    CHECK_FALSE(cut.shape().refusal().has_value());
+    CHECK(cut.shape().nextMember() == std::nullopt);
+    CHECK(cut.shape().refusal() == missing(8, "uses"));
+
+    ShapedText broken(R"({"api":1, "uses":2})");
+    REQUIRE(broken.shape().beginRecord(kManifest));
+    REQUIRE(broken.shape().nextMember() == 0);
+    REQUIRE(broken.shape().readInteger() == 1);
+    CHECK_FALSE(broken.shape().nextMemberIs("uses"));
+    CHECK(broken.shape().refusal() ==
+          PackageRefusal{.code = AddonCode::JsonWhitespace, .place = 9});
+}
+
+TEST_CASE("a key that was looked at must be judged before its value is read", "[addons][package]") {
+    ShapedText document(R"({"api":1})");
+    REQUIRE(document.shape().beginRecord(kManifest));
+    REQUIRE(document.shape().nextMemberIs("api"));
+    CHECK_THROWS_AS(document.shape().readInteger(), CheckedAccessError);
+    CHECK(document.shape().nextMember() == 0);
+    CHECK(document.shape().readInteger() == 1);
+
+    ShapedText map(R"({"api":1})");
+    REQUIRE(map.shape().beginMap(kMostKeys));
+    CHECK_THROWS_AS(map.shape().nextMemberIs("api"), CheckedAccessError);
+}
+
 TEST_CASE("each record keeps the count of its own keys", "[addons][package]") {
     const SpecimenValue integer = SpecimenValue::of(SpecimenForm::Integer);
     const SpecimenValue entry =

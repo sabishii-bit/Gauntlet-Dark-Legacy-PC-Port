@@ -1,10 +1,12 @@
 #include <algorithm>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/package/ManifestKeyFlyweight.h"
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageKindCatalog.h"
 #include "engine/addons/package/SpecimenCatalogFactory.h"
@@ -52,4 +54,16 @@ TEST_CASE("the specimen palette has a scope of an expansion and a kind for each 
          {LenderRule::Optional, LenderRule::Refused, LenderRule::Required}) {
         CHECK(std::ranges::contains(catalog.paletteKinds(), rule, &PaletteKindRow::lender));
     }
+}
+
+TEST_CASE("the specimen levels are the ones of the catalogue, the last of them stable",
+          "[addons][package]") {
+    const std::span<const ApiLevelRow> levels = SpecimenCatalogFactory::levels();
+    REQUIRE(levels.size() == 2);
+    CHECK(levels.front().level == 1);
+    CHECK(levels.front().state == ApiLevelState::Provisional);
+    CHECK(levels.front().draft == 1);
+    CHECK(levels.back().level == SpecimenCatalogFactory::catalog().highestLevel());
+    CHECK(levels.back().state == ApiLevelState::Stable);
+    CHECK(levels.back().draft == 3);
 }

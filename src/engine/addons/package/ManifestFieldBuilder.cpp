@@ -1,0 +1,181 @@
+#include "engine/addons/package/ManifestFieldBuilder.h"
+
+#include <string>
+
+#include "engine/addons/package/ManifestHeadBuilder.h"
+#include "engine/addons/package/NameRuleChain.h"
+
+namespace gdl {
+
+namespace {
+
+std::string spelled(const VersionNumbers& version) {
+    std::string text;
+    for (const u16 number : version) {
+        if (!text.empty()) {
+            text.push_back('.');
+        }
+        text.append(std::to_string(number));
+    }
+    return text;
+}
+
+std::optional<usize> placeInTable(std::span<const std::string_view> words,
+                                  const JsonTextIterator& text) {
+    usize place = 0;
+    for (const std::string_view word : words) {
+        if (spells(text, word)) {
+            return place;
+        }
+        ++place;
+    }
+    return std::nullopt;
+}
+
+std::optional<ApiModuleRow> rowOfModule(std::span<const ApiModuleRow> modules,
+                                        const JsonTextIterator& text) {
+    for (const ApiModuleRow& row : modules) {
+        if (spells(text, row.name)) {
+            return row;
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+ManifestFieldBuilder::ManifestFieldBuilder(const CheckedBytesProxy& text,
+                                           const VersionNumbers& game,
+                                           std::span<const std::string_view> expansions,
+                                           std::span<const ApiModuleRow> modules) noexcept
+    : m_text(text), m_game(game), m_expansions(expansions), m_modules(modules) {}
+
+bool ManifestFieldBuilder::take(ManifestKey key, JsonShapeDecorator& shape,
+                                PackageManifest& manifest) const {
+    switch (key) {
+    case ManifestKey::Title: takeTitle(shape, manifest); return true;
+    case ManifestKey::Author:
+        manifest.author = readText(key, PackageLimits::kLongestAuthor, shape);
+        return true;
+    case ManifestKey::Summary:
+        manifest.summary = readText(key, PackageLimits::kLongestSummary, shape);
+        return true;
+    case ManifestKey::License:
+        manifest.license = readText(key, PackageLimits::kLongestLicense, shape);
+        return true;
+    case ManifestKey::Game: takeGame(shape, manifest); return true;
+    case ManifestKey::Expansions: takeExpansions(shape, manifest); return true;
+    case ManifestKey::Uses: takeModules(shape, manifest); return true;
+    default: return false;
+    }
+}
+
+std::optional<JsonText> ManifestFieldBuilder::readText(ManifestKey key, usize longest,
+                                                       JsonShapeDecorator& shape) const {
+    const std::optional<JsonText> text = shape.readString();
+    if (!text.has_value()) {
+        return std::nullopt;
+    }
+    const WrittenText written(m_text.slice((*text).place, (*text).length), (*text).characters);
+    if (const std::optional<AddonWord> fault = textFault(written, longest)) {
+        shape.refuse(
+            PackageRefusal{.code = AddonCode::ManifestText,
+                           .place = shape.place(),
+                           .values = {RefusalValue::ofText(ManifestKeyFlyweight::spelling(key)),
+                                      RefusalValue::ofWord(*fault)}});
+        return std::nullopt;
+    }
+    return text;
+}
+
+void ManifestFieldBuilder::takeTitle(JsonShapeDecorator& shape, PackageManifest& manifest) const {
+    if (const std::optional<JsonText> title =
+            readText(ManifestKey::Title, PackageLimits::kLongestTitle, shape)) {
+        manifest.title = *title;
+    }
+}
+
+void ManifestFieldBuilder::takeGame(JsonShapeDecorator& shape, PackageManifest& manifest) const {
+    if (!shape.beginRecord(ManifestKeyFlyweight::gameRecord())) {
+        return;
+    }
+    while (shape.nextMember().has_value()) {
+        const std::optional<PlacedVersion> lowest = readVersion(shape, kLowestGameKey);
+        if (!lowest.has_value()) {
+            return;
+        }
+        if (m_game < (*lowest).numbers) {
+            shape.refuse(PackageRefusal{.code = AddonCode::GameTooOld,
+                                        .place = (*lowest).place,
+                                        .values = {RefusalValue::ofText(spelled((*lowest).numbers)),
+                                                   RefusalValue::ofText(spelled(m_game))}});
+            return;
+        }
+        manifest.lowestGame = (*lowest).numbers;
+    }
+}
+
+void ManifestFieldBuilder::takeExpansions(JsonShapeDecorator& shape,
+                                          PackageManifest& manifest) const {
+    if (!shape.beginSet()) {
+        return;
+    }
+    while (shape.nextElement()) {
+        const std::optional<JsonText> word = shape.readString();
+        if (!word.has_value()) {
+            return;
+        }
+        const std::optional<usize> place =
+            placeInTable(m_expansions, JsonTextIterator(m_text, *word));
+        if (!place.has_value()) {
+            shape.refuse(
+                PackageRefusal{.code = AddonCode::ManifestExpansion, .place = shape.place()});
+            return;
+        }
+        if (shape.takeInOrder()) {
+            manifest.expansions.at(*place) = true;
+        }
+    }
+}
+
+void ManifestFieldBuilder::takeModules(JsonShapeDecorator& shape, PackageManifest& manifest) const {
+    if (!shape.beginSet()) {
+        return;
+    }
+    const usize opening = shape.place();
+    while (shape.nextElement()) {
+        if (manifest.moduleCount == manifest.modules.size()) {
+            shape.refuse(PackageRefusal{
+                .code = AddonCode::ManifestCount,
+                .place = opening,
+                .values = {RefusalValue::ofText(ManifestKeyFlyweight::spelling(ManifestKey::Uses)),
+                           RefusalValue::ofInteger(manifest.moduleCount + 1),
+                           RefusalValue::ofInteger(manifest.modules.size())}});
+            return;
+        }
+        const std::optional<JsonText> name = shape.readString();
+        if (!name.has_value() || !offersModule(*name, shape, manifest.api) ||
+            !shape.takeInOrder()) {
+            return;
+        }
+        manifest.modules.at(manifest.moduleCount) = *name;
+        ++manifest.moduleCount;
+    }
+}
+
+bool ManifestFieldBuilder::offersModule(const JsonText& name, JsonShapeDecorator& shape,
+                                        u16 api) const {
+    const JsonTextIterator characters(m_text, name);
+    const std::optional<ApiModuleRow> row = rowOfModule(m_modules, characters);
+    if (row.has_value() && (*row).firstLevel <= api) {
+        return true;
+    }
+    shape.refuse(PackageRefusal{
+        .code = AddonCode::ManifestModule,
+        .place = shape.place(),
+        .values = {quotedText(characters),
+                   row.has_value() ? RefusalValue::ofInteger((*row).firstLevel) : RefusalValue{}}});
+    return false;
+}
+
+} // namespace gdl

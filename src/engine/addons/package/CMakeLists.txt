@@ -6,6 +6,12 @@ add_library(engine_addon_reader STATIC
     JsonTextIterator.cpp
     JsonTokenIterator.h
     JsonTokenIterator.cpp
+    ManifestFieldBuilder.h
+    ManifestFieldBuilder.cpp
+    ManifestHeadBuilder.h
+    ManifestHeadBuilder.cpp
+    ManifestKeyFlyweight.h
+    ManifestKeyFlyweight.cpp
     NameRuleChain.h
     NameRuleChain.cpp
     NearestWordVisitor.h
@@ -21,6 +27,8 @@ add_library(engine_addon_reader STATIC
     PackageKindCatalog.h
     PackageKindCatalog.cpp
     PackageLimits.h
+    PackageManifest.h
+    PackageManifest.cpp
     PackagePartTable.h
     PackagePartTable.cpp
     PackageRefusal.h

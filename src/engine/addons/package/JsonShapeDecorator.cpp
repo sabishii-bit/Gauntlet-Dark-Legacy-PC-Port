@@ -77,12 +77,25 @@ bool JsonShapeDecorator::beginRecord(const JsonRecordShape& shape) {
     return true;
 }
 
+bool JsonShapeDecorator::nextMemberIs(std::string_view key) {
+    if (!goesOnAtAKey()) {
+        return false;
+    }
+    demand(m_levels.at(m_depth).form == Form::Record);
+    if (!m_nextKeyIsKnown) {
+        m_nextKey = m_tokens.nextKey();
+        m_nextKeyIsKnown = true;
+    }
+    return m_nextKey.has_value() && spells(JsonTextIterator(m_text, *m_nextKey), key);
+}
+
 std::optional<usize> JsonShapeDecorator::nextMember() {
-    if (!goesOn()) {
+    if (!goesOnAtAKey()) {
         return std::nullopt;
     }
     demand(m_levels.at(m_depth).form == Form::Record);
-    const std::optional<JsonText> key = m_tokens.nextKey();
+    const std::optional<JsonText> key = m_nextKeyIsKnown ? m_nextKey : m_tokens.nextKey();
+    m_nextKeyIsKnown = false;
     if (!key.has_value()) {
         closeRecord();
         return std::nullopt;
@@ -218,11 +231,19 @@ const std::optional<PackageRefusal>& JsonShapeDecorator::refusal() const noexcep
     return m_refusal.has_value() ? m_refusal : m_tokens.refusal();
 }
 
-bool JsonShapeDecorator::goesOn() const {
+bool JsonShapeDecorator::goesOnAtAKey() const {
     if (refusal().has_value()) {
         return false;
     }
     demand(!m_unordered.has_value() && !m_emptyUnanswered);
+    return true;
+}
+
+bool JsonShapeDecorator::goesOn() const {
+    if (!goesOnAtAKey()) {
+        return false;
+    }
+    demand(!m_nextKeyIsKnown);
     return true;
 }
 

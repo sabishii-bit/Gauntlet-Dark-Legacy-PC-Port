@@ -40,6 +40,7 @@ public:
     void declareLevel(u16 level) noexcept;
 
     bool beginRecord(const JsonRecordShape& shape);
+    bool nextMemberIs(std::string_view key);
     std::optional<usize> nextMember();
     bool beginMap(usize mostKeys);
     std::optional<JsonText> nextMapKey();
@@ -76,6 +77,7 @@ private:
 
     explicit JsonShapeDecorator(const CheckedBytesProxy& text);
 
+    bool goesOnAtAKey() const;
     bool goesOn() const;
     bool goesOnOutsideSets() const;
     Level& openLevel(Form form);
@@ -99,6 +101,8 @@ private:
     std::array<Level, PackageLimits::kDeepestJson + 1> m_levels{};
     usize m_depth = 0;
     std::optional<JsonText> m_unordered;
+    std::optional<JsonText> m_nextKey;
+    bool m_nextKeyIsKnown = false;
     bool m_emptyUnanswered = false;
     std::optional<PackageRefusal> m_refusal;
 };

@@ -13,6 +13,11 @@ namespace {
 
 constexpr u16 kHighestLevel = 2;
 
+constexpr std::array kApiLevels{
+    ApiLevelRow{.level = 1, .state = ApiLevelState::Provisional, .draft = 1},
+    ApiLevelRow{.level = kHighestLevel, .state = ApiLevelState::Stable, .draft = 3},
+};
+
 constexpr std::array kRoles{PartRoleRow{
     .role = PartRole::Definition, .suffix = ".json", .firstLevel = 1, .cap = 1'048'576}};
 
@@ -145,6 +150,10 @@ PackageKindCatalog SpecimenCatalogFactory::catalog() {
         }
     }
     return result;
+}
+
+std::span<const ApiLevelRow> SpecimenCatalogFactory::levels() {
+    return kApiLevels;
 }
 
 } // namespace gdl::test
