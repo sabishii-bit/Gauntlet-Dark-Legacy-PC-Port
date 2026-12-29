@@ -1,3 +1,5 @@
+#include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -9,13 +11,16 @@
 #include "engine/addons/package/AcceptedPackage.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/BuiltManifestFacade.h"
+#include "engine/addons/package/FailingAllocatorProxy.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
 #include "engine/addons/package/IntakeRequest.h"
+#include "engine/addons/package/MutationBaseFactory.h"
 #include "engine/addons/package/PackageFactsBuilder.h"
 #include "engine/addons/package/PackageIntakeFacade.h"
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageKindCatalog.h"
 #include "engine/addons/package/PackageLimits.h"
+#include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/package/RefusalVectorVisitor.h"
 #include "engine/core/Types.h"
 
@@ -47,6 +52,12 @@ constexpr usize kTypedBytes = kMostStages * kMostEntries * sizeof(StageListEntry
 struct Measurement {
     IntakeResult result;
     test::AllocationAccount account;
+};
+
+struct AnsweredPackage {
+    std::string_view title;
+    Bytes bytes;
+    std::optional<PackageRefusal> refusal;
 };
 
 std::string entryNamed(std::string_view id) {
@@ -87,12 +98,54 @@ Bytes packageWith(std::string_view definition) {
         .bytes;
 }
 
-Measurement measure(const Bytes& bytes, game::AddonKindCheckComposite& checks) {
+AnsweredPackage listRefusedAfterItsFirstStage() {
+    constexpr std::string_view kStrangeLevel = "unheard-of-game:L2";
+    const std::string definition = R"({"format":1,"levels":{"base:L1":[)" + entryNamed("one") +
+                                   R"(],")" + std::string(kStrangeLevel) + R"(":[)" +
+                                   entryNamed("two") + "]}}";
+    const usize place = definition.find(kStrangeLevel) - 1;
+    return {.title = "a second stage of an unknown game",
+            .bytes = packageWith(definition),
+            .refusal = PackageRefusal{.code = AddonCode::DefinitionField,
+                                      .stage = IntakeStage::S5,
+                                      .part = "shared/a.json",
+                                      .place = place,
+                                      .values = {RefusalValue::ofInteger(place),
+                                                 RefusalValue::ofText("unheard-of-game%3A%4C2"),
+                                                 RefusalValue::ofWord(AddonWord::LevelKey)}}};
+}
+
+AnsweredPackage listOfAnUnknownThing() {
+    constexpr std::string_view kStranger = "a-thing-that-no-palette-has";
+    const std::string definition = definitionOf(
+        "L1", R"({"id":"one","what":")" + std::string(kStranger) + R"(","point":[0,0,0]})");
+    return {.title = "a thing that the palette does not have",
+            .bytes = packageWith(definition),
+            .refusal = PackageRefusal{.code = AddonCode::DefinitionPalette,
+                                      .stage = IntakeStage::S6,
+                                      .part = "shared/a.json",
+                                      .place = definition.find(kStranger) - 1,
+                                      .values = {RefusalValue::ofText(kStranger)}}};
+}
+
+std::vector<AnsweredPackage> packagesWithStageLists() {
+    return {{.title = "every kind",
+             .bytes = test::MutationBaseFactory::everyKind().bytes,
+             .refusal = std::nullopt},
+            {.title = "two definitions",
+             .bytes = test::MutationBaseFactory::twoDefinitions().bytes,
+             .refusal = std::nullopt},
+            listRefusedAfterItsFirstStage(),
+            listOfAnUnknownThing()};
+}
+
+Measurement measure(const Bytes& bytes, game::AddonKindCheckComposite& checks,
+                    usize refusedRequest = test::AllocationLedgerObserver::kRefuseNone) {
     const PackageKindCatalog kinds = game::AddonKindCatalogFactory::create();
     const IntakeTables tables =
         BuiltManifestFacade::intakeTables(GameTablesFactory::create(checks), kinds);
     PackageMemoryAdapter source(bytes);
-    test::AllocationLedgerObserver ledger;
+    test::AllocationLedgerObserver ledger(refusedRequest);
     IntakeResult result =
         PackageIntakeFacade::read({.source = source, .depth = IntakeDepth::Full, .tables = tables});
     const test::AllocationAccount account = ledger.finish();
@@ -182,6 +235,35 @@ TEST_CASE("the lists of one package are gone when the next package is read", "[a
     torn.front() = 0;
     CHECK(read(torn).refusal.value().stage == IntakeStage::S1);
     CHECK(checks.stageLists().listOf(0) == nullptr);
+}
+
+TEST_CASE(
+    "each request for memory that fails while a stage list is read is answered as missing memory",
+    "[addons][catalog]") {
+    if (!test::FailingAllocatorProxy::mayRefuse()) {
+        SKIP("a refused request ends the program with this library's debug containers");
+    }
+    for (const AnsweredPackage& package : packagesWithStageLists()) {
+        CAPTURE(package.title);
+        game::AddonKindCheckComposite servedChecks;
+        const auto [served, account] = measure(package.bytes, servedChecks);
+        CHECK(served.refusal == package.refusal);
+        CHECK(served.accepted.has_value() != package.refusal.has_value());
+        CHECK(servedChecks.stageLists().listOf(0) != nullptr);
+        REQUIRE(account.requests > 0);
+
+        std::set<IntakeStage> stages;
+        for (usize request = 1; request <= account.requests; ++request) {
+            CAPTURE(request);
+            game::AddonKindCheckComposite checks;
+            const IntakeResult result = measure(package.bytes, checks, request).result;
+            CHECK_FALSE(result.accepted.has_value());
+            REQUIRE(result.refusal.has_value());
+            CHECK(result.refusal->code == AddonCode::IntakeMemory);
+            stages.insert(result.refusal->stage);
+        }
+        CHECK(stages.contains(IntakeStage::S5));
+    }
 }
 
 TEST_CASE("the greatest stage list is read in the memory of intake and the memory of its entries",
