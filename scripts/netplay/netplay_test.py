@@ -23,6 +23,7 @@ ROOT = devenv.ROOT
 FAST_FAIL = 0xC0000409
 ENDED_BY_ABORT = -6
 READS_PAST_THE_END = ("span", "vector", "array")
+READER_TESTS_TIME_LIMIT_SECONDS = 300
 
 
 def records(path: pathlib.Path) -> list[dict]:
@@ -85,7 +86,7 @@ def build(directory: pathlib.Path, jobs: int = 2) -> None:
                 "-DCMAKE_CXX_SCAN_FOR_MODULES=OFF",
                 f"-DVCPKG_INSTALL_OPTIONS={options}"])
     devenv.run(["cmake", "--build", str(directory), "--target", "netplaycheck", "netplaytests",
-                "nativeprobe", "hardeningprobe", "compile_commands",
+                "nativeprobe", "hardeningprobe", "addonreadertests", "compile_commands",
                 "--parallel", str(jobs)])
 
 
@@ -175,6 +176,8 @@ def main(argv=None) -> int:
             raise ValueError(f"{executable} is missing; add --build")
         checks = directory / "bin" / ("netplaytests.exe" if devenv.WINDOWS else "netplaytests")
         subprocess.run([str(checks)], cwd=ROOT, timeout=60, check=True)
+        readers = directory / "bin" / ("addonreadertests.exe" if devenv.WINDOWS else "addonreadertests")
+        subprocess.run([str(readers)], cwd=ROOT, timeout=READER_TESTS_TIME_LIMIT_SECONDS, check=True)
         logs = pathlib.Path(tempfile.mkdtemp(prefix="network-test-", dir=directory))
         print(f"Network diagnostics: {logs}", flush=True)
         verify_checked_library(

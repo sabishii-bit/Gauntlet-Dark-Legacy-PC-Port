@@ -111,6 +111,7 @@ class TransportHarnessTests(unittest.TestCase):
         self.assertIn("-DGDL_ENABLE_NETPLAY=ON", configure)
         self.assertIn("nativeprobe", run.call_args_list[1].args[0])
         self.assertIn("hardeningprobe", run.call_args_list[1].args[0])
+        self.assertIn("addonreadertests", run.call_args_list[1].args[0])
 
 
 class CheckedLibraryTests(unittest.TestCase):
@@ -175,6 +176,55 @@ class CheckedLibraryTests(unittest.TestCase):
                     mock.patch("builtins.print"):
                 self.assertEqual(netplay_test.main(["--build-dir", str(root)]), 0)
                 verify.assert_called_once_with(root / "bin" / f"hardeningprobe{suffix}", mock.ANY)
+
+
+class AddonReaderRunTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = pathlib.Path(temporary.name).resolve()
+        (self.root / "bin").mkdir()
+
+    def calls_of_a_run(self, windows=False, runs=1, reader_seconds=1, reader_code=0):
+        suffix = ".exe" if windows else ""
+        (self.root / "bin" / f"netplaycheck{suffix}").touch()
+        calls = []
+
+        def ended(command, **kwargs):
+            name = pathlib.Path(command[0]).name
+            calls.append((pathlib.Path(command[0]), command[1:], kwargs["timeout"]))
+            seconds, code = (reader_seconds, reader_code) if name.startswith("addonreadertests") else (1, 0)
+            if seconds > kwargs["timeout"]:
+                raise subprocess.TimeoutExpired(command, kwargs["timeout"])
+            if kwargs["check"] and code:
+                raise subprocess.CalledProcessError(code, command)
+            return subprocess.CompletedProcess(command, code)
+
+        with mock.patch.object(netplay_test.devenv, "WINDOWS", windows), \
+                mock.patch.object(netplay_test.subprocess, "run", side_effect=ended), \
+                mock.patch.object(netplay_test, "run"), \
+                mock.patch.object(netplay_test, "verify_log"), \
+                mock.patch.object(netplay_test, "verify_checked_library"), \
+                mock.patch("builtins.print"):
+            exit_code = netplay_test.main(["--build-dir", str(self.root), "--runs", str(runs)])
+        return exit_code, calls
+
+    def test_the_readers_run_once_and_whole_after_the_netplay_tests_whatever_the_runs(self):
+        for windows, suffix in ((True, ".exe"), (False, "")):
+            for runs in (1, 3):
+                with self.subTest(windows=windows, runs=runs):
+                    exit_code, calls = self.calls_of_a_run(windows, runs)
+                    self.assertEqual(exit_code, 0)
+                    self.assertEqual(calls, [
+                        (self.root / "bin" / f"netplaytests{suffix}", [], 60),
+                        (self.root / "bin" / f"addonreadertests{suffix}", [], 300),
+                        (self.root / "bin" / f"netplaycheck{suffix}", ["self-test"], 30)])
+
+    def test_failed_or_endless_reader_tests_fail_the_run(self):
+        self.assertEqual(self.calls_of_a_run(reader_seconds=299)[0], 0)
+        for ending in ({"reader_code": 1}, {"reader_code": -6}, {"reader_seconds": 301}):
+            with self.subTest(**ending):
+                self.assertEqual(self.calls_of_a_run(**ending)[0], 1)
 
 
 if __name__ == "__main__":
