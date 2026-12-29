@@ -56,6 +56,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/packing/FolderCorpusTests.cpp
     engine/addons/packing/HostileFolderBuilder.cpp
     engine/addons/packing/HostileFolderBuilderTests.cpp
+    engine/addons/packing/PackageImageBuilderTests.cpp
     engine/addons/packing/PartSourceRuleChainTests.cpp
     engine/addons/packing/ProjectFolderIteratorTests.cpp
     engine/io/checked/BoundedBufferFactoryTests.cpp

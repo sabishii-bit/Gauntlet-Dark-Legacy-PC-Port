@@ -14,6 +14,8 @@ add_library(engine_addons STATIC
     PackageFileAdapter.cpp
     PackageMemoryAdapter.h
     PackageMemoryAdapter.cpp
+    packing/PackageImageBuilder.h
+    packing/PackageImageBuilder.cpp
     packing/PartSourceRuleChain.h
     packing/PartSourceRuleChain.cpp
     packing/ProjectFolderIterator.h
