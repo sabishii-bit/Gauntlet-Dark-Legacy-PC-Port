@@ -66,8 +66,9 @@ std::optional<PackageRefusal> ManifestBuilder::build(const CheckedBytesProxy& te
     KindEntryChain entries(text, m_rules.kinds, m_rules.checks, m_rules.expansions, m_parts);
     takeMembers(text, shape, entries, built);
     shape.endDocument();
-    if (shape.refusal().has_value()) {
-        return inTheManifest(*shape.refusal());
+    const std::optional<PackageRefusal>& refused = shape.refusal();
+    if (refused.has_value()) {
+        return inTheManifest(*refused);
     }
     if (const std::optional<PackageRefusal> unnamed = entries.firstUnnamedPart()) {
         return inTheManifest(*unnamed);
