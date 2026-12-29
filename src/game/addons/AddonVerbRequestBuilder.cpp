@@ -1,0 +1,273 @@
+#include "game/addons/AddonVerbRequestBuilder.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "engine/core/Types.h"
+#include "engine/platform/Paths.h"
+
+#include "game/addons/AddonVerbFlyweight.h"
+#include "game/addons/AddonVerbRequest.h"
+
+namespace gdl::game {
+
+namespace {
+
+constexpr usize kPackageIdDigits = 64;
+constexpr usize kAddonIdMin = 3;
+constexpr usize kNameMax = 32;
+
+bool isLowerLetter(char c) {
+    return c >= 'a' && c <= 'z';
+}
+
+bool isDigit(char c) {
+    return c >= '0' && c <= '9';
+}
+
+bool isPackageId(std::string_view word) {
+    return word.size() == kPackageIdDigits &&
+           std::ranges::all_of(word, [](char c) { return isDigit(c) || (c >= 'a' && c <= 'f'); });
+}
+
+bool isAddonId(std::string_view word) {
+    return word.size() >= kAddonIdMin && word.size() <= kNameMax && isLowerLetter(word.front()) &&
+           std::ranges::all_of(word,
+                               [](char c) { return isLowerLetter(c) || isDigit(c) || c == '-'; });
+}
+
+bool isSettingName(std::string_view word) {
+    return !word.empty() && word.size() <= kNameMax && isLowerLetter(word.front()) &&
+           std::ranges::all_of(
+               word, [](char c) { return isLowerLetter(c) || isDigit(c) || c == '-' || c == '_'; });
+}
+
+std::optional<AddonSettingAssignment> settingAssignment(std::string_view word) {
+    const usize equals = word.find('=');
+    if (equals == std::string_view::npos || !isSettingName(word.substr(0, equals)) ||
+        equals + 1 == word.size()) {
+        return std::nullopt;
+    }
+    return AddonSettingAssignment{.name = std::string(word.substr(0, equals)),
+                                  .value = std::string(word.substr(equals + 1))};
+}
+
+std::optional<AddonCheckDepth> checkDepth(std::string_view word) {
+    if (word == "manifest") {
+        return AddonCheckDepth::Manifest;
+    }
+    if (word == "full") {
+        return AddonCheckDepth::Full;
+    }
+    return std::nullopt;
+}
+
+bool fits(AddonWordKind kind, std::string_view word) {
+    switch (kind) {
+    case AddonWordKind::PackageId: return isPackageId(word);
+    case AddonWordKind::PackageOrAddonId:
+    case AddonWordKind::OrderPlace: return isPackageId(word) || isAddonId(word);
+    case AddonWordKind::SettingName: return isSettingName(word);
+    case AddonWordKind::SettingAssignment: return settingAssignment(word).has_value();
+    case AddonWordKind::CheckDepth: return checkDepth(word).has_value();
+    case AddonWordKind::Path:
+    case AddonWordKind::SettingValue:
+    case AddonWordKind::GameValue: return !word.empty();
+    }
+    return false;
+}
+
+bool isVerb(std::string_view word) {
+    return AddonVerbFlyweight::verbNamed(word) != nullptr;
+}
+
+bool isOptionWord(std::string_view word) {
+    return word.starts_with("--") || word == "-h";
+}
+
+bool isReportOption(std::string_view word) {
+    const AddonOptionRow* option = AddonVerbFlyweight::optionNamed(word);
+    return option != nullptr && option->option == AddonOption::Report;
+}
+
+std::filesystem::path comparablePath(std::string_view word) {
+    return paths::fromUtf8(word).lexically_normal();
+}
+
+bool isNamedElsewhere(std::span<const std::string_view> words, std::string_view report) {
+    const std::filesystem::path target = comparablePath(report);
+    for (usize i = 0; i < words.size(); ++i) {
+        const bool isReportValue = i > 0 && isReportOption(words[i - 1]);
+        if (!isReportValue && comparablePath(words[i]) == target) {
+            return true;
+        }
+    }
+    return false;
+}
+
+std::optional<std::string> reportOfFaultyLine(std::span<const std::string_view> words) {
+    for (usize i = 1; i < words.size(); ++i) {
+        const std::string_view value = words[i];
+        if (isReportOption(words[i - 1]) && !value.empty() && !isVerb(value)) {
+            return isNamedElsewhere(words, value) ? std::nullopt
+                                                  : std::optional{std::string(value)};
+        }
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+std::optional<AddonVerbRequest>
+AddonVerbRequestBuilder::build(std::span<const std::string_view> words) {
+    for (usize place = 0; place < words.size(); ++place) {
+        if (const AddonVerbRow* row = AddonVerbFlyweight::verbNamed(words[place]); row != nullptr) {
+            return AddonVerbRequestBuilder(words, place, row->verb).walk();
+        }
+    }
+    return std::nullopt;
+}
+
+AddonVerbRequestBuilder::AddonVerbRequestBuilder(std::span<const std::string_view> words,
+                                                 usize verbPlace, AddonVerb verb)
+    : m_words(words), m_verbPlace(verbPlace) {
+    m_request.verb = verb;
+}
+
+AddonVerbRequest AddonVerbRequestBuilder::walk() {
+    while (m_next < m_words.size() && !m_request.fault) {
+        takeWord(m_next++);
+    }
+    const usize wanted = AddonVerbFlyweight::verb(m_request.verb).arguments.size();
+    if (!m_request.fault && m_request.arguments.size() < wanted) {
+        m_request.fault.emplace();
+    }
+    if (!m_request.fault) {
+        return m_request;
+    }
+    AddonVerbRequest faulty;
+    faulty.verb = m_request.verb;
+    faulty.report = reportOfFaultyLine(m_words);
+    faulty.fault = m_request.fault;
+    return faulty;
+}
+
+void AddonVerbRequestBuilder::takeWord(usize place) {
+    if (place == m_verbPlace) {
+        return;
+    }
+    const std::string_view word = m_words[place];
+    if (isOptionWord(word)) {
+        takeOption(word);
+    } else if (place < m_verbPlace) {
+        markFault(word);
+    } else {
+        takeArgument(word);
+    }
+}
+
+void AddonVerbRequestBuilder::takeArgument(std::string_view word) {
+    const auto kinds = AddonVerbFlyweight::verb(m_request.verb).arguments;
+    const usize taken = m_request.arguments.size();
+    if (taken == kinds.size() || !fits(kinds[taken], word)) {
+        markFault(word);
+        return;
+    }
+    if (kinds[taken] == AddonWordKind::Path) {
+        takePath(word);
+    }
+    m_request.arguments.emplace_back(word);
+}
+
+void AddonVerbRequestBuilder::takeOption(std::string_view word) {
+    const AddonOptionRow* option = AddonVerbFlyweight::optionNamed(word);
+    if (option == nullptr || option->onlyVerb.value_or(m_request.verb) != m_request.verb) {
+        markFault(word);
+        return;
+    }
+    if (!option->value) {
+        applyOption(*option, {});
+        return;
+    }
+    const std::string_view value = m_next < m_words.size() ? m_words[m_next++] : std::string_view{};
+    if (value.empty() || (isVerb(value) && option->option == AddonOption::Report)) {
+        markFault(word);
+    } else if (isVerb(value) || !fits(*option->value, value)) {
+        markFault(value);
+    } else {
+        applyOption(*option, value);
+    }
+}
+
+void AddonVerbRequestBuilder::applyOption(const AddonOptionRow& option, std::string_view value) {
+    switch (option.option) {
+    case AddonOption::Report: applyReport(option, value); break;
+    case AddonOption::Depth: applyDepth(option, value); break;
+    case AddonOption::Setting: applySetting(value); break;
+    case AddonOption::Game: applyGameOption(option, value); break;
+    }
+}
+
+void AddonVerbRequestBuilder::applyReport(const AddonOptionRow& option, std::string_view value) {
+    if (m_request.report) {
+        markFault(option.name);
+        return;
+    }
+    if (std::ranges::contains(m_paths, comparablePath(value))) {
+        markFault(value);
+        return;
+    }
+    m_request.report = value;
+}
+
+void AddonVerbRequestBuilder::applyDepth(const AddonOptionRow& option, std::string_view value) {
+    if (m_request.depthGiven) {
+        markFault(option.name);
+        return;
+    }
+    m_request.depth = checkDepth(value).value_or(AddonCheckDepth::Full);
+    m_request.depthGiven = true;
+}
+
+void AddonVerbRequestBuilder::applySetting(std::string_view value) {
+    auto setting = settingAssignment(value);
+    if (!setting ||
+        std::ranges::contains(m_request.settings, setting->name, &AddonSettingAssignment::name)) {
+        markFault(value);
+        return;
+    }
+    m_request.settings.push_back(std::move(*setting));
+}
+
+void AddonVerbRequestBuilder::applyGameOption(const AddonOptionRow& option,
+                                              std::string_view value) {
+    m_request.gameWords.emplace_back(option.name);
+    if (!option.value) {
+        return;
+    }
+    if (*option.value == AddonWordKind::Path) {
+        takePath(value);
+    }
+    m_request.gameWords.emplace_back(value);
+}
+
+void AddonVerbRequestBuilder::takePath(std::string_view word) {
+    m_paths.push_back(comparablePath(word));
+    if (m_request.report && comparablePath(*m_request.report) == m_paths.back()) {
+        markFault(word);
+    }
+}
+
+void AddonVerbRequestBuilder::markFault(std::string_view word) {
+    m_request.fault.emplace();
+    if (!word.empty()) {
+        m_request.fault->argument = word;
+    }
+}
+
+} // namespace gdl::game
