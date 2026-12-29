@@ -189,6 +189,21 @@ TEST_CASE("text files read back as strings", "[io][file]") {
     REQUIRE_THROWS_AS(readTextFile(dir / "missing.txt"), FileError);
 }
 
+TEST_CASE("writing nothing leaves an empty file in the place of the old one", "[io][file]") {
+    const auto dir = test::scratchDirectory("file-empty");
+    const auto path = dir / "note.txt";
+    writeTextFile(path, "old");
+    writeTextFile(path, "");
+    CHECK(std::filesystem::file_size(path) == 0);
+    writeTextFile(path, "old");
+    writeFile(path, {});
+    CHECK(std::filesystem::file_size(path) == 0);
+    writeTextFile(path, "old");
+    replaceTextFile(path, "");
+    CHECK(std::filesystem::file_size(path) == 0);
+    CHECK(entriesIn(dir) == 1);
+}
+
 TEST_CASE("files under a name beyond the system code page read, write and report",
           "[io][file][unicode]") {
     const auto dir = test::scratchDirectory("file-unicode") /

@@ -557,8 +557,8 @@ TEST_CASE("a question about a shape out of its turn is a fault of the asker", "[
 }
 
 TEST_CASE("a set holds strings, each of which is taken in order", "[addons][package]") {
-    constexpr std::array kSetRow{JsonKeyRow{.key = "s"}};
-    const auto inSet = [&](std::string_view text) {
+    static constexpr std::array kSetRow{JsonKeyRow{.key = "s"}};
+    const auto inSet = [](std::string_view text) {
         ShapedText document(text);
         document.shape().beginRecord(JsonRecordShape{.rows = kSetRow});
         document.shape().nextMember();

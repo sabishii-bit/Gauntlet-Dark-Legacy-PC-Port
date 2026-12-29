@@ -3,7 +3,6 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
-#include <cstring>
 #include <format>
 #include <system_error>
 
@@ -36,7 +35,8 @@ struct WriteOutcome {
 };
 
 WriteOutcome writeAndClose(std::FILE* file, std::span<const u8> bytes) {
-    const bool written = std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
+    const bool written =
+        bytes.empty() || std::fwrite(bytes.data(), 1, bytes.size(), file) == bytes.size();
     const s32 writeError = written ? 0 : errno;
     const bool closed = std::fclose(file) == 0;
     const s32 closeError = closed ? 0 : errno;
@@ -58,9 +58,7 @@ void writeFile(const std::filesystem::path& path, std::span<const u8> bytes) {
 }
 
 void writeTextFile(const std::filesystem::path& path, std::string_view text) {
-    std::vector<u8> bytes(text.size());
-    std::memcpy(bytes.data(), text.data(), text.size());
-    writeFile(path, bytes);
+    writeFile(path, std::vector<u8>(text.begin(), text.end()));
 }
 
 void replaceFile(const std::filesystem::path& path, std::span<const u8> bytes) {
