@@ -13,6 +13,7 @@
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageKindCatalog.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/ToldRefusalAdapter.h"
 #include "engine/core/Types.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
 
@@ -32,6 +33,7 @@ using game::StageListEntry;
 namespace {
 
 using test::BuiltManifestFacade;
+using test::ToldRefusalAdapter;
 using Refusal = std::optional<PackageRefusal>;
 
 constexpr std::string_view kManifest =
@@ -81,22 +83,39 @@ std::string definitionOf(std::string_view stages) {
     return std::string(kBegin) + std::string(stages) + "}}";
 }
 
-Reading readDefinition(std::string_view definition) {
-    const PackageKindCatalog catalog = game::AddonKindCatalogFactory::create();
-    const PackageManifest manifest =
+PackageManifest manifestOfThePalette() {
+    PackageManifest manifest =
         BuiltManifestFacade::read(kManifest, test::GameTablesFactory::create()).manifest;
     REQUIRE(manifest.paletteCount == 7);
+    return manifest;
+}
+
+DefinitionRuleSet rulesOf(const PackageKindCatalog& catalog) {
     const PackageKind& kind = catalog.kind(catalog.indexOfName("stage-list").value());
+    return DefinitionRuleSet{.kind = kind,
+                             .fields = kind.fields,
+                             .partField = 0,
+                             .level = 1,
+                             .sources = {.expansions = game::KnownWordFlyweight::kExpansions},
+                             .partName = kPartName};
+}
+
+Reading readDefinition(std::string_view definition) {
+    const PackageKindCatalog catalog = game::AddonKindCatalogFactory::create();
     const std::vector<u8> bytes(definition.begin(), definition.end());
-    StageListBuilder builder(kProvidedEntry, manifest);
-    const DefinitionRuleSet rules{.kind = kind,
-                                  .fields = kind.fields,
-                                  .partField = 0,
-                                  .level = 1,
-                                  .sources = {.expansions = game::KnownWordFlyweight::kExpansions},
-                                  .partName = kPartName};
-    Refusal refusal = DefinitionDirector(CheckedBytesProxy(bytes), rules, builder).construct();
+    StageListBuilder builder(kProvidedEntry, manifestOfThePalette());
+    Refusal refusal =
+        DefinitionDirector(CheckedBytesProxy(bytes), rulesOf(catalog), builder).construct();
     return Reading{.list = builder.list(), .refusal = std::move(refusal)};
+}
+
+std::vector<PackageRefusal> refusalsOfAnAuthor(std::string_view definition) {
+    const PackageKindCatalog catalog = game::AddonKindCatalogFactory::create();
+    const std::vector<u8> bytes(definition.begin(), definition.end());
+    StageListBuilder builder(kProvidedEntry, manifestOfThePalette());
+    return DefinitionDirector::overSourceText(CheckedBytesProxy(bytes), rulesOf(catalog), builder)
+        .constructAll()
+        .refusals;
 }
 
 Reading readEntries(std::string_view entries) {
@@ -376,6 +395,39 @@ TEST_CASE("a stage list cannot place the black Death, by an enemy or by a genera
         CHECK(readOne({.what = what, .afterWhat = R"(,"tier":3)"}).tier == 3);
         checkFault({.what = what, .afterWhat = R"(,"tier":2)"}, "tier", "2", AddonWord::DeathTier);
     }
+}
+
+TEST_CASE("the wrong tier of a thing is told before a fault of a later field",
+          "[addons][catalog]") {
+    checkFault({.what = "meal", .afterWhat = R"(,"tier":1,"count":2)", .point = "[70000,0,0]"},
+               "tier", "1", AddonWord::TierForKind);
+    checkFault({.what = "pit", .afterWhat = R"(,"count":2)", .point = "[70000,0,0]"}, "count", "2",
+               AddonWord::CountForKind);
+}
+
+TEST_CASE("an author is told every fault of an entry at once, whatever the order of its keys",
+          "[addons][catalog]") {
+    const std::string text = definitionOf(
+        stageOf("base:G1", R"({"point":[70000,0,0],"count":5,"tier":1,"what":"meal","id":"a"},)"
+                           R"({"tier":3,"count":4,"odd":7,"id":"b","what":"rock","point":[0,0,0]},)"
+                           R"({"count":21,"tier":2,"what":"reaper","id":"a","point":[0,0,0]})"));
+    const auto fault = [&text](std::string_view member, std::string_view key, AddonWord reason) {
+        CAPTURE(member);
+        REQUIRE(text.find(member) != std::string::npos);
+        return fieldFault(text.find(member) + key.size() + 3, key, reason);
+    };
+    const usize odd = text.find(R"("odd")");
+    CHECK(ToldRefusalAdapter::told(refusalsOfAnAuthor(text)) ==
+          ToldRefusalAdapter::told(
+              std::vector{fault(R"("tier":1)", "tier", AddonWord::TierForKind),
+                          fault(R"("count":5)", "count", AddonWord::CountForKind),
+                          fault(R"("point":[7)", "point", AddonWord::PointRange),
+                          fieldFault(odd, "odd", AddonWord::UnknownKey),
+                          fault(R"("tier":3)", "tier", AddonWord::TierForKind),
+                          fault(R"("count":4)", "count", AddonWord::CountForKind),
+                          fault(R"("id":"a","point")", "id", AddonWord::DuplicateId),
+                          fault(R"("tier":2)", "tier", AddonWord::DeathTier),
+                          fault(R"("count":21)", "count", AddonWord::Range)}));
 }
 
 TEST_CASE("a name that the palette does not have is not judged by its kind", "[addons][catalog]") {

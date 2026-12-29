@@ -103,15 +103,14 @@ private:
         StageListEntry entry;
         std::optional<usize> thing = std::nullopt;
         bool hasLimit = false;
-        bool hasTier = false;
-        bool hasCount = false;
     };
 
     std::vector<StageListEntry>& entries();
     void takePlayers(usize field, u8 number);
     void resolve(std::string_view name);
     std::optional<DefinitionFault> closeEntry();
-    std::optional<DefinitionFault> faultOfTheThing() const;
+    std::optional<DefinitionFault> faultOfTier() const;
+    std::optional<DefinitionFault> faultOfCount() const;
 
     std::vector<PlaceableThing> m_palette;
     StageList m_list;

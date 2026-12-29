@@ -126,10 +126,6 @@ static_assert(isKeyOf(EntryField::Id, "id") && isKeyOf(EntryField::After, "after
               isKeyOf(EntryField::Tier, "tier") && isKeyOf(EntryField::Count, "count") &&
               isKeyOf(EntryField::Point, "point") && isKeyOf(EntryField::Yaw, "yaw"));
 
-DefinitionFault faultAt(EntryField field, AddonWord reason) {
-    return DefinitionFault{.reason = reason, .field = static_cast<usize>(field)};
-}
-
 } // namespace
 
 static_assert(std::is_nothrow_move_constructible_v<StageListBuilder>);
@@ -187,14 +183,8 @@ std::optional<DefinitionFault> StageListBuilder::takeNumber(const DefinitionMemb
         entry.limit = static_cast<u16>(number);
         m_open.hasLimit = true;
         break;
-    case EntryField::Tier:
-        entry.tier = static_cast<u8>(number);
-        m_open.hasTier = true;
-        break;
-    case EntryField::Count:
-        entry.count = static_cast<u8>(number);
-        m_open.hasCount = true;
-        break;
+    case EntryField::Tier: entry.tier = static_cast<u8>(number); return faultOfTier();
+    case EntryField::Count: entry.count = static_cast<u8>(number); return faultOfCount();
     case EntryField::Yaw: entry.yaw = static_cast<s32>(number); break;
     default: break;
     }
@@ -270,26 +260,29 @@ void StageListBuilder::resolve(std::string_view name) {
 std::optional<DefinitionFault> StageListBuilder::closeEntry() {
     entries().push_back(m_open.entry);
     if (m_open.entry.every.has_value() && !m_open.hasLimit) {
-        return faultAt(EntryField::Every, AddonWord::EveryWithoutLimit);
+        return DefinitionFault{.reason = AddonWord::EveryWithoutLimit,
+                               .field = static_cast<usize>(EntryField::Every)};
     }
-    return faultOfTheThing();
+    return std::nullopt;
 }
 
-std::optional<DefinitionFault> StageListBuilder::faultOfTheThing() const {
+std::optional<DefinitionFault> StageListBuilder::faultOfTier() const {
     if (!m_open.thing.has_value()) {
         return std::nullopt;
     }
     const PlaceableThing& thing = m_palette.at(*m_open.thing);
-    const bool isEnemy = thing.kind == GamePaletteKind::Enemy;
-    const bool hasTiers = isEnemy || thing.kind == GamePaletteKind::Generator;
-    if (m_open.hasTier && !hasTiers) {
-        return faultAt(EntryField::Tier, AddonWord::TierForKind);
+    if (thing.kind != GamePaletteKind::Enemy && thing.kind != GamePaletteKind::Generator) {
+        return DefinitionFault{.reason = AddonWord::TierForKind};
     }
     if (thing.isDeath && m_open.entry.tier == kBlackDeathTier) {
-        return faultAt(EntryField::Tier, AddonWord::DeathTier);
+        return DefinitionFault{.reason = AddonWord::DeathTier};
     }
-    if (m_open.hasCount && !isEnemy) {
-        return faultAt(EntryField::Count, AddonWord::CountForKind);
+    return std::nullopt;
+}
+
+std::optional<DefinitionFault> StageListBuilder::faultOfCount() const {
+    if (m_open.thing.has_value() && m_palette.at(*m_open.thing).kind != GamePaletteKind::Enemy) {
+        return DefinitionFault{.reason = AddonWord::CountForKind};
     }
     return std::nullopt;
 }
