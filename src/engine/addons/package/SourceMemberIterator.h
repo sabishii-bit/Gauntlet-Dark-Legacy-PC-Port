@@ -64,6 +64,7 @@ private:
     void keepSmallest(const CheckedBytesProxy& text, const SourceMember& member, usize most);
     void settleLast(const CheckedBytesProxy& text);
     bool holdsText(const CheckedBytesProxy& text, const JsonText& sought) const;
+    usize placeOf(const CheckedBytesProxy& text, const SourceMember& member, usize end) const;
     void numberInOrder();
 
     std::vector<SourceMember> m_members;

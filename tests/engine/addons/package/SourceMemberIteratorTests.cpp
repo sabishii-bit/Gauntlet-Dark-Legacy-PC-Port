@@ -51,6 +51,24 @@ private:
     JsonTokenIterator m_tokens;
 };
 
+std::string mapOf(std::string_view keys) {
+    std::string text = "{";
+    for (const char key : keys) {
+        text += text.size() == 1 ? "\"" : ",\"";
+        text += key;
+        text += "\":1";
+    }
+    return text + "}";
+}
+
+std::string keysOf(const OpenedText& document, SourceMemberIterator& members) {
+    std::string keys;
+    while (const std::optional<SourceMember> member = members.next()) {
+        keys += document.characters(member->text);
+    }
+    return keys;
+}
+
 } // namespace
 
 TEST_CASE("the members of a record come in the order of its rows, the first of each",
@@ -88,6 +106,48 @@ TEST_CASE("a map keeps its smallest keys and one more than it may hold", "[addon
     CHECK(members.leavesSomeOut());
     document.tokens().returnTo(members.closing());
     CHECK(document.tokens().endDocument());
+}
+
+TEST_CASE("a full map still tells a repeat of its first, a middle and its last key",
+          "[addons][package]") {
+    OpenedText document(mapOf("cebdaebdac"));
+    document.tokens().beginObject();
+    SourceMemberIterator members =
+        SourceMemberIterator::overMap(document.text(), document.tokens(), 4);
+    CHECK(keysOf(document, members) == "abcde");
+    CHECK_FALSE(members.leavesSomeOut());
+    std::string repeated;
+    for (const SourceMember& repeat : members.repeats()) {
+        repeated += document.characters(repeat.text);
+    }
+    CHECK(repeated == "ebdac");
+}
+
+TEST_CASE("a key behind the last of a full map is left out and is no repeat", "[addons][package]") {
+    OpenedText document(mapOf("bacdd"));
+    document.tokens().beginObject();
+    SourceMemberIterator members =
+        SourceMemberIterator::overMap(document.text(), document.tokens(), 2);
+    CHECK(keysOf(document, members) == "abc");
+    CHECK(members.leavesSomeOut());
+    CHECK(members.repeats().empty());
+    document.tokens().returnTo(members.closing());
+    CHECK(document.tokens().endDocument());
+}
+
+TEST_CASE("a map keeps the same smallest keys in whatever order they are written",
+          "[addons][package]") {
+    for (const std::string_view keys :
+         {"abcdefghijklmnopq", "qponmlkjihgfedcba", "ahovelsbipwfmtcjqdkrgn"}) {
+        CAPTURE(keys);
+        OpenedText document(mapOf(keys));
+        document.tokens().beginObject();
+        SourceMemberIterator members =
+            SourceMemberIterator::overMap(document.text(), document.tokens(), 7);
+        CHECK(keysOf(document, members) == "abcdefgh");
+        CHECK(members.leavesSomeOut());
+        CHECK(members.repeats().empty());
+    }
 }
 
 TEST_CASE("the elements of a set come sorted, and what is no string comes last",

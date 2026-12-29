@@ -63,7 +63,10 @@ SourceMemberIterator SourceMemberIterator::overMap(const CheckedBytesProxy& text
     SourceMemberIterator members;
     while (const std::optional<JsonText> key = tokens.nextKey()) {
         const SourceMember member{.text = key, .value = tokens.bookmark()};
-        if (!members.holdsText(text, *key)) {
+        if (members.m_members.size() > mostKeys &&
+            standsBefore(text, members.m_members.at(mostKeys), member)) {
+            members.m_leavesSomeOut = true;
+        } else if (!members.holdsText(text, *key)) {
             members.keepSmallest(text, member, mostKeys + 1);
         } else if (members.m_repeats.size() <= mostKeys) {
             members.m_repeats.push_back(member);
@@ -135,23 +138,36 @@ void SourceMemberIterator::keepSmallest(const CheckedBytesProxy& text, const Sou
 }
 
 void SourceMemberIterator::settleLast(const CheckedBytesProxy& text) {
-    for (usize at = m_members.size() - 1; at > 0; --at) {
-        SourceMember& moved = m_members.at(at);
-        SourceMember& before = m_members.at(at - 1);
-        if (!standsBefore(text, moved, before)) {
-            return;
-        }
-        std::swap(moved, before);
+    const usize last = m_members.size() - 1;
+    const usize place = placeOf(text, m_members.at(last), last);
+    for (usize at = last; at > place; --at) {
+        std::swap(m_members.at(at), m_members.at(at - 1));
     }
 }
 
 bool SourceMemberIterator::holdsText(const CheckedBytesProxy& text, const JsonText& sought) const {
-    bool holds = false;
-    for (const SourceMember& member : m_members) {
-        holds = holds || (member.text.has_value() && isSame(JsonTextIterator(text, *member.text),
-                                                            JsonTextIterator(text, sought)));
+    const usize place = placeOf(text, SourceMember{.text = sought}, m_members.size());
+    if (place == 0) {
+        return false;
     }
-    return holds;
+    const std::optional<JsonText>& nearest = m_members.at(place - 1).text;
+    return nearest.has_value() &&
+           isSame(JsonTextIterator(text, *nearest), JsonTextIterator(text, sought));
+}
+
+usize SourceMemberIterator::placeOf(const CheckedBytesProxy& text, const SourceMember& member,
+                                    usize end) const {
+    usize low = 0;
+    usize high = end;
+    while (low < high) {
+        const usize middle = low + ((high - low) / 2);
+        if (standsBefore(text, member, m_members.at(middle))) {
+            high = middle;
+        } else {
+            low = middle + 1;
+        }
+    }
+    return low;
 }
 
 void SourceMemberIterator::numberInOrder() {
