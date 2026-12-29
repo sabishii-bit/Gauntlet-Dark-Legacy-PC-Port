@@ -16,11 +16,14 @@
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/packing/HostileFolderBuilder.h"
 #include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 
+#include "FolderRecipeFactory.h"
 #include "RecordedVerbRun.h"
 #include "TestSupport.h"
+#include "game/addons/AddonCheckCommand.h"
 #include "game/addons/AddonVerbCommand.h"
 #include "game/addons/AddonVerbFacade.h"
 #include "game/addons/AddonVerbFlyweight.h"
@@ -388,6 +391,30 @@ TEST_CASE("a report that the verb itself refuses is not written", "[game][addons
     CHECK(recorded.answer->exitCode == 2);
     CHECK(recorded.output.starts_with("-:0:0 note check.usage argument="));
     CHECK_FALSE(std::filesystem::exists(paths::fromUtf8(report)));
+}
+
+TEST_CASE("no line and no failed start writes a report over a source of the folder",
+          "[game][addons][verbs]") {
+    test::HostileFolderBuilder folder("addon-verb-sources");
+    test::FolderRecipeFactory::create("evening-walk-folder", folder);
+    const std::string walk = paths::genericUtf8(folder.path());
+    const std::string source = walk + "/addon.json";
+    const std::string manifest = readTextFile(folder.path() / "addon.json");
+    REQUIRE_FALSE(manifest.empty());
+    AddonCheckCommand check("1.2.0-beta");
+    for (const Words& options :
+         {Words{}, Words{"--depth", "full"}, Words{"--dept", "full"}, Words{"--help"}}) {
+        for (const ProgramStart start : {ProgramStart::Sound, ProgramStart::Failed}) {
+            CAPTURE(options, start == ProgramStart::Sound);
+            Words words{"--addon-check", walk};
+            words.insert(words.end(), options.begin(), options.end());
+            words.insert(words.end(), {"--report", source});
+            const auto recorded = recordVerbRun(words, {{AddonVerb::Check, check}}, start);
+            REQUIRE(recorded.answer.has_value());
+            CHECK(recorded.answer->exitCode == (start == ProgramStart::Sound ? 2 : 3));
+            CHECK(readTextFile(folder.path() / "addon.json") == manifest);
+        }
+    }
 }
 
 TEST_CASE("the verb is asked only about a sound command line of a sound program",

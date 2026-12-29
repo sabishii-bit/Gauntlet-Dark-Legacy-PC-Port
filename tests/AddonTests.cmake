@@ -13,6 +13,7 @@ set(GDL_ADDON_TESTS
     game/addons/FolderRecipeFactory.cpp
     game/addons/FolderRecipeFactoryTests.cpp
     game/addons/SampleTextFlyweight.cpp
+    game/addons/SourceOverwriteRuleChainTests.cpp
     game/addons/VerbReportBuilderTests.cpp
     game/addons/VerbReportGoldenTests.cpp
     game/scenes/StepFixture.cpp

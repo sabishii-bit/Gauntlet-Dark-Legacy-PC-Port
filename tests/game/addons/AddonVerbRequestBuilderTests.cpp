@@ -10,8 +10,10 @@
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/NameRuleChain.h"
 #include "engine/addons/package/PackageLimits.h"
+#include "engine/addons/packing/HostileFolderBuilder.h"
 #include "engine/core/Types.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
+#include "engine/platform/Paths.h"
 
 #include "game/addons/AddonVerbFlyweight.h"
 #include "game/addons/AddonVerbRequest.h"
@@ -302,6 +304,52 @@ TEST_CASE("a report never takes the place of a file that the line names", "[game
     }
     CHECK(soundRequestOf({"--addon-set", kPackage, "crowd", "three", "--report", "three"}).report ==
           "three");
+}
+
+TEST_CASE("a report that would replace a source of a named folder is the fault of the line",
+          "[game][addons][verbs]") {
+    test::HostileFolderBuilder folder("addon-verb-request");
+    folder.file("addon.json");
+    const std::string walk = paths::genericUtf8(folder.path());
+    const std::string source = walk + "/addon.json";
+    for (const Words& words : std::initializer_list<Words>{
+             {"--addon-check", walk, "--report", source},
+             {"--addon-check", walk, "--depth", "full", "--report", source},
+             {"--report", source, "--addon-check", walk},
+             {"--addon-pack", walk, "walk.gwad", "--report", source},
+             {"--addon-run", walk, "--report", source, "--title"}}) {
+        checkFault(words, source);
+        CHECK_FALSE(requestOf(words).report.has_value());
+    }
+    const std::string beside = walk + "/report.json";
+    CHECK(soundRequestOf({"--addon-check", walk, "--report", beside}).report == beside);
+    CHECK(soundRequestOf({"--report", beside, "--addon-check", walk}).report == beside);
+}
+
+TEST_CASE("a faulty line gives no report that would replace a source of a folder it names",
+          "[game][addons][verbs]") {
+    test::HostileFolderBuilder folder("addon-verb-request");
+    folder.file("addon.json");
+    const std::string walk = paths::genericUtf8(folder.path());
+    const std::string source = walk + "/shared/stages.json";
+    const std::string beside = walk + "/report.json";
+    struct Faulty {
+        Words words;
+        std::string_view argument;
+    };
+    const std::vector<Faulty> lines{{{"--addon-check", walk, "--dept", "full"}, "--dept"},
+                                    {{"--addon-check", walk, "--help"}, "--help"},
+                                    {{"--addon-check", walk, "again"}, "again"},
+                                    {{"--addon-check", "--help", walk}, "--help"}};
+    for (const Faulty& line : lines) {
+        for (const std::string& report : {source, beside}) {
+            CAPTURE(report);
+            Words words = line.words;
+            words.insert(words.end(), {"--report", report});
+            checkFault(words, std::string(line.argument));
+            CHECK(requestOf(words).report.has_value() == (report == beside));
+        }
+    }
 }
 
 TEST_CASE("a check goes to the full depth unless the line names another", "[game][addons][verbs]") {

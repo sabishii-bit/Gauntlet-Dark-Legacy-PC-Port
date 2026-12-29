@@ -180,25 +180,6 @@ TEST_CASE("the depth of the check is a fault of the usage for a folder alone",
     CHECK_FALSE(refusedArgument(folder.path() / "not-there", {"--depth", "full"}));
 }
 
-TEST_CASE("a report may not take the place of a source of the folder", "[game][addons][verbs]") {
-    test::HostileFolderBuilder folder("addon-check-folder");
-    test::FolderRecipeFactory::create("evening-walk-folder", folder);
-    const std::filesystem::path file = fileOf("evening-walk-package");
-    for (const std::string_view inside : {"addon.json", "shared/stages.json", "shared/report.json",
-                                          "local/report.json", "shared/../addon.json"}) {
-        CAPTURE(inside);
-        const std::string report = paths::genericUtf8(folder.path()) + "/" + std::string(inside);
-        CHECK(refusedArgument(folder.path(), {"--report", report}) == report);
-        CHECK_FALSE(refusedArgument(file, {"--report", report}));
-    }
-    for (const std::string_view elsewhere :
-         {"report.json", "../report.json", "shared/../report.json", "../shared/report.json"}) {
-        CAPTURE(elsewhere);
-        const std::string report = paths::genericUtf8(folder.path()) + "/" + std::string(elsewhere);
-        CHECK_FALSE(refusedArgument(folder.path(), {"--report", report}));
-    }
-}
-
 TEST_CASE("only the full depth looks into the definitions", "[game][addons][verbs]") {
     const auto path = fileOf("definition-with-format-2");
     const auto first = checked(path, AddonCheckDepth::Manifest);

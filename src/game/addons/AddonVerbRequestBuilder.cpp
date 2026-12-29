@@ -14,6 +14,7 @@
 
 #include "game/addons/AddonVerbFlyweight.h"
 #include "game/addons/AddonVerbRequest.h"
+#include "game/addons/SourceOverwriteRuleChain.h"
 
 namespace gdl::game {
 
@@ -102,9 +103,12 @@ std::filesystem::path comparablePath(std::string_view word) {
 
 bool isNamedElsewhere(std::span<const std::string_view> words, std::string_view report) {
     const std::filesystem::path target = comparablePath(report);
+    const std::filesystem::path output = paths::fromUtf8(report);
     for (usize i = 0; i < words.size(); ++i) {
         const bool isReportValue = i > 0 && isReportOption(words[i - 1]);
-        if (!isReportValue && comparablePath(words[i]) == target) {
+        if (!isReportValue &&
+            (comparablePath(words[i]) == target ||
+             SourceOverwriteRuleChain::refuses(paths::fromUtf8(words[i]), output))) {
             return true;
         }
     }
@@ -219,7 +223,11 @@ void AddonVerbRequestBuilder::applyReport(const AddonOptionRow& option, std::str
         markFault(option.name);
         return;
     }
-    if (std::ranges::contains(m_paths, comparablePath(value))) {
+    const std::filesystem::path output = paths::fromUtf8(value);
+    if (std::ranges::contains(m_paths, comparablePath(value)) ||
+        std::ranges::any_of(m_paths, [&output](const std::filesystem::path& named) {
+            return SourceOverwriteRuleChain::refuses(named, output);
+        })) {
         markFault(value);
         return;
     }
@@ -259,8 +267,14 @@ void AddonVerbRequestBuilder::applyGameOption(const AddonOptionRow& option,
 
 void AddonVerbRequestBuilder::takePath(std::string_view word) {
     m_paths.push_back(comparablePath(word));
-    if (m_request.report && comparablePath(*m_request.report) == m_paths.back()) {
+    if (!m_request.report) {
+        return;
+    }
+    if (comparablePath(*m_request.report) == m_paths.back()) {
         markFault(word);
+    } else if (SourceOverwriteRuleChain::refuses(paths::fromUtf8(word),
+                                                 paths::fromUtf8(*m_request.report))) {
+        markFault(*m_request.report);
     }
 }
 

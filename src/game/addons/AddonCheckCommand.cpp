@@ -1,7 +1,6 @@
 #include "game/addons/AddonCheckCommand.h"
 
 #include <algorithm>
-#include <array>
 #include <charconv>
 #include <filesystem>
 #include <optional>
@@ -27,7 +26,6 @@
 #include "engine/addons/package/PackageManifest.h"
 #include "engine/addons/packing/FolderCheckFacade.h"
 #include "engine/addons/packing/FolderPackFacade.h"
-#include "engine/addons/packing/ProjectFolderIterator.h"
 #include "engine/core/Types.h"
 #include "engine/platform/Paths.h"
 
@@ -44,7 +42,6 @@ namespace {
 
 constexpr char kVersionSeparator = '.';
 constexpr std::string_view kMarksAfterTheNumbers = "-+";
-constexpr std::array<std::string_view, 2> kSourceFolders{"local", "shared"};
 
 VersionNumbers versionNumbersOf(std::string_view version) {
     std::string_view rest = version.substr(0, version.find_first_of(kMarksAfterTheNumbers));
@@ -128,15 +125,6 @@ bool isFolder(const std::filesystem::path& path) {
     return std::filesystem::is_directory(path, unknown);
 }
 
-bool isAmongTheSources(const std::filesystem::path& folder, const std::filesystem::path& file) {
-    std::error_code unknown;
-    const std::filesystem::path home = std::filesystem::weakly_canonical(folder, unknown);
-    const std::filesystem::path place = std::filesystem::weakly_canonical(file, unknown);
-    const std::filesystem::path inside = place.lexically_relative(home);
-    return inside == kProjectManifestName ||
-           (!inside.empty() && std::ranges::contains(kSourceFolders, *inside.begin()));
-}
-
 std::string_view depthOption() {
     return std::ranges::find(AddonVerbFlyweight::options(), AddonOption::Depth,
                              &AddonOptionRow::option)
@@ -154,15 +142,8 @@ AddonCheckCommand::AddonCheckCommand(std::string gameVersion, PackageIntake inta
 
 std::optional<AddonUsageFault>
 AddonCheckCommand::usageFault(const AddonVerbRequest& request) const {
-    const std::filesystem::path path = paths::fromUtf8(request.arguments.at(0));
-    if (!isFolder(path)) {
-        return std::nullopt;
-    }
-    if (request.depthGiven) {
+    if (request.depthGiven && isFolder(paths::fromUtf8(request.arguments.at(0)))) {
         return AddonUsageFault{.argument = std::string(depthOption())};
-    }
-    if (request.report && isAmongTheSources(path, paths::fromUtf8(*request.report))) {
-        return AddonUsageFault{.argument = request.report};
     }
     return std::nullopt;
 }
