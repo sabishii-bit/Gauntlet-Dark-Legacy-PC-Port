@@ -120,7 +120,7 @@ PartSource PartSourceRuleChain::sourceOf(const NamedPart& part) const {
     return {.finding = Finding{.path = manifest,
                                .place = part.place,
                                .code = AddonCode::ManifestPartMissing,
-                               .values = {quotedValue(part.entry), quotedValue(part.name)}}};
+                               .values = {quotedValue(part.entry), pathValue(part.name)}}};
 }
 
 std::vector<Finding>

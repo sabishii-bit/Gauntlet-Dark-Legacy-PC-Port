@@ -78,6 +78,8 @@ NamedText changedPart(std::string_view name, std::string_view text,
 
 constexpr Change kBadReference{kManifestName, "#GRU", "#gru"};
 constexpr Change kBadId{kManifestName, R"("agreed")", R"("Agreed")"};
+constexpr Change kLongPartName{kManifestName, "shared/a.json",
+                               "shared/a-name-of-more-than-32-characters.json"};
 constexpr Change kLaterFirst{kFirstName, R"("format":1)", R"("format":2)"};
 constexpr Change kLaterSecond{kSecondName, R"("format":1)", R"("format":2)"};
 constexpr Change kBadEntry{kSecondName, R"("id":"a")", R"("id":"A")"};
@@ -96,6 +98,7 @@ std::vector<AgreementCase> faultsOfTheManifest() {
          AddonCode::SettingBounds,
          {{kManifestName, R"("default":2)", R"("default":9)"}}},
         {"missing part", AddonCode::ManifestPartMissing, {}, false},
+        {"missing part with a long name", AddonCode::ManifestPartMissing, {kLongPartName}, false},
         {"missing part and palette", AddonCode::ManifestPartMissing, {kBadReference}, false},
         {"missing part and id", AddonCode::ManifestId, {kBadId}, false},
         {"palette and definition", AddonCode::PaletteRef, {kBadReference, kLaterFirst}},

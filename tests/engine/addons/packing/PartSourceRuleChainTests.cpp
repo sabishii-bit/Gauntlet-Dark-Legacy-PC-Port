@@ -93,8 +93,8 @@ TEST_CASE("a part whose file differs in letter case names the file as it stands 
 TEST_CASE("only the 26 letters differ in case", "[addons][packing][parts]") {
     const ProjectFolderListing listing = holding({"shared/a@.json", "shared/a[.json"});
     const PartSourceRuleChain sources(listing, "walk");
-    CHECK(sources.sourceOf(named("shared/a`.json")).finding == missing("shared/a%60.json"));
-    CHECK(sources.sourceOf(named("shared/a{.json")).finding == missing("shared/a%7B.json"));
+    CHECK(sources.sourceOf(named("shared/a`.json")).finding == missing("shared/a`.json"));
+    CHECK(sources.sourceOf(named("shared/a{.json")).finding == missing("shared/a{.json"));
     const ProjectFolderListing edges = holding({"shared/AZ.json"});
     CHECK(PartSourceRuleChain(edges, "walk").sourceOf(named("shared/az.json")).finding ==
           onFile(AddonCode::PackNameCase, "shared/AZ.json"));
@@ -107,7 +107,7 @@ TEST_CASE("a part without a file is missing at the place that names it",
     CHECK(sources.sourceOf(named("shared/stage.json")).file == nullptr);
     CHECK(sources.sourceOf(named("shared/stage.json")).finding == missing("shared/stage.json"));
     CHECK(sources.sourceOf(named("shared/a-name-of-more-than-32-characters.json")).finding ==
-          missing("shared/a-name-of-more-than-32-ch"));
+          missing("shared/a-name-of-more-than-32-characters.json"));
 }
 
 TEST_CASE("a part name with a segment that Windows gives to a device is refused",
