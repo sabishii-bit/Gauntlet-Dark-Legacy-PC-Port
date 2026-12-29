@@ -2,6 +2,7 @@ import pathlib
 import re
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
@@ -510,7 +511,9 @@ class HardenedSourceTests(unittest.TestCase):
             (root / folder / "Row.h").write_text("u8 kind(usize a) const;\n", encoding="utf-8")
             (root / folder / "Row.cpp").write_text(
                 "/* a\n   b */\nu8 a = b.kind(\n    c.width(1));\n", encoding="utf-8")
-            self.assertEqual(source_findings(root), [f"{folder}/Row.cpp:4: unlisted member"])
+            with mock.patch.dict(HARDENED_FOLDERS, {folder: HARDENED_FOLDERS[folder]}, clear=True):
+                self.assertEqual(source_findings(root),
+                                 [f"{folder}/Row.cpp:4: unlisted member"])
 
     def test_an_outside_function_is_reached_from_its_one_file(self):
         for header, (holder, members) in OUTSIDE_HEADERS.items():

@@ -58,6 +58,17 @@ def folder_findings(root: pathlib.Path, folder: str, target: str) -> list[str]:
     return findings
 
 
+def second_build_findings(root: pathlib.Path, folder: str) -> list[str]:
+    sources = sorted(path.name for path in (root / folder).glob("*.cpp"))
+    findings = []
+    for name, text in build_files(root).items():
+        expected = 1 if name == f"{folder}/CMakeLists.txt" else 0
+        findings += [f"{name} builds {folder}/{source} a second time" for source in sources
+                     if len(re.findall(rf"(?<![\w.-]){re.escape(source)}(?![\w.-])",
+                                       text)) > expected]
+    return findings
+
+
 def link_findings(root: pathlib.Path) -> list[str]:
     everything = "\n".join(build_files(root).values())
     findings = []
@@ -95,11 +106,12 @@ def checked_mode_findings(root: pathlib.Path) -> list[str]:
 def build_findings(root: pathlib.Path) -> list[str]:
     findings = []
     for folder, target in HARDENED_FOLDERS.items():
-        findings += folder_findings(root, folder, target)
+        findings += folder_findings(root, folder, target) + second_build_findings(root, folder)
     return findings + link_findings(root) + macro_findings(root) + checked_mode_findings(root)
 
 
-FOLDER, TARGET = next(iter(HARDENED_FOLDERS.items()))
+FOLDER = "src/engine/io/checked"
+TARGET = HARDENED_FOLDERS[FOLDER]
 TREE = {
     "CMakeLists.txt": 'option(GDL_HARDEN_ALL "Build every target checked" OFF)\n',
     HARDENING_MODULE: ("function(gdl_harden_target target)\n"
@@ -128,7 +140,8 @@ class HardenedTargetTests(unittest.TestCase):
             for name, text in {**TREE, **changes}.items():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
                 (root / name).write_text(text, encoding="utf-8")
-            return build_findings(root)
+            with mock.patch.dict(HARDENED_FOLDERS, {FOLDER: TARGET}, clear=True):
+                return build_findings(root)
 
     def findings_after(self, name: str, before: str, after: str) -> list[str]:
         self.assertIn(before, TREE[name])
@@ -157,6 +170,20 @@ class HardenedTargetTests(unittest.TestCase):
                          [f"{FOLDER}/Gone.cpp is not there"])
         self.assertIn(f"{TARGET} has no source",
                       self.findings_after(lists, "    View.cpp", "    "))
+
+    def test_a_source_is_built_by_no_other_target(self):
+        for name, path in (("src/engine/CMakeLists.txt", "io/checked/View.cpp"),
+                           ("src/engine/CMakeLists.txt", '"${CHECKED_FOLDER}/View.cpp"'),
+                           ("tests/AddonTests.cmake", f"${{CMAKE_SOURCE_DIR}}/{FOLDER}/View.cpp"),
+                           (f"{FOLDER}/CMakeLists.txt", "View.cpp")):
+            with self.subTest(name=name, path=path):
+                self.assertEqual(
+                    self.findings_with({name: f"{TREE[name]}add_library(loose STATIC {path})\n"}),
+                    [f"{name} builds {FOLDER}/View.cpp a second time"])
+        for path in ("OtherView.cpp", "io/Other-View.cpp", "View.cpp.in"):
+            with self.subTest(path=path):
+                self.assertEqual(self.findings_with({
+                    "tests/AddonTests.cmake": f"add_library(other STATIC {path})\n"}), [])
 
     def test_a_target_is_hardened_after_its_options(self):
         lists = f"{FOLDER}/CMakeLists.txt"
