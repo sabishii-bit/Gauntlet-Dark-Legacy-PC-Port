@@ -143,4 +143,15 @@ TEST_CASE("a run hands on every option of the usage text but those of online pla
     }
 }
 
+TEST_CASE("the usage text names the verbs that work and their options, each once",
+          "[game][addons][verbs]") {
+    auto names = optionsOfTheUsageText();
+    std::erase_if(names, [](const std::string& name) {
+        const AddonOptionRow* option = AddonVerbFlyweight::optionNamed(name);
+        return AddonVerbFlyweight::verbNamed(name) == nullptr &&
+               (option == nullptr || option->option == AddonOption::Game);
+    });
+    CHECK(names == std::vector<std::string>{"--addon-check", "--depth", "--report"});
+}
+
 } // namespace
