@@ -48,9 +48,11 @@ bool holdSetting(const ManifestBytes& bytes, const PackageSetting& setting) {
 
 bool startsInsideItsBounds(const PackageSetting& setting) {
     switch (setting.type) {
-    case SettingType::Boolean: return setting.initial == 0 || setting.initial == 1;
+    case SettingType::Boolean:
+        return setting.choiceCount == 0 && (setting.initial == 0 || setting.initial == 1);
     case SettingType::Integer:
-        return setting.low <= setting.initial && setting.initial <= setting.high;
+        return setting.choiceCount == 0 && setting.low <= setting.initial &&
+               setting.initial <= setting.high;
     case SettingType::Choice:
         return setting.choiceCount >= PackageLimits::kFewestChoices &&
                setting.choiceCount <= setting.choices.size() && setting.initial >= 0 &&

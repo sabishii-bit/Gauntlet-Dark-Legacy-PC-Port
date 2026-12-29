@@ -161,5 +161,9 @@ TEST_CASE("a setting that starts outside its own bounds is found", "[addons][pac
              manifest.settings.at(2).initial = 0;
          }},
         {"17 choices", [](PackageManifest& manifest) { manifest.settings.at(2).choiceCount = 17; }},
+        {"boolean with a choice",
+         [](PackageManifest& manifest) { manifest.settings.at(0).choiceCount = 1; }},
+        {"integer with 17 choices",
+         [](PackageManifest& manifest) { manifest.settings.at(1).choiceCount = 17; }},
     });
 }
