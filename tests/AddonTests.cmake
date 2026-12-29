@@ -1,14 +1,19 @@
 set(GDL_ADDON_TESTS
     engine/io/checked/CheckedLibraryTests.cpp
     engine/platform/BinaryOutputAdapterTests.cpp
+    game/addons/AddonVerbFacadeTests.cpp
     game/addons/AddonVerbFlyweightTests.cpp
     game/addons/AddonVerbRequestBuilderTests.cpp
     game/addons/FindingLineBuilderTests.cpp
+    game/addons/VerbReportBuilderTests.cpp
+    game/addons/VerbReportGoldenTests.cpp
     game/scenes/StepFixture.cpp
     game/scenes/StepFixtureTests.cpp
     game/scenes/SyntheticStageBuilder.cpp
     game/scenes/SyntheticStageBuilderTests.cpp)
 target_sources(tests PRIVATE ${GDL_ADDON_TESTS})
+set_source_files_properties(game/addons/VerbReportGoldenTests.cpp PROPERTIES COMPILE_DEFINITIONS
+    GDL_TEST_ADDON_VECTOR_DIR="${PROJECT_SOURCE_DIR}/tests/scripts/data/addons")
 set(GDL_ADDON_READER_TESTS
     engine/addons/AddonCodeFlyweightTests.cpp
     engine/addons/FileNameTextAdapterTests.cpp

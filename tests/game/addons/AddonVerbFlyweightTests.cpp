@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
@@ -6,6 +7,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/package/AddonCode.h"
 #include "engine/core/Types.h"
 
 #include "game/addons/AddonVerbFlyweight.h"
@@ -70,6 +72,9 @@ TEST_CASE("the table holds the eleven add-on verbs and each is found by its name
         CHECK(std::ranges::equal(found->arguments, row.arguments));
         CHECK(found->store == row.store);
         CHECK(found->successResult == row.successResult);
+        CHECK(found->successCode == (row.successResult == "accepted"
+                                         ? std::optional{AddonCode::CheckAccepted}
+                                         : std::nullopt));
     }
 }
 

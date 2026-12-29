@@ -1,0 +1,444 @@
+#include <array>
+#include <filesystem>
+#include <functional>
+#include <new>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+#include <nlohmann/json.hpp>
+
+#include "engine/addons/Finding.h"
+#include "engine/addons/FindingListBuilder.h"
+#include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/PackageRefusal.h"
+#include "engine/io/File.h"
+#include "engine/platform/Paths.h"
+
+#include "RecordedVerbRun.h"
+#include "TestSupport.h"
+#include "game/addons/AddonVerbCommand.h"
+#include "game/addons/AddonVerbFacade.h"
+#include "game/addons/AddonVerbFlyweight.h"
+#include "game/addons/AddonVerbRequest.h"
+
+namespace {
+
+using namespace gdl;
+using namespace gdl::game;
+using Json = nlohmann::json;
+using test::recordVerbRun;
+using Words = std::vector<std::string>;
+
+constexpr std::string_view kPackageId =
+    "a107acd483bcb1903def21eead11896172ea407b52aa0ed104f8d424ba542b7d";
+constexpr std::string_view kAcceptedValues =
+    "id=a107 class=shared kinds=stage-list,room-preset save=play api=1 draft=1 parts=2 size=609 "
+    "intake=1";
+
+AcceptedAddon walk() {
+    return {.package = "a107",
+            .addon = "evening-walk",
+            .title = "Evening Walk",
+            .version = "1.0.0",
+            .packageClass = AddonWord::Shared,
+            .kinds = {"stage-list", "room-preset"},
+            .saveEffect = AddonWord::Play,
+            .api = 1,
+            .draft = 1,
+            .parts = 2,
+            .bytes = 609,
+            .intakeRevision = 1};
+}
+
+class ScriptedCommand : public AddonVerbCommand {
+public:
+    using Script = std::function<std::optional<AcceptedAddon>(FindingListBuilder&)>;
+
+    explicit ScriptedCommand(Script script) : m_script(std::move(script)) {}
+
+    std::optional<AcceptedAddon> perform(const AddonVerbRequest& request,
+                                         std::string_view judgedPath,
+                                         FindingListBuilder& findings) override {
+        m_requests.push_back(request);
+        m_judgedPath = judgedPath;
+        return m_script(findings);
+    }
+
+    const std::vector<AddonVerbRequest>& requests() const { return m_requests; }
+    const std::string& judgedPath() const { return m_judgedPath; }
+
+private:
+    Script m_script;
+    std::vector<AddonVerbRequest> m_requests;
+    std::string m_judgedPath;
+};
+
+ScriptedCommand accepting() {
+    return ScriptedCommand([](FindingListBuilder&) { return walk(); });
+}
+
+ScriptedCommand finding(std::vector<AddonCode> codes) {
+    return ScriptedCommand([codes = std::move(codes)](FindingListBuilder& findings) {
+        for (const AddonCode code : codes) {
+            findings.add(Finding{.path = "walk", .code = code});
+        }
+        return walk();
+    });
+}
+
+std::string freshReport() {
+    return paths::genericUtf8(test::scratchDirectory("addon-verb-report") / "report.json");
+}
+
+std::string reportInAMissingFolder() {
+    return paths::genericUtf8(test::scratchDirectory("addon-verb-report") / "not-there" /
+                              "report.json");
+}
+
+Json readReport(const std::string& file) {
+    return Json::parse(readTextFile(paths::fromUtf8(file)));
+}
+
+Words wordsOf(const AddonVerbRow& verb) {
+    Words words{std::string(verb.name)};
+    for (const AddonWordKind kind : verb.arguments) {
+        const bool isId = kind == AddonWordKind::PackageId ||
+                          kind == AddonWordKind::PackageOrAddonId ||
+                          kind == AddonWordKind::OrderPlace;
+        words.emplace_back(isId ? kPackageId : "walk" + std::to_string(words.size()));
+    }
+    return words;
+}
+
+TEST_CASE("a command line without a verb is no verb run and nothing is written",
+          "[game][addons][verbs]") {
+    ScriptedCommand check = accepting();
+    for (const Words& words : {Words{}, Words{"--title"}, Words{"--addon-chek", "walk.gwad"}}) {
+        const auto recorded = recordVerbRun(words, {{AddonVerb::Check, check}});
+        CHECK_FALSE(recorded.answer.has_value());
+        CHECK(recorded.output.empty());
+    }
+    CHECK(check.requests().empty());
+}
+
+TEST_CASE("an accepted input gives its facts on the last line and in the report",
+          "[game][addons][verbs]") {
+    const std::string report = freshReport();
+    ScriptedCommand check([](FindingListBuilder& findings) {
+        findings.add(
+            Finding{.path = "walk/README.md",
+                    .code = AddonCode::PackLeftOut,
+                    .values = {RefusalValue{.form = RefusalValueForm::Text, .text = "README.md"}}});
+        return walk();
+    });
+    const auto recorded =
+        recordVerbRun({"--addon-check", "walk", "--report", report}, {{AddonVerb::Check, check}});
+    REQUIRE(recorded.answer.has_value());
+    CHECK(recorded.answer->exitCode == 0);
+    CHECK_FALSE(recorded.answer->continuesAsGame);
+    CHECK(recorded.output == "walk/README.md:0:0 note pack.left-out path=README.md\n"
+                             "walk:0:0 note check.accepted " +
+                                 std::string(kAcceptedValues) + "\n");
+    CHECK(recorded.log.empty());
+    REQUIRE(check.requests().size() == 1);
+    CHECK(check.requests().front().arguments == Words{"walk"});
+    CHECK(check.judgedPath() == "walk");
+
+    const Json envelope = readReport(report);
+    CHECK(envelope.at("game") == "1.2.0-beta");
+    CHECK(envelope.at("result") == "accepted");
+    CHECK(envelope.at("path") == "walk");
+    CHECK(envelope.at("findings").size() == 2);
+    CHECK(envelope.at("findings").back().at("code") == "check.accepted");
+    CHECK(envelope.at("data").at("package") == "a107");
+}
+
+TEST_CASE("the revision of the packer stands on the last line when the verb gives one",
+          "[game][addons][verbs]") {
+    ScriptedCommand pack([](FindingListBuilder&) {
+        AcceptedAddon packed = walk();
+        packed.packRevision = 7;
+        return packed;
+    });
+    const auto recorded =
+        recordVerbRun({"--addon-pack", "walk", "walk.gwad"}, {{AddonVerb::Pack, pack}});
+    CHECK(recorded.output ==
+          "walk:0:0 note check.accepted " + std::string(kAcceptedValues) + " pack=7\n");
+}
+
+TEST_CASE("an input with errors is refused with their number, whatever the verb claims",
+          "[game][addons][verbs]") {
+    const std::string report = freshReport();
+    ScriptedCommand check =
+        finding({AddonCode::PackLeftOut, AddonCode::ManifestExpansion, AddonCode::PackNoManifest});
+    const auto recorded =
+        recordVerbRun({"--addon-check", "walk", "--report", report}, {{AddonVerb::Check, check}});
+    REQUIRE(recorded.answer.has_value());
+    CHECK(recorded.answer->exitCode == 1);
+    CHECK(recorded.output == "walk:0:0 note pack.left-out\n"
+                             "walk:0:0 error manifest.expansion\n"
+                             "walk:0:0 error pack.no-manifest\n"
+                             "walk:0:0 note check.refused errors=2\n");
+    const Json envelope = readReport(report);
+    CHECK(envelope.at("result") == "refused");
+    CHECK(envelope.at("refusal") == "manifest.expansion");
+    CHECK_FALSE(envelope.contains("data"));
+}
+
+TEST_CASE("an input that could not be judged is a failure even beside a refusal",
+          "[game][addons][verbs]") {
+    struct Expected {
+        AddonCode code;
+        std::string_view reason;
+    };
+    constexpr std::array kExpected{Expected{AddonCode::FileUnreadable, "io"},
+                                   Expected{AddonCode::FileChanged, "io"},
+                                   Expected{AddonCode::PackOutput, "io"},
+                                   Expected{AddonCode::IntakeMemory, "memory"},
+                                   Expected{AddonCode::IntakeBounds, "bounds"},
+                                   Expected{AddonCode::IntakeInternal, "internal"}};
+    for (const Expected& expected : kExpected) {
+        CAPTURE(expected.reason);
+        const std::string report = freshReport();
+        ScriptedCommand check = finding({AddonCode::ManifestExpansion, expected.code});
+        const auto recorded = recordVerbRun({"--addon-check", "walk", "--report", report},
+                                            {{AddonVerb::Check, check}});
+        REQUIRE(recorded.answer.has_value());
+        CHECK(recorded.answer->exitCode == 3);
+        CHECK(recorded.output.ends_with(
+            "\nwalk:0:0 note check.failed reason=" + std::string(expected.reason) + "\n"));
+        const Json envelope = readReport(report);
+        CHECK(envelope.at("result") == "failed");
+        CHECK_FALSE(envelope.contains("refusal"));
+        CHECK_FALSE(envelope.contains("data"));
+    }
+}
+
+TEST_CASE("an exception of a verb is a failure and never a refusal", "[game][addons][verbs]") {
+    struct Thrown {
+        std::function<void()> raise;
+        std::string_view reason;
+        std::string_view logged;
+    };
+    const std::vector<Thrown> cases{
+        {[] { throw std::runtime_error("the shelf fell"); }, "internal", "the shelf fell"},
+        {[] { throw std::bad_alloc(); }, "memory", ""},
+        {[] { throw std::string("no exception class"); }, "internal", "unhandled exception"}};
+    for (const Thrown& thrown : cases) {
+        CAPTURE(thrown.reason, thrown.logged);
+        const std::string report = freshReport();
+        ScriptedCommand check([&thrown](FindingListBuilder& findings) {
+            findings.add(Finding{.path = "walk", .code = AddonCode::ManifestExpansion});
+            thrown.raise();
+            return walk();
+        });
+        const auto recorded = recordVerbRun({"--addon-check", "walk", "--report", report},
+                                            {{AddonVerb::Check, check}});
+        REQUIRE(recorded.answer.has_value());
+        CHECK(recorded.answer->exitCode == 3);
+        CHECK(recorded.output == "walk:0:0 error manifest.expansion\n"
+                                 "walk:0:0 note check.failed reason=" +
+                                     std::string(thrown.reason) + "\n");
+        CHECK(recorded.log.contains(thrown.logged));
+        CHECK(readReport(report).at("result") == "failed");
+    }
+}
+
+TEST_CASE("the first failure found gives the reason even when an exception follows",
+          "[game][addons][verbs]") {
+    ScriptedCommand pack([](FindingListBuilder& findings) -> std::optional<AcceptedAddon> {
+        findings.add(Finding{.path = "walk", .code = AddonCode::PackOutput});
+        throw std::bad_alloc();
+    });
+    const auto recorded =
+        recordVerbRun({"--addon-pack", "walk", "walk.gwad"}, {{AddonVerb::Pack, pack}});
+    CHECK(recorded.output.ends_with("check.failed reason=io\n"));
+}
+
+TEST_CASE("a verb that finds nothing and gives no facts has failed", "[game][addons][verbs]") {
+    ScriptedCommand check([](FindingListBuilder&) { return std::nullopt; });
+    const auto recorded = recordVerbRun({"--addon-check", "walk"}, {{AddonVerb::Check, check}});
+    REQUIRE(recorded.answer.has_value());
+    CHECK(recorded.answer->exitCode == 3);
+    CHECK(recorded.output == "walk:0:0 note check.failed reason=internal\n");
+}
+
+TEST_CASE("a verb that nothing performs has failed and still writes its report",
+          "[game][addons][verbs]") {
+    ScriptedCommand other = accepting();
+    for (const AddonVerbRow& row : AddonVerbFlyweight::verbs()) {
+        CAPTURE(row.name);
+        const std::string report = freshReport();
+        Words words = wordsOf(row);
+        words.insert(words.end(), {"--report", report});
+        const AddonVerb another = row.verb == AddonVerb::Check ? AddonVerb::Pack : AddonVerb::Check;
+        const auto recorded = recordVerbRun(words, {{another, other}});
+        REQUIRE(recorded.answer.has_value());
+        CHECK(recorded.answer->exitCode == 3);
+        CHECK(recorded.output.ends_with(":0:0 note check.failed reason=internal\n"));
+        const Json envelope = readReport(report);
+        CHECK("--" + envelope.at("verb").get<std::string>() == row.name);
+        CHECK(envelope.at("result") == "failed");
+    }
+    CHECK(other.requests().empty());
+}
+
+TEST_CASE("a verb without a code of success cannot succeed", "[game][addons][verbs]") {
+    for (const AddonVerbRow& row : AddonVerbFlyweight::verbs()) {
+        CAPTURE(row.name);
+        ScriptedCommand command = accepting();
+        const auto recorded = recordVerbRun(wordsOf(row), {{row.verb, command}});
+        REQUIRE(recorded.answer.has_value());
+        CHECK(command.requests().size() == 1);
+        CHECK(recorded.answer->exitCode == (row.successCode ? 0 : 3));
+    }
+}
+
+TEST_CASE("the path that a verb judges is its first file or folder", "[game][addons][verbs]") {
+    struct Expected {
+        AddonVerb verb;
+        std::optional<std::string> path;
+    };
+    const std::vector<Expected> cases{
+        {AddonVerb::Check, "walk1"},       {AddonVerb::Pack, "walk1"},
+        {AddonVerb::Run, "walk1"},         {AddonVerb::Install, "walk1"},
+        {AddonVerb::Export, "walk2"},      {AddonVerb::Remove, std::nullopt},
+        {AddonVerb::List, std::nullopt},   {AddonVerb::Set, std::nullopt},
+        {AddonVerb::Order, std::nullopt},  {AddonVerb::Enable, std::nullopt},
+        {AddonVerb::Disable, std::nullopt}};
+    for (const Expected& expected : cases) {
+        const AddonVerbRow& row = AddonVerbFlyweight::verb(expected.verb);
+        CAPTURE(row.name);
+        const std::string report = freshReport();
+        Words words = wordsOf(row);
+        words.insert(words.end(), {"--report", report});
+        const auto recorded = recordVerbRun(words, {});
+        CHECK(recorded.output.starts_with(expected.path.value_or("-") + ":0:0 "));
+        const Json envelope = readReport(report);
+        CHECK(envelope.contains("path") == expected.path.has_value());
+        if (expected.path) {
+            CHECK(envelope.at("path") == *expected.path);
+        }
+    }
+}
+
+TEST_CASE("a path is escaped once for the line, the report and the verb", "[game][addons][verbs]") {
+    const std::string report = freshReport();
+    ScriptedCommand check([](FindingListBuilder&) { return std::nullopt; });
+    const auto recorded = recordVerbRun({"--addon-check", "my 5% caf\xC3\xA9", "--report", report},
+                                        {{AddonVerb::Check, check}});
+    CHECK(recorded.output == "my%205%25%20caf%C3%A9:0:0 note check.failed reason=internal\n");
+    CHECK(check.judgedPath() == "my%205%25%20caf%C3%A9");
+    CHECK(check.requests().front().arguments == Words{"my 5% caf\xC3\xA9"});
+    CHECK(readReport(report).at("path") == "my%205%25%20caf%C3%A9");
+}
+
+TEST_CASE("a faulty command line names its word, escaped, and performs nothing",
+          "[game][addons][verbs]") {
+    ScriptedCommand check = accepting();
+    const auto recorded =
+        recordVerbRun({"--addon-check", "walk", "a second\nword"}, {{AddonVerb::Check, check}});
+    REQUIRE(recorded.answer.has_value());
+    CHECK(recorded.answer->exitCode == 2);
+    CHECK_FALSE(recorded.answer->continuesAsGame);
+    CHECK(recorded.output == "-:0:0 note check.usage argument=a%20second%0Aword\n");
+    CHECK(check.requests().empty());
+}
+
+TEST_CASE("a program that did not start soundly judges nothing and says so in the report",
+          "[game][addons][verbs]") {
+    ScriptedCommand check = accepting();
+    const std::string report = freshReport();
+    const auto sound = recordVerbRun({"--addon-check", "walk", "--report", report},
+                                     {{AddonVerb::Check, check}}, ProgramStart::Failed);
+    REQUIRE(sound.answer.has_value());
+    CHECK(sound.answer->exitCode == 3);
+    CHECK(sound.output == "walk:0:0 note check.failed reason=internal\n");
+    CHECK(readReport(report).at("result") == "failed");
+
+    const auto faulty =
+        recordVerbRun({"--addon-check"}, {{AddonVerb::Check, check}}, ProgramStart::Failed);
+    REQUIRE(faulty.answer.has_value());
+    CHECK(faulty.answer->exitCode == 3);
+    CHECK(faulty.output == "-:0:0 note check.failed reason=internal\n");
+    CHECK(check.requests().empty());
+    CHECK_FALSE(recordVerbRun({"--title"}, {}, ProgramStart::Failed).answer.has_value());
+}
+
+TEST_CASE("a report that cannot be written makes a failure of any result",
+          "[game][addons][verbs]") {
+    const std::string report = reportInAMissingFolder();
+    ScriptedCommand run = accepting();
+    const auto accepted = recordVerbRun({"--addon-run", "walk", "--title", "--report", report},
+                                        {{AddonVerb::Run, run}});
+    REQUIRE(accepted.answer.has_value());
+    CHECK(accepted.answer->exitCode == 3);
+    CHECK_FALSE(accepted.answer->continuesAsGame);
+    CHECK(accepted.answer->gameWords.empty());
+    CHECK(accepted.output == "walk:0:0 note check.failed reason=report\n");
+    CHECK_FALSE(accepted.log.empty());
+
+    ScriptedCommand check = finding({AddonCode::ManifestExpansion});
+    const auto refused =
+        recordVerbRun({"--addon-check", "walk", "--report", report}, {{AddonVerb::Check, check}});
+    REQUIRE(refused.answer.has_value());
+    CHECK(refused.answer->exitCode == 3);
+    CHECK(refused.output == "walk:0:0 error manifest.expansion\n"
+                            "walk:0:0 note check.failed reason=report\n");
+
+    const auto usage = recordVerbRun({"--addon-check", "--report", report}, {});
+    REQUIRE(usage.answer.has_value());
+    CHECK(usage.answer->exitCode == 3);
+    CHECK(usage.output == "-:0:0 note check.failed reason=report\n");
+}
+
+TEST_CASE("only an accepted run goes on as the game, with the words that are left",
+          "[game][addons][verbs]") {
+    const Words words{"--addon-run", "walk", "--title", "--frames", "3"};
+    ScriptedCommand accepted = accepting();
+    const auto goesOn = recordVerbRun(words, {{AddonVerb::Run, accepted}});
+    REQUIRE(goesOn.answer.has_value());
+    CHECK(goesOn.answer->exitCode == 0);
+    CHECK(goesOn.answer->continuesAsGame);
+    CHECK(goesOn.answer->gameWords == Words{"--title", "--frames", "3"});
+
+    ScriptedCommand refused = finding({AddonCode::ManifestExpansion});
+    const auto ends = recordVerbRun(words, {{AddonVerb::Run, refused}});
+    REQUIRE(ends.answer.has_value());
+    CHECK(ends.answer->exitCode == 1);
+    CHECK_FALSE(ends.answer->continuesAsGame);
+    CHECK(ends.answer->gameWords.empty());
+}
+
+TEST_CASE("a list that is cut still counts every error and ends with the summary",
+          "[game][addons][verbs]") {
+    const std::string report = freshReport();
+    ScriptedCommand check = finding(std::vector<AddonCode>(130, AddonCode::ManifestExpansion));
+    const auto recorded =
+        recordVerbRun({"--addon-check", "walk", "--report", report}, {{AddonVerb::Check, check}});
+    CHECK(recorded.output.ends_with("walk:0:0 error manifest.expansion\n"
+                                    "walk:0:0 note check.truncated\n"
+                                    "walk:0:0 note check.refused errors=130\n"));
+    const Json findings = readReport(report).at("findings");
+    REQUIRE(findings.size() == 102);
+    CHECK(findings.at(99).at("code") == "manifest.expansion");
+    CHECK(findings.at(100).at("code") == "check.truncated");
+    CHECK(findings.at(101).at("code") == "check.refused");
+}
+
+#ifdef _WIN32
+TEST_CASE("a command line that cannot be read ends with a failure", "[game][addons][verbs]") {
+    const auto recorded = recordVerbRun({"--addon-check", "\xFF"}, {});
+    REQUIRE(recorded.answer.has_value());
+    CHECK(recorded.answer->exitCode == 3);
+    CHECK_FALSE(recorded.answer->continuesAsGame);
+    CHECK(recorded.output == "-:0:0 note check.failed reason=internal\n");
+}
+#endif
+
+} // namespace

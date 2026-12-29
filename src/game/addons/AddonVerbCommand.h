@@ -1,0 +1,45 @@
+#pragma once
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "engine/addons/FindingListBuilder.h"
+#include "engine/addons/package/AddonCode.h"
+#include "engine/core/Types.h"
+
+#include "game/addons/AddonVerbRequest.h"
+
+namespace gdl::game {
+
+struct AcceptedAddon {
+    std::string package;
+    std::string addon;
+    std::string title;
+    std::string version;
+    std::optional<std::string> author = std::nullopt;
+    std::optional<std::string> summary = std::nullopt;
+    std::optional<std::string> license = std::nullopt;
+    AddonWord packageClass = AddonWord::Local;
+    std::vector<std::string> kinds;
+    AddonWord saveEffect = AddonWord::None;
+    bool scripts = false;
+    u32 api = 0;
+    u32 draft = 0;
+    u32 parts = 0;
+    u64 bytes = 0;
+    u32 intakeRevision = 0;
+    std::optional<u32> packRevision = std::nullopt;
+};
+
+class AddonVerbCommand {
+public:
+    virtual ~AddonVerbCommand() = default;
+
+    virtual std::optional<AcceptedAddon> perform(const AddonVerbRequest& request,
+                                                 std::string_view judgedPath,
+                                                 FindingListBuilder& findings) = 0;
+};
+
+} // namespace gdl::game

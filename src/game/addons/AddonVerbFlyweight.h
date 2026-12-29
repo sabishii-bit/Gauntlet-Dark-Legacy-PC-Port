@@ -4,6 +4,7 @@
 #include <span>
 #include <string_view>
 
+#include "engine/addons/package/AddonCode.h"
 #include "engine/core/Types.h"
 
 namespace gdl::game {
@@ -42,6 +43,7 @@ struct AddonVerbRow {
     std::span<const AddonWordKind> arguments;
     AddonStoreUse store;
     std::string_view successResult;
+    std::optional<AddonCode> successCode;
 };
 
 enum class AddonOption : u8 { Report, Depth, Setting, Game };

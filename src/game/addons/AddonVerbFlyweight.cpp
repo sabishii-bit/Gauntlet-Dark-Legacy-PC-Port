@@ -6,6 +6,7 @@
 #include <span>
 #include <string_view>
 
+#include "engine/addons/package/AddonCode.h"
 #include "engine/core/Types.h"
 
 namespace gdl::game {
@@ -22,19 +23,31 @@ constexpr std::array kAddonAndPlace{AddonWordKind::PackageOrAddonId, AddonWordKi
 
 constexpr std::string_view kAccepted = "accepted";
 constexpr std::string_view kDone = "done";
+constexpr std::optional kAcceptedCode = AddonCode::CheckAccepted;
+constexpr std::optional<AddonCode> kNoCode;
 
 constexpr std::array kVerbs{
-    AddonVerbRow{AddonVerb::Check, "--addon-check", kOnePath, AddonStoreUse::None, kAccepted},
-    AddonVerbRow{AddonVerb::Pack, "--addon-pack", kTwoPaths, AddonStoreUse::None, kAccepted},
-    AddonVerbRow{AddonVerb::Run, "--addon-run", kOnePath, AddonStoreUse::Mount, kAccepted},
-    AddonVerbRow{AddonVerb::Install, "--addon-install", kOnePath, AddonStoreUse::Write, kDone},
-    AddonVerbRow{AddonVerb::Remove, "--addon-remove", kOnePackage, AddonStoreUse::Write, kDone},
-    AddonVerbRow{AddonVerb::Enable, "--addon-enable", kOnePackage, AddonStoreUse::Write, kDone},
-    AddonVerbRow{AddonVerb::Disable, "--addon-disable", kOnePackage, AddonStoreUse::Write, kDone},
-    AddonVerbRow{AddonVerb::Export, "--addon-export", kPackageAndPath, AddonStoreUse::Read, kDone},
-    AddonVerbRow{AddonVerb::List, "--addon-list", {}, AddonStoreUse::Read, kDone},
-    AddonVerbRow{AddonVerb::Set, "--addon-set", kAddonAndSetting, AddonStoreUse::Write, kDone},
-    AddonVerbRow{AddonVerb::Order, "--addon-order", kAddonAndPlace, AddonStoreUse::Write, kDone},
+    AddonVerbRow{AddonVerb::Check, "--addon-check", kOnePath, AddonStoreUse::None, kAccepted,
+                 kAcceptedCode},
+    AddonVerbRow{AddonVerb::Pack, "--addon-pack", kTwoPaths, AddonStoreUse::None, kAccepted,
+                 kAcceptedCode},
+    AddonVerbRow{AddonVerb::Run, "--addon-run", kOnePath, AddonStoreUse::Mount, kAccepted,
+                 kAcceptedCode},
+    AddonVerbRow{AddonVerb::Install, "--addon-install", kOnePath, AddonStoreUse::Write, kDone,
+                 kNoCode},
+    AddonVerbRow{AddonVerb::Remove, "--addon-remove", kOnePackage, AddonStoreUse::Write, kDone,
+                 kNoCode},
+    AddonVerbRow{AddonVerb::Enable, "--addon-enable", kOnePackage, AddonStoreUse::Write, kDone,
+                 kNoCode},
+    AddonVerbRow{AddonVerb::Disable, "--addon-disable", kOnePackage, AddonStoreUse::Write, kDone,
+                 kNoCode},
+    AddonVerbRow{AddonVerb::Export, "--addon-export", kPackageAndPath, AddonStoreUse::Read, kDone,
+                 kNoCode},
+    AddonVerbRow{AddonVerb::List, "--addon-list", {}, AddonStoreUse::Read, kDone, kNoCode},
+    AddonVerbRow{AddonVerb::Set, "--addon-set", kAddonAndSetting, AddonStoreUse::Write, kDone,
+                 kNoCode},
+    AddonVerbRow{AddonVerb::Order, "--addon-order", kAddonAndPlace, AddonStoreUse::Write, kDone,
+                 kNoCode},
 };
 
 constexpr AddonOptionRow gameOption(std::string_view name,
