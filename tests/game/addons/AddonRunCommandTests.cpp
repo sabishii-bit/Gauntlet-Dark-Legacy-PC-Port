@@ -121,6 +121,18 @@ TEST_CASE("an accepted folder goes on as a package with its bytes, its id and it
     CHECK(again.accepted->manifest == runnable.package->manifest);
 }
 
+TEST_CASE("a folder that gives nothing but a note is accepted and goes on",
+          "[game][addons][verbs]") {
+    test::HostileFolderBuilder folder("addon-run");
+    test::FolderRecipeFactory::create("evening-walk-folder-with-a-readme", folder);
+    const RunFolder run = runOf(folder);
+    REQUIRE(run.findings.size() == 1);
+    CHECK(run.findings.front().code == AddonCode::PackLeftOut);
+    REQUIRE(run.accepted.has_value());
+    CHECK(run.accepted->package == kWalkPackage);
+    CHECK(run.accepted->runnable != nullptr);
+}
+
 TEST_CASE("a setting keeps its default until the command line gives it a value",
           "[game][addons][verbs]") {
     test::HostileFolderBuilder folder("addon-run");
