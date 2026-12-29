@@ -47,6 +47,11 @@ constexpr std::array kPaletteRows{
     JsonKeyRow{.key = "lender", .firstLevel = 1},
 };
 
+constexpr std::array kPaletteKeys{PaletteKey::Name, PaletteKey::Kind, PaletteKey::Reference,
+                                  PaletteKey::Lender};
+
+static_assert(kPaletteKeys.size() == kPaletteRows.size());
+
 constexpr std::array kSettingRows{
     JsonKeyRow{.key = "name", .required = true, .firstLevel = 1},
     JsonKeyRow{.key = "scope", .required = true, .firstLevel = 1},
@@ -83,6 +88,10 @@ JsonRecordShape ManifestKeyFlyweight::settingRecord() noexcept {
 
 ManifestKey ManifestKeyFlyweight::keyOfRow(usize row) {
     return kManifestKeys.at(row);
+}
+
+PaletteKey ManifestKeyFlyweight::paletteKeyOfRow(usize row) {
+    return kPaletteKeys.at(row);
 }
 
 std::string_view ManifestKeyFlyweight::spelling(ManifestKey key) {

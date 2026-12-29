@@ -118,6 +118,19 @@ TEST_CASE("two strings are ordered by their characters", "[addons][package]") {
     }
 }
 
+TEST_CASE("two strings are the same when their characters are", "[addons][package]") {
+    const std::vector<u8> bytes = bytesOf(R"(walk,walk,walks,wa\\,wa\")");
+    const auto stringAt = [&bytes](u32 place, u32 length) {
+        return JsonTextIterator(CheckedBytesProxy(bytes),
+                                JsonText{.place = place, .length = length});
+    };
+    CHECK(isSame(stringAt(0, 4), stringAt(5, 4)));
+    CHECK(isSame(stringAt(0, 0), stringAt(5, 0)));
+    CHECK_FALSE(isSame(stringAt(0, 4), stringAt(10, 5)));
+    CHECK_FALSE(isSame(stringAt(10, 5), stringAt(0, 4)));
+    CHECK_FALSE(isSame(stringAt(16, 4), stringAt(21, 4)));
+}
+
 TEST_CASE("a string that does not lie inside its document gives no character",
           "[addons][package]") {
     const std::vector<u8> bytes = bytesOf(R"("walk\)");

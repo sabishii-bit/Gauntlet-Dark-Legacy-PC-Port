@@ -7,6 +7,7 @@
 #include "engine/addons/package/ManifestHeadBuilder.h"
 #include "engine/addons/package/PackageHeaderBuilder.h"
 #include "engine/addons/package/PackagePartTable.h"
+#include "engine/addons/package/PaletteBuilder.h"
 #include "engine/addons/package/PartIndexBuilder.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
 
@@ -33,18 +34,24 @@ ManifestReading readingOf(const CheckedBytesProxy& text, const ManifestTables& t
     ManifestReading reading;
     JsonShapeDecorator shape = JsonShapeDecorator::overPackageText(text);
     const ManifestFieldBuilder fields(text, tables.game, tables.expansions, tables.modules);
+    const PaletteBuilder palette(text, tables.paletteKinds, tables.expansions);
     ManifestHeadBuilder(text, tables.headerFormat, tables.levels).build(shape, reading.manifest);
     while (const std::optional<usize> member = shape.nextMember()) {
         const ManifestKey key = ManifestKeyFlyweight::keyOfRow(*member);
         if (fields.take(key, shape, reading.manifest)) {
             continue;
         }
+        if (key == ManifestKey::Palette) {
+            palette.build(shape, reading.manifest);
+            continue;
+        }
         reading.unread.push_back(key);
         if (key != ManifestKey::Provides) {
-            break;
+            return reading;
         }
         passEntries(shape);
     }
+    shape.endDocument();
     reading.refusal = shape.refusal();
     return reading;
 }
@@ -62,7 +69,8 @@ ManifestReading BuiltManifestFacade::read(std::string_view manifest, const Manif
     return reading;
 }
 
-std::optional<PackageRefusal> BuiltManifestFacade::refusalOf(std::span<const u8> package) {
+std::optional<PackageRefusal> BuiltManifestFacade::refusalOf(std::span<const u8> package,
+                                                             const ManifestTables& tables) {
     const CheckedBytesProxy window(package);
     PackageHeader header;
     PackagePartTable table;
@@ -75,7 +83,7 @@ std::optional<PackageRefusal> BuiltManifestFacade::refusalOf(std::span<const u8>
         return refusal;
     }
     const PackagePart& manifest = table.parts.front();
-    return readingOf(window.slice(manifest.place, manifest.bytes), {}).refusal;
+    return readingOf(window.slice(manifest.place, manifest.bytes), tables).refusal;
 }
 
 } // namespace gdl::test

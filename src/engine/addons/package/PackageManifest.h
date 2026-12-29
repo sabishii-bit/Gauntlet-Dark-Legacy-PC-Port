@@ -36,20 +36,26 @@ struct ProvidedEntry {
     bool operator==(const ProvidedEntry& other) const = default;
 };
 
-struct LentLevel {
+struct LevelKey {
     JsonText source;
     JsonText level;
 
-    bool operator==(const LentLevel& other) const = default;
+    bool operator==(const LevelKey& other) const = default;
+};
+
+struct PaletteReference {
+    JsonText source;
+    JsonText scope;
+    JsonText object;
+
+    bool operator==(const PaletteReference& other) const = default;
 };
 
 struct PaletteEntry {
     JsonText name;
     u8 kind = 0;
-    JsonText source;
-    JsonText scope;
-    JsonText object;
-    std::optional<LentLevel> lender;
+    PaletteReference reference;
+    std::optional<LevelKey> lender;
 
     bool operator==(const PaletteEntry& other) const = default;
 };

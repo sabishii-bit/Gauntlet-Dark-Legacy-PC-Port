@@ -93,6 +93,16 @@ TEST_CASE("each row of the manifest gives the key that is spelled in it", "[addo
     CHECK_THROWS(ManifestKeyFlyweight::keyOfRow(rows.size()));
 }
 
+TEST_CASE("each row of a palette entry gives its key", "[addons][package]") {
+    const std::vector<PaletteKey> palette{PaletteKey::Name, PaletteKey::Kind, PaletteKey::Reference,
+                                          PaletteKey::Lender};
+    REQUIRE(ManifestKeyFlyweight::paletteRecord().rows.size() == palette.size());
+    for (usize row = 0; row < palette.size(); ++row) {
+        CHECK(ManifestKeyFlyweight::paletteKeyOfRow(row) == palette.at(row));
+    }
+    CHECK_THROWS(ManifestKeyFlyweight::paletteKeyOfRow(palette.size()));
+}
+
 TEST_CASE("the nearest known key can be looked for among all keys of a record",
           "[addons][package]") {
     for (const JsonRecordShape& record :

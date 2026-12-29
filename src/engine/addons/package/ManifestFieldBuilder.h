@@ -13,6 +13,12 @@
 
 namespace gdl {
 
+void refuseCount(JsonShapeDecorator& shape, ManifestKey list, usize opening, usize most);
+void refuseDuplicateName(JsonShapeDecorator& shape, std::string_view list,
+                         const JsonTextIterator& name);
+std::optional<JsonText> readName(JsonShapeDecorator& shape, const CheckedBytesProxy& text,
+                                 std::string_view list, usize entry);
+
 class ManifestFieldBuilder {
 public:
     ManifestFieldBuilder(const CheckedBytesProxy& text, const VersionNumbers& game,

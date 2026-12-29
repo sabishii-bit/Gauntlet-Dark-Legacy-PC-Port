@@ -49,10 +49,12 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/PackageRefusalTests.cpp
     engine/addons/package/PackageTextAdapterTests.cpp
     engine/addons/package/PackageWindowIteratorTests.cpp
+    engine/addons/package/PaletteBuilderTests.cpp
     engine/addons/package/PartIndexBuilderTests.cpp
     engine/addons/package/PartNameCorpusTests.cpp
     engine/addons/package/PlainIdentityBuilder.cpp
     engine/addons/package/PlainIdentityBuilderTests.cpp
+    engine/addons/package/ReferenceRuleChainTests.cpp
     engine/addons/package/RefusalObserverTests.cpp
     engine/addons/package/RefusalVectorVisitor.cpp
     engine/addons/package/RefusalVectorVisitorTests.cpp

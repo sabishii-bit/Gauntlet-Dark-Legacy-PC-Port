@@ -31,6 +31,7 @@ private:
 
 bool spells(JsonTextIterator text, std::string_view word);
 bool comesBefore(JsonTextIterator left, JsonTextIterator right);
+bool isSame(const JsonTextIterator& text, const JsonTextIterator& other);
 void appendCharacters(std::string& out, JsonTextIterator text);
 RefusalValue quotedText(JsonTextIterator text);
 

@@ -51,10 +51,6 @@ RefusalValue nearestKey(const JsonRecordShape& shape, const JsonTextIterator& ke
     return nearest.has_value() ? RefusalValue::ofText(*nearest) : RefusalValue{};
 }
 
-bool isSame(const JsonTextIterator& text, const JsonTextIterator& other) {
-    return !comesBefore(text, other) && !comesBefore(other, text);
-}
-
 } // namespace
 
 JsonShapeDecorator JsonShapeDecorator::overPackageText(const CheckedBytesProxy& text) {

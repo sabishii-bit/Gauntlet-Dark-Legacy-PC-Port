@@ -1,3 +1,4 @@
+#include <array>
 #include <optional>
 #include <span>
 #include <string>
@@ -9,9 +10,11 @@
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
+#include "engine/addons/package/PackageKindCatalog.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/package/RefusalVector.h"
 #include "engine/addons/package/RefusalVectorVisitor.h"
+#include "engine/addons/package/SpecimenCatalogFactory.h"
 #include "engine/core/Types.h"
 
 using namespace gdl;
@@ -25,7 +28,9 @@ constexpr std::string_view kEveningWalk =
     R"({"format":1,"id":"evening-walk","version":[1,0,0],"api":1,"draft":1,)"
     R"("title":"Evening Walk","author":"Sample Author",)"
     R"("summary":"A few walkers after two minutes.","license":"CC0-1.0","uses":[],)"
-    R"("provides":[{"kind":"stage-list","name":"walkers","list":"shared/stages.json"}]})";
+    R"("provides":[{"kind":"stage-list","name":"walkers","list":"shared/stages.json"}],)"
+    R"("palette":[{"name":"walker","kind":"enemy","ref":"base:enemies#GRU"}]})";
+constexpr std::string_view kReference = R"("base:enemies#GRU")";
 constexpr std::string_view kStages = R"({"format":1,"levels":{}})";
 constexpr std::string_view kUses = R"("uses":[],)";
 
@@ -97,6 +102,14 @@ std::vector<RefusalVector> manifestVectors() {
     };
 }
 
+std::vector<RefusalVector> listVectors() {
+    using enum AddonCode;
+    return {
+        vectorOf("palette-kind-unknown", {R"("enemy")", R"("enmy")"}, PaletteKind),
+        vectorOf("reference-traversal", {kReference, R"("base:../x#Y")"}, PaletteRef),
+    };
+}
+
 std::vector<std::string> none() {
     return {};
 }
@@ -133,6 +146,37 @@ std::vector<GoldenPlace> goldenPlaces() {
     };
 }
 
+struct GoldenRefusal {
+    std::string_view sample;
+    Change change;
+    usize column = 0;
+    AddonCode code = AddonCode::End;
+    std::array<RefusalValue, kMostRefusalValues> values{};
+};
+
+std::vector<GoldenRefusal> goldenRefusals() {
+    using enum AddonCode;
+    const RefusalValue walker = RefusalValue::ofText("walker");
+    return {
+        {"VR-72", {R"("enemy")", R"("enmy")"}, 307, PaletteKind, {walker}},
+        {"VR-73",
+         {kReference, R"("base:enemies#gru")"},
+         321,
+         PaletteRef,
+         {walker, RefusalValue::ofInteger(13)}},
+        {"VR-74",
+         {kReference, R"("n64:enemies#GRU")"},
+         321,
+         PaletteRef,
+         {walker, RefusalValue::ofInteger(0)}},
+        {"VR-75",
+         {R"("enemy","ref":"base:enemies#GRU")", R"("object","ref":"base:objects#ROCK")"},
+         341,
+         PaletteLender,
+         {walker, RefusalValue::ofWord(AddonWord::Missing)}},
+    };
+}
+
 } // namespace
 
 TEST_CASE("the manifest that the hostile manifests are made from is accepted",
@@ -153,6 +197,33 @@ TEST_CASE("each hostile head or plain field of a manifest is refused with its co
     }
 }
 
+TEST_CASE("each hostile palette is refused with its code", "[addons][package][corpus]") {
+    const test::RefusalVectorVisitor visitor([](std::span<const u8> bytes, const RefusalVector&) {
+        return BuiltManifestFacade::refusalOf(bytes);
+    });
+    const std::vector<RefusalVector> vectors = listVectors();
+    CHECK(vectors.size() == 2);
+    for (const RefusalVector& vector : vectors) {
+        CAPTURE(vector.name);
+        CHECK(visitor.visit(vector) == none());
+    }
+}
+
+TEST_CASE("a reference into an expansion that the manifest does not declare is refused",
+          "[addons][package][corpus]") {
+    const PackageKindCatalog catalog = test::SpecimenCatalogFactory::catalog();
+    const test::ManifestTables tables{.paletteKinds = catalog.paletteKinds()};
+    const test::RefusalVectorVisitor visitor(
+        [&tables](std::span<const u8> bytes, const RefusalVector&) {
+            return BuiltManifestFacade::refusalOf(bytes, tables);
+        });
+    const RefusalVector vector = vectorOf(
+        "expansion-undeclared",
+        {R"("enemy","ref":"base:enemies#GRU")", R"("specimen-beast","ref":"n64:beasts#A")"},
+        AddonCode::ExpansionUndeclared);
+    CHECK(visitor.visit(vector) == none());
+}
+
 TEST_CASE("a fault of the head or of a plain field is found where the golden reports show it",
           "[addons][package][corpus]") {
     for (const GoldenPlace& golden : goldenPlaces()) {
@@ -162,5 +233,15 @@ TEST_CASE("a fault of the head or of a plain field is found where the golden rep
         REQUIRE(refusal.has_value());
         CHECK(refusal->code == golden.code);
         CHECK(refusal->place == golden.column - 1);
+    }
+}
+
+TEST_CASE("a fault of the palette is told as the golden reports show it",
+          "[addons][package][corpus]") {
+    for (const GoldenRefusal& golden : goldenRefusals()) {
+        CAPTURE(golden.sample);
+        CHECK(BuiltManifestFacade::refusalOf(packageWith(manifestWith(golden.change))) ==
+              PackageRefusal{
+                  .code = golden.code, .place = golden.column - 1, .values = golden.values});
     }
 }

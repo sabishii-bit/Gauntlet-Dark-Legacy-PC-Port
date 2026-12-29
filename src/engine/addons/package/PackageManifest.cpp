@@ -32,8 +32,8 @@ bool holdEntry(const ManifestBytes& bytes, const ProvidedEntry& entry) {
 }
 
 bool holdPaletteEntry(const ManifestBytes& bytes, const PaletteEntry& entry) {
-    return bytes.hold(entry.name) && bytes.hold(entry.source) && bytes.hold(entry.scope) &&
-           bytes.hold(entry.object) &&
+    return bytes.hold(entry.name) && bytes.hold(entry.reference.source) &&
+           bytes.hold(entry.reference.scope) && bytes.hold(entry.reference.object) &&
            (!entry.lender.has_value() ||
             (bytes.hold((*entry.lender).source) && bytes.hold((*entry.lender).level)));
 }

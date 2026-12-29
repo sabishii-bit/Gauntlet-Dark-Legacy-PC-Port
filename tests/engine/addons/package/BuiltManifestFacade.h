@@ -9,6 +9,7 @@
 
 #include "engine/addons/package/JsonTextIterator.h"
 #include "engine/addons/package/ManifestKeyFlyweight.h"
+#include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageManifest.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/core/Types.h"
@@ -16,6 +17,17 @@
 namespace gdl::test {
 
 inline constexpr std::array<std::string_view, 2> kExpansionWords{"dc", "n64"};
+inline constexpr std::array kEnemyScopes{PaletteScopeRow{.source = "base", .scope = "enemies"}};
+inline constexpr std::array kItemScopes{PaletteScopeRow{.source = "base", .scope = "items"}};
+inline constexpr std::array kObjectScopes{PaletteScopeRow{.source = "base", .scope = "objects"}};
+inline constexpr std::array kPaletteKinds{
+    PaletteKindRow{
+        .name = "enemy", .firstLevel = 1, .scopes = kEnemyScopes, .lender = LenderRule::Optional},
+    PaletteKindRow{
+        .name = "item", .firstLevel = 1, .scopes = kItemScopes, .lender = LenderRule::Refused},
+    PaletteKindRow{
+        .name = "object", .firstLevel = 1, .scopes = kObjectScopes, .lender = LenderRule::Required},
+};
 inline constexpr VersionNumbers kGameUnderTest{1, 2, 0};
 
 struct ManifestTables {
@@ -24,6 +36,7 @@ struct ManifestTables {
     std::span<const ApiLevelRow> levels = ManifestKeyFlyweight::levels();
     std::span<const ApiModuleRow> modules = ManifestKeyFlyweight::modules();
     std::span<const std::string_view> expansions = kExpansionWords;
+    std::span<const PaletteKindRow> paletteKinds = kPaletteKinds;
 };
 
 struct ManifestReading {
@@ -37,7 +50,8 @@ struct ManifestReading {
 class BuiltManifestFacade {
 public:
     static ManifestReading read(std::string_view manifest, const ManifestTables& tables = {});
-    static std::optional<PackageRefusal> refusalOf(std::span<const u8> package);
+    static std::optional<PackageRefusal> refusalOf(std::span<const u8> package,
+                                                   const ManifestTables& tables = {});
 };
 
 } // namespace gdl::test

@@ -35,7 +35,7 @@ PackageManifest soundManifest() {
     manifest.moduleCount = 1;
     manifest.providedCount = 1;
     manifest.paletteCount = 1;
-    manifest.palette.at(0).lender = LentLevel{};
+    manifest.palette.at(0).lender = LevelKey{};
     manifest.settingCount = 3;
     manifest.settings.at(0) = settingOf(SettingType::Boolean, 1);
     manifest.settings.at(1) = settingOf(SettingType::Integer, 3);
@@ -129,16 +129,19 @@ TEST_CASE("a text of a manifest that lies outside its bytes is found", "[addons]
         {"value",
          [](PackageManifest& manifest) { manifest.provided.at(0).values.at(7).text = kOutside; }},
         {"palette", [](PackageManifest& manifest) { manifest.palette.at(0).name = kOutside; }},
-        {"source", [](PackageManifest& manifest) { manifest.palette.at(0).source = kOutside; }},
-        {"scope", [](PackageManifest& manifest) { manifest.palette.at(0).scope = kOutside; }},
-        {"object", [](PackageManifest& manifest) { manifest.palette.at(0).object = kOutside; }},
+        {"source",
+         [](PackageManifest& manifest) { manifest.palette.at(0).reference.source = kOutside; }},
+        {"scope",
+         [](PackageManifest& manifest) { manifest.palette.at(0).reference.scope = kOutside; }},
+        {"object",
+         [](PackageManifest& manifest) { manifest.palette.at(0).reference.object = kOutside; }},
         {"source of a lender",
          [](PackageManifest& manifest) {
-             manifest.palette.at(0).lender = LentLevel{.source = kOutside, .level = JsonText{}};
+             manifest.palette.at(0).lender = LevelKey{.source = kOutside, .level = JsonText{}};
          }},
         {"level of a lender",
          [](PackageManifest& manifest) {
-             manifest.palette.at(0).lender = LentLevel{.source = JsonText{}, .level = kOutside};
+             manifest.palette.at(0).lender = LevelKey{.source = JsonText{}, .level = kOutside};
          }},
         {"setting", [](PackageManifest& manifest) { manifest.settings.at(0).name = kOutside; }},
         {"label", [](PackageManifest& manifest) { manifest.settings.at(0).label = kOutside; }},

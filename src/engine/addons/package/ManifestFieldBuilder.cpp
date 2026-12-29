@@ -44,6 +44,38 @@ std::optional<ApiModuleRow> rowOfModule(std::span<const ApiModuleRow> modules,
 
 } // namespace
 
+void refuseCount(JsonShapeDecorator& shape, ManifestKey list, usize opening, usize most) {
+    shape.refuse(PackageRefusal{
+        .code = AddonCode::ManifestCount,
+        .place = opening,
+        .values = {RefusalValue::ofText(ManifestKeyFlyweight::spelling(list)),
+                   RefusalValue::ofInteger(most + 1), RefusalValue::ofInteger(most)}});
+}
+
+void refuseDuplicateName(JsonShapeDecorator& shape, std::string_view list,
+                         const JsonTextIterator& name) {
+    shape.refuse(PackageRefusal{.code = AddonCode::ManifestDuplicateName,
+                                .place = shape.place(),
+                                .values = {RefusalValue::ofText(list), quotedText(name)}});
+}
+
+std::optional<JsonText> readName(JsonShapeDecorator& shape, const CheckedBytesProxy& text,
+                                 std::string_view list, usize entry) {
+    const std::optional<JsonText> name = shape.readString();
+    if (!name.has_value()) {
+        return std::nullopt;
+    }
+    if (!isWellFormedName(
+            WrittenText(text.slice((*name).place, (*name).length), (*name).characters))) {
+        shape.refuse(
+            PackageRefusal{.code = AddonCode::ManifestName,
+                           .place = shape.place(),
+                           .values = {RefusalValue::ofText(list), RefusalValue::ofInteger(entry)}});
+        return std::nullopt;
+    }
+    return name;
+}
+
 ManifestFieldBuilder::ManifestFieldBuilder(const CheckedBytesProxy& text,
                                            const VersionNumbers& game,
                                            std::span<const std::string_view> expansions,
@@ -145,12 +177,7 @@ void ManifestFieldBuilder::takeModules(JsonShapeDecorator& shape, PackageManifes
     const usize opening = shape.place();
     while (shape.nextElement()) {
         if (manifest.moduleCount == manifest.modules.size()) {
-            shape.refuse(PackageRefusal{
-                .code = AddonCode::ManifestCount,
-                .place = opening,
-                .values = {RefusalValue::ofText(ManifestKeyFlyweight::spelling(ManifestKey::Uses)),
-                           RefusalValue::ofInteger(manifest.moduleCount + 1),
-                           RefusalValue::ofInteger(manifest.modules.size())}});
+            refuseCount(shape, ManifestKey::Uses, opening, manifest.modules.size());
             return;
         }
         const std::optional<JsonText> name = shape.readString();

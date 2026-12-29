@@ -27,6 +27,8 @@ enum class ManifestKey : u8 {
     Settings
 };
 
+enum class PaletteKey : u8 { Name, Kind, Reference, Lender };
+
 enum class ApiLevelState : u8 { Provisional, Stable };
 
 struct ApiLevelRow {
@@ -50,6 +52,7 @@ public:
     static JsonRecordShape settingRecord() noexcept;
 
     static ManifestKey keyOfRow(usize row);
+    static PaletteKey paletteKeyOfRow(usize row);
     static std::string_view spelling(ManifestKey key);
 
     static std::span<const ApiLevelRow> levels() noexcept;

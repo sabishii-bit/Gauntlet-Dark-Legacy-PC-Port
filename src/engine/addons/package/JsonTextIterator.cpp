@@ -42,6 +42,10 @@ bool comesBefore(JsonTextIterator left, JsonTextIterator right) {
     }
 }
 
+bool isSame(const JsonTextIterator& text, const JsonTextIterator& other) {
+    return !comesBefore(text, other) && !comesBefore(other, text);
+}
+
 void appendCharacters(std::string& out, JsonTextIterator text) {
     for (std::optional<u8> character = text.next(); character.has_value();
          character = text.next()) {

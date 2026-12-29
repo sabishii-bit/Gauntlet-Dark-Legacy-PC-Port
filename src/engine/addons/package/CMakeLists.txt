@@ -38,8 +38,12 @@ add_library(engine_addon_reader STATIC
     PackageTextAdapter.cpp
     PackageWindowIterator.h
     PackageWindowIterator.cpp
+    PaletteBuilder.h
+    PaletteBuilder.cpp
     PartIndexBuilder.h
     PartIndexBuilder.cpp
+    ReferenceRuleChain.h
+    ReferenceRuleChain.cpp
     RefusalObserver.h
     RefusalObserver.cpp)
 add_library(gdl::engine_addon_reader ALIAS engine_addon_reader)
