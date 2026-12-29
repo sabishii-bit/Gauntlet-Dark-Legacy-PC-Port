@@ -6,6 +6,7 @@
 #include <string>
 #include <vector>
 
+#include "engine/addons/AddonCodeFlyweight.h"
 #include "engine/addons/package/PackageLimits.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/package/RefusalVector.h"
@@ -34,6 +35,7 @@ public:
 
     std::vector<std::string> visit(const RefusalVector& vector) const;
 
+    static std::optional<usize> reasonSlotOf(const AddonCodeRow& row);
     static std::vector<std::string> memoryFaults(const AllocationAccount& account);
 
 private:

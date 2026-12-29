@@ -1,0 +1,218 @@
+#include <algorithm>
+#include <array>
+#include <filesystem>
+#include <map>
+#include <span>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "engine/addons/AddonCodeFlyweight.h"
+#include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/RefusalCorpusFactory.h"
+#include "engine/addons/package/RefusalCoverageVisitor.h"
+#include "engine/core/Types.h"
+#include "engine/io/File.h"
+
+using namespace gdl;
+using test::CorpusVector;
+using test::RefusalAnswer;
+using test::RefusalCorpusFactory;
+using test::RefusalCoverageVisitor;
+
+namespace {
+
+using Faults = std::vector<std::string>;
+
+constexpr std::string_view kFileAdapterTests = "engine/addons/PackageFileAdapterTests.cpp";
+constexpr std::string_view kFacadeTests = "engine/addons/package/PackageIntakeFacadeTests.cpp";
+constexpr std::string_view kVerbTests = "game/addons/AddonVerbFacadeTests.cpp";
+constexpr std::string_view kRunTests = "game/addons/AddonRunCommandTests.cpp";
+constexpr std::string_view kFaultOfACheck =
+    "a fault of a kind's check becomes a refusal and ends the read at once";
+constexpr std::string_view kUnfitValue =
+    "a value that does not fit its setting is refused with the reason";
+constexpr std::string_view kNotJudged =
+    "an input that could not be judged is a failure even beside a refusal";
+
+struct NamedTest {
+    RefusalAnswer answer;
+    std::string_view file;
+    std::string_view test;
+};
+
+struct AwaitedTest {
+    RefusalAnswer answer;
+    std::string_view file;
+};
+
+std::vector<NamedTest> namedTests() {
+    using enum AddonCode;
+    return {
+        {{FileUnreadable},
+         kFileAdapterTests,
+         "a file that is not there is unreadable with the system's number"},
+        {{FileChanged},
+         kFileAdapterTests,
+         "a file that changes its length after it was opened is a changed file"},
+        {{JsonDepth},
+         "engine/addons/package/DefinitionDirectorTests.cpp",
+         "a definition is read eight levels deep and no deeper, whatever its rows say"},
+        {{ClassSharedPart},
+         "engine/addons/package/PackageClassRuleChainTests.cpp",
+         "a local package with a part for shared entries is refused at the first such part"},
+        {{IntakeBounds}, kFacadeTests, kFaultOfACheck},
+        {{IntakeMemory}, kFacadeTests, kFaultOfACheck},
+        {{IntakeInternal}, kFacadeTests, kFaultOfACheck},
+        {{SettingUndeclared},
+         kRunTests,
+         "every faulty setting is told, in the order of the command line"},
+        {{SettingValue, AddonWord::Type}, kRunTests, kUnfitValue},
+        {{SettingValue, AddonWord::Bounds}, kRunTests, kUnfitValue},
+        {{SettingValue, AddonWord::Choice}, kRunTests, kUnfitValue},
+        {{PackLeftOut},
+         "engine/addons/packing/PartSourceRuleChainTests.cpp",
+         "a file for a part that no entry names is an error, and any other file is left out"},
+        {{CheckAccepted},
+         kVerbTests,
+         "an accepted input gives its facts on the last line and in the report"},
+        {{CheckRefused},
+         kVerbTests,
+         "an input with errors is refused with their number, whatever the verb claims"},
+        {{CheckFailed, AddonWord::Io}, kVerbTests, kNotJudged},
+        {{CheckFailed, AddonWord::Memory}, kVerbTests, kNotJudged},
+        {{CheckFailed, AddonWord::Bounds}, kVerbTests, kNotJudged},
+        {{CheckFailed, AddonWord::Internal}, kVerbTests, kNotJudged},
+        {{CheckFailed, AddonWord::Report},
+         kVerbTests,
+         "a report that cannot be written makes a failure of any result"},
+        {{CheckUsage},
+         kVerbTests,
+         "a faulty command line names its word, escaped, and performs nothing"},
+        {{CheckTruncated},
+         "engine/addons/FindingListBuilderTests.cpp",
+         "one hundred findings are listed whole and one more ends the list with a mark"},
+    };
+}
+
+constexpr std::array kAwaitedTests{AwaitedTest{.answer = {.code = AddonCode::PackOutput},
+                                               .file = "game/addons/AddonPackCommandTests.cpp"}};
+
+std::filesystem::path testFile(std::string_view name) {
+    return std::filesystem::path(GDL_TEST_SOURCE_DIR) / name;
+}
+
+std::vector<RefusalAnswer> answersOfTheCorpus() {
+    std::vector<RefusalAnswer> answers;
+    for (const CorpusVector& vector : RefusalCorpusFactory::create()) {
+        answers.push_back({.code = vector.code, .word = vector.word});
+    }
+    return answers;
+}
+
+std::vector<RefusalAnswer> answersBesideTheCorpus() {
+    std::vector<RefusalAnswer> answers;
+    for (const NamedTest& named : namedTests()) {
+        answers.push_back(named.answer);
+    }
+    for (const AwaitedTest& awaited : kAwaitedTests) {
+        answers.push_back(awaited.answer);
+    }
+    return answers;
+}
+
+Faults none() {
+    return {};
+}
+
+Faults faultsOf(const std::vector<AddonCode>& asked, std::vector<RefusalAnswer> ofVectors,
+                std::vector<RefusalAnswer> ofNamedTests) {
+    std::vector<AddonCodeRow> rows;
+    rows.reserve(asked.size());
+    for (const AddonCode code : asked) {
+        rows.push_back(AddonCodeFlyweight::row(code));
+    }
+    return RefusalCoverageVisitor(std::move(ofVectors), std::move(ofNamedTests)).visit(rows);
+}
+
+} // namespace
+
+TEST_CASE("every code and every reason word has a vector or one named test, and never both",
+          "[addons][package][corpus]") {
+    const RefusalCoverageVisitor coverage(answersOfTheCorpus(), answersBesideTheCorpus());
+    CHECK(coverage.visit(AddonCodeFlyweight::rows()) == none());
+}
+
+TEST_CASE("each test that stands for a code is in the file that is named with it",
+          "[addons][package][corpus]") {
+    for (const NamedTest& named : namedTests()) {
+        CAPTURE(named.file, named.test);
+        REQUIRE(std::filesystem::exists(testFile(named.file)));
+        CHECK(readTextFile(testFile(named.file))
+                  .contains("TEST_CASE(\"" + std::string(named.test) + "\""));
+    }
+}
+
+TEST_CASE("a code whose test is still to come gets its name as soon as the test's file is there",
+          "[addons][package][corpus]") {
+    for (const AwaitedTest& awaited : kAwaitedTests) {
+        CAPTURE(awaited.file);
+        CHECK_FALSE(std::filesystem::exists(testFile(awaited.file)));
+    }
+}
+
+TEST_CASE("the corpus holds its number of vectors in each group, each under its own name",
+          "[addons][package][corpus]") {
+    std::map<std::string, usize> groups;
+    std::vector<std::string> names;
+    for (const CorpusVector& vector : RefusalCorpusFactory::create()) {
+        ++groups[vector.name.substr(0, vector.name.find('/'))];
+        names.push_back(vector.name);
+    }
+    CHECK(groups == std::map<std::string, usize>{{"container", 20},
+                                                 {"definition", 23},
+                                                 {"folder", 15},
+                                                 {"identity", 5},
+                                                 {"index", 11},
+                                                 {"json", 27},
+                                                 {"manifest", 56},
+                                                 {"name", 17}});
+    std::ranges::sort(names);
+    CHECK(std::ranges::adjacent_find(names) == names.end());
+}
+
+TEST_CASE("a code without a reason asks for one answer and any other for one a word",
+          "[addons][package][corpus]") {
+    using enum AddonCode;
+    const RefusalAnswer first{.code = IndexFirst};
+    const RefusalAnswer mark{.code = PackText, .word = AddonWord::Mark};
+    const RefusalAnswer cr{.code = PackText, .word = AddonWord::Cr};
+    CHECK(faultsOf({IndexFirst, PackText}, {first, mark, first}, {cr}) == none());
+    CHECK(faultsOf({IndexFirst, PackText}, {mark}, {}) ==
+          Faults{"index.first has no vector and no named test",
+                 "pack.text cr has no vector and no named test"});
+}
+
+TEST_CASE("a code with two kinds of answer or with two named tests is a fault",
+          "[addons][package][corpus]") {
+    using enum AddonCode;
+    const RefusalAnswer mark{.code = PackText, .word = AddonWord::Mark};
+    const RefusalAnswer cr{.code = PackText, .word = AddonWord::Cr};
+    CHECK(faultsOf({PackText}, {mark, cr}, {mark}) ==
+          Faults{"pack.text mark has a vector and a named test"});
+    CHECK(faultsOf({PackText}, {mark}, {cr, cr}) ==
+          Faults{"pack.text cr has more than one named test"});
+}
+
+TEST_CASE("an answer that no row asks for is a fault", "[addons][package][corpus]") {
+    using enum AddonCode;
+    const RefusalAnswer first{.code = IndexFirst};
+    const RefusalAnswer firstWithAReason{.code = IndexFirst, .word = AddonWord::Cr};
+    const RefusalAnswer slack{.code = IndexSlack};
+    CHECK(faultsOf({IndexFirst}, {first, slack}, {}) == Faults{"index.slack is asked by no row"});
+    CHECK(faultsOf({IndexFirst}, {first}, {firstWithAReason}) ==
+          Faults{"index.first cr is asked by no row"});
+}

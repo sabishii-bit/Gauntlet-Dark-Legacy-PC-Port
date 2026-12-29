@@ -26,13 +26,9 @@ Reading readingOf(const RefusalVectorVisitor::Reader& reader, std::span<const u8
 }
 
 AddonWord reasonOf(const PackageRefusal& refusal) {
-    const std::span<const AddonValueRow> values = AddonCodeFlyweight::row(refusal.code).values();
-    for (usize index = 0; index < values.size(); ++index) {
-        if (values[index].name == "reason" || values[index].name == "axis") {
-            return refusal.values.at(index).word;
-        }
-    }
-    return AddonWord::End;
+    const std::optional<usize> slot =
+        RefusalVectorVisitor::reasonSlotOf(AddonCodeFlyweight::row(refusal.code));
+    return slot.has_value() ? refusal.values.at(*slot).word : AddonWord::End;
 }
 
 std::string spelled(AddonWord word) {
@@ -89,6 +85,16 @@ std::vector<std::string> RefusalVectorVisitor::visit(const RefusalVector& vector
     } catch (const std::exception& error) {
         return {std::string("an exception left the reader: ") + error.what()};
     }
+}
+
+std::optional<usize> RefusalVectorVisitor::reasonSlotOf(const AddonCodeRow& row) {
+    const std::span<const AddonValueRow> values = row.values();
+    for (usize index = 0; index < values.size(); ++index) {
+        if (values[index].name == "reason" || values[index].name == "axis") {
+            return index;
+        }
+    }
+    return std::nullopt;
 }
 
 std::vector<std::string> RefusalVectorVisitor::memoryFaults(const AllocationAccount& account) {

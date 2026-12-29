@@ -90,6 +90,9 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/RecordingKindProxy.cpp
     engine/addons/package/RecordingKindProxyTests.cpp
     engine/addons/package/ReferenceRuleChainTests.cpp
+    engine/addons/package/RefusalCorpusFactory.cpp
+    engine/addons/package/RefusalCoverageTests.cpp
+    engine/addons/package/RefusalCoverageVisitor.cpp
     engine/addons/package/RefusalObserverTests.cpp
     engine/addons/package/RefusalVectorVisitor.cpp
     engine/addons/package/RefusalVectorVisitorTests.cpp
@@ -134,3 +137,5 @@ set(GDL_ADDON_READER_TESTS
     game/addons/catalog/RoomPresetCheckStrategyTests.cpp
     game/addons/catalog/StageListBuilderTests.cpp
     game/addons/catalog/StageListCheckStrategyTests.cpp)
+set_source_files_properties(engine/addons/package/RefusalCoverageTests.cpp PROPERTIES
+    COMPILE_DEFINITIONS GDL_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")

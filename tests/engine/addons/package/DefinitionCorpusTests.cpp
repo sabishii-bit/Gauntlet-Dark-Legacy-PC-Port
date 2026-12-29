@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -11,8 +13,10 @@
 #include "engine/addons/package/HostilePackageBuilder.h"
 #include "engine/addons/package/IntakeRequest.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/RefusalCorpusFactory.h"
 #include "engine/addons/package/RefusalVector.h"
 #include "engine/addons/package/RefusalVectorVisitor.h"
+#include "engine/addons/package/SpecimenCatalogFactory.h"
 #include "engine/core/Types.h"
 
 #include "game/addons/catalog/GameTablesFactory.h"
@@ -167,11 +171,41 @@ std::vector<RefusalVector> stageListVectors() {
     };
 }
 
+RefusalVector unknownWord() {
+    constexpr std::string_view kManifest =
+        R"({"format":1,"id":"abc","version":[0,0,0],"api":1,"draft":1,"title":"A","uses":[],)"
+        R"("provides":[{"kind":"specimen-look","name":"look","look":"local/look.json"}]})";
+    constexpr u64 kPlace = 20;
+    return RefusalVector{
+        .name = "definition/unknown-word",
+        .build =
+            [kManifest] {
+                return test::HostilePackageBuilder()
+                    .part("addon.json", kManifest)
+                    .part("local/look.json", R"({"format":1,"shade":"dim"})")
+                    .build()
+                    .bytes;
+            },
+        .code = AddonCode::DefinitionField,
+        .word = AddonWord::Word,
+        .detail =
+            RefusalDetail{.place = kPlace,
+                          .values = {RefusalValue::ofInteger(kPlace), RefusalValue::ofText("shade"),
+                                     RefusalValue::ofWord(AddonWord::Word)}}};
+}
+
 std::vector<std::string> none() {
     return {};
 }
 
 } // namespace
+
+std::vector<RefusalVector> test::definitionCorpus() {
+    std::vector<RefusalVector> corpus = definitionVectors();
+    std::ranges::move(stageListVectors(), std::back_inserter(corpus));
+    corpus.push_back(unknownWord());
+    return corpus;
+}
 
 TEST_CASE("each hostile definition is refused with its code at every depth that reads it",
           "[addons][package][corpus]") {
@@ -222,6 +256,17 @@ TEST_CASE("each hostile stage list is refused by the tables of the game with its
         CHECK(refusal->part == kPartName);
         CHECK(refusal->stage == IntakeStage::S5);
     }
+}
+
+TEST_CASE("a word that a field does not know is refused by the tables of the specimens",
+          "[addons][package][corpus]") {
+    const test::ManifestTables tables{.levels = test::SpecimenCatalogFactory::levels(),
+                                      .kinds = test::SpecimenCatalogFactory::catalog()};
+    const test::RefusalVectorVisitor visitor(
+        [&tables](std::span<const u8> bytes, const RefusalVector&) {
+            return BuiltManifestFacade::refusalOf(bytes, tables);
+        });
+    CHECK(visitor.visit(unknownWord()) == none());
 }
 
 TEST_CASE("the tables of the game judge a definition's frame and its names of the palette too",

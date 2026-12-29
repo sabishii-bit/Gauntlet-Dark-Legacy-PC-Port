@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -15,6 +16,7 @@
 #include "engine/addons/package/PackageKindCatalog.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/package/PlainIdentityBuilder.h"
+#include "engine/addons/package/RefusalCorpusFactory.h"
 #include "engine/addons/package/RefusalVector.h"
 #include "engine/addons/package/RefusalVectorVisitor.h"
 #include "engine/addons/package/SpecimenCatalogFactory.h"
@@ -174,6 +176,12 @@ std::vector<RefusalVector> listVectors() {
     return {
         vectorOf("palette-kind-unknown", {R"("enemy")", R"("enmy")"}, PaletteKind),
         vectorOf("reference-traversal", {kReference, R"("base:../x#Y")"}, PaletteRef),
+        vectorOf("palette-lender-refused",
+                 {kEnemyReference, R"("item","ref":"base:items#MEAT","lender":"base:G1")"},
+                 PaletteLender, AddonWord::Refused),
+        vectorOf("palette-lender-missing",
+                 {kEnemyReference, R"("object","ref":"base:objects#ROCK")"}, PaletteLender,
+                 AddonWord::Missing),
         vectorOf("setting-out-of-32-bits", {R"("max":4)", R"("max":4294967296)"}, SettingBounds,
                  AddonWord::Range),
         vectorOf("setting-min-above-max", {R"("min":1)", R"("min":5)"}, SettingBounds,
@@ -308,6 +316,12 @@ std::vector<RefusalVector> gameVectors() {
         preset("preset-word", {R"("auto-aim":true)", R"("difficulty":"brutal")"}, KindField,
                AddonWord::Word),
     };
+}
+
+RefusalVector expansionUndeclared() {
+    return vectorOf("expansion-undeclared",
+                    {kEnemyReference, R"("specimen-beast","ref":"n64:beasts#A")"},
+                    AddonCode::ExpansionUndeclared);
 }
 
 RefusalVector sharedExpansionEarly() {
@@ -489,6 +503,18 @@ std::vector<GoldenRefusal> goldenRefusals() {
 
 } // namespace
 
+std::vector<RefusalVector> test::manifestCorpus() {
+    std::vector<RefusalVector> corpus = manifestVectors();
+    std::ranges::move(listVectors(), std::back_inserter(corpus));
+    std::ranges::move(entryVectors(), std::back_inserter(corpus));
+    std::ranges::move(specimenVectors(), std::back_inserter(corpus));
+    std::ranges::move(gameVectors(), std::back_inserter(corpus));
+    corpus.push_back(expansionUndeclared());
+    corpus.push_back(sharedExpansionEarly());
+    corpus.push_back(localWithRoomSetting());
+    return corpus;
+}
+
 TEST_CASE("the manifest that the hostile manifests are made from is accepted",
           "[addons][package][corpus]") {
     CHECK(BuiltManifestFacade::refusalOf(packageWith(kEveningWalk)) == std::nullopt);
@@ -512,7 +538,7 @@ TEST_CASE("each hostile palette or setting is refused with its code", "[addons][
         return BuiltManifestFacade::refusalOf(bytes);
     });
     const std::vector<RefusalVector> vectors = listVectors();
-    CHECK(vectors.size() == 10);
+    CHECK(vectors.size() == 12);
     for (const RefusalVector& vector : vectors) {
         CAPTURE(vector.name);
         CHECK(visitor.visit(vector) == none());
@@ -610,10 +636,7 @@ TEST_CASE("a reference into an expansion is refused undeclared, and declared at 
         [&tables](std::span<const u8> bytes, const RefusalVector&) {
             return BuiltManifestFacade::refusalOf(bytes, tables);
         });
-    const RefusalVector vector = vectorOf(
-        "expansion-undeclared", {kEnemyReference, R"("specimen-beast","ref":"n64:beasts#A")"},
-        AddonCode::ExpansionUndeclared);
-    CHECK(visitor.visit(vector) == none());
+    CHECK(visitor.visit(expansionUndeclared()) == none());
     CHECK(visitor.visit(sharedExpansionEarly()) == none());
 }
 

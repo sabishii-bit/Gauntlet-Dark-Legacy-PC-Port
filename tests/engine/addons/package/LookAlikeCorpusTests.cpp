@@ -12,10 +12,12 @@
 #include "engine/addons/package/PackageFactsBuilder.h"
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PlainIdentityBuilder.h"
+#include "engine/addons/package/RefusalVectorVisitor.h"
 #include "engine/addons/package/SpecimenCatalogFactory.h"
 #include "engine/addons/package/WalkDefinitionBuilder.h"
 #include "engine/core/Types.h"
 
+#include "fixtures/AllocationLedgerObserver.h"
 #include "game/addons/catalog/GameTablesFactory.h"
 
 using namespace gdl;
@@ -245,9 +247,18 @@ std::vector<LookAlike> specimenLookAlikes() {
     };
 }
 
+std::vector<std::string> none() {
+    return {};
+}
+
 void checkAccepted(const LookAlike& lookAlike, const ManifestTables& tables) {
     CAPTURE(lookAlike.name);
+    test::AllocationLedgerObserver ledger;
     const IntakeResult result = BuiltManifestFacade::intakeOf(lookAlike.bytes, tables);
+    const test::AllocationAccount account = ledger.finish();
+    CHECK(test::RefusalVectorVisitor::memoryFaults(
+              {.largestRequest = account.largestRequest,
+               .peakLive = account.peakLive - account.stillLive}) == none());
     CHECK_FALSE(result.refusal.has_value());
     REQUIRE(result.accepted.has_value());
     const AcceptedPackage& package = *result.accepted;

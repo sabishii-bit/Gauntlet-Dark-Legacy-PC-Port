@@ -14,6 +14,7 @@
 #include "engine/addons/package/IntakeRequest.h"
 #include "engine/addons/package/PackageIdentity.h"
 #include "engine/addons/package/PlainIdentityBuilder.h"
+#include "engine/addons/package/RefusalCorpusFactory.h"
 #include "engine/addons/package/RefusalVector.h"
 #include "engine/addons/package/RefusalVectorVisitor.h"
 #include "engine/core/Types.h"
@@ -98,6 +99,10 @@ std::vector<std::string> none() {
 }
 
 } // namespace
+
+std::vector<RefusalVector> test::identityCorpus() {
+    return identityVectors();
+}
 
 TEST_CASE("each file that is not the expected one is refused with its code",
           "[addons][package][corpus]") {

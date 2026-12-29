@@ -10,6 +10,7 @@
 #include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/RefusalCorpusFactory.h"
 #include "engine/addons/package/RefusalVector.h"
 #include "engine/addons/package/RefusalVectorVisitor.h"
 #include "engine/core/Types.h"
@@ -58,6 +59,10 @@ std::vector<std::string> none() {
 }
 
 } // namespace
+
+std::vector<RefusalVector> test::partNameCorpus() {
+    return nameVectors();
+}
 
 TEST_CASE("each hostile part name is refused with its code inside a package",
           "[addons][package][corpus]") {

@@ -19,6 +19,7 @@
 #include "engine/addons/package/PackagePartTable.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/package/PartIndexBuilder.h"
+#include "engine/addons/package/RefusalCorpusFactory.h"
 #include "engine/addons/package/RefusalVector.h"
 #include "engine/addons/package/RefusalVectorVisitor.h"
 #include "engine/addons/package/ToldRefusalAdapter.h"
@@ -230,6 +231,10 @@ std::vector<std::string> none() {
 }
 
 } // namespace
+
+std::vector<RefusalVector> test::strictJsonCorpus() {
+    return jsonVectors();
+}
 
 TEST_CASE("the manifest that the hostile texts are made from is read and written back unchanged",
           "[addons][package]") {

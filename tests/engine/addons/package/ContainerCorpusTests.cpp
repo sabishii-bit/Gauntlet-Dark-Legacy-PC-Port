@@ -1,5 +1,7 @@
+#include <algorithm>
 #include <array>
 #include <functional>
+#include <iterator>
 #include <optional>
 #include <span>
 #include <string>
@@ -13,6 +15,7 @@
 #include "engine/addons/package/HostilePackageBuilder.h"
 #include "engine/addons/package/PackageLimits.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/RefusalCorpusFactory.h"
 #include "engine/addons/package/RefusalVector.h"
 #include "engine/addons/package/RefusalVectorVisitor.h"
 #include "engine/core/Types.h"
@@ -147,6 +150,12 @@ void checkEach(const std::vector<RefusalVector>& vectors) {
 }
 
 } // namespace
+
+std::vector<RefusalVector> test::containerCorpus() {
+    std::vector<RefusalVector> corpus = containerVectors();
+    std::ranges::move(indexVectors(), std::back_inserter(corpus));
+    return corpus;
+}
 
 TEST_CASE("the packages that the hostile ones are made from reach the manifest",
           "[addons][package][corpus]") {
