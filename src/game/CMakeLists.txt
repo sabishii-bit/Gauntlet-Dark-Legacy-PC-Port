@@ -664,6 +664,7 @@ add_library(game STATIC
 add_library(gdl::game ALIAS game)
 gdl_add_expansion_game_sources(game)
 include(addons/AddonSources.cmake)
+add_subdirectory(addons/catalog)
 
 # The online compatibility identity digests the sources rather than the executable. The
 # digest is taken on every build; the unit is rewritten only when it changes.
@@ -682,7 +683,8 @@ find_package(nlohmann_json CONFIG REQUIRED)
 
 find_package(lz4 CONFIG REQUIRED)
 target_link_libraries(game PUBLIC gdl::engine
-    PRIVATE gdl::engine_addons gdl::formats lz4::lz4 nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
+    PRIVATE gdl::engine_addons gdl::game_addon_catalog gdl::formats lz4::lz4
+    nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
 if(GDL_ENABLE_NETPLAY)
     target_link_libraries(game PRIVATE gdl::engine_net)
 endif()

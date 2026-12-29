@@ -20,6 +20,9 @@
 #include "engine/core/Types.h"
 #include "engine/io/checked/CheckedAccessError.h"
 
+#include "game/addons/catalog/AddonKindCatalogFactory.h"
+#include "game/addons/catalog/GameTablesFactory.h"
+
 using namespace gdl;
 
 namespace {
@@ -198,18 +201,14 @@ WrittenEntry entryOf(const PackageKind& kind, u16 level) {
     return entry;
 }
 
-} // namespace
-
-TEST_CASE("every open row of a catalogue gives an entry that the walk reads whole",
-          "[addons][package]") {
-    const PackageKindCatalog catalog = SpecimenCatalogFactory::catalog();
+usize walkOpenRows(const PackageKindCatalog& catalog, const ManifestTables& tables) {
     usize walked = 0;
     for (const PackageKind& kind : catalog.all()) {
         for (const KindLevel& row : kind.levels) {
             CAPTURE(kind.name, row.level);
             const WrittenEntry entry = entryOf(kind, row.level);
             const ManifestReading reading = BuiltManifestFacade::read(
-                row.level == 1 ? atLevelOne(entry.text) : atLevelTwo(entry.text), specimens(),
+                row.level == 1 ? atLevelOne(entry.text) : atLevelTwo(entry.text), tables,
                 entry.parts);
             REQUIRE(reading.refusal == std::nullopt);
             CHECK(reading.manifest.keepsItsLimits());
@@ -222,7 +221,16 @@ TEST_CASE("every open row of a catalogue gives an entry that the walk reads whol
             ++walked;
         }
     }
-    CHECK(walked == 7);
+    return walked;
+}
+
+} // namespace
+
+TEST_CASE("every open row of a catalogue gives an entry that the walk reads whole",
+          "[addons][package]") {
+    CHECK(walkOpenRows(SpecimenCatalogFactory::catalog(), specimens()) == 7);
+    CHECK(walkOpenRows(game::AddonKindCatalogFactory::create(),
+                       test::GameTablesFactory::create()) == 1);
 }
 
 TEST_CASE("an entry keeps its kind, its name and the parts that it names", "[addons][package]") {

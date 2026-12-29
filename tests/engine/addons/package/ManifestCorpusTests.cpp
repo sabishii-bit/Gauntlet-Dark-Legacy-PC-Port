@@ -18,6 +18,8 @@
 #include "engine/addons/package/SpecimenCatalogFactory.h"
 #include "engine/core/Types.h"
 
+#include "game/addons/catalog/GameTablesFactory.h"
+
 using namespace gdl;
 
 namespace {
@@ -43,14 +45,21 @@ constexpr std::string_view kWalkers =
 constexpr std::string_view kStageList = R"("stage-list")";
 constexpr std::string_view kStagesName = R"("shared/stages.json")";
 constexpr usize kDefinitionCap = 1'048'576;
+constexpr std::string_view kLanternRoom =
+    R"({"format":1,"id":"lantern-room","version":[1,0,0],"api":1,"draft":1,)"
+    R"("title":"Lantern Room","uses":[],)"
+    R"("provides":[{"kind":"room-preset","name":"rules","auto-aim":true}]})";
+constexpr std::string_view kSmallestManifest =
+    R"({"format":1,"id":"abc","version":[0,0,0],"api":1,"draft":1,"title":"A","uses":[],)"
+    R"("provides":[{"kind":"room-preset","name":"a","auto-aim":true}]})";
 
 struct Change {
     std::string_view sound;
     std::string hostile;
 };
 
-std::string manifestWith(const Change& change) {
-    std::string manifest(kEveningWalk);
+std::string manifestWith(const Change& change, std::string_view sound = kEveningWalk) {
+    std::string manifest(sound);
     manifest.replace(manifest.find(change.sound), change.sound.size(), change.hostile);
     return manifest;
 }
@@ -274,6 +283,24 @@ std::vector<RefusalVector> specimenVectors() {
     return vectors;
 }
 
+std::vector<RefusalVector> gameVectors() {
+    using enum AddonCode;
+    const auto preset = [](std::string_view name, const Change& change, AddonCode code,
+                           AddonWord word = AddonWord::End) {
+        RefusalVector vector = vectorOf(name, {}, code, word);
+        vector.build = [manifest = manifestWith(change, kLanternRoom)] {
+            return packageWith(manifest, {});
+        };
+        return vector;
+    };
+    return {
+        preset("kind-closed", {R"("room-preset")", R"("title-backdrop")"}, KindUnavailable),
+        preset("preset-empty", {R"(,"auto-aim":true)", ""}, KindField, AddonWord::NonePresent),
+        preset("preset-word", {R"("auto-aim":true)", R"("difficulty":"brutal")"}, KindField,
+               AddonWord::Word),
+    };
+}
+
 std::vector<std::string> none() {
     return {};
 }
@@ -486,6 +513,49 @@ TEST_CASE("each hostile entry of a kind that only the specimen catalogue has is 
         CAPTURE(vector.name);
         CHECK(visitor.visit(vector) == none());
     }
+}
+
+TEST_CASE("the smallest package and a room preset are accepted by the tables of the game",
+          "[addons][package][corpus]") {
+    const test::ManifestTables tables = test::GameTablesFactory::create();
+    const std::vector<u8> smallest = packageWith(kSmallestManifest, {});
+    CHECK(smallest.size() == 175);
+    CHECK(BuiltManifestFacade::refusalOf(smallest, tables) == std::nullopt);
+    const std::vector<u8> lanternRoom = packageWith(kLanternRoom, {});
+    CHECK(lanternRoom.size() == 199);
+    CHECK(BuiltManifestFacade::refusalOf(lanternRoom, tables) == std::nullopt);
+}
+
+TEST_CASE("each hostile entry of a kind of the game is refused with its code",
+          "[addons][package][corpus]") {
+    const test::ManifestTables tables = test::GameTablesFactory::create();
+    const test::RefusalVectorVisitor visitor(
+        [&tables](std::span<const u8> bytes, const RefusalVector&) {
+            return BuiltManifestFacade::refusalOf(bytes, tables);
+        });
+    const std::vector<RefusalVector> vectors = gameVectors();
+    CHECK(vectors.size() == 3);
+    for (const RefusalVector& vector : vectors) {
+        CAPTURE(vector.name);
+        CHECK(visitor.visit(vector) == none());
+    }
+}
+
+TEST_CASE("a fault of a kind of the game is told as the golden reports show it",
+          "[addons][package][corpus]") {
+    const test::ManifestTables tables = test::GameTablesFactory::create();
+    const auto text = [](std::string_view characters) { return RefusalValue::ofText(characters); };
+    CHECK(BuiltManifestFacade::refusalOf(
+              packageWith(manifestWith({kStageList, R"("title-backdrop")"})), tables) ==
+          PackageRefusal{.code = AddonCode::KindUnavailable,
+                         .place = 211,
+                         .values = {text("title-backdrop")}});
+    CHECK(BuiltManifestFacade::refusalOf(
+              packageWith(manifestWith({R"(,"auto-aim":true)", ""}, kLanternRoom), {}), tables) ==
+          PackageRefusal{.code = AddonCode::KindField,
+                         .place = 149,
+                         .values = {text("room-preset"), text("rules"), RefusalValue{},
+                                    RefusalValue::ofWord(AddonWord::NonePresent)}});
 }
 
 TEST_CASE("a reference into an expansion that the manifest does not declare is refused",

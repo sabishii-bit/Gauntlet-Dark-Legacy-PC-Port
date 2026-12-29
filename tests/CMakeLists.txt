@@ -553,7 +553,8 @@ set_target_properties(hardeningprobe PROPERTIES
 target_compile_definitions(tests PRIVATE GDL_HARDENING_PROBE="$<TARGET_FILE:hardeningprobe>")
 add_executable(addonreadertests ${GDL_ADDON_READER_TESTS})
 target_link_libraries(addonreadertests PRIVATE
-    gdl::engine_addons gdl::engine_checked_io gdl::engine_base Catch2::Catch2WithMain)
+    gdl::game_addon_catalog gdl::engine_addons gdl::engine_checked_io gdl::engine_base
+    Catch2::Catch2WithMain)
 target_include_directories(addonreadertests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 gdl_add_debug_reports(addonreadertests)
 gdl_apply_compiler_options(addonreadertests)

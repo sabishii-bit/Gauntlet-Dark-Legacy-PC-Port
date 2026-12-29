@@ -4,6 +4,7 @@ set(GDL_ADDON_TESTS
     game/addons/AddonVerbFacadeTests.cpp
     game/addons/AddonVerbFlyweightTests.cpp
     game/addons/AddonVerbRequestBuilderTests.cpp
+    game/addons/CatalogAgreementTests.cpp
     game/addons/FindingLineBuilderTests.cpp
     game/addons/VerbReportBuilderTests.cpp
     game/addons/VerbReportGoldenTests.cpp
@@ -79,4 +80,8 @@ set(GDL_ADDON_READER_TESTS
     engine/io/checked/CheckedBytesProxyTests.cpp
     engine/io/checked/Sha256AdapterTests.cpp
     fixtures/AllocationLedgerObserver.cpp
-    fixtures/AllocationLedgerObserverTests.cpp)
+    fixtures/AllocationLedgerObserverTests.cpp
+    game/addons/catalog/AddonKindCatalogFactoryTests.cpp
+    game/addons/catalog/KnownWordFlyweightTests.cpp
+    game/addons/catalog/PaletteKindRowTests.cpp
+    game/addons/catalog/RoomPresetCheckStrategyTests.cpp)
