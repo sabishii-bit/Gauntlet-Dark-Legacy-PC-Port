@@ -29,6 +29,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/ContainerCorpusTests.cpp
     engine/addons/package/DefinitionCorpusTests.cpp
     engine/addons/package/DefinitionDirectorTests.cpp
+    engine/addons/package/DefinitionSiteBuilderTests.cpp
     engine/addons/package/FailingAllocatorProxy.cpp
     engine/addons/package/FailingAllocatorProxyTests.cpp
     engine/addons/package/HostilePackageBuilder.cpp
@@ -92,9 +93,12 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/WalkDefinitionBuilder.cpp
     engine/addons/package/WalkDefinitionBuilderTests.cpp
     engine/addons/packing/CanonicalJsonBuilderTests.cpp
+    engine/addons/packing/DefinitionTextBuilderTests.cpp
     engine/addons/packing/FolderCorpusTests.cpp
+    engine/addons/packing/FolderPackFacadeTests.cpp
     engine/addons/packing/HostileFolderBuilder.cpp
     engine/addons/packing/HostileFolderBuilderTests.cpp
+    engine/addons/packing/ManifestTextBuilderTests.cpp
     engine/addons/packing/PackageImageBuilderTests.cpp
     engine/addons/packing/PartSourceRuleChainTests.cpp
     engine/addons/packing/ProjectFolderIteratorTests.cpp

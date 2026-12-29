@@ -101,6 +101,8 @@ TEST_CASE("the two keys that every entry has come first, in this order", "[addon
     CHECK(ManifestKeyFlyweight::entryRecord().rows.size() == kEntryKeyCount);
     CHECK(ManifestKeyFlyweight::entryKeyOfRow(0) == EntryKey::Kind);
     CHECK(ManifestKeyFlyweight::entryKeyOfRow(1) == EntryKey::Name);
+    CHECK(ManifestKeyFlyweight::spelling(EntryKey::Kind) == "kind");
+    CHECK(ManifestKeyFlyweight::spelling(EntryKey::Name) == "name");
     CHECK_THROWS(ManifestKeyFlyweight::entryKeyOfRow(kEntryKeyCount));
 }
 
@@ -111,6 +113,8 @@ TEST_CASE("each row of a palette entry and of a setting gives the key that is sp
     REQUIRE(ManifestKeyFlyweight::paletteRecord().rows.size() == palette.size());
     for (usize row = 0; row < palette.size(); ++row) {
         CHECK(ManifestKeyFlyweight::paletteKeyOfRow(row) == palette.at(row));
+        CHECK(ManifestKeyFlyweight::spelling(palette.at(row)) ==
+              ManifestKeyFlyweight::paletteRecord().rows[row].key);
     }
     CHECK_THROWS(ManifestKeyFlyweight::paletteKeyOfRow(palette.size()));
 

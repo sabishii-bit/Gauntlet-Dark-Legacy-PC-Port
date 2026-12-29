@@ -3,7 +3,7 @@
 #include <span>
 #include <string_view>
 
-#include "engine/addons/package/JsonShapeDecorator.h"
+#include "engine/addons/package/SourceMemberIterator.h"
 #include "engine/core/Types.h"
 
 namespace gdl {
@@ -65,6 +65,8 @@ public:
     static PaletteKey paletteKeyOfRow(usize row);
     static SettingKey settingKeyOfRow(usize row);
     static std::string_view spelling(ManifestKey key);
+    static std::string_view spelling(EntryKey key);
+    static std::string_view spelling(PaletteKey key);
     static std::string_view spelling(SettingKey key);
 
     static std::span<const ApiLevelRow> levels() noexcept;

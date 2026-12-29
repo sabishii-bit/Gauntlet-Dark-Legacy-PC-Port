@@ -5,6 +5,8 @@ add_library(engine_addon_reader STATIC
     DefinitionBuilder.h
     DefinitionDirector.h
     DefinitionDirector.cpp
+    DefinitionSiteBuilder.h
+    DefinitionSiteBuilder.cpp
     IntakeRequest.h
     JsonShapeDecorator.h
     JsonShapeDecorator.cpp

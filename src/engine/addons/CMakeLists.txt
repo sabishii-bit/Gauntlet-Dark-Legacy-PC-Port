@@ -16,6 +16,12 @@ add_library(engine_addons STATIC
     PackageMemoryAdapter.cpp
     packing/CanonicalJsonBuilder.h
     packing/CanonicalJsonBuilder.cpp
+    packing/DefinitionTextBuilder.h
+    packing/DefinitionTextBuilder.cpp
+    packing/FolderPackFacade.h
+    packing/FolderPackFacade.cpp
+    packing/ManifestTextBuilder.h
+    packing/ManifestTextBuilder.cpp
     packing/PackageImageBuilder.h
     packing/PackageImageBuilder.cpp
     packing/PartSourceRuleChain.h

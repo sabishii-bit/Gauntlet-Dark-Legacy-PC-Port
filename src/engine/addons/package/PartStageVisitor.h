@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "engine/addons/package/AcceptedPackage.h"
+#include "engine/addons/package/DefinitionDirector.h"
 #include "engine/addons/package/KindCheckStrategy.h"
 #include "engine/addons/package/ManifestBuilder.h"
 #include "engine/addons/package/PackageRefusal.h"
@@ -26,6 +27,7 @@ public:
 private:
     std::optional<PackageRefusal> readDefinition(const std::vector<u8>& body,
                                                  const DefinitionSite& site,
+                                                 const DefinitionRuleSet& rules,
                                                  std::span<const std::string> palette,
                                                  AcceptedPackage& package) const;
 

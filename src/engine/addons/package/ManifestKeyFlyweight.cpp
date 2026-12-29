@@ -127,6 +127,14 @@ std::string_view ManifestKeyFlyweight::spelling(ManifestKey key) {
     return kManifestRows.at(static_cast<usize>(key)).key;
 }
 
+std::string_view ManifestKeyFlyweight::spelling(EntryKey key) {
+    return kEntryRows.at(static_cast<usize>(key)).key;
+}
+
+std::string_view ManifestKeyFlyweight::spelling(PaletteKey key) {
+    return kPaletteRows.at(static_cast<usize>(key)).key;
+}
+
 std::string_view ManifestKeyFlyweight::spelling(SettingKey key) {
     return kSettingRows.at(static_cast<usize>(key)).key;
 }

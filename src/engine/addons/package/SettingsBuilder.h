@@ -3,6 +3,7 @@
 #include <array>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 #include "engine/addons/package/JsonShapeDecorator.h"
@@ -17,6 +18,9 @@ namespace gdl {
 class SettingsBuilder {
 public:
     explicit SettingsBuilder(const CheckedBytesProxy& text) noexcept;
+
+    static std::string_view wordOf(SettingScope scope);
+    static std::string_view wordOf(SettingType type);
 
     void build(JsonShapeDecorator& shape, PackageManifest& manifest) const;
 

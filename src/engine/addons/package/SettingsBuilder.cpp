@@ -5,6 +5,7 @@
 
 #include "engine/addons/package/ManifestFieldBuilder.h"
 #include "engine/addons/package/PackageLimits.h"
+#include "engine/io/checked/CheckedAccessError.h"
 
 namespace gdl {
 
@@ -54,6 +55,24 @@ bool belongsTo(SettingKey key, std::span<const SettingKey> needs) {
 } // namespace
 
 SettingsBuilder::SettingsBuilder(const CheckedBytesProxy& text) noexcept : m_text(text) {}
+
+std::string_view SettingsBuilder::wordOf(SettingScope scope) {
+    for (const SettingScopeRow& row : kScopes) {
+        if (row.scope == scope) {
+            return row.word;
+        }
+    }
+    throw CheckedAccessError(AccessFault::Range);
+}
+
+std::string_view SettingsBuilder::wordOf(SettingType type) {
+    for (const SettingTypeRow& row : kTypes) {
+        if (row.type == type) {
+            return row.word;
+        }
+    }
+    throw CheckedAccessError(AccessFault::Range);
+}
 
 void SettingsBuilder::build(JsonShapeDecorator& shape, PackageManifest& manifest) const {
     if (!shape.beginList()) {

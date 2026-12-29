@@ -8,7 +8,9 @@
 #include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/PackageManifest.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/SettingsBuilder.h"
 #include "engine/core/Types.h"
+#include "engine/io/checked/CheckedAccessError.h"
 
 using namespace gdl;
 
@@ -125,6 +127,17 @@ TEST_CASE("each type of setting is read into the typed manifest in the list's ow
     CHECK(pace.initial == 1);
 
     CHECK(reading.manifest.keepsItsLimits());
+}
+
+TEST_CASE("each scope and each type of a setting has the word that the reader takes",
+          "[addons][package]") {
+    CHECK(SettingsBuilder::wordOf(SettingScope::Room) == "room");
+    CHECK(SettingsBuilder::wordOf(SettingScope::Player) == "player");
+    CHECK(SettingsBuilder::wordOf(SettingType::Boolean) == "boolean");
+    CHECK(SettingsBuilder::wordOf(SettingType::Integer) == "integer");
+    CHECK(SettingsBuilder::wordOf(SettingType::Choice) == "choice");
+    CHECK_THROWS_AS(SettingsBuilder::wordOf(static_cast<SettingScope>(9)), CheckedAccessError);
+    CHECK_THROWS_AS(SettingsBuilder::wordOf(static_cast<SettingType>(9)), CheckedAccessError);
 }
 
 TEST_CASE("a boolean setting starts true or false", "[addons][package]") {
