@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <filesystem>
 #include <initializer_list>
 #include <optional>
 #include <string>
@@ -52,6 +53,42 @@ void checkFault(const Words& words, const std::optional<std::string>& argument) 
     CHECK(request.arguments.empty());
     CHECK(request.settings.empty());
     CHECK(request.gameWords.empty());
+}
+
+void checkClash(std::string_view named, std::string_view report) {
+    struct Clash {
+        Words words;
+        std::string_view argument;
+    };
+    const std::vector<Clash> clashes{
+        {{"--addon-check", named, "--report", report}, report},
+        {{"--report", report, "--addon-check", named}, named},
+        {{"--addon-pack", "not-there", named, "--report", report}, report},
+        {{"--addon-pack", "not-there", "--report", report, named}, named},
+        {{"--addon-run", "not-there", "--scenario", named, "--report", report}, report},
+        {{"--addon-check", named, "again", "--report", report}, "again"},
+    };
+    for (const Clash& clash : clashes) {
+        checkFault(clash.words, std::string(clash.argument));
+        CHECK_FALSE(requestOf(clash.words).report.has_value());
+    }
+}
+
+void checkApart(std::string_view named, std::string_view report) {
+    CAPTURE(named, report);
+    CHECK(soundRequestOf({"--addon-check", named, "--report", report}).report == report);
+    CHECK(soundRequestOf({"--report", report, "--addon-check", named}).report == report);
+    CHECK(requestOf({"--addon-check", named, "again", "--report", report}).report == report);
+}
+
+std::string fileOfTheWorkingFolder() {
+    for (const auto& entry : std::filesystem::directory_iterator(".")) {
+        if (entry.is_regular_file()) {
+            return paths::utf8(entry.path().filename());
+        }
+    }
+    FAIL("the working folder holds no file");
+    return {};
 }
 
 std::string_view fittingWord(AddonWordKind kind, usize place) {
@@ -306,16 +343,101 @@ TEST_CASE("a report never takes the place of a file that the line names", "[game
           "three");
 }
 
+TEST_CASE("a report is known as a file of the line by its full path too", "[game][addons][verbs]") {
+    const std::filesystem::path here = std::filesystem::current_path();
+    for (const std::string& name : {fileOfTheWorkingFolder(), std::string("not-there.gwad")}) {
+        const std::string full = paths::utf8(here / name);
+        checkClash(name, full);
+        checkClash(full, name);
+        checkApart(name, full + "x");
+        checkApart(name, paths::utf8(here / "not-there" / name));
+    }
+    checkApart("not-there/walk.gwad", paths::utf8(here / "nor-there/walk.gwad"));
+}
+
+TEST_CASE("a report is known as a file of the line by a way through a link too",
+          "[game][addons][verbs]") {
+    test::HostileFolderBuilder folder("addon-verb-request");
+    folder.file("packages/deep/walk.gwad");
+    if (!folder.linkedFolder("link", folder.path() / "packages/deep")) {
+        SKIP("this system makes no link to a folder");
+    }
+    for (const std::string_view name : {"walk.gwad", "not-there.gwad"}) {
+        const std::string named = paths::utf8(folder.path() / "packages/deep" / name);
+        const std::string linked = paths::utf8(folder.path() / "link" / name);
+        checkClash(named, linked);
+        checkClash(linked, named);
+        checkApart(named, paths::utf8(folder.path() / name));
+        const std::string above = paths::utf8(folder.path() / "packages" / name);
+        const std::string wayBack = paths::utf8(folder.path() / "link/.." / name);
+#ifdef _WIN32
+        checkApart(above, wayBack);
+#else
+        checkClash(above, wayBack);
+        checkClash(wayBack, above);
+#endif
+    }
+}
+
+TEST_CASE("a report is a file of the line in every spelling that the system takes for it",
+          "[game][addons][verbs]") {
+    test::HostileFolderBuilder folder("addon-verb-request");
+    folder.file("walk.gwad");
+    struct Spelling {
+        std::string_view name;
+        std::string_view inOtherCase;
+    };
+    for (const Spelling& spelling :
+         {Spelling{"walk.gwad", "Walk.GWAD"}, Spelling{"not-there.gwad", "Not-There.GWAD"}}) {
+        const std::string named = paths::utf8(folder.path() / spelling.name);
+        const std::string otherCase = paths::utf8(folder.path() / spelling.inOtherCase);
+#ifdef _WIN32
+        checkClash(named, otherCase);
+        checkClash(otherCase, named);
+        checkClash(named, named + ".");
+        checkClash(named, named + " ");
+        checkClash(named, R"(\\?\)" + named);
+#else
+        checkApart(named, otherCase);
+        checkApart(named, named + ".");
+#endif
+    }
+#ifdef _WIN32
+    folder.file("w\u00e4lder.gwad");
+    checkClash(paths::utf8(folder.path() / paths::fromUtf8("w\u00e4lder.gwad")),
+               paths::utf8(folder.path() / paths::fromUtf8("W\u00c4LDER.GWAD")));
+#endif
+}
+
+TEST_CASE("a faulty line gives no report that is named like a manifest", "[game][addons][verbs]") {
+    for (const std::string_view manifest : {"addon.json", "walk/addon.json", "walk/Addon.JSON"}) {
+        CAPTURE(manifest);
+        CHECK_FALSE(requestOf({"--addon-check", "--report", manifest}).report.has_value());
+        CHECK_FALSE(requestOf({"--report", manifest, "--addon-pack"}).report.has_value());
+        CHECK(soundRequestOf({"--addon-list", "--report", manifest}).report == manifest);
+    }
+    for (const std::string_view other : {"addon.json/report.json", "my-addon.json", "addon.jso"}) {
+        CAPTURE(other);
+        CHECK(requestOf({"--addon-check", "--report", other}).report == other);
+    }
+#ifdef _WIN32
+    CHECK_FALSE(requestOf({"--addon-check", "--report", "walk/addon.json."}).report.has_value());
+#endif
+}
+
 TEST_CASE("a report that would replace a source of a named folder is the fault of the line",
           "[game][addons][verbs]") {
     test::HostileFolderBuilder folder("addon-verb-request");
     folder.file("addon.json");
     const std::string walk = paths::genericUtf8(folder.path());
     const std::string source = walk + "/addon.json";
+    const std::string detour = walk + "/not-there/..";
     for (const Words& words : std::initializer_list<Words>{
              {"--addon-check", walk, "--report", source},
              {"--addon-check", walk, "--depth", "full", "--report", source},
              {"--report", source, "--addon-check", walk},
+             {"--addon-check", detour, "--report", source},
+             {"--report", source, "--addon-check", detour},
              {"--addon-pack", walk, "walk.gwad", "--report", source},
              {"--addon-run", walk, "--report", source, "--title"}}) {
         checkFault(words, source);

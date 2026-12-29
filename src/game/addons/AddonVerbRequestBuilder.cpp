@@ -6,10 +6,13 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 #include "engine/addons/package/PackageLimits.h"
+#include "engine/addons/packing/ProjectFolderIterator.h"
 #include "engine/core/Types.h"
+#include "engine/io/IniFile.h"
 #include "engine/platform/Paths.h"
 
 #include "game/addons/AddonVerbFlyweight.h"
@@ -97,18 +100,46 @@ bool isReportOption(std::string_view word) {
     return option != nullptr && option->option == AddonOption::Report;
 }
 
-std::filesystem::path comparablePath(std::string_view word) {
-    return paths::fromUtf8(word).lexically_normal();
+bool isOneFileName(const std::filesystem::path& left, const std::filesystem::path& right) {
+#ifdef _WIN32
+    return equalsIgnoringAsciiCase(paths::utf8(left), paths::utf8(right));
+#else
+    return left == right;
+#endif
+}
+
+bool isOneFile(const std::filesystem::path& left, const std::filesystem::path& right) {
+    std::error_code unknown;
+    if (left.lexically_normal() == right.lexically_normal() ||
+        std::filesystem::equivalent(left, right, unknown)) {
+        return true;
+    }
+    const std::filesystem::path leftPlace = std::filesystem::absolute(left, unknown);
+    const std::filesystem::path rightPlace = std::filesystem::absolute(right, unknown);
+    return isOneFileName(leftPlace.filename(), rightPlace.filename()) &&
+           std::filesystem::equivalent(leftPlace.parent_path(), rightPlace.parent_path(), unknown);
+}
+
+bool replacesASource(const std::filesystem::path& named, const std::filesystem::path& report) {
+    return SourceOverwriteRuleChain::refuses(named, report) ||
+           SourceOverwriteRuleChain::refuses(named.lexically_normal(), report);
+}
+
+bool replacesAFile(const std::filesystem::path& named, const std::filesystem::path& report) {
+    return isOneFile(named, report) || replacesASource(named, report);
+}
+
+bool isNamedLikeAManifest(const std::filesystem::path& report) {
+    std::error_code unknown;
+    const std::filesystem::path place = std::filesystem::absolute(report, unknown);
+    return equalsIgnoringAsciiCase(paths::utf8(place.filename()), kProjectManifestName);
 }
 
 bool isNamedElsewhere(std::span<const std::string_view> words, std::string_view report) {
-    const std::filesystem::path target = comparablePath(report);
     const std::filesystem::path output = paths::fromUtf8(report);
     for (usize i = 0; i < words.size(); ++i) {
         const bool isReportValue = i > 0 && isReportOption(words[i - 1]);
-        if (!isReportValue &&
-            (comparablePath(words[i]) == target ||
-             SourceOverwriteRuleChain::refuses(paths::fromUtf8(words[i]), output))) {
+        if (!isReportValue && replacesAFile(paths::fromUtf8(words[i]), output)) {
             return true;
         }
     }
@@ -119,8 +150,9 @@ std::optional<std::string> reportOfFaultyLine(std::span<const std::string_view> 
     for (usize i = 1; i < words.size(); ++i) {
         const std::string_view value = words[i];
         if (isReportOption(words[i - 1]) && !value.empty() && !isVerb(value)) {
-            return isNamedElsewhere(words, value) ? std::nullopt
-                                                  : std::optional{std::string(value)};
+            const bool isLost =
+                isNamedLikeAManifest(paths::fromUtf8(value)) || isNamedElsewhere(words, value);
+            return isLost ? std::nullopt : std::optional{std::string(value)};
         }
     }
     return std::nullopt;
@@ -224,9 +256,8 @@ void AddonVerbRequestBuilder::applyReport(const AddonOptionRow& option, std::str
         return;
     }
     const std::filesystem::path output = paths::fromUtf8(value);
-    if (std::ranges::contains(m_paths, comparablePath(value)) ||
-        std::ranges::any_of(m_paths, [&output](const std::filesystem::path& named) {
-            return SourceOverwriteRuleChain::refuses(named, output);
+    if (std::ranges::any_of(m_paths, [&output](const std::filesystem::path& named) {
+            return replacesAFile(named, output);
         })) {
         markFault(value);
         return;
@@ -266,14 +297,14 @@ void AddonVerbRequestBuilder::applyGameOption(const AddonOptionRow& option,
 }
 
 void AddonVerbRequestBuilder::takePath(std::string_view word) {
-    m_paths.push_back(comparablePath(word));
+    m_paths.push_back(paths::fromUtf8(word));
     if (!m_request.report) {
         return;
     }
-    if (comparablePath(*m_request.report) == m_paths.back()) {
+    const std::filesystem::path report = paths::fromUtf8(*m_request.report);
+    if (isOneFile(m_paths.back(), report)) {
         markFault(word);
-    } else if (SourceOverwriteRuleChain::refuses(paths::fromUtf8(word),
-                                                 paths::fromUtf8(*m_request.report))) {
+    } else if (replacesASource(m_paths.back(), report)) {
         markFault(*m_request.report);
     }
 }
