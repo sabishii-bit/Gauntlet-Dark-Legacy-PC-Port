@@ -161,7 +161,6 @@ std::string manifestOfBytes(usize bytes, const std::string& provides) {
         }
     }
     FAIL("no manifest has this number of bytes");
-    return {};
 }
 
 LookAlike walkOfBytes(usize bytes) {

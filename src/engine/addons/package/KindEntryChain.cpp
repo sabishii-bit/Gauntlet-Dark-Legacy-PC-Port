@@ -31,10 +31,9 @@ AddonWord spellingOf(PartRole role) {
 }
 
 u16 firstLevelOf(const PackageKind& kind) {
-    for (const KindLevel& row : kind.levels) {
-        return row.level;
-    }
-    return 0;
+    std::vector<KindLevel> rows;
+    rows.insert(rows.end(), kind.levels.begin(), kind.levels.end());
+    return rows.at(0).level;
 }
 
 std::optional<usize> placeOfKind(std::span<const PackageKind> kinds, const JsonTextIterator& word) {

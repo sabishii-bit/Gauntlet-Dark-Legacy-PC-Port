@@ -124,6 +124,9 @@ constexpr std::array kToneFields{
               .words = kTones},
     KindField{.key = "slow", .form = KindFieldForm::Boolean, .firstLevel = 1}};
 constexpr std::array kOneLevel{KindLevel{.level = 1}};
+constexpr std::array kLaterFields{
+    KindField{.key = "slow", .form = KindFieldForm::Boolean, .firstLevel = 2}};
+constexpr std::array kLaterLevels{KindLevel{.level = 2}, KindLevel{.level = 3}};
 constexpr std::array kCountFields{
     KindField{.key = "count", .form = KindFieldForm::Integer, .firstLevel = 1, .high = 9}};
 constexpr std::array kLengthField{
@@ -152,7 +155,7 @@ constexpr std::array kPairLevels{KindLevel{.level = 1, .sources = kBaseGame, .sc
 ManifestTables withKind(std::span<const KindField> fields,
                         std::span<const KindLevel> levels = kOneLevel) {
     const PackageKindCatalog walk = BuiltManifestFacade::walkKinds();
-    PackageKindCatalog kinds(1, walk.roles(), walk.paletteKinds());
+    PackageKindCatalog kinds(levels.back().level, walk.roles(), walk.paletteKinds());
     REQUIRE(kinds.add(PackageKind{.name = "tone-of-the-room",
                                   .number = 40,
                                   .packageClass = PackageClass::Local,
@@ -293,6 +296,13 @@ TEST_CASE("a closed kind is not available and a later kind names the level it ne
                                                    AddonCode::KindLevel,
                                                    {text("specimen-late"), number(2), number(1)}));
     CHECK(refusalOf(atLevelTwo(late), partsOf({})) == std::nullopt);
+}
+
+TEST_CASE("a kind with several later levels names the first of them", "[addons][package]") {
+    const std::string manifest = toneWith(R"("slow":true)");
+    CHECK(refusalOf(manifest, partsOf({}), withKind(kLaterFields, kLaterLevels)) ==
+          faultAt(manifest, R"("tone-of-the-room")", AddonCode::KindLevel,
+                  {text("tone-of-the-room"), number(2), number(1)}));
 }
 
 TEST_CASE("an entry has the keys of its kind and no other, in the order of the row",
