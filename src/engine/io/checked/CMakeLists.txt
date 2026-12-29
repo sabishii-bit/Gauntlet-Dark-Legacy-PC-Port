@@ -1,4 +1,6 @@
 add_library(engine_checked_io STATIC
+    BoundedBufferFactory.h
+    BoundedBufferFactory.cpp
     CheckedAccessError.h
     CheckedAccessError.cpp
     CheckedBytesProxy.h

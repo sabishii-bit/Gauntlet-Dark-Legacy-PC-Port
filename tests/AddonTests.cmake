@@ -13,6 +13,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/HostilePackageBuilderTests.cpp
     engine/addons/package/PlainIdentityBuilder.cpp
     engine/addons/package/PlainIdentityBuilderTests.cpp
+    engine/io/checked/BoundedBufferFactoryTests.cpp
     engine/io/checked/CheckedAccessErrorTests.cpp
     engine/io/checked/CheckedBytesProxyTests.cpp
     engine/io/checked/Sha256AdapterTests.cpp
