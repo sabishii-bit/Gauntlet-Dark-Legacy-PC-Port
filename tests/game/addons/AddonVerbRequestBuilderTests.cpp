@@ -224,6 +224,14 @@ TEST_CASE("a report without a file is a fault", "[game][addons][verbs]") {
     }
 }
 
+TEST_CASE("the word after a report is its file even when it names an option",
+          "[game][addons][verbs]") {
+    CHECK(soundRequestOf({"--addon-list", "--report", "--help"}).report == "--help");
+    const Words surplus{"--addon-check", "walk.gwad", "--report", "--depth", "manifest"};
+    checkFault(surplus, "manifest");
+    CHECK(requestOf(surplus).report == "--depth");
+}
+
 TEST_CASE("a second report is a fault and the first file gets it", "[game][addons][verbs]") {
     const Words other{"--addon-list", "--report", "first.json", "--report", "second.json"};
     checkFault(other, "--report");
