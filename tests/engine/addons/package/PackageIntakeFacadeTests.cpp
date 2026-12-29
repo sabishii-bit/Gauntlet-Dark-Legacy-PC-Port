@@ -51,6 +51,14 @@ constexpr std::string_view kEveningWalk =
     R"("palette":[{"name":"walker","kind":"enemy","ref":"base:enemies#GRU"}]})";
 constexpr usize kLongDefinition = 200'000;
 constexpr usize kLargestManifestRequest = 131'072 + test::IntakeMemoryCeiling::kLibraryAddition;
+constexpr usize kChunkTableOfTheLongWalk = usize{4} * 32;
+
+struct SizedRequest {
+    IntakeStage stage;
+    RefusalValue bytes;
+
+    bool operator==(const SizedRequest& other) const = default;
+};
 
 Bytes walkWith(std::string_view definition) {
     return HostilePackageBuilder()
@@ -242,7 +250,9 @@ TEST_CASE("tables that break a promise are a fault of the reader and not of the 
     CHECK(source.lengthsAsked() == 0);
 }
 
-TEST_CASE("each request for memory that fails is answered as missing memory", "[addons][package]") {
+TEST_CASE("each request for memory that fails is answered as missing memory, with the size that a "
+          "bounded buffer asked for",
+          "[addons][package]") {
     if (!FailingAllocatorProxy::mayRefuse()) {
         SKIP("a refused request ends the program with this library's debug containers");
     }
@@ -264,6 +274,7 @@ TEST_CASE("each request for memory that fails is answered as missing memory", "[
     CHECK(accepted);
     REQUIRE(requests > 4);
     std::set<IntakeStage> stages;
+    std::vector<SizedRequest> sized;
     for (usize request = 1; request <= requests; ++request) {
         CAPTURE(request);
         allocator.runRefusing(request);
@@ -271,11 +282,18 @@ TEST_CASE("each request for memory that fails is answered as missing memory", "[
         REQUIRE(refusal.has_value());
         CHECK(refusal->code == AddonCode::IntakeMemory);
         CHECK(refusal->values[0].form == RefusalValueForm::Word);
-        CHECK(refusal->values[1] == RefusalValue{});
         stages.insert(refusal->stage);
+        if (refusal->values[1] != RefusalValue{}) {
+            sized.push_back({.stage = refusal->stage, .bytes = refusal->values[1]});
+        }
     }
     CHECK(stages == std::set<IntakeStage>{IntakeStage::S0, IntakeStage::S2, IntakeStage::S3,
                                           IntakeStage::S7});
+    CHECK(sized ==
+          std::vector{SizedRequest{.stage = IntakeStage::S3,
+                                   .bytes = RefusalValue::ofInteger(kEveningWalk.size())},
+                      SizedRequest{.stage = IntakeStage::S7,
+                                   .bytes = RefusalValue::ofInteger(kChunkTableOfTheLongWalk)}});
     allocator.runServingAll();
     CHECK(accepted);
     CHECK_FALSE(refusal.has_value());

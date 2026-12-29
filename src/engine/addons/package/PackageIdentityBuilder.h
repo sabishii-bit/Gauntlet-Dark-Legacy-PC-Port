@@ -1,5 +1,6 @@
 #pragma once
 
+#include <optional>
 #include <string>
 
 #include "engine/addons/package/PackageIdentity.h"
@@ -14,11 +15,12 @@ public:
     explicit PackageIdentityBuilder(u64 packageBytes);
 
     void takeWindow(const CheckedBytesProxy& window);
+    void takeWindow(const CheckedBytesProxy& window, std::optional<u64>& askedBytes);
 
     PackageIdentity build() &&;
 
 private:
-    void makeRoomForEveryChunk();
+    void makeRoomForEveryChunk(std::optional<u64>& askedBytes);
 
     u64 m_packageBytes;
     u64 m_awaitedBytes;

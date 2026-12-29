@@ -46,6 +46,12 @@ PackageIdentityBuilder::PackageIdentityBuilder(u64 packageBytes)
 }
 
 void PackageIdentityBuilder::takeWindow(const CheckedBytesProxy& window) {
+    std::optional<u64> askedBytes;
+    takeWindow(window, askedBytes);
+}
+
+void PackageIdentityBuilder::takeWindow(const CheckedBytesProxy& window,
+                                        std::optional<u64>& askedBytes) {
     const u64 chunkBytes = m_awaitedBytes < PackageLimits::kChunkBytes
                                ? m_awaitedBytes
                                : u64{PackageLimits::kChunkBytes};
@@ -56,7 +62,7 @@ void PackageIdentityBuilder::takeWindow(const CheckedBytesProxy& window) {
     window.feed(chunkDigest, 0, window.size());
     const std::array<u8, PackageLimits::kHashBytes> chunkHash = chunkDigest.finish();
     if (m_chunkTable.hashes.size() == PackageLimits::kHashBytes) {
-        makeRoomForEveryChunk();
+        makeRoomForEveryChunk(askedBytes);
     }
     m_chunkTable.hashes.insert(m_chunkTable.hashes.end(), chunkHash.begin(), chunkHash.end());
     m_identityDigest.update(chunkHash);
@@ -70,9 +76,12 @@ PackageIdentity PackageIdentityBuilder::build() && {
     return {.id = {.bytes = m_identityDigest.finish()}, .chunkTable = std::move(m_chunkTable)};
 }
 
-void PackageIdentityBuilder::makeRoomForEveryChunk() {
+void PackageIdentityBuilder::makeRoomForEveryChunk(std::optional<u64>& askedBytes) {
+    const u64 chunks = chunksIn(m_packageBytes);
+    askedBytes = chunks * PackageLimits::kHashBytes;
     std::optional<std::vector<u8>> room =
-        boundedBuffer(chunksIn(m_packageBytes), PackageLimits::kHashBytes, kMostTableBytes);
+        boundedBuffer(chunks, PackageLimits::kHashBytes, kMostTableBytes);
+    askedBytes = std::nullopt;
     if (!room.has_value()) {
         throw CheckedAccessError(AccessFault::Range);
     }

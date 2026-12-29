@@ -34,6 +34,8 @@ public:
 
     std::optional<PackageRefusal> build(const CheckedBytesProxy& text,
                                         PackageManifest& manifest) const;
+    std::optional<PackageRefusal> build(const CheckedBytesProxy& text, PackageManifest& manifest,
+                                        std::optional<u64>& askedBytes) const;
 
 private:
     void takeMembers(const CheckedBytesProxy& text, JsonShapeDecorator& shape,

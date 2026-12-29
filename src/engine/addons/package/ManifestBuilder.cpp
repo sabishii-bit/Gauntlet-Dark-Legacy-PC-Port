@@ -53,8 +53,17 @@ ManifestBuilder::ManifestBuilder(const ManifestRuleSet& rules, u16 headerFormat,
 
 std::optional<PackageRefusal> ManifestBuilder::build(const CheckedBytesProxy& text,
                                                      PackageManifest& manifest) const {
+    std::optional<u64> askedBytes;
+    return build(text, manifest, askedBytes);
+}
+
+std::optional<PackageRefusal> ManifestBuilder::build(const CheckedBytesProxy& text,
+                                                     PackageManifest& manifest,
+                                                     std::optional<u64>& askedBytes) const {
+    askedBytes = text.size();
     std::optional<std::vector<u8>> bytes =
         boundedBuffer(text.size(), sizeof(u8), PackageLimits::kMostManifestBytes);
+    askedBytes = std::nullopt;
     if (!bytes.has_value()) {
         return inTheManifest(PackageRefusal{.code = AddonCode::ManifestTooLarge,
                                             .values = {RefusalValue::ofInteger(text.size())}});

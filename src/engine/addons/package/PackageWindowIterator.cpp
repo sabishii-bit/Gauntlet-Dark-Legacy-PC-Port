@@ -43,13 +43,18 @@ std::optional<PackageRefusal> PackageWindowIterator::toFirst() {
 }
 
 std::optional<PackageRefusal> PackageWindowIterator::toNext() {
+    std::optional<u64> askedBytes;
+    return toNext(askedBytes);
+}
+
+std::optional<PackageRefusal> PackageWindowIterator::toNext(std::optional<u64>& askedBytes) {
     const usize dueBytes = m_awaitedBytes < PackageLimits::kChunkBytes
                                ? static_cast<usize>(m_awaitedBytes)
                                : PackageLimits::kChunkBytes;
     if (std::optional<PackageRefusal> refusal = fillBuffer(dueBytes)) {
         return refusal;
     }
-    m_identity.takeWindow(CheckedBytesProxy(m_buffer).slice(0, dueBytes));
+    m_identity.takeWindow(CheckedBytesProxy(m_buffer).slice(0, dueBytes), askedBytes);
     m_awaitedBytes -= dueBytes;
     m_windowBytes = dueBytes;
     return std::nullopt;
@@ -69,11 +74,18 @@ CheckedBytesProxy PackageWindowIterator::window() const {
 
 std::optional<PackageRefusal> PackageWindowIterator::conclude(std::optional<PackageRefusal> refusal,
                                                               PackageIdentity& identity) && {
+    std::optional<u64> askedBytes;
+    return std::move(*this).conclude(std::move(refusal), identity, askedBytes);
+}
+
+std::optional<PackageRefusal> PackageWindowIterator::conclude(std::optional<PackageRefusal> refusal,
+                                                              PackageIdentity& identity,
+                                                              std::optional<u64>& askedBytes) && {
     if (refusal.has_value() && endsTheRead(*refusal)) {
         return refusal;
     }
     while (hasNext()) {
-        if (std::optional<PackageRefusal> fault = toNext()) {
+        if (std::optional<PackageRefusal> fault = toNext(askedBytes)) {
             return fault;
         }
     }

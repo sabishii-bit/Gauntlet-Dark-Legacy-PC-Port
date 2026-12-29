@@ -19,6 +19,7 @@ public:
 
     std::optional<PackageRefusal> toFirst();
     std::optional<PackageRefusal> toNext();
+    std::optional<PackageRefusal> toNext(std::optional<u64>& askedBytes);
     bool hasNext() const noexcept;
 
     u64 fileBytes() const noexcept;
@@ -26,6 +27,9 @@ public:
 
     std::optional<PackageRefusal> conclude(std::optional<PackageRefusal> refusal,
                                            PackageIdentity& identity) &&;
+    std::optional<PackageRefusal> conclude(std::optional<PackageRefusal> refusal,
+                                           PackageIdentity& identity,
+                                           std::optional<u64>& askedBytes) &&;
 
 private:
     std::optional<PackageRefusal> fillBuffer(u64 dueBytes);
