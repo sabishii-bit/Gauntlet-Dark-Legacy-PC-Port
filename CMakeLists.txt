@@ -37,6 +37,7 @@ option(GDL_ENABLE_VULKAN_VALIDATION
     "Enable the Khronos validation layer when it is available at runtime" ON)
 option(GDL_BUILD_TESTS "Build the test suite" ON)
 option(GDL_HARDEN_ALL "Build every target in the standard library's checked mode" OFF)
+option(GDL_SANITIZE "Build every target under the sanitisers" OFF)
 option(GDL_EMBED_DISC_ICON "Embed the user's disc icon (OFF for public releases)" ON)
 
 set(GDL_ASSET_DIR "${CMAKE_SOURCE_DIR}/assets/GUNE5D/Gauntlet" CACHE PATH
@@ -49,7 +50,9 @@ set(GDL_DATA_DIR "${CMAKE_SOURCE_DIR}/data" CACHE PATH
 list(APPEND CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake")
 include(GdlCompilerOptions)
 include(GdlHardening)
+include(GdlSanitizers)
 include(GdlShaders)
+gdl_apply_sanitizers()
 option(GDL_LEGENDS_AUDIO
     "Sequence native N64 music/effects (fetches amuse, fmt and nowide; independent of MORT speech)"
     ON)

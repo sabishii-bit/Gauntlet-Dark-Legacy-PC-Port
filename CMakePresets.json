@@ -43,6 +43,19 @@
       }
     },
     {
+      "name": "windows-sanitize",
+      "displayName": "Windows x64 reader tests under the address sanitiser (Ninja + MSVC)",
+      "description": "Builds addonreadertests alone. Run it from the developer environment, which has the sanitiser's DLL.",
+      "inherits": "windows-ninja-release",
+      "cacheVariables": {
+        "GDL_SANITIZE": "ON",
+        "CMAKE_CXX_SCAN_FOR_MODULES": "OFF",
+        "GDL_LEGENDS_AUDIO": "OFF",
+        "GDL_ENABLE_NETPLAY": "OFF",
+        "GDL_EMBED_DISC_ICON": "OFF"
+      }
+    },
+    {
       "name": "windows-vs2022",
       "displayName": "Windows x64 (Visual Studio 2022 solution)",
       "description": "Multi-config solution. Works from any shell; open build/windows-vs2022/GauntletDarkLegacy.sln.",
@@ -93,17 +106,32 @@
       "cacheVariables": {
         "CMAKE_CXX_COMPILER": "clang++"
       }
+    },
+    {
+      "name": "linux-sanitize",
+      "displayName": "Linux x64 reader tests under the address and undefined-behaviour sanitisers (Ninja)",
+      "description": "Builds addonreadertests alone.",
+      "inherits": "linux-ninja-debug",
+      "cacheVariables": {
+        "GDL_SANITIZE": "ON",
+        "CMAKE_CXX_SCAN_FOR_MODULES": "OFF",
+        "GDL_LEGENDS_AUDIO": "OFF",
+        "GDL_ENABLE_NETPLAY": "OFF",
+        "GDL_EMBED_DISC_ICON": "OFF"
+      }
     }
   ],
   "buildPresets": [
     { "name": "windows-ninja-debug", "configurePreset": "windows-ninja-debug" },
     { "name": "windows-ninja-release", "configurePreset": "windows-ninja-release" },
+    { "name": "windows-sanitize", "configurePreset": "windows-sanitize", "targets": ["addonreadertests"] },
     { "name": "windows-vs2022-debug", "configurePreset": "windows-vs2022", "configuration": "Debug" },
     { "name": "windows-vs2022-release", "configurePreset": "windows-vs2022", "configuration": "RelWithDebInfo" },
     { "name": "linux-ninja-debug", "configurePreset": "linux-ninja-debug" },
     { "name": "linux-ninja-release", "configurePreset": "linux-ninja-release" },
     { "name": "linux-clang-debug", "configurePreset": "linux-clang-debug" },
-    { "name": "linux-clang-release", "configurePreset": "linux-clang-release" }
+    { "name": "linux-clang-release", "configurePreset": "linux-clang-release" },
+    { "name": "linux-sanitize", "configurePreset": "linux-sanitize", "targets": ["addonreadertests"] }
   ],
   "testPresets": [
     { "name": "windows-ninja-debug", "configurePreset": "windows-ninja-debug", "output": { "outputOnFailure": true } },
