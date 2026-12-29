@@ -82,6 +82,28 @@ TEST_CASE("an accepted package, another code or another reason is a fault",
           Faults{"the reason is none"});
 }
 
+TEST_CASE("another place or another value is a fault of a vector that names them",
+          "[addons][package][corpus]") {
+    const PackageRefusal answer{
+        .code = AddonCode::JsonByte, .place = 7, .values = {RefusalValue::ofInteger('/')}};
+    const auto faultsOf = [&answer](const std::optional<test::RefusalDetail>& detail) {
+        RefusalVector vector = vectorOf(AddonCode::JsonByte);
+        vector.detail = detail;
+        return faultsWith(answer, vector);
+    };
+    CHECK(faultsOf(std::nullopt) == none());
+    CHECK(faultsOf(test::RefusalDetail{.place = 7, .values = answer.values}) == none());
+    CHECK(faultsOf(test::RefusalDetail{.place = 8, .values = answer.values}) ==
+          Faults{"the place is 7"});
+    CHECK(faultsOf(test::RefusalDetail{.values = answer.values}) == Faults{"the place is 7"});
+    CHECK(faultsOf(test::RefusalDetail{.place = 7}) == Faults{"the values differ"});
+
+    RefusalVector placed = vectorOf(AddonCode::ContainerMagic);
+    placed.detail = test::RefusalDetail{.place = 0};
+    CHECK(faultsWith(PackageRefusal{.code = AddonCode::ContainerMagic}, placed) ==
+          Faults{"the place is none"});
+}
+
 TEST_CASE("a failure of the reader is a fault even when the vector names its code",
           "[addons][package][corpus]") {
     CHECK(faultsWith(PackageRefusal{.code = AddonCode::IntakeBounds},

@@ -39,6 +39,17 @@ std::string spelled(AddonWord word) {
     return word == AddonWord::End ? "none" : std::string(AddonCodeFlyweight::spelling(word));
 }
 
+void judgeDetail(const PackageRefusal& refusal, const RefusalDetail& detail,
+                 std::vector<std::string>& faults) {
+    if (refusal.place != detail.place) {
+        faults.push_back("the place is " +
+                         (refusal.place ? std::to_string(*refusal.place) : std::string("none")));
+    }
+    if (refusal.values != detail.values) {
+        faults.emplace_back("the values differ");
+    }
+}
+
 void judgeRefusal(const PackageRefusal& refusal, const RefusalVector& vector,
                   std::vector<std::string>& faults) {
     const AddonCodeRow& row = AddonCodeFlyweight::row(refusal.code);
@@ -50,6 +61,9 @@ void judgeRefusal(const PackageRefusal& refusal, const RefusalVector& vector,
     }
     if (const AddonWord reason = reasonOf(refusal); reason != vector.word) {
         faults.push_back("the reason is " + spelled(reason));
+    }
+    if (vector.detail.has_value()) {
+        judgeDetail(refusal, *vector.detail, faults);
     }
 }
 

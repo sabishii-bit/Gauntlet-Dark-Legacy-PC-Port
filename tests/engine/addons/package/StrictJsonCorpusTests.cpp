@@ -1,5 +1,6 @@
 #include <array>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -11,18 +12,23 @@
 #include "engine/addons/package/CanonicalCopyVisitor.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
 #include "engine/addons/package/JsonShapeDecorator.h"
+#include "engine/addons/package/PackageHeaderBuilder.h"
 #include "engine/addons/package/PackageKind.h"
+#include "engine/addons/package/PackagePartTable.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/PartIndexBuilder.h"
+#include "engine/addons/package/RefusalVector.h"
+#include "engine/addons/package/RefusalVectorVisitor.h"
 #include "engine/core/Types.h"
 #include "engine/io/checked/CheckedBytesProxy.h"
-
-#include "fixtures/AllocationLedgerObserver.h"
 
 using namespace gdl;
 
 namespace {
 
 using test::CanonicalCopyVisitor;
+using test::RefusalDetail;
+using test::RefusalVector;
 using test::SpecimenForm;
 using test::SpecimenValue;
 
@@ -35,7 +41,6 @@ constexpr std::string_view kEveningWalk =
     R"("settings":[{"name":"crowd","scope":"room","type":"integer","label":"Crowd",)"
     R"("min":1,"max":4,"default":2}]})";
 
-constexpr usize kMostBytesOfARefusal = 4'096;
 constexpr std::string_view kAuthor = R"("author":"Sample Author",)";
 constexpr std::string_view kSummary = R"("summary":"A few walkers after two minutes.",)";
 
@@ -89,13 +94,31 @@ SpecimenValue manifestShape() {
                                        {absentWhenEmpty("settings"), listOf(setting)}});
 }
 
-struct JsonVector {
-    std::string_view name;
-    std::string manifest;
-    AddonCode code = AddonCode::End;
-    usize place = 0;
-    std::array<RefusalValue, kMostRefusalValues> values{};
-};
+std::vector<u8> packageWith(std::string_view manifest) {
+    return test::HostilePackageBuilder()
+        .part("addon.json", manifest)
+        .part("shared/stages.json", R"({"format":1})")
+        .build()
+        .bytes;
+}
+
+std::optional<PackageRefusal> refusalOfManifest(std::span<const u8> bytes,
+                                                const RefusalVector& vector,
+                                                const SpecimenValue& shape) {
+    const CheckedBytesProxy package(bytes);
+    PackageHeader header;
+    if (std::optional<PackageRefusal> refusal =
+            PackageHeaderBuilder(bytes.size(), vector.mostFileBytes).build(package, header)) {
+        return refusal;
+    }
+    PackagePartTable table;
+    if (std::optional<PackageRefusal> refusal =
+            PartIndexBuilder(bytes.size(), header).build(package, table)) {
+        return refusal;
+    }
+    const PackagePart& manifest = table.parts.at(0);
+    return CanonicalCopyVisitor(package.slice(manifest.place, manifest.bytes)).visit(shape);
+}
 
 std::string with(std::string_view sound, std::string_view hostile) {
     std::string manifest(kEveningWalk);
@@ -134,52 +157,72 @@ std::array<RefusalValue, kMostRefusalValues> typeValues(std::string_view key, Ad
             RefusalValue{.form = RefusalValueForm::Word, .word = expected}};
 }
 
-std::vector<JsonVector> jsonVectors() {
+RefusalVector vectorOf(std::string_view name, std::string manifest, AddonCode code,
+                       RefusalDetail detail) {
+    return RefusalVector{
+        .name = std::string(name),
+        .build = [text = std::move(manifest)] { return packageWith(text); },
+        .code = code,
+        .detail = std::move(detail),
+    };
+}
+
+RefusalVector numberVector(std::string_view name, std::string_view number, AddonWord reason) {
+    RefusalVector vector = vectorOf(name, withVersion(number), AddonCode::JsonNumber,
+                                    {.place = 43, .values = wordValue(reason)});
+    vector.word = reason;
+    return vector;
+}
+
+std::vector<RefusalVector> jsonVectors() {
     using enum AddonCode;
     const std::string sound(kEveningWalk);
     return {
-        {"json/bom", "\xEF\xBB\xBF" + sound, JsonByte, 0, byteValue(0xEF)},
-        {"json/comment", with("{", "{/*1*/"), JsonByte, 1, byteValue('/')},
-        {"json/whitespace", with("{", "{ "), JsonWhitespace, 1},
-        {"json/trailing-newline", sound + "\n", JsonTrailing, 447},
-        {"json/trailing-object", sound + "{}", JsonTrailing, 447},
-        {"json/null", with(R"("Sample Author")", "null"), JsonLiteral, 100},
-        {"json/exponent", withVersion("1e2"), JsonNumber, 43, wordValue(AddonWord::Exponent)},
-        {"json/leading-zero", withVersion("01"), JsonNumber, 43, wordValue(AddonWord::LeadingZero)},
-        {"json/plus-sign", withVersion("+1"), JsonNumber, 43, wordValue(AddonWord::Plus)},
-        {"json/negative-zero", withVersion("-0"), JsonNumber, 43,
-         wordValue(AddonWord::NegativeZero)},
-        {"json/negative-zero-fraction", withVersion("-0.0"), JsonNumber, 43,
-         wordValue(AddonWord::NegativeZero)},
-        {"json/eleven-digits", withVersion("12345678901"), JsonNumber, 43,
-         wordValue(AddonWord::Digits)},
-        {"json/five-fraction-digits", withVersion("1.00001"), JsonNumber, 43,
-         wordValue(AddonWord::FractionDigits)},
-        {"json/empty-fraction", withVersion("1."), JsonNumber, 43,
-         wordValue(AddonWord::EmptyFraction)},
-        {"json/trailing-zero", withVersion("1.50"), JsonNumber, 43,
-         wordValue(AddonWord::TrailingZero)},
-        {"json/decimal-in-integer-field", with(R"("api":1)", R"("api":1.5)"), JsonType, 56,
-         typeValues("api", AddonWord::Integer)},
-        {"json/unicode-escape", with("Evening Walk", R"(Evening\u0020Walk)"), JsonEscape, 85,
-         byteValue('u')},
-        {"json/control-character", with("Evening Walk", "Evening\nWalk"), JsonByte, 84,
-         byteValue('\n')},
-        {"json/non-ascii", with("Evening Walk", "Evening\xC3\xA9"), JsonByte, 84, byteValue(0xC3)},
-        {"json/string-256", with("A few walkers after two minutes.", std::string(256, 'a')),
-         JsonString, 126},
-        {"json/truncated", sound.substr(0, 80), JsonTruncated, 80},
-        {"json/nesting-bomb", with(R"("evening-walk")", std::string(10'000, '[')), JsonType, 17,
-         typeValues("id", AddonWord::String)},
-        {"json/wrong-type", with(R"("api":1)", R"("api":"1")"), JsonType, 56,
-         typeValues("api", AddonWord::Integer)},
-        {"json/duplicate-key", with(R"("version")", R"("id":"evening-walk","version")"),
-         JsonDuplicateKey, 32, keyValue("id")},
-        {"json/key-order", withSummaryBeforeAuthor(), JsonKeyOrder, 136, keyValue("author")},
-        {"json/set-unsorted", withExpansions(R"(["n64","dc"])"), JsonSetOrder, 201},
-        {"json/empty-optional", withExpansions("[]"), JsonEmptyOptional, 194,
-         keyValue("expansions")},
+        vectorOf("json/bom", "\xEF\xBB\xBF" + sound, JsonByte,
+                 {.place = 0, .values = byteValue(0xEF)}),
+        vectorOf("json/comment", with("{", "{/*1*/"), JsonByte,
+                 {.place = 1, .values = byteValue('/')}),
+        vectorOf("json/whitespace", with("{", "{ "), JsonWhitespace, {.place = 1}),
+        vectorOf("json/trailing-newline", sound + "\n", JsonTrailing, {.place = 447}),
+        vectorOf("json/trailing-object", sound + "{}", JsonTrailing, {.place = 447}),
+        vectorOf("json/null", with(R"("Sample Author")", "null"), JsonLiteral, {.place = 100}),
+        numberVector("json/exponent", "1e2", AddonWord::Exponent),
+        numberVector("json/leading-zero", "01", AddonWord::LeadingZero),
+        numberVector("json/plus-sign", "+1", AddonWord::Plus),
+        numberVector("json/negative-zero", "-0", AddonWord::NegativeZero),
+        numberVector("json/negative-zero-fraction", "-0.0", AddonWord::NegativeZero),
+        numberVector("json/eleven-digits", "12345678901", AddonWord::Digits),
+        numberVector("json/five-fraction-digits", "1.00001", AddonWord::FractionDigits),
+        numberVector("json/empty-fraction", "1.", AddonWord::EmptyFraction),
+        numberVector("json/trailing-zero", "1.50", AddonWord::TrailingZero),
+        vectorOf("json/decimal-in-integer-field", with(R"("api":1)", R"("api":1.5)"), JsonType,
+                 {.place = 56, .values = typeValues("api", AddonWord::Integer)}),
+        vectorOf("json/unicode-escape", with("Evening Walk", R"(Evening\u0020Walk)"), JsonEscape,
+                 {.place = 85, .values = byteValue('u')}),
+        vectorOf("json/control-character", with("Evening Walk", "Evening\nWalk"), JsonByte,
+                 {.place = 84, .values = byteValue('\n')}),
+        vectorOf("json/non-ascii", with("Evening Walk", "Evening\xC3\xA9"), JsonByte,
+                 {.place = 84, .values = byteValue(0xC3)}),
+        vectorOf("json/string-256", with("A few walkers after two minutes.", std::string(256, 'a')),
+                 JsonString, {.place = 126}),
+        vectorOf("json/truncated", sound.substr(0, 80), JsonTruncated, {.place = 80}),
+        vectorOf("json/nesting-bomb", with(R"("evening-walk")", std::string(10'000, '[')), JsonType,
+                 {.place = 17, .values = typeValues("id", AddonWord::String)}),
+        vectorOf("json/wrong-type", with(R"("api":1)", R"("api":"1")"), JsonType,
+                 {.place = 56, .values = typeValues("api", AddonWord::Integer)}),
+        vectorOf("json/duplicate-key", with(R"("version")", R"("id":"evening-walk","version")"),
+                 JsonDuplicateKey, {.place = 32, .values = keyValue("id")}),
+        vectorOf("json/key-order", withSummaryBeforeAuthor(), JsonKeyOrder,
+                 {.place = 136, .values = keyValue("author")}),
+        vectorOf("json/set-unsorted", withExpansions(R"(["n64","dc"])"), JsonSetOrder,
+                 {.place = 201}),
+        vectorOf("json/empty-optional", withExpansions("[]"), JsonEmptyOptional,
+                 {.place = 194, .values = keyValue("expansions")}),
     };
+}
+
+std::vector<std::string> none() {
+    return {};
 }
 
 } // namespace
@@ -198,28 +241,15 @@ TEST_CASE("the manifest that the hostile texts are made from is read and written
 }
 
 TEST_CASE("each hostile text of the strict JSON is refused with its code and its place",
-          "[addons][package]") {
-    const std::vector<JsonVector> vectors = jsonVectors();
-    const SpecimenValue shape = manifestShape();
-    REQUIRE(vectors.size() == 27);
-    for (const JsonVector& hostile : vectors) {
-        CAPTURE(hostile.name);
-        const test::HostilePackage package = test::HostilePackageBuilder()
-                                                 .part("addon.json", hostile.manifest)
-                                                 .part("shared/stages.json", R"({"format":1})")
-                                                 .build();
-        const test::HostilePackageRecord& record = package.records.at(0);
-        const CheckedBytesProxy manifest =
-            CheckedBytesProxy(package.bytes).slice(record.bodyOffset, record.bodyBytes);
-
-        test::AllocationLedgerObserver ledger;
-        const std::optional<PackageRefusal> refusal = CanonicalCopyVisitor(manifest).visit(shape);
-        const test::AllocationAccount account = ledger.finish();
-
-        CHECK(refusal == PackageRefusal{.code = hostile.code,
-                                        .place = hostile.place,
-                                        .values = hostile.values});
-        CHECK(CanonicalCopyVisitor(manifest).visit(shape) == refusal);
-        CHECK(account.totalRequested <= kMostBytesOfARefusal);
+          "[addons][package][corpus]") {
+    const test::RefusalVectorVisitor visitor(
+        [shape = manifestShape()](std::span<const u8> bytes, const RefusalVector& vector) {
+            return refusalOfManifest(bytes, vector, shape);
+        });
+    const std::vector<RefusalVector> vectors = jsonVectors();
+    CHECK(vectors.size() == 27);
+    for (const RefusalVector& vector : vectors) {
+        CAPTURE(vector.name);
+        CHECK(visitor.visit(vector) == none());
     }
 }
