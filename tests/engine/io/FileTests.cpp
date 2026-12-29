@@ -1,4 +1,10 @@
 #include <array>
+#include <cstdio>
+#include <filesystem>
+#include <functional>
+#include <iterator>
+#include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -7,12 +13,32 @@
 #include "engine/core/Error.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
+#include "engine/platform/FileIdentity.h"
 
 #include "TestSupport.h"
+
+#ifdef _WIN32
+#include <io.h>
+#include <sys/locking.h>
+#endif
 
 namespace {
 
 using namespace gdl;
+
+std::optional<s32> systemErrorOf(const std::function<void()>& call) {
+    try {
+        call();
+    } catch (const FileError& error) {
+        return error.systemError();
+    }
+    return std::nullopt;
+}
+
+std::ptrdiff_t entriesIn(const std::filesystem::path& directory) {
+    return std::distance(std::filesystem::directory_iterator(directory),
+                         std::filesystem::directory_iterator{});
+}
 
 TEST_CASE("files round-trip through writeFile and readFile", "[io][file]") {
     const auto dir = test::scratchDirectory("file-roundtrip");
@@ -53,6 +79,80 @@ TEST_CASE("missing files throw FileError", "[io][file]") {
     const auto dir = test::scratchDirectory("file-missing");
     REQUIRE_THROWS_AS(readFile(dir / "nope.bin"), FileError);
     REQUIRE_THROWS_AS(FileStream(dir / "nope.bin"), FileError);
+}
+
+TEST_CASE("a missing file carries the number of not found", "[io][file]") {
+    const auto dir = test::scratchDirectory("file-missing-number");
+    constexpr s32 kNotFound = 2;
+    CHECK(systemErrorOf([&] { const FileStream stream(dir / "nope.bin"); }) == kNotFound);
+    CHECK(systemErrorOf([&] { readFile(dir / "nope.bin"); }) == kNotFound);
+}
+
+TEST_CASE("a file error made without a number carries none", "[io][file]") {
+    CHECK(FileError("made by hand").systemError() == 0);
+    CHECK(FileError("made with a number", 13).systemError() == 13);
+}
+
+TEST_CASE("a folder opened as a file carries a number", "[io][file]") {
+    const auto dir = test::scratchDirectory("file-folder-number");
+    CHECK(systemErrorOf([&] { const FileStream stream(dir); }) > 0);
+}
+
+TEST_CASE("a read and a write that the system refuses carry a number", "[io][file]") {
+    std::array<u8, 4> bytes{1, 2, 3, 4};
+#ifdef _WIN32
+    const auto path = test::scratchDirectory("file-locked") / "locked.bin";
+    writeFile(path, bytes);
+    struct FileCloser {
+        void operator()(std::FILE* file) const { std::fclose(file); }
+    };
+    const std::unique_ptr<std::FILE, FileCloser> holder{_wfopen(path.c_str(), L"r+b")};
+    REQUIRE(holder != nullptr);
+    REQUIRE(_locking(_fileno(holder.get()), _LK_NBLCK, static_cast<long>(bytes.size())) == 0);
+    const std::filesystem::path& refusesReads = path;
+    const std::filesystem::path& refusesWrites = path;
+#else
+    const std::filesystem::path refusesReads{"/proc/self/mem"};
+    const std::filesystem::path refusesWrites{"/dev/full"};
+#endif
+    FileStream stream(refusesReads);
+    CHECK(systemErrorOf([&] { stream.read(bytes); }) > 0);
+    CHECK(systemErrorOf([&] { writeFile(refusesWrites, bytes); }) > 0);
+}
+
+TEST_CASE("replacing a file with bytes writes every byte value", "[io][file]") {
+    const auto dir = test::scratchDirectory("file-replace-bytes");
+    const auto path = dir / "data.bin";
+    std::vector<u8> everyValue(256);
+    for (usize i = 0; i < everyValue.size(); ++i) {
+        everyValue[i] = static_cast<u8>(i);
+    }
+    writeFile(path, std::vector<u8>(1000, u8{7}));
+    const auto old = fileIdentity(path);
+    REQUIRE(old.has_value());
+    replaceFile(path, everyValue);
+    CHECK(readFile(path) == everyValue);
+    const auto replaced = fileIdentity(path);
+    REQUIRE(replaced.has_value());
+    CHECK(replaced->file != old->file);
+    CHECK(entriesIn(dir) == 1);
+}
+
+TEST_CASE("a failed replacement leaves the old file and no temporary", "[io][file]") {
+    const auto dir = test::scratchDirectory("file-replace-failed");
+    const std::vector<u8> old{1, 2, 3};
+    const std::vector<u8> replacement{4, 5, 6};
+    writeFile(dir / "data.bin", old);
+    CHECK(systemErrorOf([&] { replaceFile(dir / "missing" / "data.bin", replacement); }) > 0);
+    CHECK_FALSE(std::filesystem::exists(dir / "missing"));
+
+    const auto folder = dir / "folder";
+    std::filesystem::create_directory(folder);
+    writeFile(folder / "keep.bin", old);
+    CHECK(systemErrorOf([&] { replaceFile(folder, replacement); }) > 0);
+    CHECK(readFile(folder / "keep.bin") == old);
+    CHECK(readFile(dir / "data.bin") == old);
+    CHECK(entriesIn(dir) == 2);
 }
 
 TEST_CASE("transactional text writes replace complete files and clean up failed replacements",

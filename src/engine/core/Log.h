@@ -9,6 +9,9 @@
 namespace gdl::log {
 
 enum class Level : u8 { Trace, Info, Warn, Error };
+enum class Route : u8 { Split, ErrorStream };
+
+void setRoute(Route route);
 
 /** Writes one formatted line to the console and, on Windows, the debugger output. */
 void write(Level level, std::string_view message);

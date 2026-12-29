@@ -1,3 +1,4 @@
+#include <cstdio>
 #include <exception>
 #include <stdexcept>
 #include <string>
@@ -37,6 +38,13 @@ TEST_CASE("what a logged call throws is kept, or thrown on with its warnings rea
     REQUIRE(logged.failure != nullptr);
     CHECK_THROWS_AS(std::rethrow_exception(logged.failure), std::runtime_error);
     CHECK_THROWS_AS(test::warningsWhile([] { throw std::runtime_error("broken"); }),
+                    std::runtime_error);
+}
+
+TEST_CASE("the error stream's raw text is read back, and what the call throws is thrown on",
+          "[test-support][log-capture]") {
+    CHECK(test::errorTextWhile([] { std::fputs("raw text", stderr); }) == "raw text");
+    CHECK_THROWS_AS(test::errorTextWhile([] { throw std::runtime_error("broken"); }),
                     std::runtime_error);
 }
 } // namespace

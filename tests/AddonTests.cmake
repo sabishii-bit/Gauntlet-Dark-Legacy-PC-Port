@@ -1,5 +1,6 @@
 set(GDL_ADDON_TESTS
     engine/io/checked/CheckedLibraryTests.cpp
+    engine/platform/BinaryOutputAdapterTests.cpp
     game/scenes/StepFixture.cpp
     game/scenes/StepFixtureTests.cpp
     game/scenes/SyntheticStageBuilder.cpp

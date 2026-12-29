@@ -74,11 +74,9 @@ inline int closeDescriptor(int descriptor) {
 #endif
 } // namespace error_stream
 
-/** Runs `run` with the error stream sent to a scratch file, then reads the log's warnings back
- * from it. What `run` throws is kept, not thrown on. */
-inline LoggedRun logWhile(const std::function<void()>& run) {
+inline std::string errorTextWhile(const std::function<void()>& run) {
     const auto file = scratchDirectory("log-capture") / "errors.txt";
-    LoggedRun logged;
+    std::exception_ptr failure;
     {
         const std::unique_ptr<std::FILE, error_stream::FileCloser> sink{
             error_stream::openForWriting(file)};
@@ -92,7 +90,7 @@ inline LoggedRun logWhile(const std::function<void()>& run) {
         try {
             run();
         } catch (...) {
-            logged.failure = std::current_exception();
+            failure = std::current_exception();
         }
         std::fflush(stderr);
         const bool restored = error_stream::redirectDescriptor(saved, errors) >= 0;
@@ -100,8 +98,22 @@ inline LoggedRun logWhile(const std::function<void()>& run) {
         REQUIRE(restored);
         REQUIRE(closed);
     }
+    if (failure != nullptr) {
+        std::rethrow_exception(failure);
+    }
+    return readTextFile(file);
+}
+
+inline LoggedRun logWhile(const std::function<void()>& run) {
+    LoggedRun logged;
+    const std::string text = errorTextWhile([&run, &logged] {
+        try {
+            run();
+        } catch (...) {
+            logged.failure = std::current_exception();
+        }
+    });
     constexpr std::string_view kWarningTag = "] WARN  ";
-    const std::string text = readTextFile(file);
     const std::string_view lines{text};
     for (usize start = 0; start < lines.size();) {
         const usize end = std::min(lines.find('\n', start), lines.size());

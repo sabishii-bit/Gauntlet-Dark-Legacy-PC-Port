@@ -9,13 +9,11 @@ find_path(MINIAUDIO_INCLUDE_DIR miniaudio.h REQUIRED)
 find_package(Stb REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 
-# Shared value types, byte I/O and codecs sit below both the native readers and runtime.
-# Paths sits here with File: every reader names its files in UTF-8 through it. Process sits
-# beside it, where the other system calls are: the game starts the launcher before it loads.
 add_library(engine_base STATIC
     core/Log.cpp core/Assert.cpp core/Clock.cpp core/Strings.cpp platform/Paths.cpp
-    platform/Process.cpp platform/FileIdentity.cpp io/File.cpp io/IniFile.cpp io/AssetLocator.cpp
-    io/Sha256.cpp render/Image.cpp codec/DspAdpcm.cpp math/PortableMath.cpp math/ApproximateLength.cpp)
+    platform/Process.cpp platform/BinaryOutputAdapter.cpp platform/FileIdentity.cpp io/File.cpp
+    io/IniFile.cpp io/AssetLocator.cpp io/Sha256.cpp render/Image.cpp codec/DspAdpcm.cpp
+    math/PortableMath.cpp math/ApproximateLength.cpp)
 add_library(gdl::engine_base ALIAS engine_base)
 target_include_directories(engine_base PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(engine_base PUBLIC glm::glm)
@@ -54,6 +52,7 @@ add_library(engine STATIC
     platform/Gamepads.h
     platform/Gamepads.cpp
     platform/Paths.h
+    platform/BinaryOutputAdapter.h
     platform/FileIdentity.h
     platform/Process.h
     platform/GlfwWindow.h
