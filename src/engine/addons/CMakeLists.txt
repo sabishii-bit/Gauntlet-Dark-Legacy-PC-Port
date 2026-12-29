@@ -9,7 +9,11 @@ add_library(engine_addons STATIC
     FindingListBuilder.h
     FindingListBuilder.cpp
     FindingPlaceAdapter.h
-    FindingPlaceAdapter.cpp)
+    FindingPlaceAdapter.cpp
+    PackageFileAdapter.h
+    PackageFileAdapter.cpp
+    PackageMemoryAdapter.h
+    PackageMemoryAdapter.cpp)
 add_library(gdl::engine_addons ALIAS engine_addons)
 target_link_libraries(engine_addons PUBLIC gdl::engine_addon_reader gdl::engine_base)
 gdl_apply_compiler_options(engine_addons)

@@ -1,26 +1,32 @@
 #include "engine/addons/package/BuiltStagesFacade.h"
 
-#include <algorithm>
+#include <utility>
 
+#include "engine/addons/PackageMemoryAdapter.h"
 #include "engine/addons/package/PackageHeaderBuilder.h"
-#include "engine/addons/package/PackageLimits.h"
 #include "engine/addons/package/PackagePartTable.h"
+#include "engine/addons/package/PackageWindowIterator.h"
 #include "engine/addons/package/PartIndexBuilder.h"
-#include "engine/io/checked/CheckedBytesProxy.h"
 
 namespace gdl::test {
 
-std::optional<PackageRefusal> BuiltStagesFacade::refusalOf(std::span<const u8> package,
-                                                           u64 mostFileBytes) {
-    const usize windowBytes = std::min(package.size(), PackageLimits::kChunkBytes);
-    const CheckedBytesProxy window(package.first(windowBytes));
+std::optional<PackageRefusal>
+BuiltStagesFacade::refusalOf(std::span<const u8> package, u64 mostFileBytes,
+                             const std::optional<PackageId>& expectedId) {
+    PackageMemoryAdapter source(package);
+    PackageWindowIterator windows(source, mostFileBytes, expectedId);
     PackageHeader header;
-    if (std::optional<PackageRefusal> refusal =
-            PackageHeaderBuilder(package.size(), mostFileBytes).build(window, header)) {
-        return refusal;
-    }
     PackagePartTable table;
-    return PartIndexBuilder(package.size(), header).build(window, table);
+    std::optional<PackageRefusal> refusal = windows.toFirst();
+    if (!refusal.has_value()) {
+        refusal = PackageHeaderBuilder(windows.fileBytes(), mostFileBytes)
+                      .build(windows.window(), header);
+    }
+    if (!refusal.has_value()) {
+        refusal = PartIndexBuilder(windows.fileBytes(), header).build(windows.window(), table);
+    }
+    PackageIdentity identity;
+    return std::move(windows).conclude(std::move(refusal), identity);
 }
 
 } // namespace gdl::test

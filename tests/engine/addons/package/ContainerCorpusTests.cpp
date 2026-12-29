@@ -64,6 +64,8 @@ std::vector<RefusalVector> containerVectors() {
     constexpr std::array<u8, 8> kOtherMagic{'G', 'D', 'L', 'P', 'A', 'C', 'K', 1};
     const usize whole = valid().build().bytes.size();
     return {
+        {"container/empty", [] { return Bytes{}; }, ContainerTruncated},
+        {"container/nine-bytes", bytesOf(valid().cutAt(9)), ContainerTruncated},
         {"container/short-header", bytesOf(valid().cutAt(15)), ContainerTruncated},
         {"container/short-not-package", [] { return Bytes(20, 'x'); }, ContainerMagic},
         {"container/bad-magic", bytesOf(valid().magic(kOtherMagic)), ContainerMagic},
@@ -155,7 +157,7 @@ TEST_CASE("the packages that the hostile ones are made from pass header and inde
 
 TEST_CASE("each hostile container is refused with its code", "[addons][package][corpus]") {
     const std::vector<RefusalVector> vectors = containerVectors();
-    CHECK(vectors.size() == 18);
+    CHECK(vectors.size() == 20);
     checkEach(vectors);
 }
 

@@ -23,8 +23,11 @@ add_library(engine_addon_reader STATIC
     PackagePartTable.cpp
     PackageRefusal.h
     PackageRefusal.cpp
+    PackageSource.h
     PackageTextAdapter.h
     PackageTextAdapter.cpp
+    PackageWindowIterator.h
+    PackageWindowIterator.cpp
     PartIndexBuilder.h
     PartIndexBuilder.cpp
     RefusalObserver.h

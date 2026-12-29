@@ -20,10 +20,13 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/FindingListBuilderTests.cpp
     engine/addons/FindingPlaceAdapterTests.cpp
     engine/addons/FindingTests.cpp
+    engine/addons/PackageFileAdapterTests.cpp
+    engine/addons/PackageMemoryAdapterTests.cpp
     engine/addons/package/BuiltStagesFacade.cpp
     engine/addons/package/ContainerCorpusTests.cpp
     engine/addons/package/HostilePackageBuilder.cpp
     engine/addons/package/HostilePackageBuilderTests.cpp
+    engine/addons/package/IdentityCorpusTests.cpp
     engine/addons/package/JsonTextIteratorTests.cpp
     engine/addons/package/JsonTokenIteratorTests.cpp
     engine/addons/package/NameRuleChainTests.cpp
@@ -37,6 +40,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/PackagePartTableTests.cpp
     engine/addons/package/PackageRefusalTests.cpp
     engine/addons/package/PackageTextAdapterTests.cpp
+    engine/addons/package/PackageWindowIteratorTests.cpp
     engine/addons/package/PartIndexBuilderTests.cpp
     engine/addons/package/PartNameCorpusTests.cpp
     engine/addons/package/PlainIdentityBuilder.cpp
@@ -44,6 +48,8 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/RefusalObserverTests.cpp
     engine/addons/package/RefusalVectorVisitor.cpp
     engine/addons/package/RefusalVectorVisitorTests.cpp
+    engine/addons/package/ScriptedSourceProxy.cpp
+    engine/addons/package/ScriptedSourceProxyTests.cpp
     engine/addons/package/SpecimenCatalogFactory.cpp
     engine/addons/package/SpecimenCatalogFactoryTests.cpp
     engine/addons/package/StrictJsonCorpusTests.cpp
