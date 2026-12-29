@@ -145,8 +145,10 @@ TEST_CASE("each provided stage list keeps the list of its own part", "[addons][c
 
 TEST_CASE("the lists of one package are gone when the next package is read", "[addons][catalog]") {
     game::AddonKindCheckComposite checks;
-    const auto read = [&checks](const Bytes& package) {
-        return BuiltManifestFacade::intakeOf(package, GameTablesFactory::create(checks));
+    const auto read = [&checks](const Bytes& package, IntakeDepth depth = IntakeDepth::Full) {
+        test::ManifestTables tables = GameTablesFactory::create(checks);
+        tables.depth = depth;
+        return BuiltManifestFacade::intakeOf(package, tables);
     };
     CHECK(read(packageWith(definitionOf("L1", entryNamed("one")))).accepted.has_value());
     checkKept(checks, 0, "L1", "one");
@@ -165,6 +167,20 @@ TEST_CASE("the lists of one package are gone when the next package is read", "[a
             .build()
             .bytes;
     CHECK(read(withoutLists).accepted.has_value());
+    CHECK(checks.stageLists().listOf(0) == nullptr);
+
+    const Bytes fourth = packageWith(definitionOf("L4", entryNamed("four")));
+    CHECK(read(fourth).accepted.has_value());
+    checkKept(checks, 0, "L4", "four");
+    CHECK(read(packageWith(definitionOf("L5", entryNamed("five"))), IntakeDepth::Manifest)
+              .accepted.has_value());
+    CHECK(checks.stageLists().listOf(0) == nullptr);
+
+    CHECK(read(fourth).accepted.has_value());
+    checkKept(checks, 0, "L4", "four");
+    Bytes torn = fourth;
+    torn.front() = 0;
+    CHECK(read(torn).refusal.value().stage == IntakeStage::S1);
     CHECK(checks.stageLists().listOf(0) == nullptr);
 }
 

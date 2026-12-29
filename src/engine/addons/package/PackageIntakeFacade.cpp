@@ -102,7 +102,6 @@ std::optional<PackageRefusal> judgeDefinitions(PackageWindowIterator& windows,
                                                const ManifestRuleSet& rules,
                                                IntakeProgress& progress, AcceptedPackage& package) {
     progress.stage = IntakeStage::S5;
-    rules.checks.beginPackage();
     RefusalObserver unknownNames = RefusalObserver::stoppingAtTheFirst();
     if (std::optional<PackageRefusal> refusal =
             PartStageVisitor(rules, unknownNames, progress.askedBytes).visit(windows, package)) {
@@ -118,6 +117,7 @@ IntakeResult readInStages(const IntakeRequest& request, IntakeProgress& progress
     if (!agreeOnTheHighestLevel(rules)) {
         return faultOfTheReader(AddonCode::IntakeInternal, progress.stage);
     }
+    rules.checks.beginPackage();
     AcceptedPackage package;
     package.intakeRevision = request.tables.revision;
     PackageWindowIterator windows(request.source, request.mostFileBytes, request.expectedId);

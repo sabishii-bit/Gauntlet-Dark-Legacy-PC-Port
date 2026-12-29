@@ -184,7 +184,7 @@ TEST_CASE("each depth reads its own parts once and gives the same id", "[addons]
     }
 }
 
-TEST_CASE("the checks of a kind hear of each new package before its first definition",
+TEST_CASE("the checks of a kind hear of each new package before its first window",
           "[addons][package]") {
     using enum KindCall;
     std::vector<KindCall> calls;
@@ -209,7 +209,18 @@ TEST_CASE("the checks of a kind hear of each new package before its first defini
     calls.clear();
     CHECK(BuiltManifestFacade::intakeOf(sound, {.checks = checks, .depth = IntakeDepth::Manifest})
               .accepted.has_value());
-    CHECK(calls.empty());
+    CHECK(calls == std::vector{Package});
+
+    calls.clear();
+    const PackageKindCatalog kinds = BuiltManifestFacade::walkKinds();
+    test::ScriptedSourceProxy unreadable(sound);
+    unreadable.refuseRead(1, 5);
+    CHECK(PackageIntakeFacade::read(
+              {.source = unreadable,
+               .depth = IntakeDepth::Manifest,
+               .tables = BuiltManifestFacade::intakeTables({.checks = checks}, kinds)})
+              .refusal.has_value());
+    CHECK(calls == std::vector{Package});
 }
 
 TEST_CASE("no byte of a picture is looked at before a reader of pictures exists",
@@ -306,7 +317,7 @@ TEST_CASE("a fault of a kind's check becomes a refusal and ends the read at once
     }
 }
 
-TEST_CASE("a fault under a definition or a package check names its stage and nothing else",
+TEST_CASE("a fault at the start, in a definition or in a package check names its stage alone",
           "[addons][package]") {
     const Bytes bytes = walkWith(test::kWalkDefinition);
     for (const Fault& fault : faults()) {
@@ -314,7 +325,7 @@ TEST_CASE("a fault under a definition or a package check names its stage and not
         test::RecordingKindProxy beginning(test::kNoKindChecks);
         beginning.beforeEachPackage(fault.raise);
         CHECK(BuiltManifestFacade::intakeOf(bytes, {.checks = beginning}).refusal ==
-              readerFault(fault.code, IntakeStage::S5, AddonWord::S5));
+              readerFault(fault.code, IntakeStage::S0, AddonWord::S0));
         test::RecordingKindProxy opening(test::kNoKindChecks);
         opening.beforeEachDefinition(fault.raise);
         CHECK(BuiltManifestFacade::intakeOf(bytes, {.checks = opening}).refusal ==
