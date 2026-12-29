@@ -23,7 +23,8 @@ bool SourceOverwriteRuleChain::refuses(const std::filesystem::path& projectFolde
         return false;
     }
     const std::filesystem::path home = std::filesystem::weakly_canonical(projectFolder, unknown);
-    const std::filesystem::path place = std::filesystem::weakly_canonical(output, unknown);
+    const std::filesystem::path place =
+        std::filesystem::weakly_canonical(std::filesystem::absolute(output, unknown), unknown);
     const std::filesystem::path inside = place.lexically_relative(home);
     return inside == kProjectManifestName ||
            (!inside.empty() && std::ranges::contains(kSourceFolders, *inside.begin()));
