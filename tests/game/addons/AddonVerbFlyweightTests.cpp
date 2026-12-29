@@ -151,8 +151,8 @@ TEST_CASE("the usage text names the verbs that work and their options, each once
         return AddonVerbFlyweight::verbNamed(name) == nullptr &&
                (option == nullptr || option->option == AddonOption::Game);
     });
-    CHECK(names == std::vector<std::string>{"--addon-check", "--addon-run", "--setting", "--depth",
-                                            "--report"});
+    CHECK(names == std::vector<std::string>{"--addon-check", "--addon-pack", "--addon-run",
+                                            "--setting", "--depth", "--report"});
 }
 
 } // namespace

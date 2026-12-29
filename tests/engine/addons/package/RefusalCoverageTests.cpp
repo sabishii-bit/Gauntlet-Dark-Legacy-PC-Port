@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <array>
 #include <filesystem>
 #include <map>
 #include <span>
@@ -44,11 +43,6 @@ struct NamedTest {
     std::string_view test;
 };
 
-struct AwaitedTest {
-    RefusalAnswer answer;
-    std::string_view file;
-};
-
 std::vector<NamedTest> namedTests() {
     using enum AddonCode;
     return {
@@ -76,6 +70,9 @@ std::vector<NamedTest> namedTests() {
         {{PackLeftOut},
          "engine/addons/packing/PartSourceRuleChainTests.cpp",
          "a file for a part that no entry names is an error, and any other file is left out"},
+        {{PackOutput},
+         "game/addons/AddonPackCommandTests.cpp",
+         "a package that cannot be written gives the system's number and leaves nothing behind"},
         {{CheckAccepted},
          kVerbTests,
          "an accepted input gives its facts on the last line and in the report"},
@@ -98,9 +95,6 @@ std::vector<NamedTest> namedTests() {
     };
 }
 
-constexpr std::array kAwaitedTests{AwaitedTest{.answer = {.code = AddonCode::PackOutput},
-                                               .file = "game/addons/AddonPackCommandTests.cpp"}};
-
 std::filesystem::path testFile(std::string_view name) {
     return std::filesystem::path(GDL_TEST_SOURCE_DIR) / name;
 }
@@ -117,9 +111,6 @@ std::vector<RefusalAnswer> answersBesideTheCorpus() {
     std::vector<RefusalAnswer> answers;
     for (const NamedTest& named : namedTests()) {
         answers.push_back(named.answer);
-    }
-    for (const AwaitedTest& awaited : kAwaitedTests) {
-        answers.push_back(awaited.answer);
     }
     return answers;
 }
@@ -153,14 +144,6 @@ TEST_CASE("each test that stands for a code is in the file that is named with it
         REQUIRE(std::filesystem::exists(testFile(named.file)));
         CHECK(readTextFile(testFile(named.file))
                   .contains("TEST_CASE(\"" + std::string(named.test) + "\""));
-    }
-}
-
-TEST_CASE("a code whose test is still to come gets its name as soon as the test's file is there",
-          "[addons][package][corpus]") {
-    for (const AwaitedTest& awaited : kAwaitedTests) {
-        CAPTURE(awaited.file);
-        CHECK_FALSE(std::filesystem::exists(testFile(awaited.file)));
     }
 }
 

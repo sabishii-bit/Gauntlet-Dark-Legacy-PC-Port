@@ -34,6 +34,7 @@
 #include "engine/platform/Paths.h"
 
 #include "game/addons/AddonCheckCommand.h"
+#include "game/addons/AddonPackCommand.h"
 #include "game/addons/AddonRunCommand.h"
 #include "game/addons/AddonVerbFacade.h"
 #include "game/addons/AddonVerbFlyweight.h"
@@ -118,10 +119,12 @@ gdl::game::AddonVerbAnswer performAddonVerb(std::span<const std::string_view> wo
         gdl::log::error("{}", numericError);
     }
     AddonCheckCommand check(GDL_VERSION);
+    AddonPackCommand pack(GDL_VERSION);
     AddonRunCommand run(GDL_VERSION, &faultOfTheGameWords);
-    const AddonVerbFacade verbs(
-        stdout, GDL_VERSION,
-        {{.verb = AddonVerb::Check, .command = check}, {.verb = AddonVerb::Run, .command = run}});
+    const AddonVerbFacade verbs(stdout, GDL_VERSION,
+                                {{.verb = AddonVerb::Check, .command = check},
+                                 {.verb = AddonVerb::Pack, .command = pack},
+                                 {.verb = AddonVerb::Run, .command = run}});
     AddonVerbAnswer answer =
         verbs.run(words, sound ? ProgramStart::Sound : ProgramStart::Failed)
             .value_or(AddonVerbAnswer{.exitCode = kNoAddonVerdict, .gameWords = {}});

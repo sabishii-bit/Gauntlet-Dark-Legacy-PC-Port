@@ -12,17 +12,20 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/addons/FileNameTextAdapter.h"
+#include "engine/addons/packing/HostileFolderBuilder.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 
 #include "FileRecipeFactory.h"
+#include "FolderRecipeFactory.h"
 #include "TestSupport.h"
 
 namespace {
 
 using namespace gdl;
 using Json = nlohmann::json;
+using Words = std::vector<std::string>;
 
 constexpr std::string_view kStartOfTheGame = "Gauntlet Dark Legacy ";
 constexpr std::string_view kCheckVerb = "--addon-check";
@@ -68,7 +71,7 @@ Json goldenOf(std::string_view name) {
     return {};
 }
 
-ProgramRun runProgram(const std::vector<std::string>& words, const std::filesystem::path& folder) {
+ProgramRun runProgram(const Words& words, const std::filesystem::path& folder) {
     std::string command = inQuotes(paths::fromUtf8(GDL_GAME_PROGRAM).make_preferred().string());
     for (const std::string& word : words) {
         command += ' ' + inQuotes(word);
@@ -85,7 +88,7 @@ ProgramRun runProgram(const std::vector<std::string>& words, const std::filesyst
 ProgramRun runProgram(const Json& golden, const std::filesystem::path& folder) {
     const std::string root = paths::genericUtf8(folder);
     const std::string report = paths::genericUtf8(folder / "report.json");
-    std::vector<std::string> words;
+    Words words;
     for (const Json& argument : golden.at("arguments")) {
         words.push_back(
             withPath(withPath(argument.get<std::string>(), kRootMark, root), kReportMark, report));
@@ -93,11 +96,17 @@ ProgramRun runProgram(const Json& golden, const std::filesystem::path& folder) {
     return runProgram(words, folder);
 }
 
-ProgramRun runWithoutAManifest(std::vector<std::string> words) {
+ProgramRun runWithoutAManifest(Words words) {
     const auto folder = test::scratchDirectory("addon-program") / "run";
     std::filesystem::create_directories(folder / "empty");
     words.insert(words.begin(), {"--addon-run", paths::genericUtf8(folder / "empty")});
     return runProgram(words, folder);
+}
+
+std::string factsIn(const std::string& output) {
+    constexpr std::string_view kSummary = ":0:0 note check.accepted ";
+    const usize at = output.find(kSummary);
+    return at == std::string::npos ? std::string() : output.substr(at + kSummary.size());
 }
 
 void checkProgram(std::string_view name) {
@@ -144,6 +153,24 @@ TEST_CASE("the game answers a faulty verb line with its usage beside the finding
           "[game][addons][verbs]") {
     checkProgram("usage-check-without-a-file");
     checkProgram("usage-help-beside-a-verb");
+}
+
+TEST_CASE("the game packs an add-on folder into a file that it then accepts",
+          "[game][addons][verbs]") {
+    const test::HostileFolderBuilder place("addon-program-pack");
+    test::HostileFolderBuilder walk("addon-program-pack/walk");
+    test::FolderRecipeFactory::create("evening-walk-folder", walk);
+    const std::string target = paths::genericUtf8(place.path() / "walk.gwad");
+
+    const ProgramRun pack =
+        runProgram(Words{"--addon-pack", paths::genericUtf8(walk.path()), target}, place.path());
+    CHECK(pack.exitCode == 0);
+    CHECK(pack.errors.empty());
+    CHECK(factsIn(pack.output).ends_with(" pack=1\n"));
+
+    const ProgramRun check = runProgram(Words{"--addon-check", target}, place.path());
+    CHECK(check.exitCode == 0);
+    CHECK(factsIn(pack.output) == withPath(factsIn(check.output), "\n", " pack=1\n"));
 }
 
 TEST_CASE("the game refuses to run a folder that is no add-on and does not start to play",

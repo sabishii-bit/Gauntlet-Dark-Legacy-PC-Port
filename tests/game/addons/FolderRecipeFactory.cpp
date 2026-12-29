@@ -65,6 +65,10 @@ const std::map<std::string_view, std::function<void(HostileFolderBuilder&)>>& fo
                  throw std::runtime_error("this system made no link to a folder");
              }
          }},
+        {"evening-walk-folder-with-the-kind-stage-lits",
+         [](Folder& folder) {
+             walk(folder, Sample::changed(Sample::kWalk, "stage-list", "stage-lits"));
+         }},
         {"evening-walk-folder-with-an-upper-case-file-name",
          [](Folder& folder) {
              folder.file(Sample::kManifestName, Sample::kWalk)

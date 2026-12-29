@@ -2,6 +2,7 @@ set(GDL_ADDON_TESTS
     engine/io/checked/CheckedLibraryTests.cpp
     engine/platform/BinaryOutputAdapterTests.cpp
     game/addons/AddonCheckCommandTests.cpp
+    game/addons/AddonPackCommandTests.cpp
     game/addons/AddonProgramTests.cpp
     game/addons/AddonRunCommandTests.cpp
     game/addons/AddonVerbFacadeTests.cpp

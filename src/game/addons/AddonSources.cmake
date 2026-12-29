@@ -1,5 +1,6 @@
 set(GDL_ADDON_SOURCES
     addons/AddonCheckCommand.cpp
+    addons/AddonPackCommand.cpp
     addons/AddonRunCommand.cpp
     addons/AddonVerbFacade.cpp
     addons/AddonVerbFlyweight.cpp
