@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -274,12 +275,14 @@ std::optional<Bytes> packageOf(std::string_view input) {
     if (const auto found = packages().find(input); found != packages().end()) {
         return found->second();
     }
-    const auto inManifest = std::ranges::find(kManifestChanges, input, &TextChange::input);
-    if (inManifest != kManifestChanges.end()) {
+    const std::span<const TextChange> manifestChanges = kManifestChanges;
+    const auto inManifest = std::ranges::find(manifestChanges, input, &TextChange::input);
+    if (inManifest != manifestChanges.end()) {
         return package(changed(kWalk, inManifest->sound, inManifest->hostile)).build().bytes;
     }
-    const auto inStages = std::ranges::find(kDefinitionChanges, input, &TextChange::input);
-    if (inStages != kDefinitionChanges.end()) {
+    const std::span<const TextChange> stagesChanges = kDefinitionChanges;
+    const auto inStages = std::ranges::find(stagesChanges, input, &TextChange::input);
+    if (inStages != stagesChanges.end()) {
         return package(kWalk, changed(kStages, inStages->sound, inStages->hostile)).build().bytes;
     }
     return std::nullopt;

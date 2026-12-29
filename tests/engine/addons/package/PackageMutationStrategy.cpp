@@ -376,8 +376,9 @@ std::span<const PackageMutationStrategy> PackageMutationStrategy::all() {
 }
 
 const PackageMutationStrategy& PackageMutationStrategy::named(std::string_view name) {
-    const auto found = std::ranges::find(kMutations, name, &PackageMutationStrategy::name);
-    if (found == kMutations.end()) {
+    const std::span<const PackageMutationStrategy> mutations = all();
+    const auto found = std::ranges::find(mutations, name, &PackageMutationStrategy::name);
+    if (found == mutations.end()) {
         throw std::logic_error("no mutation has this name");
     }
     return *found;
