@@ -105,6 +105,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/WalkDefinitionBuilderTests.cpp
     engine/addons/packing/CanonicalJsonBuilderTests.cpp
     engine/addons/packing/DefinitionTextBuilderTests.cpp
+    engine/addons/packing/FolderAgreementTests.cpp
     engine/addons/packing/FolderCheckFacadeTests.cpp
     engine/addons/packing/FolderCorpusTests.cpp
     engine/addons/packing/FolderPackFacadeTests.cpp
