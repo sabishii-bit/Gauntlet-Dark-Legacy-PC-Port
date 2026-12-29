@@ -8,6 +8,11 @@ AddonKindCheckComposite::checkEntry(const ProvidedEntry& entry, const PackageMan
     return checksOf(entry.kind).checkEntry(entry, manifest, parts);
 }
 
+void AddonKindCheckComposite::beginPackage() {
+    m_roomPresets.beginPackage();
+    m_stageLists.beginPackage();
+}
+
 DefinitionBuilder& AddonKindCheckComposite::openDefinition(const DefinitionSite& site,
                                                            const PackageManifest& manifest) {
     if (site.kind.number == StageListCheckStrategy::kKindNumber) {

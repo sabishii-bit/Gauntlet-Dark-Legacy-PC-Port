@@ -13,10 +13,7 @@ inline game::AddonKindCheckComposite kGameKindChecks;
 
 class GameTablesFactory {
 public:
-    static ManifestTables create() {
-        kGameKindChecks = game::AddonKindCheckComposite{};
-        return create(kGameKindChecks);
-    }
+    static ManifestTables create() { return create(kGameKindChecks); }
 
     static ManifestTables create(KindCheckStrategy& checks) {
         return ManifestTables{.expansions = game::KnownWordFlyweight::kExpansions,

@@ -2,6 +2,10 @@
 
 namespace gdl::game {
 
+void StageListCheckStrategy::beginPackage() {
+    m_builders.clear();
+}
+
 DefinitionBuilder& StageListCheckStrategy::openDefinition(const DefinitionSite& site,
                                                           const PackageManifest& manifest) {
     return m_builders.emplace_back(site.entry, manifest);

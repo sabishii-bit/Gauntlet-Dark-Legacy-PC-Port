@@ -15,6 +15,7 @@ class StageListCheckStrategy final : public NoKindChecks {
 public:
     static constexpr u8 kKindNumber = 4;
 
+    void beginPackage() override;
     DefinitionBuilder& openDefinition(const DefinitionSite& site,
                                       const PackageManifest& manifest) override;
 

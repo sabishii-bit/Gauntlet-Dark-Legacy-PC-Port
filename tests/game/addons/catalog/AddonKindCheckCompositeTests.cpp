@@ -62,6 +62,9 @@ TEST_CASE("a definition is given to the builder of its own kind", "[addons][cata
     REQUIRE(list != nullptr);
     REQUIRE(list->stages.size() == 1);
     CHECK(list->stages.front().level == "G1");
+
+    checks.beginPackage();
+    CHECK(checks.stageLists().listOf(kEntry) == nullptr);
 }
 
 TEST_CASE("neither kind of this level has a check of the whole package", "[addons][catalog]") {

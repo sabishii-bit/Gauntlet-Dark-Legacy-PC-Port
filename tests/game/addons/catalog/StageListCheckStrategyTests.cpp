@@ -71,6 +71,11 @@ std::string greatestDefinition(std::string_view lastId) {
     return text + "}}";
 }
 
+std::string definitionOf(std::string_view level, std::string_view entries) {
+    return R"({"format":1,"levels":{"base:)" + std::string(level) + R"(":[)" +
+           std::string(entries) + "]}}";
+}
+
 Bytes packageWith(std::string_view definition) {
     return test::HostilePackageBuilder()
         .part("addon.json",
@@ -94,13 +99,20 @@ Measurement measure(const Bytes& bytes, game::AddonKindCheckComposite& checks) {
     return Measurement{.result = std::move(result), .account = account};
 }
 
+void checkKept(const game::AddonKindCheckComposite& checks, usize entry, std::string_view level,
+               std::string_view id) {
+    CAPTURE(entry, level);
+    const StageList* list = checks.stageLists().listOf(entry);
+    REQUIRE(list != nullptr);
+    REQUIRE(list->stages.size() == 1);
+    CHECK(list->stages.front().level == level);
+    REQUIRE(list->stages.front().entries.size() == 1);
+    CHECK(list->stages.front().entries.front().id.text() == id);
+}
+
 } // namespace
 
 TEST_CASE("each provided stage list keeps the list of its own part", "[addons][catalog]") {
-    const auto definitionFor = [](std::string_view level, std::string_view id) {
-        return R"({"format":1,"levels":{"base:)" + std::string(level) + R"(":[)" + entryNamed(id) +
-               "]}}";
-    };
     const Bytes package =
         test::HostilePackageBuilder()
             .part("addon.json",
@@ -110,9 +122,9 @@ TEST_CASE("each provided stage list keeps the list of its own part", "[addons][c
                       R"({"kind":"stage-list","name":"second","list":"shared/c.json"},)" +
                       R"({"kind":"stage-list","name":"third","list":"shared/a.json"}])" +
                       std::string(kTail))
-            .part("shared/a.json", definitionFor("L3", "three"))
-            .part("shared/b.json", definitionFor("L1", "one"))
-            .part("shared/c.json", definitionFor("L2", "two"))
+            .part("shared/a.json", definitionOf("L3", entryNamed("three")))
+            .part("shared/b.json", definitionOf("L1", entryNamed("one")))
+            .part("shared/c.json", definitionOf("L2", entryNamed("two")))
             .build()
             .bytes;
     game::AddonKindCheckComposite checks;
@@ -125,19 +137,35 @@ TEST_CASE("each provided stage list keeps the list of its own part", "[addons][c
                                                  .saveEffect = SaveEffect::Play});
     CHECK(result.accepted->definitions.size() == 3);
 
-    const auto keeps = [&checks](usize entry, std::string_view level, std::string_view id) {
-        CAPTURE(entry);
-        const StageList* list = checks.stageLists().listOf(entry);
-        REQUIRE(list != nullptr);
-        REQUIRE(list->stages.size() == 1);
-        CHECK(list->stages.front().level == level);
-        REQUIRE(list->stages.front().entries.size() == 1);
-        CHECK(list->stages.front().entries.front().id.text() == id);
-    };
     CHECK(checks.stageLists().listOf(0) == nullptr);
-    keeps(1, "L1", "one");
-    keeps(2, "L2", "two");
-    keeps(3, "L3", "three");
+    checkKept(checks, 1, "L1", "one");
+    checkKept(checks, 2, "L2", "two");
+    checkKept(checks, 3, "L3", "three");
+}
+
+TEST_CASE("the lists of one package are gone when the next package is read", "[addons][catalog]") {
+    game::AddonKindCheckComposite checks;
+    const auto read = [&checks](const Bytes& package) {
+        return BuiltManifestFacade::intakeOf(package, GameTablesFactory::create(checks));
+    };
+    CHECK(read(packageWith(definitionOf("L1", entryNamed("one")))).accepted.has_value());
+    checkKept(checks, 0, "L1", "one");
+
+    const std::string twice = entryNamed("two") + "," + entryNamed("two");
+    CHECK(read(packageWith(definitionOf("L2", twice))).refusal.has_value());
+
+    CHECK(read(packageWith(definitionOf("L3", entryNamed("three")))).accepted.has_value());
+    checkKept(checks, 0, "L3", "three");
+
+    const Bytes withoutLists =
+        test::HostilePackageBuilder()
+            .part("addon.json",
+                  std::string(kHead) +
+                      R"("provides":[{"kind":"room-preset","name":"rules","auto-aim":true}]})")
+            .build()
+            .bytes;
+    CHECK(read(withoutLists).accepted.has_value());
+    CHECK(checks.stageLists().listOf(0) == nullptr);
 }
 
 TEST_CASE("the greatest stage list is read in the memory of intake and the memory of its entries",

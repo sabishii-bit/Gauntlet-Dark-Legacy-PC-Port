@@ -19,6 +19,7 @@ public:
     std::optional<KindEntryFault> checkEntry(const ProvidedEntry& entry,
                                              const PackageManifest& manifest,
                                              const PackagePartTable& parts) const override;
+    void beginPackage() override;
     DefinitionBuilder& openDefinition(const DefinitionSite& site,
                                       const PackageManifest& manifest) override;
     std::optional<PackageRefusal> checkPackage(const ProvidedEntry& entry,
