@@ -83,6 +83,8 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/SourceManifestCorpusTests.cpp
     engine/addons/package/SourceMemberIteratorTests.cpp
     engine/addons/package/SourcePartBuilderTests.cpp
+    engine/addons/package/SourcePlaceVisitorTests.cpp
+    engine/addons/package/SourceTextFacadeTests.cpp
     engine/addons/package/SpecimenCatalogFactory.cpp
     engine/addons/package/SpecimenCatalogFactoryTests.cpp
     engine/addons/package/StrictJsonCorpusTests.cpp
