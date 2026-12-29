@@ -153,7 +153,8 @@ TEST_CASE("every byte is hashed wherever the reader stopped looking", "[addons][
             CHECK_FALSE(windows.toNext().has_value());
         }
         PackageIdentity identity;
-        CHECK_FALSE(std::move(windows).conclude(std::nullopt, identity).has_value());
+        const Refusal concluded = std::move(windows).conclude(std::nullopt, identity);
+        CHECK_FALSE(concluded.has_value());
         CHECK(identity.id.bytes == plain.id);
         CHECK(identity.chunkTable.hashes == plainTable);
     }
@@ -176,7 +177,8 @@ TEST_CASE("a source without a length is unreadable and is not read", "[addons][p
     CHECK(refusal == unreadable(2));
 
     PackageIdentity identity;
-    CHECK(std::move(windows).conclude(refusal, identity) == unreadable(2));
+    const Refusal concluded = std::move(windows).conclude(refusal, identity);
+    CHECK(concluded == unreadable(2));
     CHECK(source.readsAsked() == 0);
 }
 

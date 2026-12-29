@@ -15,6 +15,13 @@
 using namespace gdl;
 using namespace gdl::test;
 
+#if !defined(_WIN32) && !defined(__cpp_sized_deallocation)
+void operator delete(void* block, usize size) noexcept;
+void operator delete[](void* block, usize size) noexcept;
+void operator delete(void* block, usize size, std::align_val_t al) noexcept;
+void operator delete[](void* block, usize size, std::align_val_t al) noexcept;
+#endif
+
 namespace {
 
 constexpr usize kAsked = 1001;
