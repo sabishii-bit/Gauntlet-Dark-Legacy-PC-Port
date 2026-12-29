@@ -2,15 +2,12 @@
 
 #include <array>
 
+#include "engine/addons/package/PackageLimits.h"
 #include "engine/io/checked/CheckedLibrary.h" // IWYU pragma: keep
 
 namespace gdl {
 
 namespace {
-
-constexpr usize kMostCandidates = 64;
-constexpr usize kLongestCandidate = 32;
-constexpr usize kFarthest = 2;
 
 usize lesser(usize left, usize right) {
     return left < right ? left : right;
@@ -21,7 +18,7 @@ usize lengthDifference(std::string_view left, std::string_view right) {
 }
 
 usize editDistance(std::string_view word, std::string_view candidate) {
-    std::array<usize, kLongestCandidate + 1> row{};
+    std::array<usize, PackageLimits::kLongestNearestCandidate + 1> row{};
     for (usize column = 0; column <= candidate.size(); ++column) {
         row.at(column) = column;
     }
@@ -41,14 +38,15 @@ usize editDistance(std::string_view word, std::string_view candidate) {
 } // namespace
 
 NearestWordVisitor::NearestWordVisitor(std::string_view word) noexcept
-    : m_word(word), m_distance(kFarthest + 1) {}
+    : m_word(word), m_distance(PackageLimits::kFarthestNearestWord + 1) {}
 
 void NearestWordVisitor::visit(std::string_view candidate) {
-    if (m_visited == kMostCandidates) {
+    if (m_visited == PackageLimits::kMostNearestCandidates) {
         return;
     }
     ++m_visited;
-    if (candidate.size() > kLongestCandidate || lengthDifference(m_word, candidate) > kFarthest) {
+    if (candidate.size() > PackageLimits::kLongestNearestCandidate ||
+        lengthDifference(m_word, candidate) > PackageLimits::kFarthestNearestWord) {
         return;
     }
     const usize distance = editDistance(m_word, candidate);
@@ -59,7 +57,7 @@ void NearestWordVisitor::visit(std::string_view candidate) {
 }
 
 std::optional<std::string_view> NearestWordVisitor::nearest() const noexcept {
-    if (m_distance == 0 || m_distance > kFarthest) {
+    if (m_distance == 0 || m_distance > PackageLimits::kFarthestNearestWord) {
         return std::nullopt;
     }
     return m_nearest;

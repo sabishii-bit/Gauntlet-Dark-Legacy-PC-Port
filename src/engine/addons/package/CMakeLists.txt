@@ -1,5 +1,7 @@
 add_library(engine_addon_reader STATIC
     AddonCode.h
+    NameRuleChain.h
+    NameRuleChain.cpp
     NearestWordVisitor.h
     NearestWordVisitor.cpp
     PackageFactsBuilder.h
@@ -7,6 +9,7 @@ add_library(engine_addon_reader STATIC
     PackageKind.h
     PackageKindCatalog.h
     PackageKindCatalog.cpp
+    PackageLimits.h
     PackageRefusal.h
     PackageTextAdapter.h
     PackageTextAdapter.cpp

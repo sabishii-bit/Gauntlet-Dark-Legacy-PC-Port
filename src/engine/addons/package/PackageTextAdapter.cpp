@@ -2,11 +2,12 @@
 
 #include <string_view>
 
+#include "engine/addons/package/PackageLimits.h"
+
 namespace gdl {
 
 namespace {
 
-constexpr usize kMostCharacters = 32;
 constexpr std::string_view kDigits = "0123456789ABCDEF";
 constexpr u8 kDigitBits = 4;
 constexpr u8 kDigitMask = 0x0F;
@@ -19,7 +20,7 @@ bool standsForItself(u8 character) {
 } // namespace
 
 void PackageTextAdapter::take(u8 character) {
-    if (m_taken == kMostCharacters) {
+    if (m_taken == PackageLimits::kMostQuotedCharacters) {
         return;
     }
     ++m_taken;
@@ -33,7 +34,8 @@ void PackageTextAdapter::take(u8 character) {
 }
 
 void PackageTextAdapter::take(const CheckedBytesProxy& characters) {
-    for (usize place = 0; place < characters.size() && m_taken < kMostCharacters; ++place) {
+    for (usize place = 0;
+         place < characters.size() && m_taken < PackageLimits::kMostQuotedCharacters; ++place) {
         take(characters.u8At(place));
     }
 }
