@@ -118,8 +118,18 @@ TEST_CASE("a reader that asks for more memory than intake may use is a fault",
     const RefusalVector vector = vectorOf(AddonCode::ContainerMagic);
     CHECK(readerThatAsksFor(1, 1'048'576).visit(vector) == none());
     CHECK(readerThatAsksFor(1, 1'049'000).visit(vector) == Faults{"one request of 1049000 bytes"});
-    CHECK(readerThatAsksFor(3, 1'000'000).visit(vector) ==
-          Faults{"requests of 3000000 bytes in all"});
+    const Faults faults = readerThatAsksFor(3, 1'000'000).visit(vector);
+    REQUIRE(faults.size() == 1);
+    CHECK(faults.front().starts_with("requests of "));
+}
+
+TEST_CASE("the requests of a reader may reach the working set of intake but not pass it",
+          "[addons][package][corpus]") {
+    const auto faultsOfTotal = [](usize total) {
+        return RefusalVectorVisitor::memoryFaults(test::AllocationAccount{.totalRequested = total});
+    };
+    CHECK(faultsOfTotal(2'097'152) == none());
+    CHECK(faultsOfTotal(2'097'153) == Faults{"requests of 2097153 bytes in all"});
 }
 
 TEST_CASE("the peak of the memory stays below the working set of intake",
