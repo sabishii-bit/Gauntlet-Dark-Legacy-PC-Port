@@ -551,7 +551,18 @@ set_target_properties(hardeningprobe PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
     FOLDER "tests")
 target_compile_definitions(tests PRIVATE GDL_HARDENING_PROBE="$<TARGET_FILE:hardeningprobe>")
-add_dependencies(tests gauntlet_shaders expansion_audio_tests processprobe hardeningprobe)
+add_executable(addonreadertests ${GDL_ADDON_READER_TESTS})
+target_link_libraries(addonreadertests PRIVATE
+    gdl::engine_checked_io gdl::engine_base Catch2::Catch2WithMain)
+target_include_directories(addonreadertests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gdl_add_debug_reports(addonreadertests)
+gdl_apply_compiler_options(addonreadertests)
+gdl_harden_target(addonreadertests)
+set_target_properties(addonreadertests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
+    FOLDER "tests")
+add_dependencies(tests
+    gauntlet_shaders expansion_audio_tests processprobe hardeningprobe addonreadertests)
 
 # Unit tests are discovered individually; the GPU integration tests run as one
 # CTest entry labelled "gpu" so machines without a display can skip them
@@ -566,5 +577,6 @@ gdl_test_discovery_specs("${GDL_TEST_DISCOVERY_FILTER}" gdl_parallel_tests gdl_s
 catch_discover_tests(tests TEST_SPEC "${gdl_parallel_tests}" TEST_PREFIX "unit.")
 catch_discover_tests(tests TEST_SPEC "${gdl_serial_tests}" TEST_PREFIX "unit."
     PROPERTIES RUN_SERIAL TRUE)
+catch_discover_tests(addonreadertests TEST_SPEC "${gdl_parallel_tests}" TEST_PREFIX "reader.")
 add_test(NAME gpu.integration COMMAND tests "[gpu]")
 set_tests_properties(gpu.integration PROPERTIES LABELS gpu)

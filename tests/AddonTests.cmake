@@ -8,3 +8,7 @@ set(GDL_ADDON_TESTS
     game/scenes/SyntheticStageBuilder.cpp
     game/scenes/SyntheticStageBuilderTests.cpp)
 target_sources(tests PRIVATE ${GDL_ADDON_TESTS})
+set(GDL_ADDON_READER_TESTS
+    engine/io/checked/CheckedAccessErrorTests.cpp
+    engine/io/checked/CheckedBytesProxyTests.cpp
+    engine/io/checked/Sha256AdapterTests.cpp)

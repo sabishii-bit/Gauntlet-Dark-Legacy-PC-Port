@@ -57,12 +57,16 @@ def include_closure(path, seen):
                 break
 
 
-def directories_read(sources):
+def files_reached(sources):
     files = set()
     for source in sources:
         if source.endswith(".cpp"):
             include_closure(TESTS / source, files)
-    files.discard(SUPPORT)
+    return files
+
+
+def directories_read(sources):
+    files = files_reached(sources) - {SUPPORT}
     texts = [path.read_text(encoding="utf-8") for path in files]
     return {name for name, pattern in READERS.items()
             if any(pattern.search(text) for text in texts)}
@@ -72,11 +76,27 @@ class TestProgramDefinitionsTests(unittest.TestCase):
     def test_every_program_defines_the_data_directories_its_sources_read(self):
         text = cmake_text()
         programs = program_sources(text)
-        for program in ("tests", "playerformtests", "simulationtests", "netplaytests"):
+        for program in ("tests", "playerformtests", "simulationtests", "netplaytests",
+                        "addonreadertests"):
             self.assertIn(program, programs)
         for program, sources in programs.items():
             with self.subTest(program=program):
                 self.assertLessEqual(directories_read(sources), definitions(text, program))
+
+    def test_no_case_of_the_reader_program_asks_to_run_alone(self):
+        files = files_reached(program_sources(cmake_text())["addonreadertests"])
+        self.assertNotEqual(files, set())
+        self.assertEqual([str(path) for path in sorted(files)
+                          if "[serial]" in path.read_text(encoding="utf-8")], [])
+
+    def test_the_reader_program_is_checked_and_apart_from_the_game(self):
+        text = cmake_text()
+        programs = program_sources(text)
+        self.assertEqual(set(programs["addonreadertests"]) & set(programs["tests"]), set())
+        self.assertIn("gdl_harden_target(addonreadertests)", text)
+        links = re.findall(r"target_link_libraries\(addonreadertests\s+PRIVATE\s+([^)]*)\)", text)
+        self.assertEqual(set(" ".join(links).split()) & {"gdl::engine", "gdl::game"}, set())
+        self.assertIn("gdl::engine_checked_io", " ".join(links).split())
 
 
 if __name__ == "__main__":
