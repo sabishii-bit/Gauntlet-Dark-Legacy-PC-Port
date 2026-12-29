@@ -1,6 +1,8 @@
+#include <algorithm>
 #include <cstdio>
 #include <exception>
 #include <filesystem>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -8,7 +10,6 @@
 #include <vector>
 
 #ifdef _WIN32
-#include <algorithm>
 #include <bit>
 #include <cwchar>
 
@@ -31,6 +32,9 @@
 #include "engine/core/Types.h"
 #include "engine/platform/Paths.h"
 
+#include "game/addons/AddonCheckCommand.h"
+#include "game/addons/AddonVerbFacade.h"
+#include "game/addons/AddonVerbFlyweight.h"
 #include "game/app/AssetRoots.h"
 #include "game/app/CommandLine.h"
 #include "game/app/Gauntlet.h"
@@ -47,6 +51,15 @@
 #endif
 
 namespace {
+
+constexpr int kNoAddonVerdict = 3;
+constexpr int kAddonUsageFault = 2;
+
+bool asksForAddonVerb(std::span<char*> raw) {
+    return std::ranges::any_of(raw | std::views::drop(1), [](const char* word) {
+        return gdl::game::AddonVerbFlyweight::verbNamed(word) != nullptr;
+    });
+}
 
 #ifdef _WIN32
 /** The command line as UTF-8, whatever the system code page: a path beyond that page
@@ -76,11 +89,43 @@ std::vector<std::string> utf8Arguments(std::span<char*> fallback) {
 }
 #endif
 
-int runGauntlet(std::span<const std::string> rawArgs) {
-    std::vector<std::string_view> args;
-    for (const std::string& arg : rawArgs.subspan(rawArgs.empty() ? 0 : 1)) {
-        args.emplace_back(arg);
+std::vector<std::string> programWords(std::span<char*> raw) {
+#ifdef _WIN32
+    return utf8Arguments(raw);
+#else
+    return {raw.begin(), raw.end()};
+#endif
+}
+
+std::vector<std::string_view> wordsAfterTheName(std::span<const std::string> rawArgs) {
+    const auto words = rawArgs.subspan(rawArgs.empty() ? 0 : 1);
+    return {words.begin(), words.end()};
+}
+
+int performAddonVerb(std::span<const std::string> rawArgs) {
+    using namespace gdl::game;
+    std::string numericError;
+    const bool sound = NativeOnlineIdentity::prepareProcessNumeric(&numericError);
+    if (!sound) {
+        gdl::log::error("{}", numericError);
     }
+    AddonCheckCommand check(GDL_VERSION);
+    const AddonVerbFacade verbs(stdout, GDL_VERSION,
+                                {{.verb = AddonVerb::Check, .command = check}});
+    const auto answer =
+        verbs.run(wordsAfterTheName(rawArgs), sound ? ProgramStart::Sound : ProgramStart::Failed);
+    if (!answer) {
+        return kNoAddonVerdict;
+    }
+    if (answer->exitCode == kAddonUsageFault) {
+        std::fputs(usageText(), stderr);
+        std::fputs("\n", stderr);
+    }
+    return answer->exitCode;
+}
+
+int runGauntlet(std::span<const std::string> rawArgs) {
+    const std::vector<std::string_view> args = wordsAfterTheName(rawArgs);
     // The launcher may look for an update first; it starts the game again when it is done.
     if (gdl::game::handOffToLauncher(args, *gdl::game::nativeHandOffSystem())) {
         return 0;
@@ -148,26 +193,27 @@ int runGauntlet(std::span<const std::string> rawArgs) {
 } // namespace
 
 int main(int argc, char* argv[]) {
+    const std::span<char*> raw(argv, static_cast<gdl::usize>(argc));
+    const bool addonVerb = asksForAddonVerb(raw);
+    const int failureCode = addonVerb ? kNoAddonVerdict : 1;
     try {
+        if (addonVerb) {
+            gdl::log::setRoute(gdl::log::Route::ErrorStream);
+            return performAddonVerb(programWords(raw));
+        }
         std::string numericError;
         if (!gdl::game::NativeOnlineIdentity::prepareProcessNumeric(&numericError)) {
             std::fputs(numericError.c_str(), stderr);
             std::fputs("\n", stderr);
             return 1;
         }
-        const std::span<char*> raw(argv, static_cast<gdl::usize>(argc));
-#ifdef _WIN32
-        const std::vector<std::string> arguments = utf8Arguments(raw);
-#else
-        const std::vector<std::string> arguments(raw.begin(), raw.end());
-#endif
-        return runGauntlet(arguments);
+        return runGauntlet(programWords(raw));
     } catch (const std::exception& e) {
         std::fputs(e.what(), stderr);
         std::fputs("\n", stderr);
-        return 1;
+        return failureCode;
     } catch (...) {
         std::fputs("unhandled exception\n", stderr);
-        return 1;
+        return failureCode;
     }
 }

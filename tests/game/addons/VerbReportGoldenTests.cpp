@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <regex>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -13,9 +14,12 @@
 #include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 
+#include "FileRecipeFactory.h"
 #include "RecordedVerbRun.h"
 #include "TestSupport.h"
+#include "game/addons/AddonCheckCommand.h"
 #include "game/addons/AddonVerbFacade.h"
+#include "game/addons/AddonVerbFlyweight.h"
 
 namespace {
 
@@ -26,9 +30,15 @@ using Json = nlohmann::json;
 struct GoldenGroup {
     std::string_view name;
     usize cases;
+    bool readsItsInput;
 };
 
-constexpr std::array kPerformedGroups{GoldenGroup{.name = "usage", .cases = 14}};
+constexpr std::array kPerformedGroups{
+    GoldenGroup{.name = "usage", .cases = 14, .readsItsInput = false},
+    GoldenGroup{.name = "file", .cases = 88, .readsItsInput = true}};
+constexpr std::string_view kGameVersion = "1.2.0-beta";
+constexpr std::string_view kSystemNumber = "os";
+constexpr std::string_view kAnySystemNumber = "any";
 constexpr std::string_view kRootMark = "{root}";
 constexpr std::string_view kReportMark = "{report}";
 
@@ -37,9 +47,11 @@ struct GoldenScratch {
     std::filesystem::path report;
 };
 
-GoldenScratch scratchFor(std::string_view caseName) {
+GoldenScratch scratchFor(std::string_view caseName, bool reportFolderExists) {
     const std::filesystem::path folder = test::scratchDirectory("golden verb reports") / caseName;
-    GoldenScratch scratch{.root = folder / "root", .report = folder / "report.json"};
+    GoldenScratch scratch{.root = folder / "root",
+                          .report = reportFolderExists ? folder / "report.json"
+                                                       : folder / "missing" / "report.json"};
     std::filesystem::create_directories(scratch.root);
     return scratch;
 }
@@ -90,6 +102,32 @@ std::string printedLines(const Json& golden, const GoldenScratch& scratch) {
     return lines;
 }
 
+std::string withAnySystemNumber(const std::string& lines) {
+    static const std::regex kNumberAboveZero(std::string(kSystemNumber) + "=[1-9][0-9]*");
+    return std::regex_replace(lines, kNumberAboveZero,
+                              std::string(kSystemNumber) + "=" + std::string(kAnySystemNumber));
+}
+
+Json withAnySystemNumber(Json report) {
+    for (Json& finding : report.at("findings")) {
+        Json& values = finding.at("values");
+        const auto number = values.find(kSystemNumber);
+        if (number != values.end() && number->is_number_integer() && number->get<s64>() > 0) {
+            *number = kAnySystemNumber;
+        }
+    }
+    return report;
+}
+
+void placeInput(const Json& golden, const GoldenScratch& scratch, const test::FileRecipe& recipe) {
+    if (!recipe.bytes) {
+        return;
+    }
+    const auto path = paths::fromUtf8(typedWords(golden, scratch).at(1));
+    std::filesystem::create_directories(path.parent_path());
+    writeFile(path, *recipe.bytes);
+}
+
 usize filesBeside(const std::filesystem::path& file) {
     const std::filesystem::directory_iterator entries(file.parent_path());
     return static_cast<usize>(
@@ -107,18 +145,24 @@ void checkReport(const Json& golden, const GoldenScratch& scratch) {
     CHECK(filesBeside(scratch.report) == 1);
     Json expected = golden.at("report");
     placePaths(expected, scratch);
-    CHECK(Json::parse(readTextFile(scratch.report)) == expected);
+    CHECK(withAnySystemNumber(Json::parse(readTextFile(scratch.report))) ==
+          withAnySystemNumber(expected));
 }
 
-void checkCase(const Json& golden) {
+void checkCase(const Json& golden, const test::FileRecipe& recipe) {
     const auto name = golden.at("name").get<std::string>();
     CAPTURE(name);
-    const GoldenScratch scratch = scratchFor(name);
-    const auto recorded = test::recordVerbRun(typedWords(golden, scratch), {});
+    const GoldenScratch scratch = scratchFor(name, recipe.reportFolderExists);
+    placeInput(golden, scratch, recipe);
+    AddonCheckCommand check(std::string(kGameVersion), recipe.intake);
+    const auto recorded = test::recordVerbRun(typedWords(golden, scratch),
+                                              {{.verb = AddonVerb::Check, .command = check}},
+                                              ProgramStart::Sound, kGameVersion);
     REQUIRE(recorded.answer.has_value());
     CHECK(recorded.answer->exitCode == golden.at("exit").get<int>());
     CHECK(recorded.answer->continuesAsGame == golden.contains("continues"));
-    CHECK(recorded.output == printedLines(golden, scratch));
+    CHECK(withAnySystemNumber(recorded.output) ==
+          withAnySystemNumber(printedLines(golden, scratch)));
     checkReport(golden, scratch);
 }
 
@@ -131,7 +175,9 @@ TEST_CASE("each golden command line gives its lines, its exit code and its repor
         usize performed = 0;
         for (const Json& golden : goldens.at("cases")) {
             if (golden.at("group").get<std::string>() == group.name) {
-                checkCase(golden);
+                checkCase(golden, group.readsItsInput ? test::FileRecipeFactory::create(
+                                                            golden.at("input").get<std::string>())
+                                                      : test::FileRecipe{});
                 ++performed;
             }
         }

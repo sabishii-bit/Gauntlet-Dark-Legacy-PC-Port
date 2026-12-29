@@ -551,9 +551,16 @@ set_target_properties(hardeningprobe PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
     FOLDER "tests")
 target_compile_definitions(tests PRIVATE GDL_HARDENING_PROBE="$<TARGET_FILE:hardeningprobe>")
+add_library(addonfixtures STATIC ${GDL_ADDON_FIXTURES})
+target_link_libraries(addonfixtures PUBLIC gdl::engine_addons gdl::engine_base)
+target_include_directories(addonfixtures PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gdl_apply_compiler_options(addonfixtures)
+gdl_harden_target(addonfixtures)
+set_target_properties(addonfixtures PROPERTIES FOLDER "tests")
+target_link_libraries(tests PRIVATE addonfixtures)
 add_executable(addonreadertests ${GDL_ADDON_READER_TESTS})
 target_link_libraries(addonreadertests PRIVATE
-    gdl::game_addon_catalog gdl::engine_addons gdl::engine_checked_io gdl::engine_base
+    addonfixtures gdl::game_addon_catalog gdl::engine_addons gdl::engine_checked_io gdl::engine_base
     Catch2::Catch2WithMain)
 target_include_directories(addonreadertests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 gdl_add_debug_reports(addonreadertests)
@@ -563,7 +570,7 @@ set_target_properties(addonreadertests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
     FOLDER "tests")
 add_dependencies(tests
-    gauntlet_shaders expansion_audio_tests processprobe hardeningprobe addonreadertests)
+    gauntlet gauntlet_shaders expansion_audio_tests processprobe hardeningprobe addonreadertests)
 
 # Unit tests are discovered individually; the GPU integration tests run as one
 # CTest entry labelled "gpu" so machines without a display can skip them

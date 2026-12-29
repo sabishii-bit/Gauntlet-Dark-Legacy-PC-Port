@@ -1,10 +1,14 @@
 set(GDL_ADDON_TESTS
     engine/io/checked/CheckedLibraryTests.cpp
     engine/platform/BinaryOutputAdapterTests.cpp
+    game/addons/AddonCheckCommandTests.cpp
+    game/addons/AddonProgramTests.cpp
     game/addons/AddonVerbFacadeTests.cpp
     game/addons/AddonVerbFlyweightTests.cpp
     game/addons/AddonVerbRequestBuilderTests.cpp
     game/addons/CatalogAgreementTests.cpp
+    game/addons/FileRecipeFactory.cpp
+    game/addons/FileRecipeFactoryTests.cpp
     game/addons/FindingLineBuilderTests.cpp
     game/addons/VerbReportBuilderTests.cpp
     game/addons/VerbReportGoldenTests.cpp
@@ -13,8 +17,13 @@ set(GDL_ADDON_TESTS
     game/scenes/SyntheticStageBuilder.cpp
     game/scenes/SyntheticStageBuilderTests.cpp)
 target_sources(tests PRIVATE ${GDL_ADDON_TESTS})
+set_source_files_properties(game/addons/AddonProgramTests.cpp PROPERTIES COMPILE_DEFINITIONS
+    "GDL_GAME_PROGRAM=\"$<TARGET_FILE:gauntlet>\";GDL_TEST_ADDON_VECTOR_DIR=\"${PROJECT_SOURCE_DIR}/tests/scripts/data/addons\"")
 set_source_files_properties(game/addons/VerbReportGoldenTests.cpp PROPERTIES COMPILE_DEFINITIONS
     GDL_TEST_ADDON_VECTOR_DIR="${PROJECT_SOURCE_DIR}/tests/scripts/data/addons")
+set(GDL_ADDON_FIXTURES
+    engine/addons/package/HostilePackageBuilder.cpp
+    engine/addons/package/ScriptedSourceProxy.cpp)
 set(GDL_ADDON_READER_TESTS
     engine/addons/AddonCodeFlyweightTests.cpp
     engine/addons/FileNameTextAdapterTests.cpp
@@ -32,7 +41,6 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/DefinitionSiteBuilderTests.cpp
     engine/addons/package/FailingAllocatorProxy.cpp
     engine/addons/package/FailingAllocatorProxyTests.cpp
-    engine/addons/package/HostilePackageBuilder.cpp
     engine/addons/package/HostilePackageBuilderTests.cpp
     engine/addons/package/IdentityCorpusTests.cpp
     engine/addons/package/IntakeRequestTests.cpp
@@ -77,7 +85,6 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/RefusalObserverTests.cpp
     engine/addons/package/RefusalVectorVisitor.cpp
     engine/addons/package/RefusalVectorVisitorTests.cpp
-    engine/addons/package/ScriptedSourceProxy.cpp
     engine/addons/package/ScriptedSourceProxyTests.cpp
     engine/addons/package/SettingsBuilderTests.cpp
     engine/addons/package/SourceDefinitionCorpusTests.cpp

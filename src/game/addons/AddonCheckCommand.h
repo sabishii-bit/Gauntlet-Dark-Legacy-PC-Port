@@ -1,0 +1,34 @@
+#pragma once
+
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+
+#include "engine/addons/FindingListBuilder.h"
+#include "engine/addons/package/AcceptedPackage.h"
+#include "engine/addons/package/IntakeRequest.h"
+#include "engine/addons/package/PackageIntakeFacade.h"
+
+#include "game/addons/AddonVerbCommand.h"
+#include "game/addons/AddonVerbRequest.h"
+
+namespace gdl::game {
+
+using PackageIntake = std::function<IntakeResult(const IntakeRequest&)>;
+
+class AddonCheckCommand final : public AddonVerbCommand {
+public:
+    explicit AddonCheckCommand(std::string gameVersion,
+                               PackageIntake intake = &PackageIntakeFacade::read);
+
+    std::optional<AcceptedAddon> perform(const AddonVerbRequest& request,
+                                         std::string_view judgedPath,
+                                         FindingListBuilder& findings) override;
+
+private:
+    std::string m_gameVersion;
+    PackageIntake m_intake;
+};
+
+} // namespace gdl::game
