@@ -326,4 +326,13 @@ std::string_view AddonCodeFlyweight::spelling(AddonWord word) {
     return kWords.at(static_cast<usize>(word)).spelling;
 }
 
+std::string_view AddonCodeFlyweight::spelling(AddonCodeSeverity severity) {
+    switch (severity) {
+    case AddonCodeSeverity::Error: return "error";
+    case AddonCodeSeverity::Warning: return "warning";
+    case AddonCodeSeverity::Note: break;
+    }
+    return "note";
+}
+
 } // namespace gdl

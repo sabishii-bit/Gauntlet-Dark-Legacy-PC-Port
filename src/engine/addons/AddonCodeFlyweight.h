@@ -41,6 +41,7 @@ public:
     static std::span<const AddonCodeRow> rows();
     static const AddonCodeRow& row(AddonCode code);
     static std::string_view spelling(AddonWord word);
+    static std::string_view spelling(AddonCodeSeverity severity);
 };
 
 } // namespace gdl

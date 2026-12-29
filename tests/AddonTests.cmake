@@ -3,6 +3,7 @@ set(GDL_ADDON_TESTS
     engine/platform/BinaryOutputAdapterTests.cpp
     game/addons/AddonVerbFlyweightTests.cpp
     game/addons/AddonVerbRequestBuilderTests.cpp
+    game/addons/FindingLineBuilderTests.cpp
     game/scenes/StepFixture.cpp
     game/scenes/StepFixtureTests.cpp
     game/scenes/SyntheticStageBuilder.cpp
@@ -10,6 +11,10 @@ set(GDL_ADDON_TESTS
 target_sources(tests PRIVATE ${GDL_ADDON_TESTS})
 set(GDL_ADDON_READER_TESTS
     engine/addons/AddonCodeFlyweightTests.cpp
+    engine/addons/FileNameTextAdapterTests.cpp
+    engine/addons/FindingListBuilderTests.cpp
+    engine/addons/FindingPlaceAdapterTests.cpp
+    engine/addons/FindingTests.cpp
     engine/addons/package/HostilePackageBuilder.cpp
     engine/addons/package/HostilePackageBuilderTests.cpp
     engine/addons/package/NameRuleChainTests.cpp

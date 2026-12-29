@@ -327,3 +327,9 @@ TEST_CASE("each word that a code may carry has one spelling and serves some code
         CHECK(carried.contains(row.word));
     }
 }
+
+TEST_CASE("a severity is printed as one lower-case word", "[addons][codes]") {
+    CHECK(AddonCodeFlyweight::spelling(AddonCodeSeverity::Error) == "error");
+    CHECK(AddonCodeFlyweight::spelling(AddonCodeSeverity::Warning) == "warning");
+    CHECK(AddonCodeFlyweight::spelling(AddonCodeSeverity::Note) == "note");
+}
