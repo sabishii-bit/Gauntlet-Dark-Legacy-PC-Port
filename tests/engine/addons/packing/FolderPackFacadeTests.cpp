@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -196,9 +197,9 @@ std::string largeManifest(std::string_view lastEntry, usize paletteEntries = 64,
 
 class ClosedFile {
 public:
-    explicit ClosedFile(const std::filesystem::path& path) : m_path(path) {
+    explicit ClosedFile(std::filesystem::path path) : m_path(std::move(path)) {
 #ifdef _WIN32
-        m_file.reset(_wfsopen(path.c_str(), L"rb", _SH_DENYRW));
+        m_file.reset(_wfsopen(m_path.c_str(), L"rb", _SH_DENYRW));
         REQUIRE(m_file != nullptr);
 #else
         std::filesystem::permissions(m_path, std::filesystem::perms::none);
