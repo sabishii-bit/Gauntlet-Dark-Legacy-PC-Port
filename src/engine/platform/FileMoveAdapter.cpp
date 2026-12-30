@@ -160,7 +160,12 @@ std::optional<FileChange> FileMoveAdapter::moveByLink(const std::filesystem::pat
     if (linked != 0) {
         return isLinkUnknown(errno) ? std::nullopt : std::optional(changeOfCall(linked));
     }
-    if (::unlink(from.c_str()) == 0) {
+    return dropFirstNameAfterLink(from, to);
+}
+
+FileChange FileMoveAdapter::dropFirstNameAfterLink(const std::filesystem::path& from,
+                                                   const std::filesystem::path& to) {
+    if (::unlink(from.c_str()) == 0 || errno == ENOENT) {
         return kDone;
     }
     const SystemRefusal refusal = lastRefusal();

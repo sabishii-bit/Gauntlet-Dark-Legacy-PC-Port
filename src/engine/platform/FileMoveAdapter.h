@@ -45,6 +45,8 @@ public:
                                                 const std::filesystem::path& to);
     static std::optional<FileChange> moveByLink(const std::filesystem::path& from,
                                                 const std::filesystem::path& to);
+    static FileChange dropFirstNameAfterLink(const std::filesystem::path& from,
+                                             const std::filesystem::path& to);
     static std::optional<FileChange> moveAfterLook(const std::filesystem::path& from,
                                                    const std::filesystem::path& to);
     static FileChange changeOfFolderFlush(SystemRefusal refusal) noexcept;

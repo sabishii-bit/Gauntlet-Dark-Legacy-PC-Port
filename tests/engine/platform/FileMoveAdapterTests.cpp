@@ -405,6 +405,17 @@ TEST_CASE("a way that the system does not know gives no answer, and the next one
     CHECK(namesIn(scratch.path()) == std::vector<std::string>{"folder", "free.bin", "taken.bin"});
 }
 
+TEST_CASE("a file whose first name is already gone after the link keeps its new name",
+          "[platform][file-move]") {
+    test::HostileFolderBuilder scratch("move-first-name-gone");
+    scratch.file("new.bin", "only copy");
+
+    CHECK(FileMoveAdapter::dropFirstNameAfterLink(scratch.path() / "old.bin",
+                                                  scratch.path() / "new.bin") == kDone);
+    CHECK(namesIn(scratch.path()) == std::vector<std::string>{"new.bin"});
+    CHECK(textOf(scratch.path() / "new.bin") == "only copy");
+}
+
 TEST_CASE("a file that may not leave its folder has one name afterwards, the old one",
           "[platform][file-move]") {
     if (ignoresPermissions()) {
