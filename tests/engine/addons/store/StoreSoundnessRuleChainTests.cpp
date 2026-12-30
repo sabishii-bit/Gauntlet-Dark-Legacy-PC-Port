@@ -340,6 +340,93 @@ TEST_CASE("an add-on that is on without the player's word is found out", "[addon
           }).empty());
 }
 
+TEST_CASE("a package that no list named before arrives switched off", "[addons][store]") {
+    const Questions expected{StoreQuestion::NothingIsSwitchedOn};
+    PlayersWish wish;
+    wish.installed = {newerLantern().fileName()};
+    const auto layWalk = [](StoreFolderBuilder& store) { store.installed(walk()); };
+    CHECK(askedAfterOpening(
+              [&](StoreFolderBuilder& store) {
+                  layWalk(store);
+                  store.switchedOn(newerLantern());
+              },
+              wish, layWalk) == expected);
+    CHECK(askedAfterOpening(
+              [&](StoreFolderBuilder& store) {
+                  layWalk(store);
+                  store.installed(newerLantern());
+              },
+              wish, layWalk)
+              .empty());
+
+    const auto putInByHand = [&](StoreFolderBuilder& store) {
+        layWalk(store);
+        store.package("received", arrived());
+    };
+    CHECK(askedAfterOpening(
+              [&](StoreFolderBuilder& store) {
+                  layWalk(store);
+                  store.entry(entryOf(arrived(), "received", true)).package("received", arrived());
+              },
+              {}, putInByHand) == expected);
+}
+
+TEST_CASE("a rebuild switches on only what the earlier list had on", "[addons][store]") {
+    const Questions expected{StoreQuestion::NothingIsSwitchedOn};
+    const auto lanternOn = [](StoreFolderBuilder& store) { store.switchedOn(lantern()); };
+    const auto damaged = [](StoreFolderBuilder& store) {
+        store.package("packages", lantern()).file("index.json", "{");
+    };
+    const auto absent = [](StoreFolderBuilder& store) {
+        store.package("packages", lantern()).withoutIndex();
+    };
+    for (const Layout& lost : {Layout(damaged), Layout(absent)}) {
+        CHECK(askedAfterOpening(lanternOn, {}, lost) == expected);
+        for (const bool wasOn : {true, false}) {
+            const Questions found =
+                askedAfterOpening(lanternOn, {}, [&](StoreFolderBuilder& store) {
+                    lost(store);
+                    store.earlierEntry(entryOf(lantern(), "installed", wasOn));
+                });
+            CHECK(found == (wasOn ? Questions{} : expected));
+        }
+        CHECK(askedAfterOpening(lanternOn, {}, [&](StoreFolderBuilder& store) {
+                  lost(store);
+                  SampleEntry removed = entryOf(lantern(), "installed", true);
+                  removed.removing = true;
+                  store.earlierEntry(removed);
+              }) == expected);
+    }
+}
+
+TEST_CASE("under a list that can be read the earlier one switches nothing on", "[addons][store]") {
+    const Questions expected{StoreQuestion::NothingIsSwitchedOn};
+    const auto lanternOn = [](StoreFolderBuilder& store) { store.switchedOn(lantern()); };
+    CHECK(askedAfterOpening(lanternOn, {}, [](StoreFolderBuilder& store) {
+              store.package("packages", lantern());
+              store.earlierEntry(entryOf(lantern(), "installed", true));
+          }) == expected);
+
+    const auto withADamagedEntry = [](bool wasOn) {
+        return [wasOn](StoreFolderBuilder& store) {
+            const std::vector<SampleEntry> entries{entryOf(lantern(), "installed", wasOn)};
+            std::string text = StoreFolderBuilder::indexText(entries);
+            text.insert(text.find('[', text.find("\"packages\"")) + 1, "{},");
+            store.package("packages", lantern()).file("index.json", text);
+            store.earlierEntry(entryOf(lantern(), "installed", true));
+        };
+    };
+    CHECK_FALSE(pictureOf(withADamagedEntry(true)).list.has_value());
+    CHECK(askedAfterOpening(lanternOn, {}, withADamagedEntry(true)).empty());
+    CHECK(askedAfterOpening(lanternOn, {}, withADamagedEntry(false)) == expected);
+    CHECK(askedAfterOpening(lanternOn, {}, [&](StoreFolderBuilder& store) {
+              std::string text = StoreFolderBuilder::indexText(
+                  std::vector<SampleEntry>{entryOf(lantern(), "installed", true)});
+              text.replace(text.find("\"problem\""), 9, "\"other\"");
+              store.package("packages", lantern()).file("index.json", text);
+          }) == expected);
+}
+
 TEST_CASE("an opening that changes the folder once more is found out", "[addons][store]") {
     const StorePicture first = pictureOf(laySoundStore);
     const StorePicture second = pictureOf([](StoreFolderBuilder& store) {

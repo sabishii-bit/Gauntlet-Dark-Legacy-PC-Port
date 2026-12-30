@@ -99,8 +99,9 @@ std::vector<u8> bytesOf(std::string_view text) {
     return {text.begin(), text.end()};
 }
 
-bool isInTheScratchOfThisRun(const std::filesystem::path& root) {
-    const std::filesystem::path below = root.lexically_normal().lexically_relative(scratchRoot());
+bool liesBelow(const std::filesystem::path& path, const std::filesystem::path& folder) {
+    const std::filesystem::path below =
+        path.lexically_normal().lexically_relative(folder.lexically_normal());
     return !below.empty() && *below.begin() != "." && *below.begin() != "..";
 }
 
@@ -180,11 +181,16 @@ StoreFolderBuilder& StoreFolderBuilder::withoutFolder(std::string_view folder) {
 }
 
 void StoreFolderBuilder::build() const {
-    if (!isInTheScratchOfThisRun(m_root)) {
+    if (!liesBelow(m_root, scratchRoot())) {
         throw std::invalid_argument("a store for a test lies in the scratch folder of its run");
     }
     if (std::filesystem::exists(m_root) && !std::filesystem::is_empty(m_root)) {
         throw std::invalid_argument("a store for a test begins in an empty folder");
+    }
+    for (const auto& [name, bytes] : m_files) {
+        if (!liesBelow(m_root / paths::fromUtf8(name), m_root)) {
+            throw std::invalid_argument("each file of a store for a test lies in its folder");
+        }
     }
     for (const std::string& folder : m_folders) {
         std::filesystem::create_directories(m_root / folder);

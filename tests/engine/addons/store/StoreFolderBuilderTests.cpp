@@ -227,3 +227,27 @@ TEST_CASE("a store for a test is made only in the scratch of its run and in an e
     CHECK_THROWS_WITH(StoreFolderBuilder(scratch.path() / "full").build(), kNotEmpty);
     CHECK(namesBelow(scratch.path()) == std::vector<std::string>{"full", "full/mine.txt"});
 }
+
+TEST_CASE("a store for a test makes no file outside its own folder", "[addons][store]") {
+    const HostileFolderBuilder scratch("store-builder-names");
+    constexpr const char* kOutside = "each file of a store for a test lies in its folder";
+    const std::filesystem::path root = scratch.path() / "store";
+    const std::string absolute = paths::genericUtf8(scratch.path() / "beside.txt");
+    for (const std::string& name :
+         {std::string("../beside.txt"), std::string("packages/../../beside.txt"),
+          std::string("../store-beside/a.txt"), std::string("."), std::string(), absolute}) {
+        INFO(name);
+        CHECK_THROWS_WITH(StoreFolderBuilder(root).file(name, "x").build(), kOutside);
+    }
+    CHECK_THROWS_WITH(
+        StoreFolderBuilder(root).package("../elsewhere", SamplePackage::of("walk")).build(),
+        kOutside);
+    CHECK_THROWS_WITH(StoreFolderBuilder(root)
+                          .package(paths::genericUtf8(scratch.path()), SamplePackage::of("walk"))
+                          .build(),
+                      kOutside);
+    CHECK(namesBelow(scratch.path()).empty());
+
+    StoreFolderBuilder(root).file("packages/../notes.txt", "mine").build();
+    CHECK(readTextFile(root / "notes.txt") == "mine");
+}

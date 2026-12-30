@@ -174,21 +174,31 @@ std::optional<ListedAddon> listedAddonIn(const Json& element) {
     return isWhole ? std::optional(listed) : std::nullopt;
 }
 
-std::optional<ListedAddons> listIn(std::string_view text) {
+struct ReadList {
+    ListedAddons entries;
+    bool isWhole = false;
+};
+
+ReadList readListIn(std::string_view text) {
     const Json index = Json::parse(text, nullptr, false);
     const auto packages = index.find("packages");
-    if (!index.is_object() || packages == index.end() || !packages->is_array()) {
-        return std::nullopt;
+    ReadList list;
+    if (packages == index.end() || !packages->is_array()) {
+        return list;
     }
-    ListedAddons list;
     for (const Json& element : *packages) {
         const std::optional<ListedAddon> listed = listedAddonIn(element);
-        if (!listed) {
-            return std::nullopt;
+        if (listed) {
+            list.entries.push_back(*listed);
         }
-        list.push_back(*listed);
     }
+    list.isWhole = list.entries.size() == packages->size();
     return list;
+}
+
+std::optional<ListedAddons> listIn(std::string_view text) {
+    const ReadList list = readListIn(text);
+    return list.isWhole ? std::optional(list.entries) : std::nullopt;
 }
 
 std::optional<std::string> fileText(const std::filesystem::path& path) {
@@ -345,20 +355,30 @@ void askForLosses(Complaints& complaints, const StorePicture& before, const Play
     }
 }
 
+bool wasSwitchedOn(const StorePicture& before, std::string_view id) {
+    const ReadList list = readListIn(before.index.value_or(std::string()));
+    const auto former = std::ranges::find(list.entries, id, &ListedAddon::id);
+    if (former != list.entries.end()) {
+        return former->enabled;
+    }
+    return !list.isWhole && std::ranges::any_of(before.earlierList.value_or(ListedAddons{}),
+                                                [&](const ListedAddon& earlier) {
+                                                    return earlier.id == id && earlier.enabled &&
+                                                           !earlier.removing;
+                                                });
+}
+
 void askForSwitches(Complaints& complaints, const StorePicture& before, const PlayersWish& wish,
                     const StorePicture& now) {
     std::set<std::string> switchedOn;
-    const ListedAddons oldList = before.list.value_or(ListedAddons{});
     for (const ListedAddon& listed : now.list.value_or(ListedAddons{})) {
         if (!listed.enabled) {
             continue;
         }
         const bool isTheOnlyOne = switchedOn.insert(listed.addon).second;
-        const bool wasOff = std::ranges::any_of(oldList, [&](const ListedAddon& former) {
-            return former.id == listed.id && !former.enabled;
-        });
-        const bool isWished = std::ranges::contains(wish.switchedOn, listed.fileName());
-        if (!isTheOnlyOne || (wasOff && !isWished)) {
+        const bool isAllowed = wasSwitchedOn(before, listed.id) ||
+                               std::ranges::contains(wish.switchedOn, listed.fileName());
+        if (!isTheOnlyOne || !isAllowed) {
             complaints.push_back(
                 {.question = StoreQuestion::NothingIsSwitchedOn, .about = listed.fileName()});
         }
