@@ -22,7 +22,11 @@ add_library(engine_base STATIC
     math/ApproximateLength.cpp
     math/PortableMath.cpp
     platform/BinaryOutputAdapter.cpp
+    platform/DurableFileAdapter.h
+    platform/DurableFileAdapter.cpp
     platform/FileIdentity.cpp
+    platform/FileMoveAdapter.h
+    platform/FileMoveAdapter.cpp
     platform/FilePresenceAdapter.h
     platform/FilePresenceAdapter.cpp
     platform/FolderAncestryVisitor.h

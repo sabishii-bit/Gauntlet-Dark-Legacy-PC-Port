@@ -24,6 +24,8 @@ set(GDL_ADDON_STORE_FIXTURES
     game/addons/FolderRecipeFactory.cpp
     game/addons/SampleTextFlyweight.cpp)
 set(GDL_ADDON_STORE_TESTS
+    engine/platform/DurableFileAdapterTests.cpp
+    engine/platform/FileMoveAdapterTests.cpp
     engine/platform/FilePresenceAdapterTests.cpp
     engine/platform/FolderAncestryVisitorTests.cpp
     engine/platform/SystemRefusalTests.cpp
