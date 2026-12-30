@@ -581,8 +581,8 @@ set_target_properties(addonstorefixtures PROPERTIES FOLDER "tests")
 target_link_libraries(tests PRIVATE addonstorefixtures)
 add_executable(addonreadertests ${GDL_ADDON_READER_TESTS})
 target_link_libraries(addonreadertests PRIVATE
-    addonfixtures gdl::game_addon_catalog gdl::engine_addons gdl::engine_checked_io gdl::engine_base
-    Catch2::Catch2WithMain)
+    addonfixtures gdl::game_addon_catalog gdl::engine_addons gdl::engine_addon_lane
+    gdl::engine_checked_io gdl::engine_base Catch2::Catch2WithMain)
 target_include_directories(addonreadertests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 gdl_add_debug_reports(addonreadertests)
 gdl_apply_compiler_options(addonreadertests)

@@ -1,3 +1,4 @@
+add_subdirectory(lane)
 add_subdirectory(package)
 
 add_library(engine_addons STATIC

@@ -153,7 +153,15 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/PackageFileAdapterTests.cpp
     engine/addons/PackageIdTextAdapterTests.cpp
     engine/addons/PackageMemoryAdapterTests.cpp
+    engine/addons/SeededRunBuilder.cpp
+    engine/addons/SeededRunBuilderTests.cpp
     engine/addons/SettingValueRuleChainTests.cpp
+    engine/addons/lane/LaneTailBuilderTests.cpp
+    engine/addons/lane/LaneTailCorpusFactory.cpp
+    engine/addons/lane/LaneTailCorpusTests.cpp
+    engine/addons/lane/LaneTailFormatBuilder.cpp
+    engine/addons/lane/LaneTailMutationStrategy.cpp
+    engine/addons/lane/LaneTailMutationTests.cpp
     engine/addons/package/AcceptancePinsTests.cpp
     engine/addons/package/AcceptedPackageTests.cpp
     engine/addons/package/CanonicalCopyVisitor.cpp

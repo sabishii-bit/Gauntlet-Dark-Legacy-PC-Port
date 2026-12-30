@@ -12,7 +12,8 @@ import isolated_tree_builder
 
 ORDINARY_PRESETS = {"linux-sanitize": "linux-ninja-debug",
                     "windows-sanitize": "windows-ninja-release"}
-HARDENED_FOLDERS = ("src/engine/io/checked", "src/engine/addons/package")
+HARDENED_FOLDERS = ("src/engine/io/checked", "src/engine/addons/lane",
+                    "src/engine/addons/package")
 RUN_TIME_LIMIT_SECONDS = 400
 REPORT_SETTINGS = {"ASAN_OPTIONS": "handle_abort=1:detect_stack_use_after_return=1",
                    "UBSAN_OPTIONS": "print_stacktrace=1"}

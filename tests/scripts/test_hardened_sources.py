@@ -7,6 +7,7 @@ from unittest import mock
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 
 HARDENED_FOLDERS = {"src/engine/io/checked": "engine_checked_io",
+                    "src/engine/addons/lane": "engine_addon_lane",
                     "src/engine/addons/package": "engine_addon_reader"}
 STANDARD_HEADERS = {"array", "bit", "exception", "iterator", "limits", "new", "optional", "span",
                     "stdexcept", "string", "string_view", "utility", "vector"}
