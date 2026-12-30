@@ -2,9 +2,14 @@ add_library(engine_addon_store STATIC
     IndexShapeVisitor.h
     IndexShapeVisitor.cpp
     PackageJudge.h
+    PlatformStoreFileSystemAdapter.h
+    PlatformStoreFileSystemAdapter.cpp
     RefusalRetryStrategy.h
     RefusalRetryStrategy.cpp
     StoreClock.h
+    StoreFileSystem.h
+    StoreFolderFacade.h
+    StoreFolderFacade.cpp
     StoreIndexMemento.h
     StoreIndexMemento.cpp
     StoreIndexReadBuilder.h
