@@ -15,10 +15,12 @@ public:
     PlannedCallsBuilder& tellsAfter(std::string_view code, const std::vector<PlannedCall>& calls);
     PlannedCallsBuilder& goesOnAfter(const std::vector<PlannedCall>& calls);
 
+    PlannedCallsBuilder& judgesTheRoot();
     PlannedCallsBuilder& takesTheLock();
     PlannedCallsBuilder& readsTheIndex(usize times);
     PlannedCallsBuilder& publishes();
     PlannedCallsBuilder& keepsTheDamagedList();
+    PlannedCallsBuilder& keepsTheEarlierList();
     PlannedCallsBuilder& moves(std::string_view name, const std::vector<PlannedCall>& madeFirst);
 
     const std::vector<PlannedCall>& all() const { return m_calls; }

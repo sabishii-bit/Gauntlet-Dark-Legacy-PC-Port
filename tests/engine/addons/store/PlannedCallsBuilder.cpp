@@ -1,15 +1,19 @@
 #include "engine/addons/store/PlannedCallsBuilder.h"
 
+#include <filesystem>
 #include <format>
 #include <string>
 #include <string_view>
 #include <vector>
 
+#include "engine/addons/packing/HostileFolderBuilder.h"
+#include "engine/addons/store/OpenedStoreFixture.h"
 #include "engine/addons/store/RecordingFileSystemProxy.h"
 #include "engine/addons/store/RecoveredStoreFixture.h"
 #include "engine/addons/store/StoreLimits.h"
 #include "engine/addons/store/StoreStepIterator.h"
 #include "engine/core/Types.h"
+#include "engine/platform/Paths.h"
 
 namespace gdl::test {
 
@@ -35,6 +39,18 @@ PlannedCallsBuilder& PlannedCallsBuilder::tellsAfter(std::string_view code,
 
 PlannedCallsBuilder& PlannedCallsBuilder::goesOnAfter(const std::vector<PlannedCall>& calls) {
     return add(calls, {.code = "", .succeeds = true, .endsTheAct = false});
+}
+
+PlannedCallsBuilder& PlannedCallsBuilder::judgesTheRoot() {
+    const std::filesystem::path home =
+        opened::installationBeside(HostileFolderBuilder("store-steps").path() / "store");
+    return endsWith("store.root-refused", {{.kind = StoreCallKind::Look,
+                                            .names = paths::genericUtf8(home / ".gdl-launcher")}})
+        .goesOnAfter({{.kind = StoreCallKind::Look, .names = paths::genericUtf8(home / "addons")}})
+        .endsWith("store.unwritable", {kListRoot,
+                                       {.kind = StoreCallKind::Look, .names = "packages"},
+                                       {.kind = StoreCallKind::Look, .names = "received"},
+                                       {.kind = StoreCallKind::Look, .names = "incoming"}});
 }
 
 PlannedCallsBuilder& PlannedCallsBuilder::takesTheLock() {
@@ -63,6 +79,15 @@ PlannedCallsBuilder& PlannedCallsBuilder::keepsTheDamagedList() {
     return endsWith("store.lock-moved", {kCompareLock})
         .goesOnAfter({kListRoot, {.kind = StoreCallKind::Look, .names = "index.json.damaged"}})
         .goesOnAfter(writingOf("index.json.damaged"))
+        .goesOnAfter({{.kind = StoreCallKind::FlushFolder, .names = "."}});
+}
+
+PlannedCallsBuilder& PlannedCallsBuilder::keepsTheEarlierList() {
+    return goesOnAfter({kListRoot,
+                        kCompareLock,
+                        kListRoot,
+                        {.kind = StoreCallKind::Look, .names = "index.json.previous"}})
+        .goesOnAfter(writingOf("index.json.previous"))
         .goesOnAfter({{.kind = StoreCallKind::FlushFolder, .names = "."}});
 }
 

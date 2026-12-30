@@ -149,6 +149,23 @@ TEST_CASE("an index that is too long may be set aside whole, and no other one ma
     CHECK(questionsOf(StoreSoundnessRuleChain::afterStop(before, {}, now)) == expected);
 }
 
+TEST_CASE("a store without a list and without packages may get an empty list", "[addons][store]") {
+    const auto withoutList = [](StoreFolderBuilder& store) { store.withoutIndex(); };
+    const auto withoutListBesideAPackage = [](StoreFolderBuilder& store) {
+        store.withoutIndex().package("packages", walk());
+    };
+    const auto emptyList = [](StoreFolderBuilder& /*store*/) {};
+    const auto listOfOne = [](StoreFolderBuilder& store) { store.installed(walk()); };
+    const auto asked = [](const Layout& before, const Layout& now) {
+        return questionsOf(
+            StoreSoundnessRuleChain::afterStop(pictureOf(before), {}, pictureOf(now)));
+    };
+    const Questions notTheOldOne{StoreQuestion::IndexIsOldOrNew};
+    CHECK(asked(withoutList, emptyList).empty());
+    CHECK(asked(withoutList, listOfOne) == notTheOldOne);
+    CHECK(asked(withoutListBesideAPackage, emptyList) == notTheOldOne);
+}
+
 TEST_CASE("a foreign name that was changed, taken away or made is found out", "[addons][store]") {
     const auto changed = [](StoreFolderBuilder& store) {
         laySoundStore(store);

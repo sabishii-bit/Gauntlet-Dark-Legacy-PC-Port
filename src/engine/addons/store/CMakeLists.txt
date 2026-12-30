@@ -23,6 +23,8 @@ add_library(engine_addon_store STATIC
     OpenStore.h
     PackageExportCommand.h
     PackageExportCommand.cpp
+    PackageInstallCommand.h
+    PackageInstallCommand.cpp
     PackageJudge.h
     PackageMountBuilder.h
     PackageMountBuilder.cpp

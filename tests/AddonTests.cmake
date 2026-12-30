@@ -53,6 +53,8 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/OpenStoreTests.cpp
     engine/addons/store/OpenedStoreFixtureTests.cpp
     engine/addons/store/PackageExportCommandTests.cpp
+    engine/addons/store/PackageInstallCommandTests.cpp
+    engine/addons/store/PackageInstallStepTests.cpp
     engine/addons/store/PackageJudgeTests.cpp
     engine/addons/store/PackageMountBuilderTests.cpp
     engine/addons/store/PackagePartImageAdapterTests.cpp

@@ -66,6 +66,29 @@ TEST_CASE("a publish compares the lock first and names its waiting file", "[addo
           "index.json.previous.new > index.json.previous");
 }
 
+TEST_CASE("a planned look at the root asks for the launcher's folder first", "[addons][store]") {
+    PlannedCallsBuilder calls;
+    calls.judgesTheRoot();
+    REQUIRE(calls.all().size() == 6);
+    CHECK(calls.all().front().names.ends_with("/home/.gdl-launcher"));
+    CHECK(calls.all().front().refused.code == "store.root-refused");
+    CHECK(calls.all().at(1).names.ends_with("/home/addons"));
+    CHECK(calls.all().at(1).refused.succeeds);
+    CHECK(calls.all().at(2).kind == StoreCallKind::List);
+    CHECK(calls.all().back().names == "incoming");
+    CHECK(calls.all().back().refused.code == "store.unwritable");
+}
+
+TEST_CASE("no step of keeping the earlier list ends an act", "[addons][store]") {
+    PlannedCallsBuilder calls;
+    calls.keepsTheEarlierList();
+    CHECK(calls.all().size() == 10);
+    CHECK(std::ranges::all_of(calls.all(), [](const PlannedCall& call) {
+        return call.refused.succeeds && !call.refused.endsTheAct && call.refused.code.empty();
+    }));
+    CHECK(calls.all().at(8).names == "index.json.previous.new > index.json.previous");
+}
+
 TEST_CASE("a planned move names both folders", "[addons][store]") {
     PlannedCallsBuilder calls;
     calls.moves("a.gwad", {{.kind = StoreCallKind::MakeFolder, .names = "received"}});

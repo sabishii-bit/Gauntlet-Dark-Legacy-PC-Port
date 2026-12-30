@@ -138,6 +138,9 @@ std::vector<NamedTest> namedTests() {
         {{StoreLink},
          kStoreRootTests,
          "a link in the place of the store or of one of its three folders is refused"},
+        {{StoreNameTaken},
+         "engine/addons/store/PackageInstallCommandTests.cpp",
+         "whatever stands at the name of a new package stays and refuses the package"},
         {{StoreNoSpace},
          "engine/addons/store/ArrivalCapacityRuleChainTests.cpp",
          "a package needs its own length and 64 MiB of free space"},
@@ -204,7 +207,6 @@ std::vector<RefusalAnswer> waitingAnswers() {
     // clang-format off
     return {
         {StoreLeftover},
-        {StoreNameTaken},
         {StoreNowTrusted},
         {StorePublishDeferred},
     };

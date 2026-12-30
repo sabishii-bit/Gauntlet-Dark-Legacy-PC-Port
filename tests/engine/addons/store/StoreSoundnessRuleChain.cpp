@@ -233,6 +233,10 @@ bool isSetAside(const StorePicture& before, const StorePicture& now) {
            digestOf(before, "index.json") == digestOf(now, "index.json.damaged");
 }
 
+bool isStillEmpty(const StorePicture& before, const StorePicture& now) {
+    return !before.index && packagesIn(before).empty() && now.list && now.list->empty();
+}
+
 bool hasOnlyRenewedTheEarlierList(const StorePicture& first, const StorePicture& second) {
     const auto withoutTheEarlierList = [](FolderSnapshot folder) {
         std::erase_if(folder.entries, [](const SnapshotEntry& entry) {
@@ -248,7 +252,8 @@ bool hasOnlyRenewedTheEarlierList(const StorePicture& first, const StorePicture&
 void askForTheIndex(Complaints& complaints, const StorePicture& before,
                     std::span<const std::string> publishedIndexes, const StorePicture& now) {
     const bool isPublished = now.index && std::ranges::contains(publishedIndexes, *now.index);
-    if (now.index != before.index && !isPublished && !isSetAside(before, now)) {
+    if (now.index != before.index && !isPublished && !isSetAside(before, now) &&
+        !isStillEmpty(before, now)) {
         complaints.push_back(
             {.question = StoreQuestion::IndexIsOldOrNew, .about = now.index.value_or("no index")});
     }

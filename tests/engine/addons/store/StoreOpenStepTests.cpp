@@ -6,7 +6,6 @@
 
 #include <catch2/catch_test_macros.hpp>
 
-#include "engine/addons/packing/HostileFolderBuilder.h"
 #include "engine/addons/store/OpenedStoreFixture.h"
 #include "engine/addons/store/PlannedCallsBuilder.h"
 #include "engine/addons/store/RecordingFileSystemProxy.h"
@@ -15,7 +14,6 @@
 #include "engine/addons/store/StoreFolderBuilder.h"
 #include "engine/addons/store/StoreSoundnessRuleChain.h"
 #include "engine/addons/store/StoreStepIterator.h"
-#include "engine/platform/Paths.h"
 
 using namespace gdl;
 using namespace gdl::test::recovered;
@@ -52,35 +50,10 @@ StoreActPlan openingPlan(StoreContents contents, const PlannedCallsBuilder& call
     return plan;
 }
 
-void judgeTheRoot(PlannedCallsBuilder& calls) {
-    const std::filesystem::path home = test::opened::installationBeside(
-        test::HostileFolderBuilder("store-steps").path() / "store");
-    calls
-        .endsWith("store.root-refused", {{.kind = StoreCallKind::Look,
-                                          .names = paths::genericUtf8(home / ".gdl-launcher")}})
-        .goesOnAfter({{.kind = StoreCallKind::Look, .names = paths::genericUtf8(home / "addons")}})
-        .endsWith("store.unwritable", {PlannedCallsBuilder::kListRoot,
-                                       {.kind = StoreCallKind::Look, .names = "packages"},
-                                       {.kind = StoreCallKind::Look, .names = "received"},
-                                       {.kind = StoreCallKind::Look, .names = "incoming"}});
-}
-
 PlannedCallsBuilder callsUntilTheLockIsHeld() {
     PlannedCallsBuilder calls;
-    judgeTheRoot(calls);
-    calls.takesTheLock();
-    judgeTheRoot(calls);
+    calls.judgesTheRoot().takesTheLock().judgesTheRoot();
     return calls;
-}
-
-void keepTheEarlierList(PlannedCallsBuilder& calls) {
-    calls
-        .goesOnAfter({PlannedCallsBuilder::kListRoot,
-                      PlannedCallsBuilder::kCompareLock,
-                      PlannedCallsBuilder::kListRoot,
-                      {.kind = StoreCallKind::Look, .names = "index.json.previous"}})
-        .goesOnAfter(PlannedCallsBuilder::writingOf("index.json.previous"))
-        .goesOnAfter({{.kind = StoreCallKind::FlushFolder, .names = "."}});
 }
 
 PlannedCall listingOfArrivals() {
@@ -132,7 +105,7 @@ TEST_CASE("an opening that sweeps can stop or be refused at any step, and the ne
         .tellsAfter("store.unwritable", {PlannedCallsBuilder::kListRoot})
         .tellsAfter("store.unwritable", PlannedCallsBuilder::writingOf("index.json"))
         .goesOnAfter({{.kind = StoreCallKind::FlushFolder, .names = "."}});
-    keepTheEarlierList(calls);
+    calls.keepsTheEarlierList();
     PlayersWish wish;
     wish.removed = {maze().fileName()};
     const test::StepReport report =
@@ -158,7 +131,7 @@ TEST_CASE("an opening that gives a written list its name can stop or be refused 
                       listingOfArrivals(),
                       PlannedCallsBuilder::kListPackages,
                       PlannedCallsBuilder::kListReceived});
-    keepTheEarlierList(calls);
+    calls.keepsTheEarlierList();
     PlayersWish wish;
     wish.switchedOn = {walk().fileName()};
     const test::StepReport report =
