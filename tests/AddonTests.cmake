@@ -23,6 +23,7 @@ set(GDL_ADDON_FIXTURES
     engine/addons/package/HostilePackageBuilder.cpp
     engine/addons/package/PlainIdentityBuilder.cpp
     engine/addons/package/ScriptedSourceProxy.cpp
+    engine/addons/package/WalkDefinitionBuilder.cpp
     engine/addons/packing/HostileFolderBuilder.cpp)
 set(GDL_ADDON_STORE_FIXTURES
     engine/addons/store/FolderSnapshotBuilder.cpp
@@ -41,6 +42,7 @@ set(GDL_ADDON_STORE_FIXTURES
     game/addons/SampleTextFlyweight.cpp
     game/addons/StoreRecipeFactory.cpp)
 set(GDL_ADDON_STORE_TESTS
+    engine/addons/store/AddonSessionBenchmarkTests.cpp
     engine/addons/store/AddonSessionFacadeTests.cpp
     engine/addons/store/AddonSessionMountTests.cpp
     engine/addons/store/ArrivalCapacityRuleChainTests.cpp
@@ -230,7 +232,6 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/SpecimenCatalogFactoryTests.cpp
     engine/addons/package/StrictJsonCorpusTests.cpp
     engine/addons/package/ToldRefusalAdapter.cpp
-    engine/addons/package/WalkDefinitionBuilder.cpp
     engine/addons/package/WalkDefinitionBuilderTests.cpp
     engine/addons/packing/CanonicalJsonBuilderTests.cpp
     engine/addons/packing/DefinitionTextBuilderTests.cpp
