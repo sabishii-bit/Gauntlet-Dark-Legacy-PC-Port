@@ -241,7 +241,7 @@ std::vector<SoundLaneTail> LaneTailCorpusFactory::sound() {
          .line = "spawn enemy GRUNT 1 6 at 125000 0 -400000 900000 by 0 3 65535",
          .tail = changed([](LaneTail& tail) { tail.serial = 65'535; })},
         {.name = "a thing of two words",
-         .line = "spawn item LANTERN at 125000 0 -400000 900000 by 0 3 0",
+         .line = "spawn item TIN_CUP at 125000 0 -400000 900000 by 0 3 0",
          .tail = changed([](LaneTail& tail) { tail.bodyLength = 18; })},
         {.name = "an item named AT",
          .line = "spawn item AT at 125000 0 -400000 900000 by 0 3 0",

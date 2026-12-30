@@ -47,7 +47,7 @@ std::vector<BrokenPromise> brokenPromises() {
 } // namespace
 
 TEST_CASE("each number of a tail comes to its own place", "[addons][lane]") {
-    const LaneTailReading reading = readingOf("spawn item LANTERN" + std::string(kSoundTail));
+    const LaneTailReading reading = readingOf("spawn item TIN_CUP" + std::string(kSoundTail));
     CHECK(reading.fault == LaneTailFault::None);
     CHECK(
         reading.tail ==
@@ -57,16 +57,16 @@ TEST_CASE("each number of a tail comes to its own place", "[addons][lane]") {
 
 TEST_CASE("the first rule that a line breaks gives its fault", "[addons][lane]") {
     CHECK(faultOf(std::string(kLongestLine + 1, ' ')) == LaneTailFault::Length);
-    CHECK(faultOf("give  item LANTERN at 01 0 0 0 by 0 0 0") == LaneTailFault::Head);
-    CHECK(faultOf("spawn item  LANTERN at 01 0 0 0 by 0 0 0") == LaneTailFault::Words);
-    CHECK(faultOf("spawn item LANTERN AT 01 0 0 0 by 0 0 8") == LaneTailFault::Words);
+    CHECK(faultOf("give  item TIN_CUP at 01 0 0 0 by 0 0 0") == LaneTailFault::Head);
+    CHECK(faultOf("spawn item  TIN_CUP at 01 0 0 0 by 0 0 0") == LaneTailFault::Words);
+    CHECK(faultOf("spawn item TIN_CUP AT 01 0 0 0 by 0 0 8") == LaneTailFault::Words);
 }
 
 TEST_CASE("the first faulty number from the left gives the fault of a tail", "[addons][lane]") {
-    CHECK(faultOf("spawn item LANTERN at 01 655360001 0 0 by 0 0 0") == LaneTailFault::Spelling);
-    CHECK(faultOf("spawn item LANTERN at 655360001 01 0 0 by 0 0 0") == LaneTailFault::Bounds);
-    CHECK(faultOf("spawn item LANTERN at 0 0 0 3600000 by 00 0 0") == LaneTailFault::Bounds);
-    CHECK(faultOf("spawn item LANTERN at 0 0 0 0 by 0 256a 65536") == LaneTailFault::Spelling);
+    CHECK(faultOf("spawn item TIN_CUP at 01 655360001 0 0 by 0 0 0") == LaneTailFault::Spelling);
+    CHECK(faultOf("spawn item TIN_CUP at 655360001 01 0 0 by 0 0 0") == LaneTailFault::Bounds);
+    CHECK(faultOf("spawn item TIN_CUP at 0 0 0 3600000 by 00 0 0") == LaneTailFault::Bounds);
+    CHECK(faultOf("spawn item TIN_CUP at 0 0 0 0 by 0 256a 65536") == LaneTailFault::Spelling);
 }
 
 TEST_CASE("two to five words stand between spawn and at", "[addons][lane]") {

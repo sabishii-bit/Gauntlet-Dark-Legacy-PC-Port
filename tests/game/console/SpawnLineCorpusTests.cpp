@@ -25,7 +25,7 @@ struct Reading {
 
 constexpr usize kLineCount = 58'734;
 constexpr std::string_view kAnswersDigest =
-    "c89cbb5654575ffce5b800d20ed29ffc2d7f0d5361181f15c14a793453827d6e";
+    "c88d36e3c8dc3db0fd3d7c20cd86e36c67009312bafc5be20df78b165ae59422";
 constexpr std::string_view kUsage =
     "!spawn <enemy> [tier] [count] [map]            so many of the swarm's kind, at a tier\\n"
     "spawn generator <enemy>|special [tier] [map]  a generator breeding that kind, or the "
@@ -129,23 +129,23 @@ TEST_CASE("the readings of spawn that a person meets are spelled out", "[dev-con
     }
     SECTION("an item, an object and a thing without a category") {
         checkReadings({
-            {"spawn item LANTERN", "item|-|-|-|-|1|1|-|LANTERN"},
-            {"spawn Pickup lantern", "item|-|-|-|-|1|1|-|LANTERN"},
-            {"spawn item LANTERN e1", "item|-|-|-|-|1|1|E1|LANTERN"},
+            {"spawn item TIN_CUP", "item|-|-|-|-|1|1|-|TIN_CUP"},
+            {"spawn Pickup tin_cup", "item|-|-|-|-|1|1|-|TIN_CUP"},
+            {"spawn item TIN_CUP e1", "item|-|-|-|-|1|1|E1|TIN_CUP"},
             {"spawn item q7 Old_Bell", "item|-|-|-|-|1|1|Q7|OLD_BELL"},
-            {"spawn item LANTERN e1 spare", kUsage},
+            {"spawn item TIN_CUP e1 spare", kUsage},
             {"spawn object Old_Bell", "object|-|-|-|-|1|1|-|OLD_BELL"},
             {"spawn Object mill_wheel#3 Z99", "object|-|-|-|-|1|1|Z99|MILL_WHEEL#3"},
             {"spawn object e1 Old_Bell", "object|-|-|-|-|1|1|E1|OLD_BELL"},
             {"spawn object q7 e1", "object|-|-|-|-|1|1|E1|Q7"},
             {"spawn object GRU 2", "object|-|-|-|-|1|1|2|GRU"},
             {"spawn object Old_Bell 1 e1", kUsage},
-            {"spawn LANTERN", "thing|-|-|-|-|1|1|-|LANTERN"},
-            {"spawn LANTERN e1", "thing|-|-|-|-|1|1|E1|LANTERN"},
-            {"spawn e1 LANTERN", "thing|-|-|-|-|1|1|E1|LANTERN"},
+            {"spawn TIN_CUP", "thing|-|-|-|-|1|1|-|TIN_CUP"},
+            {"spawn TIN_CUP e1", "thing|-|-|-|-|1|1|E1|TIN_CUP"},
+            {"spawn e1 TIN_CUP", "thing|-|-|-|-|1|1|E1|TIN_CUP"},
             {"spawn special", "thing|-|-|-|-|1|1|-|SPECIAL"},
             {"spawn nobody", "thing|-|-|-|-|1|1|-|NOBODY"},
-            {"spawn LANTERN 2 3", kUsage},
+            {"spawn TIN_CUP 2 3", kUsage},
         });
     }
     SECTION("no name at all") {
@@ -175,7 +175,7 @@ TEST_CASE("spawn refuses what an add-on's line carries", "[dev-console][commands
              Reading{"spawn generator GRU 2 E1", kUsage},
              Reading{"spawn generator SPECIAL 2", kUsage},
              Reading{"spawn generator SPECIAL 2 E1", kUsage},
-             Reading{"spawn item LANTERN", kUsage},
+             Reading{"spawn item TIN_CUP", kUsage},
              Reading{"spawn object OLD_BELL E1", kUsage},
              Reading{"spawn enemy NOBODY 1 6",
                      "!No enemy kind named NOBODY; list enemies names them"},
@@ -200,5 +200,5 @@ TEST_CASE("no accepted reading of spawn is as long as the shortest line with a t
     }
     CHECK(accepted > 0);
     CHECK(longest == 6);
-    CHECK(wordsOf("spawn item LANTERN at 0 0 0 0 by 0 0 0") == 12);
+    CHECK(wordsOf("spawn item TIN_CUP at 0 0 0 0 by 0 0 0") == 12);
 }

@@ -386,7 +386,7 @@ TEST_CASE("a value one beyond its bound gives no line", "[addons][play]") {
 }
 
 TEST_CASE("only capitals, digits and the low line stand in a name and in a map", "[addons][play]") {
-    constexpr std::string_view kWord = "LANTERN";
+    constexpr std::string_view kWord = "TIN_CUP";
     for (const usize place : {usize{0}, usize{3}, kWord.size() - 1}) {
         for (u32 value = 0; value <= std::numeric_limits<u8>::max(); ++value) {
             CAPTURE(place, value);

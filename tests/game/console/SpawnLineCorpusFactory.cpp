@@ -70,7 +70,7 @@ Words kindsInBrief() {
 Words namesInFull() {
     const Words gargoyles = product({"gargoyle"}, {"", "eagl", "lion", "serp", "bat"});
     return sequence(sequence(kindsInFull(), {"special", "golem", "general"}),
-                    sequence(gargoyles, {"LANTERN", "Old_Bell", "paper_kite", "mill_wheel#3",
+                    sequence(gargoyles, {"TIN_CUP", "Old_Bell", "paper_kite", "mill_wheel#3",
                                          "WOODEN_HOOP", "q7"}));
 }
 
