@@ -426,6 +426,26 @@ TEST_CASE("a run stopped within a write leaves the first half of it", "[addons][
     CHECK(disk.calls().at(2).bytes == 2);
 }
 
+TEST_CASE("a file that refuses already has no half to write: the run stops before it",
+          "[addons][store]") {
+    DisturbedFolder disturbed("proxy-no-half-refused");
+    RecordingFileSystemProxy& disk = disturbed.proxy();
+    disk.refuse({.kind = StoreCallKind::Write}, kFull);
+    disk.stopWithin({.kind = StoreCallKind::Write, .nth = 2});
+    const StoreFileCreation created = disk.create(disturbed.at("a"));
+    REQUIRE(created.file != nullptr);
+
+    CHECK(created.file->write(bytesOf("abcd")) == refusedWith(kFull));
+    CHECK_FALSE(disk.isStopped());
+    CHECK(created.file->write(bytesOf("abcd")) == refusedWith(kStoppedRefusal));
+    CHECK(disk.isStopped());
+    CHECK(disk.remove(disturbed.at("a")) == refusedWith(kStoppedRefusal));
+    CHECK(readFile(disturbed.at("a")).empty());
+    CHECK(disturbed.results() == std::vector{StoreCallResult::Done, StoreCallResult::Refused,
+                                             StoreCallResult::Stopped, StoreCallResult::Stopped});
+    CHECK(disk.calls().at(2).bytes == 0);
+}
+
 TEST_CASE("only a write has a half: any other call is stopped before it", "[addons][store]") {
     DisturbedFolder disturbed("proxy-no-half");
     disturbed.scratch().file("a", "a");

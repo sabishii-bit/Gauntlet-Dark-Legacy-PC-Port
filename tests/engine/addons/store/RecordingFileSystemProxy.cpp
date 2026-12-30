@@ -359,10 +359,14 @@ private:
 
     CallCourse begin(StoreCallKind kind) {
         CallCourse course = mediator().begin(kind, path(), {});
-        if (m_refusal && !mediator().isStopped()) {
-            course.refusal = m_refusal;
-            course.endsWithin = false;
+        if (!m_refusal || mediator().isStopped()) {
+            return course;
         }
+        if (course.endsWithin) {
+            mediator().stop();
+            return {.place = course.place, .refusal = kStoppedRefusal};
+        }
+        course.refusal = m_refusal;
         return course;
     }
 
