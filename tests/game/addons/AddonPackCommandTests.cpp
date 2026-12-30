@@ -1,12 +1,20 @@
 #include <algorithm>
 #include <filesystem>
 #include <iterator>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
+#include <utility>
 #include <vector>
 
+#ifndef _WIN32
+#include <cerrno>
+#endif
+
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "engine/addons/EscapedText.h"
 #include "engine/addons/FileNameTextAdapter.h"
@@ -17,11 +25,18 @@
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/packing/FolderPackFacade.h"
 #include "engine/addons/packing/HostileFolderBuilder.h"
+#include "engine/addons/store/PlatformStoreFileSystemAdapter.h"
+#include "engine/addons/store/RecordingFileSystemProxy.h"
+#include "engine/addons/store/StoreFileSystem.h"
+#include "engine/core/SpecialMembers.h"
+#include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/platform/Paths.h"
+#include "engine/platform/SystemRefusal.h"
 
 #include "AcceptedAddonAdapter.h"
 #include "FolderRecipeFactory.h"
+#include "LogCapture.h"
 #include "RecordedVerbRun.h"
 #include "SampleTextFlyweight.h"
 #include "game/addons/AddonCheckCommand.h"
@@ -35,6 +50,9 @@ namespace {
 
 using namespace gdl;
 using namespace gdl::game;
+using test::RecordingFileSystemProxy;
+using test::StoreCall;
+using test::StoreCallKind;
 using Names = std::vector<std::string>;
 using Sample = test::SampleTextFlyweight;
 
@@ -43,6 +61,16 @@ constexpr std::string_view kJudgedPath = "a/walk";
 constexpr std::string_view kOlderFile = "an older file";
 constexpr std::string_view kWalkPackage =
     "a107acd483bcb1903def21eead11896172ea407b52aa0ed104f8d424ba542b7d";
+constexpr SystemRefusal kFull{
+    .number =
+        std::ranges::find(kRefusalNumbers, RefusalMeaning::Full, &RefusalNumber::meaning)->number};
+#ifdef _WIN32
+constexpr SystemRefusal kExists{.number = 183};
+constexpr SystemRefusal kFolderAbsent{.number = 3};
+#else
+constexpr SystemRefusal kExists{.number = EEXIST};
+constexpr SystemRefusal kFolderAbsent{.number = ENOENT};
+#endif
 
 struct PackedFolder {
     std::optional<AcceptedAddon> accepted;
@@ -54,14 +82,16 @@ EscapedText judgedPath() {
 }
 
 PackedFolder packed(const std::filesystem::path& folder, const std::filesystem::path& target,
-                    const std::filesystem::path& installation = {}) {
+                    const std::filesystem::path& installation = {},
+                    std::shared_ptr<StoreFileSystem> fileSystem =
+                        std::make_shared<PlatformStoreFileSystemAdapter>()) {
     AddonVerbRequest request;
     request.verb = AddonVerb::Pack;
     request.arguments = {paths::utf8(folder), paths::utf8(target)};
     FindingListBuilder findings(judgedPath());
-    const auto outcome =
-        AddonPackCommand{std::string(kGameVersion), OutputPlaceRuleChain(installation)}.perform(
-            request, judgedPath(), findings);
+    const auto outcome = AddonPackCommand{std::string(kGameVersion),
+                                          OutputPlaceRuleChain(installation), std::move(fileSystem)}
+                             .perform(request, judgedPath(), findings);
     return {.accepted = test::AcceptedAddonAdapter::fromOutcome(outcome),
             .findings = findings.build()};
 }
@@ -89,6 +119,59 @@ Names namesIn(const std::filesystem::path& folder) {
     std::ranges::sort(names);
     return names;
 }
+
+class WatchedPack {
+public:
+    WatchedPack()
+        : m_place("addon-pack"), m_walk("addon-pack/walk"),
+          m_disk(std::make_shared<RecordingFileSystemProxy>(m_platform, m_place.path())) {
+        test::FolderRecipeFactory::create("evening-walk-folder", m_walk);
+        m_place.file("walk.gwad", kOlderFile);
+    }
+
+    std::filesystem::path place() const { return m_place.path(); }
+    std::filesystem::path target() const { return m_place.path() / "walk.gwad"; }
+    RecordingFileSystemProxy& disk() const { return *m_disk; }
+
+    PackedFolder packTo(const std::filesystem::path& target) const {
+        return packed(m_walk.path(), target, {}, m_disk);
+    }
+    PackedFolder pack() const { return packTo(target()); }
+
+    std::vector<StoreCallKind> steps() const {
+        std::vector<StoreCallKind> kinds;
+        std::ranges::transform(m_disk->calls(), std::back_inserter(kinds), &StoreCall::kind);
+        return kinds;
+    }
+
+    std::vector<Finding> refusedWith(SystemRefusal refusal) const {
+        return {Finding{.path = FileNameTextAdapter::fromBytes(paths::utf8(target())),
+                        .code = AddonCode::PackOutput,
+                        .values = {RefusalValue::ofInteger(refusal.number)}}};
+    }
+
+private:
+    test::HostileFolderBuilder m_place;
+    test::HostileFolderBuilder m_walk;
+    PlatformStoreFileSystemAdapter m_platform;
+    std::shared_ptr<RecordingFileSystemProxy> m_disk;
+};
+
+class CurrentFolder {
+public:
+    explicit CurrentFolder(const std::filesystem::path& folder)
+        : m_before(std::filesystem::current_path()) {
+        std::filesystem::current_path(folder);
+    }
+    ~CurrentFolder() {
+        std::error_code ignored;
+        std::filesystem::current_path(m_before, ignored);
+    }
+    GDL_NON_COPYABLE_NON_MOVABLE(CurrentFolder);
+
+private:
+    std::filesystem::path m_before;
+};
 
 } // namespace
 
@@ -179,7 +262,7 @@ TEST_CASE("a package that cannot be written gives the system's number and leaves
     REQUIRE(intoNoFolder.findings ==
             std::vector{Finding{.path = FileNameTextAdapter::fromBytes(paths::utf8(lost)),
                                 .code = AddonCode::PackOutput,
-                                .values = {RefusalValue::ofInteger(2)}}});
+                                .values = {RefusalValue::ofInteger(kFolderAbsent.number)}}});
     CHECK(intoNoFolder.findings.front().path.text().contains("not%20there"));
 
     place.folder("taken.gwad");
@@ -236,11 +319,117 @@ TEST_CASE("a package that cannot be written is told although the notes of its fo
     REQUIRE(run.answer.has_value());
     CHECK(run.answer->exitCode == 3);
     const std::string judged = FileNameTextAdapter::fromBytes(folder).text();
+    const std::string number = std::to_string(kFolderAbsent.number);
     CHECK(run.output.contains(" note pack.left-out "));
-    CHECK(run.output.ends_with(
-        "\n" + FileNameTextAdapter::fromBytes(lost).text() + ":0:0 error pack.output os=2\n" +
-        judged + ":0:0 note check.truncated\n" + judged + ":0:0 note check.failed reason=io\n"));
-    CHECK(readTextFile(report).contains(R"("code":"pack.output","values":{"os":2})"));
+    CHECK(run.output.ends_with("\n" + FileNameTextAdapter::fromBytes(lost).text() +
+                               ":0:0 error pack.output os=" + number + "\n" + judged +
+                               ":0:0 note check.truncated\n" + judged +
+                               ":0:0 note check.failed reason=io\n"));
+    CHECK(readTextFile(report).contains(R"("code":"pack.output","values":{"os":)" + number + "}"));
+}
+
+TEST_CASE("a packed file has reached the device before it takes the name of the package",
+          "[game][addons][verbs]") {
+    const WatchedPack watched;
+
+    CHECK(watched.pack().accepted.has_value());
+
+    using enum StoreCallKind;
+    REQUIRE(watched.steps() == std::vector{Create, Write, Flush, Close, Replace, FlushFolder});
+    const std::vector<StoreCall>& calls = watched.disk().calls();
+    const std::string pending = paths::utf8(calls.front().name);
+    CHECK(pending.starts_with("walk.gwad."));
+    CHECK(pending.ends_with(".part"));
+    CHECK(calls.at(1).bytes == 609);
+    CHECK(calls.at(4).name == calls.front().name);
+    CHECK(calls.at(4).target == std::filesystem::path("walk.gwad"));
+    CHECK(calls.at(5).name == std::filesystem::path("."));
+    CHECK(idOfFile(watched.target()) == kWalkPackage);
+}
+
+TEST_CASE("a refusal at any step of the writing leaves the older file and nothing beside it",
+          "[game][addons][verbs]") {
+    using enum StoreCallKind;
+    const std::vector<StoreCallKind> steps{Create, Write, Flush, Close, Replace};
+    for (const StoreCallKind refused : steps) {
+        CAPTURE(static_cast<int>(refused));
+        const WatchedPack watched;
+        watched.disk().refuse({.kind = refused}, kFull);
+
+        const PackedFolder pack = watched.pack();
+
+        CHECK_FALSE(pack.accepted.has_value());
+        CHECK(pack.findings == watched.refusedWith(kFull));
+        CHECK(readTextFile(watched.target()) == kOlderFile);
+        CHECK(namesIn(watched.place()) == Names{"walk", "walk.gwad"});
+        CHECK(std::ranges::contains(watched.steps(), Replace) == (refused == Replace));
+    }
+}
+
+TEST_CASE("a stop at any step of the writing leaves the older file or the whole package",
+          "[game][addons][verbs]") {
+    const auto stop =
+        GENERATE(&RecordingFileSystemProxy::stopBefore, &RecordingFileSystemProxy::stopWithin,
+                 &RecordingFileSystemProxy::stopAfter);
+    for (usize step = 1; step <= 6; ++step) {
+        CAPTURE(step);
+        const WatchedPack watched;
+        (watched.disk().*stop)({.nth = step});
+
+        watched.pack();
+
+        CHECK(watched.disk().isStopped());
+        CHECK((readTextFile(watched.target()) == kOlderFile ||
+               idOfFile(watched.target()) == kWalkPackage));
+    }
+}
+
+TEST_CASE("a folder that cannot be flushed is noted in the log and the package stands",
+          "[game][addons][verbs]") {
+    const WatchedPack watched;
+    watched.disk().refuse({.kind = StoreCallKind::FlushFolder}, kFull);
+
+    std::optional<PackedFolder> pack;
+    const std::string log = test::errorTextWhile([&] { pack = watched.pack(); });
+
+    REQUIRE(pack.has_value());
+    CHECK(pack->findings.empty());
+    CHECK(pack->accepted.has_value());
+    CHECK(idOfFile(watched.target()) == kWalkPackage);
+    CHECK(log.contains("flushed to the device (" + std::to_string(kFull.number) + ")"));
+}
+
+TEST_CASE("a name that is taken beside the package is drawn again, five times at most",
+          "[game][addons][verbs]") {
+    const usize taken = GENERATE(usize{4}, usize{5});
+    CAPTURE(taken);
+    const WatchedPack watched;
+    for (usize draw = 1; draw <= taken; ++draw) {
+        watched.disk().refuse({.kind = StoreCallKind::Create, .nth = draw}, kExists);
+    }
+
+    const PackedFolder pack = watched.pack();
+
+    CHECK(pack.accepted.has_value() == (taken == 4));
+    CHECK(pack.findings == (taken == 4 ? std::vector<Finding>{} : watched.refusedWith({})));
+    CHECK((readTextFile(watched.target()) == kOlderFile) == (taken == 5));
+    CHECK(namesIn(watched.place()) == Names{"walk", "walk.gwad"});
+    CHECK(std::ranges::count(watched.steps(), StoreCallKind::Create) == 5);
+    CHECK(watched.disk().calls().at(0).name != watched.disk().calls().at(1).name);
+}
+
+TEST_CASE("a package named without a folder is written into the current one and flushed there",
+          "[game][addons][verbs]") {
+    const WatchedPack watched;
+    const CurrentFolder current(watched.place());
+
+    CHECK(watched.packTo("walk.gwad").accepted.has_value());
+
+    CHECK(idOfFile(watched.target()) == kWalkPackage);
+    const StoreCall& last = watched.disk().calls().back();
+    CHECK(last.kind == StoreCallKind::FlushFolder);
+    CHECK_FALSE(last.name.empty());
+    CHECK(std::filesystem::equivalent(watched.place() / last.name, watched.place()));
 }
 
 TEST_CASE("a package may not take the place of a source of its folder", "[game][addons][verbs]") {
