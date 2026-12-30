@@ -14,8 +14,10 @@
 #include "game/critters/Critters.h"
 #include "game/enemies/Enemies.h"
 #include "game/enemies/Generators.h"
+#include "game/level/ItemFigure.h"
 #include "game/level/LevelCatalog.h"
 #include "game/level/PlacedItems.h"
+#include "game/level/SpawnedObjects.h"
 #include "game/rollback/SharedConsoleWords.h"
 #include "game/scenes/ConsoleStageFacade.h"
 #include "game/scenes/PlacementStageFixture.h"
@@ -147,6 +149,32 @@ TEST_CASE("a great one, a generator, a pickup and an object stand at the first s
     CHECK(placed(*fixture, "object floor", stance).placed == 1);
     CHECK(fixture->parts.console.objects().count() == 1);
     CHECK(fixture->parts.console.consoleSpawns() == 4);
+}
+
+TEST_CASE("everything but a body stands at the height of its spot where there is no floor",
+          "[console-stage][console-placing]") {
+    const auto fixture = std::make_unique<PlacementStageFixture>("placing-floorless");
+    const Vec3 spot{500, 2, 0};
+    const PlacementStance stance{.anchor = spot};
+
+    REQUIRE(placed(*fixture, "golem G1", stance).placed == 1);
+    CHECK(fixture->parts.combat.opponents().critters().positionOf(0) == spot);
+
+    REQUIRE(placed(*fixture, "generator gru", stance).placed == 1);
+    const Vec3 generator = fixture->parts.combat.opponents().generators().positionOf(0);
+    CHECK_THAT(generator.y, Catch::Matchers::WithinAbs(spot.y + ItemFigure::kFloorLift, 1e-6));
+
+    REQUIRE(placed(*fixture, "item bell", stance).placed == 1);
+    const Vec3 pickup = fixture->parts.world.placedItems().item(0).position;
+    CHECK_THAT(pickup.y, Catch::Matchers::WithinAbs(spot.y + PlacedItems::kFloorLift, 1e-6));
+
+    const PlacementStance overTheFloor{.anchor = {0, spot.y, 0}};
+    CHECK(placed(*fixture, "object floor", overTheFloor).placed == 1);
+    CHECK(placed(*fixture, "object floor", stance).placed == 1);
+    const SpawnedObjects& objects = fixture->parts.console.objects();
+    CHECK_THAT(objects.view(1).position.y - objects.view(0).position.y,
+               Catch::Matchers::WithinAbs(spot.y, 1e-6));
+    CHECK(fixture->parts.console.consoleSpawns() == 5);
 }
 
 TEST_CASE("a thing without a category is a pickup before it is an object, and from another level "
