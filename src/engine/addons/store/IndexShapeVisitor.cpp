@@ -7,7 +7,14 @@
 #include <utility>
 #include <vector>
 
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4702)
+#endif
 #include <nlohmann/json.hpp>
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 #include "engine/addons/store/StoreIndexMemento.h"
 #include "engine/addons/store/StoreLimits.h"
