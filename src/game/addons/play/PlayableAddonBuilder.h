@@ -22,8 +22,6 @@ struct PlayableReading {
 
 class PlayableAddonBuilder {
 public:
-    static constexpr u64 kMostFileBytes = 16'777'216;
-
     static bool needsReading(const AcceptedPackage& package) noexcept;
     static std::optional<PlayableAddon> buildUnread(const MountedAddon& mounted);
     static PlayableReading build(PackageSource& source, const PackageId& expectedId,

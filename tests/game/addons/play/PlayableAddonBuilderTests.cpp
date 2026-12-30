@@ -313,7 +313,7 @@ TEST_CASE("a stored package of which one byte has changed is corrupt and gives n
 TEST_CASE("a file of sixteen mebibytes is read and one byte more is too large",
           "[game][addons][play]") {
     const Bytes package = walk();
-    CHECK(PlayableAddonBuilder::kMostFileBytes == 16'777'216);
+    CHECK(ArrivalLimits::kMostPlayedFileBytes == 16'777'216);
     const auto refusalAt = [&](usize fileBytes) {
         const Bytes trailing(fileBytes - package.size(), 0);
         return refusalOf(
@@ -407,7 +407,7 @@ TEST_CASE("an add-on whose lists need too much memory is stopped alone", "[game]
     constexpr usize kListsThatFit =
         ArrivalLimits::kMostTypedEntryBytes / sizeof(StageListEntry) / kEntriesOfAList;
     const Bytes large = packageOfFullLists(kListsThatFit + 1);
-    REQUIRE(large.size() <= PlayableAddonBuilder::kMostFileBytes);
+    REQUIRE(large.size() <= ArrivalLimits::kMostPlayedFileBytes);
     const PackageRefusal refusal = refusalOf(readingOf(large));
     CHECK(refusal.code == AddonCode::IntakeMemory);
     CHECK(refusal.values.at(1) ==

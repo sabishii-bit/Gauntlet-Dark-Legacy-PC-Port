@@ -13,6 +13,7 @@ struct ArrivalLimits {
     static constexpr u32 kEngineLaneWindowTicks = 60;
     static constexpr u32 kMostFurtherTries = 5;
     static constexpr u32 kSecondsBetweenTries = 2;
+    static constexpr u64 kMostPlayedFileBytes = 16'777'216;
     static constexpr usize kMostTypedEntryBytes = 16'777'216;
 };
 

@@ -16,6 +16,7 @@
 #include "game/addons/StoredLabelsBuilder.h"
 #include "game/addons/catalog/StageListBuilder.h"
 #include "game/addons/catalog/StageListCheckStrategy.h"
+#include "game/addons/play/ArrivalLimits.h"
 
 namespace gdl::game {
 
@@ -84,11 +85,12 @@ PlayableReading PlayableAddonBuilder::build(PackageSource& source, const Package
                                             u64 mostEntryBytes) {
     GameIntakeFacade game(gameVersion);
     const IntakeTables tables = game.tables();
-    IntakeResult result = PackageIntakeFacade::read({.source = source,
-                                                     .depth = IntakeDepth::Definitions,
-                                                     .mostFileBytes = kMostFileBytes,
-                                                     .expectedId = expectedId,
-                                                     .tables = tables});
+    IntakeResult result =
+        PackageIntakeFacade::read({.source = source,
+                                   .depth = IntakeDepth::Definitions,
+                                   .mostFileBytes = ArrivalLimits::kMostPlayedFileBytes,
+                                   .expectedId = expectedId,
+                                   .tables = tables});
     if (!result.accepted.has_value()) {
         return {.judged = {.result = std::move(result)}};
     }
