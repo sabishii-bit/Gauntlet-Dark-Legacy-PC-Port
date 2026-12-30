@@ -267,6 +267,59 @@ TEST_CASE("a link under the pending name is removed and never written through", 
     CHECK(readTextFile(store.scratch().path() / "outside" / "marker") == "mine");
 }
 
+TEST_CASE("a folder or a link under the published name is left alone", "[addons][store]") {
+    enum class Foreign : u8 { Folder, LinkToFolder, LinkToFile };
+    const PublishedFile published =
+        GENERATE(PublishedFile::CurrentIndex, PublishedFile::EarlierIndex);
+    const Foreign foreign = GENERATE(Foreign::Folder, Foreign::LinkToFolder, Foreign::LinkToFile);
+    CAPTURE(published, foreign);
+    const std::string name =
+        published == PublishedFile::CurrentIndex ? "index.json" : "index.json.previous";
+    PublishingStore store("durable-publish");
+    store.file(name + ".new", "left");
+    store.scratch().file("outside/marker", "mine");
+    const std::filesystem::path outside = store.scratch().path() / "outside";
+    switch (foreign) {
+    case Foreign::Folder: store.file(name + "/marker", "mine"); break;
+    case Foreign::LinkToFolder:
+        REQUIRE(store.scratch().linkedFolder("store/" + name, outside));
+        break;
+    case Foreign::LinkToFile:
+        if (!store.scratch().symbolicLink("store/" + name, outside / "marker")) {
+            SKIP("this user may not make symbolic links");
+        }
+        break;
+    }
+    const FolderSnapshot before = store.picture();
+    CHECK(store.publish(kNew, published) == unwritableAt(PublishStep::LookAtName));
+    CHECK(store.picture() == before);
+    CHECK(readTextFile(outside / "marker") == "mine");
+    CHECK(store.kinds() == Kinds{StoreCallKind::List});
+    CHECK(store.clock().pauses().empty());
+}
+
+TEST_CASE("a listed name that cannot be looked at is not written over", "[addons][store]") {
+    PublishingStore store("durable-publish");
+    store.file("index.json", kOld);
+    store.disk().answerLook(
+        "index.json", {.presence = FilePresence::Unreadable, .length = 0, .refusal = kDenied});
+    CHECK(store.publish(kNew) == unwritableAt(PublishStep::LookAtName, kDenied));
+    CHECK(store.textOf("index.json") == kOld);
+    CHECK(store.kinds() == Kinds{StoreCallKind::List});
+}
+
+TEST_CASE("a listed file that is not on this device or has just gone does not stop a publish",
+          "[addons][store]") {
+    const FilePresence presence = GENERATE(FilePresence::NotLocal, FilePresence::Absent);
+    CAPTURE(presence);
+    PublishingStore store("durable-publish");
+    store.file("index.json", kOld);
+    store.disk().answerLook("index.json",
+                            {.presence = presence, .length = 0, .refusal = std::nullopt});
+    CHECK(store.publish(kNew) == std::nullopt);
+    CHECK(store.textOf("index.json") == kNew);
+}
+
 TEST_CASE("a root that is not there or is no folder is not made", "[addons][store]") {
     PublishingStore store("durable-publish");
     std::filesystem::remove(store.root());

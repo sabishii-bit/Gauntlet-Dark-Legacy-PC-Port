@@ -54,11 +54,15 @@ PublishRefusal nameTaken(PublishStep step) {
     return {.code = AddonCode::StoreNameTaken, .step = step};
 }
 
-std::optional<FilePresence> presenceUnder(const std::vector<ListedName>& names,
-                                          StoreRootFile file) {
+std::optional<FileLook> lookUnder(const std::vector<ListedName>& names, StoreRootFile file) {
     const std::filesystem::path wanted(StoredNameAdapter::textOf(file));
     const auto listed = std::ranges::find(names, wanted, &ListedName::name);
-    return listed == names.end() ? std::nullopt : std::optional(listed->look.presence);
+    return listed == names.end() ? std::nullopt : std::optional(listed->look);
+}
+
+bool mayBeReplaced(FilePresence presence) {
+    return presence == FilePresence::File || presence == FilePresence::NotLocal ||
+           presence == FilePresence::Absent;
 }
 
 } // namespace
@@ -102,7 +106,11 @@ std::optional<PublishRefusal> DurablePublishCommand::clearNames() const {
     if (!root.isComplete()) {
         return unwritable(PublishStep::ListRoot, root.folder.refusal);
     }
-    if (!presenceUnder(root.names, names.publishedName)) {
+    if (const std::optional<FileLook> listed = lookUnder(root.names, names.publishedName)) {
+        if (!mayBeReplaced(listed->presence)) {
+            return unwritable(PublishStep::LookAtName, listed->refusal);
+        }
+    } else {
         const FileLook found = m_folder.look(names.published);
         switch (found.presence) {
         case FilePresence::Absent: break;
@@ -111,8 +119,8 @@ std::optional<PublishRefusal> DurablePublishCommand::clearNames() const {
         default: return nameTaken(PublishStep::LookAtName);
         }
     }
-    const std::optional<FilePresence> left = presenceUnder(root.names, names.pendingName);
-    if (left == FilePresence::Folder) {
+    const std::optional<FileLook> left = lookUnder(root.names, names.pendingName);
+    if (left && left->presence == FilePresence::Folder) {
         return unwritable(PublishStep::ClearPending, std::nullopt);
     }
     if (left) {
