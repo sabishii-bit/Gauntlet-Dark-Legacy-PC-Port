@@ -60,6 +60,11 @@ constexpr u8 kWalker = 0;
 constexpr u8 kRelic = 1;
 constexpr u8 kPillar = 2;
 constexpr u8 kNeighbour = 3;
+constexpr std::string_view kTurnedPalette =
+    R"([{"name":"relic","kind":"item","ref":"base:items#LOST_RELIC"},)"
+    R"({"name":"walker","kind":"enemy","ref":"base:enemies#GRU"}])";
+constexpr u8 kTurnedRelic = 0;
+constexpr u8 kTurnedWalker = 1;
 
 class ScriptedWarmStrategy final : public game::PaletteWarmStrategy {
 public:
@@ -106,10 +111,10 @@ PackageId idOf(u8 number) {
     return id;
 }
 
-SharedAddon addonPlacing(u8 number, const std::vector<u8>& paletteEntries) {
+SharedAddon addonPlacing(u8 number, const std::vector<u8>& paletteEntries,
+                         std::string_view palette = kPalette) {
     test::ManifestReading reading = test::BuiltManifestFacade::read(
-        test::SampleTextFlyweight::changed(test::SampleTextFlyweight::kWalk, kWalkPalette,
-                                           kPalette),
+        test::SampleTextFlyweight::changed(test::SampleTextFlyweight::kWalk, kWalkPalette, palette),
         test::GameTablesFactory::create());
     REQUIRE(reading.refusal == std::nullopt);
     AcceptedPackage package;
@@ -242,6 +247,21 @@ TEST_CASE("each add-on is told what it lacks itself, the missing names first", "
                                        finding(4, AddonCode::OpenName, "relic"),
                                        finding(1, AddonCode::OpenLoad, "walker"),
                                        finding(3, AddonCode::OpenLoad, "walker")});
+}
+
+TEST_CASE("each add-on's things are looked up in its own palette", "[addons][play]") {
+    ScriptedWarmStrategy strategy;
+    strategy.lack("relic");
+    const AddonPlaySet set =
+        setOf({addonPlacing(1, {kWalker, kRelic}),
+               addonPlacing(2, {kTurnedRelic, kTurnedWalker}, kTurnedPalette)});
+    const WarmedPalette palette = warmed(set, strategy);
+    CHECK(strategy.asked() == Texts{"names GRU", "names LOST_RELIC", "names LOST_RELIC",
+                                    "names GRU", "warm GRU", "warm GRU"});
+    CHECK(palette.dropped ==
+          Rows{{.addon = 0, .paletteEntry = kRelic}, {.addon = 1, .paletteEntry = kTurnedRelic}});
+    CHECK(palette.findings == Findings{finding(1, AddonCode::OpenName, "relic"),
+                                       finding(2, AddonCode::OpenName, "relic")});
 }
 
 TEST_CASE("a base level that lends to itself is warmed like any other lender", "[addons][play]") {
