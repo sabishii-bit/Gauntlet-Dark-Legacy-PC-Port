@@ -561,11 +561,21 @@ gdl_apply_compiler_options(addonfixtures)
 gdl_harden_target(addonfixtures)
 set_target_properties(addonfixtures PROPERTIES FOLDER "tests")
 target_link_libraries(tests PRIVATE addonfixtures)
+add_executable(addonstoreprobe engine/platform/AddonStoreProbe.cpp)
+target_link_libraries(addonstoreprobe PRIVATE gdl::engine_base)
+target_include_directories(addonstoreprobe PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gdl_add_debug_reports(addonstoreprobe)
+gdl_apply_compiler_options(addonstoreprobe)
+gdl_use_utf8_code_page(addonstoreprobe)
+set_target_properties(addonstoreprobe PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
+    FOLDER "tests")
 add_library(addonstorefixtures STATIC ${GDL_ADDON_STORE_FIXTURES})
 target_link_libraries(addonstorefixtures
     PUBLIC addonfixtures gdl::game_addon_verbs
     PRIVATE Catch2::Catch2)
 target_include_directories(addonstorefixtures PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(addonstorefixtures PRIVATE GDL_STORE_PROBE="$<TARGET_FILE:addonstoreprobe>")
 gdl_apply_compiler_options(addonstorefixtures)
 set_target_properties(addonstorefixtures PROPERTIES FOLDER "tests")
 target_link_libraries(tests PRIVATE addonstorefixtures)
@@ -590,8 +600,10 @@ gdl_apply_compiler_options(addonstoretests)
 set_target_properties(addonstoretests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
     FOLDER "tests")
+add_dependencies(addonstoretests addonstoreprobe)
 add_dependencies(tests
     addonreadertests
+    addonstoreprobe
     addonstoretests
     expansion_audio_tests
     gauntlet

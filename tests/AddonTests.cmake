@@ -20,6 +20,7 @@ set(GDL_ADDON_FIXTURES
     engine/addons/package/ScriptedSourceProxy.cpp
     engine/addons/packing/HostileFolderBuilder.cpp)
 set(GDL_ADDON_STORE_FIXTURES
+    engine/platform/StoreProbeFacade.cpp
     game/addons/FileRecipeFactory.cpp
     game/addons/FolderRecipeFactory.cpp
     game/addons/SampleTextFlyweight.cpp)
@@ -31,10 +32,12 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/StorePathRuleChainTests.cpp
     engine/addons/store/StoredNameAdapterTests.cpp
     engine/platform/DurableFileAdapterTests.cpp
+    engine/platform/FileLockAdapterTests.cpp
     engine/platform/FileMoveAdapterTests.cpp
     engine/platform/FilePresenceAdapterTests.cpp
     engine/platform/FolderAncestryVisitorTests.cpp
     engine/platform/SharedFileReadAdapterTests.cpp
+    engine/platform/StoreProbeFacadeTests.cpp
     engine/platform/SystemRefusalTests.cpp
     game/addons/AddonCheckCommandTests.cpp
     game/addons/AddonPackCommandTests.cpp

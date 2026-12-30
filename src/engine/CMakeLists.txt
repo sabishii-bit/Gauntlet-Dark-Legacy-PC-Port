@@ -25,6 +25,8 @@ add_library(engine_base STATIC
     platform/DurableFileAdapter.h
     platform/DurableFileAdapter.cpp
     platform/FileIdentity.cpp
+    platform/FileLockAdapter.h
+    platform/FileLockAdapter.cpp
     platform/FileMoveAdapter.h
     platform/FileMoveAdapter.cpp
     platform/FilePresenceAdapter.h
