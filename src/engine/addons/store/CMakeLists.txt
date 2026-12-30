@@ -6,6 +6,8 @@ add_library(engine_addon_store STATIC
     PlatformStoreFileSystemAdapter.cpp
     RefusalRetryStrategy.h
     RefusalRetryStrategy.cpp
+    SettingInheritanceBuilder.h
+    SettingInheritanceBuilder.cpp
     StoreClock.h
     StoreFileSystem.h
     StoreFolderFacade.h
@@ -21,7 +23,9 @@ add_library(engine_addon_store STATIC
     StorePathRuleChain.cpp
     StoredLabels.h
     StoredNameAdapter.h
-    StoredNameAdapter.cpp)
+    StoredNameAdapter.cpp
+    StoredSettingsBuilder.h
+    StoredSettingsBuilder.cpp)
 add_library(gdl::engine_addon_store ALIAS engine_addon_store)
 target_link_libraries(engine_addon_store
     PUBLIC gdl::engine_addons gdl::engine_base

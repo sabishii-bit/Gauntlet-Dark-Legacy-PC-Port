@@ -16,6 +16,7 @@ set_source_files_properties(game/addons/VerbCodeListTests.cpp game/addons/VerbRe
     PROPERTIES COMPILE_DEFINITIONS
     GDL_TEST_ADDON_VECTOR_DIR="${PROJECT_SOURCE_DIR}/tests/scripts/data/addons")
 set(GDL_ADDON_FIXTURES
+    engine/addons/package/BuiltManifestFacade.cpp
     engine/addons/package/HostilePackageBuilder.cpp
     engine/addons/package/ScriptedSourceProxy.cpp
     engine/addons/packing/HostileFolderBuilder.cpp)
@@ -34,6 +35,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/PlatformStoreFileSystemAdapterTests.cpp
     engine/addons/store/RecordingFileSystemProxyTests.cpp
     engine/addons/store/RefusalRetryStrategyTests.cpp
+    engine/addons/store/SettingInheritanceBuilderTests.cpp
     engine/addons/store/StoreClockProxyTests.cpp
     engine/addons/store/StoreClockTests.cpp
     engine/addons/store/StoreFolderFacadeTests.cpp
@@ -43,6 +45,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/StoreLimitsTests.cpp
     engine/addons/store/StorePathRuleChainTests.cpp
     engine/addons/store/StoredNameAdapterTests.cpp
+    engine/addons/store/StoredSettingsBuilderTests.cpp
     engine/platform/DurableFileAdapterTests.cpp
     engine/platform/FileLockAdapterTests.cpp
     engine/platform/FileMoveAdapterTests.cpp
@@ -82,7 +85,6 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/SettingValueRuleChainTests.cpp
     engine/addons/package/AcceptancePinsTests.cpp
     engine/addons/package/AcceptedPackageTests.cpp
-    engine/addons/package/BuiltManifestFacade.cpp
     engine/addons/package/CanonicalCopyVisitor.cpp
     engine/addons/package/ContainerCorpusTests.cpp
     engine/addons/package/DefinitionCorpusTests.cpp
