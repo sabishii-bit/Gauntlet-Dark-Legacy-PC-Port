@@ -18,12 +18,16 @@ set_source_files_properties(game/addons/VerbCodeListTests.cpp game/addons/VerbRe
 set(GDL_ADDON_FIXTURES
     engine/addons/package/BuiltManifestFacade.cpp
     engine/addons/package/HostilePackageBuilder.cpp
+    engine/addons/package/PlainIdentityBuilder.cpp
     engine/addons/package/ScriptedSourceProxy.cpp
     engine/addons/packing/HostileFolderBuilder.cpp)
 set(GDL_ADDON_STORE_FIXTURES
     engine/addons/store/FolderSnapshotBuilder.cpp
     engine/addons/store/RecordingFileSystemProxy.cpp
     engine/addons/store/StoreClockProxy.cpp
+    engine/addons/store/StoreFolderBuilder.cpp
+    engine/addons/store/StoreSoundnessRuleChain.cpp
+    engine/addons/store/StoreStepIterator.cpp
     engine/platform/StoreProbeFacade.cpp
     game/addons/FileRecipeFactory.cpp
     game/addons/FolderRecipeFactory.cpp
@@ -40,6 +44,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/SettingInheritanceBuilderTests.cpp
     engine/addons/store/StoreClockProxyTests.cpp
     engine/addons/store/StoreClockTests.cpp
+    engine/addons/store/StoreFolderBuilderTests.cpp
     engine/addons/store/StoreFolderFacadeTests.cpp
     engine/addons/store/StoreIndexMementoTests.cpp
     engine/addons/store/StoreIndexReadBuilderTests.cpp
@@ -48,6 +53,8 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/StoreLockProxyTests.cpp
     engine/addons/store/StorePathRuleChainTests.cpp
     engine/addons/store/StoreRootRuleChainTests.cpp
+    engine/addons/store/StoreSoundnessRuleChainTests.cpp
+    engine/addons/store/StoreStepIteratorTests.cpp
     engine/addons/store/StoredNameAdapterTests.cpp
     engine/addons/store/StoredSettingsBuilderTests.cpp
     engine/platform/DurableFileAdapterTests.cpp
@@ -145,7 +152,6 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/package/PartIndexBuilderTests.cpp
     engine/addons/package/PartNameCorpusTests.cpp
     engine/addons/package/PartStageVisitorTests.cpp
-    engine/addons/package/PlainIdentityBuilder.cpp
     engine/addons/package/PlainIdentityBuilderTests.cpp
     engine/addons/package/RecordingBuilder.cpp
     engine/addons/package/RecordingKindProxy.cpp
