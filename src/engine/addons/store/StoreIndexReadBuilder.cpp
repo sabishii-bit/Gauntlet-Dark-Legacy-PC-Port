@@ -183,7 +183,7 @@ bool takeFacts(const Json& element, u32 today, StoreEntry& entry) {
            takeMember(element, Keys::kLastRun, entry.lastRun);
 }
 
-std::optional<StoreEntry> entryOf(const Json& element, u32 today) {
+std::optional<StoreEntryIdentity> identityOf(const Json& element) {
     std::string idText;
     std::string addonText;
     if (!takeMember(element, StoreEntryKeys::kId, idText) ||
@@ -195,7 +195,12 @@ std::optional<StoreEntry> entryOf(const Json& element, u32 today) {
     if (!id || !addon) {
         return std::nullopt;
     }
-    StoreEntry entry(*id, *addon);
+    return StoreEntryIdentity{.id = *id, .addon = *addon};
+}
+
+std::optional<StoreEntry> entryOf(const Json& element, const StoreEntryIdentity& identity,
+                                  u32 today) {
+    StoreEntry entry(identity.id, identity.addon);
     if (!takeFacts(element, today, entry)) {
         return std::nullopt;
     }
@@ -216,17 +221,25 @@ void readEntries(const Json& packages, std::span<const usize> brokenElements, u3
                  IndexReading& reading) {
     std::vector<StoreEntry>& entries = reading.index.entries;
     for (usize number = 0; number < packages.size(); ++number) {
+        const Json& element = packages.at(number);
+        const std::optional<StoreEntryIdentity> identity = identityOf(element);
         std::optional<StoreEntry> entry;
-        if (!std::ranges::binary_search(brokenElements, number)) {
-            entry = entryOf(packages.at(number), today);
+        if (identity && !std::ranges::binary_search(brokenElements, number)) {
+            entry = entryOf(element, *identity, today);
         }
         if (!entry || isListed(entries, entry->id)) {
             ++reading.dropped;
+            if (identity) {
+                reading.droppedIdentities.push_back(*identity);
+            }
             continue;
         }
         entry->enabled = entry->enabled && !isOn(entries, entry->addon);
         entries.push_back(*std::move(entry));
     }
+    std::erase_if(reading.droppedIdentities, [&](const StoreEntryIdentity& identity) {
+        return isListed(entries, identity.id);
+    });
 }
 
 IndexReading damagedBy(IndexDamage damage) {

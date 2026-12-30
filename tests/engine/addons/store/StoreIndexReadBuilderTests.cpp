@@ -106,6 +106,15 @@ std::string marksOf(const IndexReading& reading) {
     return marks;
 }
 
+std::string identitiesOf(const IndexReading& reading) {
+    std::string identities;
+    for (const StoreEntryIdentity& identity : reading.droppedIdentities) {
+        identities.push_back(static_cast<char>('0' + identity.id.bytes.back()));
+        identities += identity.addon.text() + ' ';
+    }
+    return identities;
+}
+
 void checkDamage(std::string_view text, IndexDamage damage) {
     const IndexReading reading = readingOf(text);
     CHECK(reading.verdict == IndexVerdict::Damaged);
@@ -363,11 +372,14 @@ TEST_CASE("each field of an entry is read up to its bounds, and past them the en
         }
         broken.push_back(entryNamed('2', "last-stand"));
         broken.back().erase(std::string(field.key));
+        const bool isNamed =
+            field.key != StoreEntryKeys::kId && field.key != StoreEntryKeys::kAddon;
         for (const Json& entry : broken) {
             CAPTURE(field.key, entry.dump());
             const IndexReading reading = readingOfList(indexOf({before, entry, after}));
             CHECK(reading.verdict == IndexVerdict::Sound);
             CHECK(reading.dropped == 1);
+            CHECK(identitiesOf(reading) == (isNamed ? "2last-stand " : ""));
             CHECK(writtenAgain(reading.index) == indexOf({before, after}));
         }
     }
@@ -417,6 +429,36 @@ TEST_CASE("a broken entry does not take a sound one with the same package id alo
     CHECK(reading.dropped == 1);
     REQUIRE(reading.index.entries.size() == 1);
     CHECK(reading.index.entries.front().addon.text() == "sound");
+}
+
+TEST_CASE("a dropped entry is named by its two ids when both can be read", "[addons][store]") {
+    std::string repeated = entryNamed('3', "climb").dump();
+    repeated.back() = ',';
+    repeated += R"("later":1,"later":1})";
+    std::string text = R"({"schema":1,"minGame":[1,1,3],"packages":[)";
+    text += changed(entryNamed('1', "walk"), "api", 0).dump() + ",";
+    text += entryNamed('2', "run").dump() + ",";
+    text += repeated + ",";
+    text += changed(entryNamed('4', "swim"), "id", "4").dump() + ",";
+    text += changed(entryNamed('5', "jump"), "addon", "J").dump() + ",null]}";
+    const IndexReading reading = readingOf(text);
+    CHECK(reading.verdict == IndexVerdict::Sound);
+    CHECK(lastDigitsOf(reading) == "2");
+    CHECK(reading.dropped == 5);
+    CHECK(identitiesOf(reading) == "1walk 3climb ");
+}
+
+TEST_CASE("a dropped entry is not named when its package id is in the list", "[addons][store]") {
+    const Json sound = entryNamed('1', "walk");
+    const Json broken = changed(sound, "api", 0);
+    for (const std::vector<Json>& entries :
+         {std::vector<Json>{sound, sound}, std::vector<Json>{sound, broken},
+          std::vector<Json>{broken, sound}}) {
+        const IndexReading reading = readingOfList(indexOf(entries));
+        CHECK(lastDigitsOf(reading) == "1");
+        CHECK(reading.dropped == 1);
+        CHECK(reading.droppedIdentities.empty());
+    }
 }
 
 TEST_CASE("of the versions of one add-on that are switched on the first keeps its mark",
