@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <format>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -32,6 +33,8 @@ using test::ListAfterwards;
 using test::OpeningStops;
 using test::PlannedCall;
 using test::PlannedCallsBuilder;
+using test::SampleEntry;
+using test::SamplePackage;
 using test::StoreActEnd;
 using test::StoreActPlan;
 using test::StoreCallKind;
@@ -127,42 +130,23 @@ void copiesAndJudges(PlannedCallsBuilder& calls, const std::string& source) {
         calls.endsWith("store.unwritable",
                        {{.kind = StoreCallKind::Read, .names = copy, .tries = kTriesToTheEnd}});
     }
+}
+
+void looksWhetherTheNameIsFree(PlannedCallsBuilder& calls) {
     calls.endsWith("store.unwritable",
                    {{.kind = StoreCallKind::Look, .names = in("packages", cave())},
                     {.kind = StoreCallKind::Look, .names = in("received", cave())}});
 }
 
-void takesItsPlace(PlannedCallsBuilder& calls) {
+void takesItsPlace(PlannedCallsBuilder& calls, StoreCallKind move = StoreCallKind::MoveToFreeName) {
     calls.endsWith("store.lock-moved", {PlannedCallsBuilder::kCompareLock})
         .endsWith("store.unwritable",
-                  {{.kind = StoreCallKind::MoveToFreeName,
+                  {{.kind = move,
                     .names = std::format("{} > {}", test::kDrawnArrival, in("packages", cave()))}})
         .goesOnAfter({{.kind = StoreCallKind::FlushFolder, .names = "packages"}});
 }
 
-void layAStore(const std::filesystem::path& root) {
-    static const std::string kText =
-        StoreIndexTextBuilder::build(
-            readingOf(textOf({entryOf(walk(), settle), entryOf(lamp(), receive)})).index)
-            .value();
-    StoreFolderBuilder(root)
-        .file(kIndex, kText)
-        .package("packages", walk())
-        .package("received", lamp())
-        .file("packages/notes.txt", "mine")
-        .file("notes.txt", "mine")
-        .build();
-}
-
-void layNothing(const std::filesystem::path& /*root*/) {}
-
-} // namespace
-
-TEST_CASE("an install that stops or is refused at any step leaves the store as it was or whole",
-          "[addons][store]") {
-    const ArrivingPackage arriving;
-    PlannedCallsBuilder calls;
-    opensTheSource(calls, arriving.name());
+void opensAStore(PlannedCallsBuilder& calls) {
     calls
         .goesOnAfter({{.kind = StoreCallKind::Look, .names = "."},
                       {.kind = StoreCallKind::Look, .names = "."},
@@ -181,7 +165,78 @@ TEST_CASE("an install that stops or is refused at any step leaves the store as i
         .endsWith("store.unwritable", {{.kind = StoreCallKind::Look, .names = "packages"},
                                        {.kind = StoreCallKind::Look, .names = "received"},
                                        {.kind = StoreCallKind::Look, .names = "incoming"}});
+}
+
+void triesTheHeldFile(PlannedCallsBuilder& calls, const std::string& folder) {
+    calls.goesOnAfter({{.kind = StoreCallKind::List, .names = folder, .tries = kTriesToTheEnd}})
+        .goesOnAfter(PlannedCallsBuilder::hashOf(in(folder, cave())))
+        .endsWith("store.unwritable", {PlannedCallsBuilder::kListPackages})
+        .goesOnAfter({PlannedCallsBuilder::kListReceived});
+}
+
+void looksForASecondCopy(PlannedCallsBuilder& calls) {
+    calls.goesOnAfter({PlannedCallsBuilder::kListPackages, PlannedCallsBuilder::kListReceived});
+}
+
+void layAStore(const std::filesystem::path& root) {
+    static const std::string kText =
+        StoreIndexTextBuilder::build(
+            readingOf(textOf({entryOf(walk(), settle), entryOf(lamp(), receive)})).index)
+            .value();
+    StoreFolderBuilder(root)
+        .file(kIndex, kText)
+        .package("packages", walk())
+        .package("received", lamp())
+        .file("packages/notes.txt", "mine")
+        .file("notes.txt", "mine")
+        .build();
+}
+
+test::StoreLayout layHolding(const Edit& edit, std::string_view folder, const SamplePackage& held) {
+    return [text = StoreIndexTextBuilder::build(
+                       readingOf(textOf({entryOf(walk(), settle), entryOf(cave(), edit),
+                                         entryOf(lamp(), receive)}))
+                           .index)
+                       .value(),
+            folder = std::string(folder),
+            held = SamplePackage(held)](const std::filesystem::path& root) {
+        std::filesystem::create_directories(test::opened::installationBeside(root));
+        StoreFolderBuilder(root)
+            .file(kIndex, text)
+            .package("packages", walk())
+            .package("received", lamp())
+            .package(folder, held)
+            .file("packages/notes.txt", "mine")
+            .file("notes.txt", "mine")
+            .build();
+    };
+}
+
+void setAsReceived(SampleEntry& entry) {
+    settle(entry);
+    receive(entry);
+    entry.enabled = false;
+    entry.adopted = true;
+    entry.added = test::kSampleDay - 1;
+}
+
+std::vector<PlannedCall>::iterator publishIn(StoreActPlan& plan) {
+    return std::ranges::find(plan.calls, std::string("index.json.new > index.json"),
+                             &PlannedCall::names);
+}
+
+void layNothing(const std::filesystem::path& /*root*/) {}
+
+} // namespace
+
+TEST_CASE("an install that stops or is refused at any step leaves the store as it was or whole",
+          "[addons][store]") {
+    const ArrivingPackage arriving;
+    PlannedCallsBuilder calls;
+    opensTheSource(calls, arriving.name());
+    opensAStore(calls);
     copiesAndJudges(calls, arriving.name());
+    looksWhetherTheNameIsFree(calls);
     calls.publishes();
     takesItsPlace(calls);
     const test::StepReport report =
@@ -218,6 +273,7 @@ TEST_CASE("a first install that stops or is refused at any step is finished by t
     }
     calls.goesOnAfter({{.kind = StoreCallKind::FlushFolder, .names = "."}});
     copiesAndJudges(calls, arriving.name());
+    looksWhetherTheNameIsFree(calls);
     calls.endsWith("store.lock-moved", {PlannedCallsBuilder::kCompareLock})
         .endsWith("store.unwritable", {PlannedCallsBuilder::kListRoot,
                                        {.kind = StoreCallKind::Look, .names = "index.json"}})
@@ -226,6 +282,109 @@ TEST_CASE("a first install that stops or is refused at any step is finished by t
     takesItsPlace(calls);
     const test::StepReport report =
         test::StoreStepIterator::iterate(installPlan(arriving, layNothing, calls));
+    CHECK(report.complaints == kNoComplaints);
+    CHECK(report.runs > 3 * calls.all().size());
+}
+
+TEST_CASE("an install of a received package that stops at any step leaves it received or installed",
+          "[addons][store]") {
+    const ArrivingPackage arriving;
+    PlannedCallsBuilder calls;
+    opensTheSource(calls, arriving.name());
+    opensAStore(calls);
+    copiesAndJudges(calls, arriving.name());
+    triesTheHeldFile(calls, "received");
+    calls.publishes()
+        .endsWith("store.lock-moved", {PlannedCallsBuilder::kCompareLock})
+        .endsWith("store.unwritable", {{.kind = StoreCallKind::MoveToFreeName,
+                                        .names = std::format("{} > {}", in("received", cave()),
+                                                             in("packages", cave()))}})
+        .goesOnAfter({{.kind = StoreCallKind::FlushFolder, .names = "packages"},
+                      {.kind = StoreCallKind::FlushFolder, .names = "received"}});
+    looksForASecondCopy(calls);
+    calls.goesOnAfter({{.kind = StoreCallKind::Remove, .names = std::string(test::kDrawnArrival)}});
+
+    StoreActPlan plan = installPlan(arriving, layHolding(setAsReceived, "received", cave()), calls);
+    plan.layHalfway = layHolding(
+        [](SampleEntry& entry) {
+            setAsReceived(entry);
+            entry.adopted = false;
+            entry.added = test::kSampleDay;
+        },
+        "received", cave());
+    plan.wish.installed = {cave().fileName()};
+    const auto moved =
+        std::ranges::find(plan.calls, StoreCallKind::MoveToFreeName, &PlannedCall::kind);
+    std::for_each(publishIn(plan), moved,
+                  [](PlannedCall& call) { call.afterStop = ListAfterwards::Halfway; });
+    std::prev(moved)->refused.list = ListAfterwards::Halfway;
+    const test::StepReport report = test::StoreStepIterator::iterate(plan);
+    CHECK(report.complaints == kNoComplaints);
+    CHECK(report.runs > 3 * calls.all().size());
+}
+
+TEST_CASE("a repair that stops at any step leaves the entry with its mark, or without it and whole",
+          "[addons][store]") {
+    const ArrivingPackage arriving;
+    PlannedCallsBuilder calls;
+    opensTheSource(calls, arriving.name());
+    opensAStore(calls);
+    copiesAndJudges(calls, arriving.name());
+    triesTheHeldFile(calls, "packages");
+    takesItsPlace(calls, StoreCallKind::Replace);
+    calls.publishes();
+    looksForASecondCopy(calls);
+
+    StoreActPlan plan = installPlan(arriving,
+                                    layHolding(
+                                        [](SampleEntry& entry) {
+                                            settle(entry);
+                                            entry.problem = "package.corrupt";
+                                        },
+                                        "packages", withOtherBytes(cave())),
+                                    calls);
+    plan.wish.installed = {cave().fileName()};
+    std::for_each(publishIn(plan), plan.calls.end(),
+                  [](PlannedCall& call) { call.afterStop = ListAfterwards::AsAfter; });
+    const test::StepReport report = test::StoreStepIterator::iterate(plan);
+    CHECK(report.complaints == kNoComplaints);
+    CHECK(report.runs > 3 * calls.all().size());
+}
+
+TEST_CASE("an install over a damaged received package that stops at any step can be done again",
+          "[addons][store]") {
+    const ArrivingPackage arriving;
+    PlannedCallsBuilder calls;
+    opensTheSource(calls, arriving.name());
+    opensAStore(calls);
+    copiesAndJudges(calls, arriving.name());
+    triesTheHeldFile(calls, "received");
+    takesItsPlace(calls);
+    calls.publishes();
+    looksForASecondCopy(calls);
+    calls.goesOnAfter({PlannedCallsBuilder::kCompareLock,
+                       {.kind = StoreCallKind::Remove, .names = in("received", cave())},
+                       {.kind = StoreCallKind::FlushFolder, .names = "received"}});
+
+    StoreActPlan plan = installPlan(arriving,
+                                    layHolding(
+                                        [](SampleEntry& entry) {
+                                            setAsReceived(entry);
+                                            entry.problem = "package.corrupt";
+                                        },
+                                        "received", withOtherBytes(cave())),
+                                    calls);
+    plan.wish.installed = {cave().fileName()};
+    const auto published = publishIn(plan);
+    std::for_each(plan.calls.begin(), published,
+                  [](PlannedCall& call) { call.afterStop = ListAfterwards::AsBefore; });
+    std::for_each(published, plan.calls.end(),
+                  [](PlannedCall& call) { call.afterStop = ListAfterwards::AsAfter; });
+    const auto lastCompared =
+        std::ranges::find_last(plan.calls, StoreCallKind::CompareLock, &PlannedCall::kind);
+    lastCompared.front().refused = calls.all().back().refused;
+    lastCompared.front().refused.list = ListAfterwards::AsAfter;
+    const test::StepReport report = test::StoreStepIterator::iterate(plan);
     CHECK(report.complaints == kNoComplaints);
     CHECK(report.runs > 3 * calls.all().size());
 }

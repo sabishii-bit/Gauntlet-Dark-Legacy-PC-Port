@@ -736,26 +736,6 @@ TEST_CASE("an entry that cannot leave the list is dropped by the next opening", 
     CHECK(store.words() == Names{"walk.0 installed on"});
 }
 
-TEST_CASE("a package that the store holds already changes nothing", "[addons][store]") {
-    const std::string_view state = GENERATE("installed", "received");
-    CAPTURE(state);
-    InstallingStore store;
-    store.builder()
-        .entry(entryOf(cave(),
-                       [&](SampleEntry& entry) {
-                           settle(entry);
-                           entry.state = state;
-                       }))
-        .package(state == "installed" ? "packages" : "received", cave())
-        .installed(walk());
-    store.settleOnDisk();
-    const FolderSnapshot before = store.picture();
-    const Installation done = store.arriving(cave()).install();
-    REQUIRE(done.has_value());
-    CHECK(*done == InstalledPackage{.id = idOf(cave())});
-    CHECK(store.picture() == before);
-}
-
 TEST_CASE("a package that is being removed is installed anew once its file is gone",
           "[addons][store]") {
     InstallingStore store;
@@ -763,23 +743,11 @@ TEST_CASE("a package that is being removed is installed anew once its file is go
         markRemoved(entry);
         entry.settings = {{.name = "pace", .json = "3"}};
     });
-    store.builder().entry(going).entry(entryOf(walk(), switchOn));
-    SECTION("the folder was lost with the file") {
-        store.builder().withoutFolder("packages").build();
-        REQUIRE(store.arriving(cave()).install().has_value());
-        CHECK(store.words() == Names{"walk.0 installed on package.missing", "cave.0 installed"});
-        CHECK(store.list().entries.back().settings.empty());
-        CHECK(store.has(in("packages", cave())));
-    }
-    SECTION("the file cannot be deleted yet") {
-        store.builder().package("packages", cave()).package("packages", walk()).build();
-        store.disk().refuse({.kind = StoreCallKind::Remove, .name = in("packages", cave())},
-                            kDenied, kTriesToTheEnd);
-        const Installation refused = store.arriving(cave()).install();
-        REQUIRE_FALSE(refused.has_value());
-        CHECK(refused.error() == ofTheStore({.code = AddonCode::StoreNameTaken}));
-        CHECK(store.words() == Names{"cave.0 installed removing", "walk.0 installed on"});
-    }
+    store.builder().entry(going).entry(entryOf(walk(), switchOn)).withoutFolder("packages").build();
+    REQUIRE(store.arriving(cave()).install().has_value());
+    CHECK(store.words() == Names{"walk.0 installed on package.missing", "cave.0 installed"});
+    CHECK(store.list().entries.back().settings.empty());
+    CHECK(store.has(in("packages", cave())));
 }
 
 #ifdef _WIN32

@@ -150,6 +150,9 @@ std::vector<NamedTest> namedTests() {
         {{StoreNotAStore},
          kStoreRootTests,
          "a named folder with content and without the lock file is somebody else's"},
+        {{StoreNowTrusted},
+         "engine/addons/store/PackageInstallHeldTests.cpp",
+         "a received package that the player installs becomes the player's own"},
         {{StorePublishDeferred},
          "engine/addons/store/AddonSessionMountTests.cpp",
          "what kept an add-on out waits when it cannot be saved, and goes out at the close"},
@@ -209,12 +212,7 @@ std::vector<NamedTest> namedTests() {
 }
 
 std::vector<RefusalAnswer> waitingAnswers() {
-    using enum AddonCode;
-    // clang-format off
-    return {
-        {StoreNowTrusted},
-    };
-    // clang-format on
+    return {};
 }
 
 std::filesystem::path testFile(std::string_view name) {

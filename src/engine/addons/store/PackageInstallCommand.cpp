@@ -2,10 +2,14 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <functional>
 #include <new>
 #include <optional>
+#include <string>
 #include <utility>
+#include <variant>
 
+#include "engine/addons/Finding.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/IntakeRequest.h"
 #include "engine/addons/package/PackageRefusal.h"
@@ -18,11 +22,13 @@
 #include "engine/addons/store/StoreEntryBuilder.h"
 #include "engine/addons/store/StoreFileSystem.h"
 #include "engine/addons/store/StoreFolderFacade.h"
+#include "engine/addons/store/StoreFolderIterator.h"
 #include "engine/addons/store/StoreIndexMemento.h"
 #include "engine/addons/store/StoreLimits.h"
 #include "engine/addons/store/StoreOpenFacade.h"
 #include "engine/addons/store/StoreRootRuleChain.h"
 #include "engine/addons/store/StoredNameAdapter.h"
+#include "engine/addons/store/StoredPackageRuleChain.h"
 #include "engine/addons/store/StoredPackageSourceAdapter.h"
 #include "engine/core/Expected.h"
 #include "engine/core/Log.h"
@@ -121,16 +127,42 @@ std::optional<PackageRefusal> nameFault(const OpenStore& store, const StoreEntry
     return std::nullopt;
 }
 
-bool holds(const StoreIndexMemento& index, const PackageId& package) {
-    return std::ranges::any_of(index.entries, [&](const StoreEntry& entry) {
-        return entry.id == package && !entry.removing;
-    });
+const StoreEntry* heldEntryOf(const StoreIndexMemento& index, const PackageId& package) {
+    const auto held = std::ranges::find(index.entries, package, &StoreEntry::id);
+    return held == index.entries.end() ? nullptr : &*held;
 }
 
-StoreIndexMemento withLast(StoreIndexMemento index, const StoreEntry& entry) {
-    std::erase_if(index.entries, [&](const StoreEntry& former) { return former.id == entry.id; });
+StoreEntry inPlaceOf(const StoreEntry& held, StoreEntry arriving) {
+    StoreEntry entry =
+        StoreEntryBuilder::buildProven(held, std::move(arriving.labels), IntakeDepth::Full);
+    entry.fileBytes = arriving.fileBytes;
+    if (held.state == StoredState::Received) {
+        entry.state = StoredState::Installed;
+        entry.adopted = false;
+        entry.addedDay = arriving.addedDay;
+    }
+    return entry;
+}
+
+StoreIndexMemento withEntry(StoreIndexMemento index, const StoreEntry& entry) {
+    const auto held = std::ranges::find(index.entries, entry.id, &StoreEntry::id);
+    if (held != index.entries.end() && !held->removing) {
+        *held = entry;
+        return index;
+    }
+    if (held != index.entries.end()) {
+        index.entries.erase(held);
+    }
     index.entries.push_back(entry);
     return index;
+}
+
+void flushFolderOfPackages(const OpenStore& store, StoreFolder folder) {
+    if (const FileChange flushed = store.folder().flushFolder(folder); !flushed.isDone()) {
+        log::warn("The folder {} of an installed add-on could not be flushed to the device ({}).",
+                  StoredNameAdapter::textOf(folder),
+                  flushed.refusal.value_or(SystemRefusal{}).number);
+    }
 }
 
 } // namespace
@@ -201,22 +233,59 @@ PackageInstallCommand::installInto(OpenStore& store, const ArrivalSource& source
     if (!entry) {
         return Unexpected(entry.error());
     }
-    if (holds(store.index(), entry->id)) {
-        return InstalledPackage{.id = entry->id};
+    if (const StoreEntry* const held = heldEntryOf(store.index(), entry->id)) {
+        return installHeld(store, arrival, *entry, StoreEntry(*held));
     }
+    return installNew(store, arrival, *entry);
+}
+
+Expected<InstalledPackage, PackageInstallRefusal>
+PackageInstallCommand::installNew(OpenStore& store, StagedArrivalAdapter& arrival,
+                                  const StoreEntry& entry) const {
     std::optional<PackageRefusal> unfit =
-        ArrivalCapacityRuleChain::entryFault(store.index(), entry->id);
+        ArrivalCapacityRuleChain::entryFault(store.index(), entry.id);
     if (!unfit) {
-        unfit = nameFault(store, *entry);
+        unfit = nameFault(store, entry);
     }
     if (unfit) {
         return Unexpected(ofTheStore(*std::move(unfit)));
     }
-    if (Fault fault = publishAndPlace(store, *arrival.staged(), *entry)) {
+    if (Fault fault = publishThenPlace(store, entry, {.from = arrival.staged()->name})) {
         return Unexpected(*std::move(fault));
     }
     arrival.release();
-    return InstalledPackage{.id = entry->id, .changed = true};
+    return InstalledPackage{.id = entry.id, .changed = true};
+}
+
+Expected<InstalledPackage, PackageInstallRefusal>
+PackageInstallCommand::installHeld(OpenStore& store, StagedArrivalAdapter& arrival,
+                                   const StoreEntry& entry, const StoreEntry& held) const {
+    const bool isInstalled = held.state == StoredState::Installed;
+    const bool isTrustedNow = !isInstalled && !held.removing;
+    const bool isSound = isProven(store, held);
+    if (isSound && isInstalled && !held.removing && held.problem.empty()) {
+        return InstalledPackage{.id = held.id};
+    }
+    Fault fault;
+    if (isSound && isInstalled) {
+        fault = publish(store, entry);
+    } else if (const auto moving = movingToOwnName(store, nameOf(entry)); !moving) {
+        fault = moving.error();
+    } else if (isSound && isTrustedNow) {
+        const PackagePlace received{.folder = PackageFolder::Received, .name = nameOf(held)};
+        fault = publishThenPlace(store, entry, {.from = received, .moving = *moving});
+    } else {
+        fault = placeThenPublish(store, entry, arrival, *moving);
+    }
+    if (fault) {
+        return Unexpected(*std::move(fault));
+    }
+    dropSecondCopy(store, entry);
+    InstalledPackage installed{.id = entry.id, .changed = true};
+    if (isTrustedNow) {
+        installed.noteOnTheSource = Finding{.code = AddonCode::StoreNowTrusted};
+    }
+    return installed;
 }
 
 Expected<StoreEntry, PackageInstallRefusal>
@@ -258,47 +327,124 @@ PackageInstallCommand::judgeCopy(const OpenStore& store, const StagedArrival& co
     if (!entry) {
         return Unexpected(ofTheStore({.code = AddonCode::StoreUnpublishable}));
     }
-    entry->settings = SettingInheritanceBuilder::build(judged.result.accepted->manifest, *entry,
-                                                       store.index().entries);
+    const StoreEntry* const held = heldEntryOf(store.index(), entry->id);
+    if (held != nullptr && held->addon != entry->addon) {
+        return Unexpected(ofTheStore({.code = AddonCode::PackageCorrupt}));
+    }
+    const bool isHeld = held != nullptr && !held->removing;
+    if (isHeld) {
+        entry = inPlaceOf(*held, *std::move(entry));
+    }
+    if (!isHeld || held->state == StoredState::Received) {
+        entry->settings = SettingInheritanceBuilder::build(judged.result.accepted->manifest, *entry,
+                                                           store.index().entries);
+    }
     return *std::move(entry);
 }
 
-PackageInstallCommand::Fault PackageInstallCommand::publishAndPlace(OpenStore& store,
-                                                                    const StagedArrival& copy,
-                                                                    const StoreEntry& entry) const {
-    StoreIndexMemento former = store.index();
-    if (const std::optional<PublishRefusal> refusal = store.publish(withLast(former, entry))) {
+bool PackageInstallCommand::isProven(const OpenStore& store, const StoreEntry& held) const {
+    return StoredPackageRuleChain(store.folder(), m_means.judge, m_means.retries())
+        .prove(held, IntakeDepth::Manifest)
+        .proven.has_value();
+}
+
+Expected<PackageInstallCommand::Moving, PackageInstallRefusal>
+PackageInstallCommand::movingToOwnName(const OpenStore& store, const StoredPackageName& name) {
+    const PackageFolderListing packages = StoreFolderIterator::list(store.folder()).packages;
+    if (!packages.isComplete()) {
+        return Unexpected(
+            ofTheStore(withNumber(AddonCode::StoreUnwritable, packages.folder.refusal)));
+    }
+    const StoredFile* const own = packages.packageNamed(StoredNameAdapter::textOf(name));
+    if (own == nullptr) {
+        return &StoreFolderFacade::moveToFreeName;
+    }
+    switch (own->look.presence) {
+    case FilePresence::File:
+    case FilePresence::NotLocal: return &StoreFolderFacade::replace;
+    case FilePresence::Unreadable:
+        return Unexpected(ofTheStore(withNumber(AddonCode::StoreUnwritable, own->look.refusal)));
+    default: return Unexpected(ofTheStore({.code = AddonCode::StoreNameTaken}));
+    }
+}
+
+PackageInstallCommand::Fault PackageInstallCommand::publish(OpenStore& store,
+                                                            const StoreEntry& entry) {
+    if (const std::optional<PublishRefusal> refusal =
+            store.publish(withEntry(store.index(), entry))) {
         return ofThePublish(*refusal, store.index());
     }
-    Fault fault = placeCopy(store, copy, entry);
+    return std::nullopt;
+}
+
+PackageInstallCommand::Fault
+PackageInstallCommand::publishThenPlace(OpenStore& store, const StoreEntry& entry,
+                                        const ArrangedMove& move) const {
+    StoreIndexMemento former = store.index();
+    if (Fault unpublished = publish(store, entry)) {
+        return unpublished;
+    }
+    Fault fault = place(store, nameOf(entry), move);
     if (fault && store.publish(std::move(former))) {
-        log::write(log::Level::Warn,
-                   "An add-on that could not be installed leaves the list at the next opening.");
+        log::write(log::Level::Warn, "An install could not be finished, and the next opening puts "
+                                     "the list of add-ons right.");
     }
     return fault;
 }
 
-PackageInstallCommand::Fault PackageInstallCommand::placeCopy(const OpenStore& store,
-                                                              const StagedArrival& copy,
-                                                              const StoreEntry& entry) const {
+PackageInstallCommand::Fault PackageInstallCommand::placeThenPublish(OpenStore& store,
+                                                                     const StoreEntry& entry,
+                                                                     StagedArrivalAdapter& arrival,
+                                                                     Moving moving) const {
+    if (Fault fault =
+            place(store, nameOf(entry), {.from = arrival.staged()->name, .moving = moving})) {
+        return fault;
+    }
+    arrival.release();
+    return publish(store, entry);
+}
+
+PackageInstallCommand::Fault PackageInstallCommand::place(const OpenStore& store,
+                                                          const StoredPackageName& name,
+                                                          const ArrangedMove& move) const {
     if (!store.lock().isStillAtItsName()) {
         return ofTheStore({.code = AddonCode::StoreLockMoved});
     }
-    const PackagePlace place{.folder = PackageFolder::Packages, .name = nameOf(entry)};
-    const FileChange moved =
-        m_means.retries().run([&] { return store.folder().moveToFreeName(copy.name, place); });
+    const PackagePlace place{.folder = PackageFolder::Packages, .name = name};
+    const FileChange moved = m_means.retries().run(
+        [&] { return std::invoke(move.moving, store.folder(), move.from, place); });
     if (moved.outcome == FileChangeOutcome::NameTaken) {
         return ofTheStore({.code = AddonCode::StoreNameTaken});
     }
     if (!moved.isDone()) {
         return ofTheStore(withNumber(AddonCode::StoreUnwritable, moved.refusal));
     }
-    if (const FileChange flushed = store.folder().flushFolder(StoreFolder::Packages);
-        !flushed.isDone()) {
-        log::warn("The folder of the installed add-on could not be flushed to the device ({}).",
-                  flushed.refusal.value_or(SystemRefusal{}).number);
+    flushFolderOfPackages(store, StoreFolder::Packages);
+    if (std::holds_alternative<PackagePlace>(move.from)) {
+        flushFolderOfPackages(store, StoreFolder::Received);
     }
     return std::nullopt;
+}
+
+void PackageInstallCommand::dropSecondCopy(const OpenStore& store, const StoreEntry& entry) const {
+    const PackagePlace second{.folder = PackageFolder::Received, .name = nameOf(entry)};
+    const std::string fileName = StoredNameAdapter::textOf(second.name);
+    const StoreFolderListing folders = StoreFolderIterator::list(store.folder());
+    const StoredFile* const kept = folders.packages.packageNamed(fileName);
+    const StoredFile* const dropped = folders.received.packageNamed(fileName);
+    const bool isKept = kept != nullptr && kept->look.presence == FilePresence::File &&
+                        kept->look.length == entry.fileBytes;
+    if (!isKept || dropped == nullptr || dropped->look.presence != FilePresence::File ||
+        !store.lock().isStillAtItsName()) {
+        return;
+    }
+    const FileChange removed = m_means.retries().run([&] { return store.folder().remove(second); });
+    if (removed.outcome == FileChangeOutcome::Refused) {
+        log::warn("The former file {} of an installed add-on could not be deleted yet ({}).",
+                  fileName, removed.refusal.value_or(SystemRefusal{}).number);
+        return;
+    }
+    flushFolderOfPackages(store, StoreFolder::Received);
 }
 
 } // namespace gdl
