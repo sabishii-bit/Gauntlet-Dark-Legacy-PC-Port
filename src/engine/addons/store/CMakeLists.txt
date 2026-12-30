@@ -57,6 +57,8 @@ add_library(engine_addon_store STATIC
     StoreLockProxy.cpp
     StorePathRuleChain.h
     StorePathRuleChain.cpp
+    StoreRecoveryBuilder.h
+    StoreRecoveryBuilder.cpp
     StoreRootRuleChain.h
     StoreRootRuleChain.cpp
     StoredLabels.h

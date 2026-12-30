@@ -24,6 +24,7 @@ set(GDL_ADDON_FIXTURES
 set(GDL_ADDON_STORE_FIXTURES
     engine/addons/store/FolderSnapshotBuilder.cpp
     engine/addons/store/RecordingFileSystemProxy.cpp
+    engine/addons/store/RecoveredStoreFixture.cpp
     engine/addons/store/StoreClockProxy.cpp
     engine/addons/store/StoreFolderBuilder.cpp
     engine/addons/store/StoreSoundnessRuleChain.cpp
@@ -49,6 +50,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/PackagePartProxyTests.cpp
     engine/addons/store/PlatformStoreFileSystemAdapterTests.cpp
     engine/addons/store/RecordingFileSystemProxyTests.cpp
+    engine/addons/store/RecoveredStoreFixtureTests.cpp
     engine/addons/store/RefusalRetryStrategyTests.cpp
     engine/addons/store/SettingInheritanceBuilderTests.cpp
     engine/addons/store/StagedArrivalAdapterTests.cpp
@@ -66,6 +68,8 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/StoreLimitsTests.cpp
     engine/addons/store/StoreLockProxyTests.cpp
     engine/addons/store/StorePathRuleChainTests.cpp
+    engine/addons/store/StoreRecoveryBuilderFaultTests.cpp
+    engine/addons/store/StoreRecoveryBuilderTests.cpp
     engine/addons/store/StoreRootRuleChainTests.cpp
     engine/addons/store/StoreSoundnessRuleChainTests.cpp
     engine/addons/store/StoreStepIteratorTests.cpp

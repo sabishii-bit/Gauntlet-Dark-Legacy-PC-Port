@@ -40,7 +40,11 @@ constexpr std::array kNamesOfFiles{
     PublishedNames{.published = IndexFile::Earlier,
                    .pending = IndexFile::PendingEarlier,
                    .publishedName = StoreRootFile::EarlierIndex,
-                   .pendingName = StoreRootFile::PendingEarlierIndex}};
+                   .pendingName = StoreRootFile::PendingEarlierIndex},
+    PublishedNames{.published = IndexFile::Damaged,
+                   .pending = IndexFile::Pending,
+                   .publishedName = StoreRootFile::DamagedIndex,
+                   .pendingName = StoreRootFile::PendingIndex}};
 
 const PublishedNames& namesOf(PublishedFile file) {
     return kNamesOfFiles.at(std::to_underlying(file));

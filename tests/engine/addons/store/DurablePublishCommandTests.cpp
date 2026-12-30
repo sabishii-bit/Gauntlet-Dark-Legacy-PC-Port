@@ -159,6 +159,20 @@ TEST_CASE("the earlier list has two names of its own", "[addons][store]") {
     CHECK(store.count(StoreCallKind::Remove) == 1);
 }
 
+TEST_CASE("a damaged list is kept under its own name and waits under the name of the list",
+          "[addons][store]") {
+    PublishingStore store("durable-publish");
+    store.file("index.json", kOld)
+        .file("index.json.new", "left")
+        .file("index.json.previous", "older")
+        .file("index.json.damaged", "oldest");
+    CHECK(store.publish(kNew, PublishedFile::DamagedIndex) == std::nullopt);
+    CHECK(store.names() == Names{"index.json", "index.json.damaged", "index.json.previous"});
+    CHECK(store.textOf("index.json") == kOld);
+    CHECK(store.textOf("index.json.previous") == "older");
+    CHECK(store.textOf("index.json.damaged") == kNew);
+}
+
 TEST_CASE("each refused step ends the publish, and the pending file goes with it",
           "[addons][store]") {
     struct RefusedStep {

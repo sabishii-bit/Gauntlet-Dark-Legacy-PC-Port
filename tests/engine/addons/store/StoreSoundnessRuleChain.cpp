@@ -221,10 +221,21 @@ std::string textOf(const std::optional<ListedAddons>& list) {
     return text;
 }
 
+std::optional<std::string> digestOf(const StorePicture& picture, std::string_view name) {
+    const auto found = std::ranges::find(picture.folder.entries, std::filesystem::path(name),
+                                         &SnapshotEntry::name);
+    return found == picture.folder.entries.end() ? std::nullopt : std::optional(found->digest);
+}
+
+bool isSetAside(const StorePicture& before, const StorePicture& now) {
+    return before.index && !before.list && !now.index &&
+           digestOf(before, "index.json") == digestOf(now, "index.json.damaged");
+}
+
 void askForTheIndex(Complaints& complaints, const StorePicture& before,
                     std::span<const std::string> publishedIndexes, const StorePicture& now) {
     const bool isPublished = now.index && std::ranges::contains(publishedIndexes, *now.index);
-    if (now.index != before.index && !isPublished) {
+    if (now.index != before.index && !isPublished && !isSetAside(before, now)) {
         complaints.push_back(
             {.question = StoreQuestion::IndexIsOldOrNew, .about = now.index.value_or("no index")});
     }

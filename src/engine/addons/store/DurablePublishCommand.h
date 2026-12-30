@@ -14,7 +14,7 @@
 
 namespace gdl {
 
-enum class PublishedFile : u8 { CurrentIndex, EarlierIndex };
+enum class PublishedFile : u8 { CurrentIndex, EarlierIndex, DamagedIndex };
 
 enum class PublishStep : u8 {
     BuildText,

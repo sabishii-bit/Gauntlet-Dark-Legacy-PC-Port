@@ -33,6 +33,7 @@ constexpr std::string_view kIndexLoadTests = "engine/addons/store/IndexLoadChain
 constexpr std::string_view kIndexPublishTests = "engine/addons/store/IndexPublishCommandTests.cpp";
 constexpr std::string_view kEntryWordTests = "engine/addons/store/StoreEntryWordAdapterTests.cpp";
 constexpr std::string_view kProofTests = "engine/addons/store/StoredPackageRuleChainTests.cpp";
+constexpr std::string_view kRecoveryTests = "engine/addons/store/StoreRecoveryBuilderTests.cpp";
 constexpr std::string_view kVerbTests = "game/addons/AddonVerbFacadeTests.cpp";
 constexpr std::string_view kRunTests = "game/addons/AddonRunCommandTests.cpp";
 constexpr std::string_view kLockTests = "engine/addons/store/StoreLockProxyTests.cpp";
@@ -84,6 +85,9 @@ std::vector<NamedTest> namedTests() {
         {{PackOutput},
          "game/addons/AddonPackCommandTests.cpp",
          "a package that cannot be written gives the system's number and leaves nothing behind"},
+        {{PackageAdopted},
+         kRecoveryTests,
+         "a file without an entry is taken in as received and switched off"},
         {{PackageChanged},
          "engine/addons/store/PackagePartProxyTests.cpp",
          "after a change no further part is read, and it is told once"},
@@ -111,6 +115,9 @@ std::vector<NamedTest> namedTests() {
         {{StoreDamaged},
          "engine/addons/store/StoreConditionFacadeTests.cpp",
          "packages without a list are a damaged store, told after a second look"},
+        {{StoreIncomplete},
+         kRecoveryTests,
+         "a rebuild that cannot judge every file writes nothing"},
         {{StoreIndexNotLocal},
          kIndexLoadTests,
          "a list that is not on this device is never opened"},
@@ -137,6 +144,12 @@ std::vector<NamedTest> namedTests() {
         {{StoreNotAStore},
          kStoreRootTests,
          "a named folder with content and without the lock file is somebody else's"},
+        {{StoreRebuilt},
+         kRecoveryTests,
+         "a lost or damaged list is built anew from the earlier list and from the files"},
+        {{StoreRepaired},
+         kRecoveryTests,
+         "a broken entry comes back from the earlier list, and the rest of the list stays"},
         {{StoreRootRefused},
          kStoreRootTests,
          "no folder of the installation may be named as a store except its add-ons' folder"},
@@ -187,14 +200,10 @@ std::vector<RefusalAnswer> waitingAnswers() {
     using enum AddonCode;
     // clang-format off
     return {
-        {PackageAdopted},
-        {StoreIncomplete},
         {StoreLeftover},
         {StoreNameTaken},
         {StoreNowTrusted},
         {StorePublishDeferred},
-        {StoreRebuilt},
-        {StoreRepaired},
         {StoreTargetExists},
     };
     // clang-format on

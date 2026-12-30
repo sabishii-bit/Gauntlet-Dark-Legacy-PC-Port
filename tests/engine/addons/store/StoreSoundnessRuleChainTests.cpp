@@ -9,6 +9,7 @@
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "engine/addons/packing/HostileFolderBuilder.h"
 #include "engine/addons/store/StoreFolderBuilder.h"
@@ -120,6 +121,26 @@ TEST_CASE("after a stop the index is the old one or a published one", "[addons][
 
     const StorePicture none = pictureOf([](StoreFolderBuilder& store) { store.withoutIndex(); });
     CHECK(StoreSoundnessRuleChain::afterStop(none, {}, none).empty());
+}
+
+TEST_CASE("a damaged index may be set aside whole, and no other one may go", "[addons][store]") {
+    struct SetAside {
+        std::string former;
+        std::string aside;
+        Questions expected;
+    };
+    const std::string whole = StoreFolderBuilder::indexText({});
+    const auto [former, aside, expected] = GENERATE_COPY(
+        SetAside{.former = "half a li", .aside = "half a li", .expected = {}},
+        SetAside{.former = "half a li",
+                 .aside = "half a l",
+                 .expected = {StoreQuestion::IndexIsOldOrNew}},
+        SetAside{.former = whole, .aside = whole, .expected = {StoreQuestion::IndexIsOldOrNew}});
+    const StorePicture before =
+        pictureOf([&](StoreFolderBuilder& store) { store.file("index.json", former); });
+    const StorePicture now = pictureOf(
+        [&](StoreFolderBuilder& store) { store.withoutIndex().file("index.json.damaged", aside); });
+    CHECK(questionsOf(StoreSoundnessRuleChain::afterStop(before, {}, now)) == expected);
 }
 
 TEST_CASE("a foreign name that was changed, taken away or made is found out", "[addons][store]") {
