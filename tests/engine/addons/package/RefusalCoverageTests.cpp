@@ -156,6 +156,9 @@ std::vector<NamedTest> namedTests() {
         {{StoreSourceInside},
          "engine/addons/store/StagedArrivalAdapterTests.cpp",
          "a file in the store is no source, whichever path leads to it"},
+        {{StoreTargetExists},
+         "engine/addons/store/PackageExportCommandTests.cpp",
+         "whatever stands at the target stays and refuses the export"},
         {{StoreTargetInside},
          "game/addons/AddonPackCommandTests.cpp",
          "no package is packed into the add-ons' folder of the installation"},
@@ -204,7 +207,6 @@ std::vector<RefusalAnswer> waitingAnswers() {
         {StoreNameTaken},
         {StoreNowTrusted},
         {StorePublishDeferred},
-        {StoreTargetExists},
     };
     // clang-format on
 }

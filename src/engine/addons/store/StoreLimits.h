@@ -33,6 +33,7 @@ struct StoreLimits {
     static constexpr usize kLongestPathBelowRoot = 64;
     static constexpr usize kLongestRoot = 195;
     static constexpr usize kLongestExportTarget = 254;
+    static constexpr usize kMostComparedPartBytes = 65'536;
     static constexpr usize kLongestFileNameBytes = 255;
 
     static constexpr u32 kLockTries = 5;
@@ -84,6 +85,7 @@ inline constexpr std::array kNamedStoreLimits{
     NamedLimit{"longest-path-below-root", StoreLimits::kLongestPathBelowRoot},
     NamedLimit{"longest-root", StoreLimits::kLongestRoot},
     NamedLimit{"longest-export-target", StoreLimits::kLongestExportTarget},
+    NamedLimit{"most-compared-part-bytes", StoreLimits::kMostComparedPartBytes},
     NamedLimit{"longest-file-name-bytes", StoreLimits::kLongestFileNameBytes},
     NamedLimit{"lock-tries", StoreLimits::kLockTries},
     NamedLimit{"lock-pause-milliseconds", StoreLimits::kLockPause.count()},

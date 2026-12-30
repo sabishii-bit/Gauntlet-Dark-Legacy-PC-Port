@@ -140,12 +140,12 @@ FolderAncestry StoreRootRuleChain::visitReservedPlaces(const std::filesystem::pa
     return ofInstallation == FolderAncestry::Outside ? ofLauncher : ofInstallation;
 }
 
-FolderAncestry StoreRootRuleChain::visitLauncherState(const std::filesystem::path& root) const {
+FolderAncestry StoreRootRuleChain::visitLauncherState(const std::filesystem::path& path) const {
     const std::filesystem::path state = m_installation / kLauncherStateName;
     switch (m_fileSystem.look(state).presence) {
     case FilePresence::Folder:
     case FilePresence::Link:
-    case FilePresence::Unreadable: return FolderAncestryVisitor(state).visit(root);
+    case FilePresence::Unreadable: return FolderAncestryVisitor(state).visit(path);
     default: return FolderAncestry::Outside;
     }
 }

@@ -512,6 +512,25 @@ TEST_CASE("a request to stop ends the proof without an answer, whatever was foun
     CHECK(std::ranges::count(whileReading.calls(), StoreCallKind::Read) == 1);
 }
 
+TEST_CASE("a stored package is opened in its place without a judge and with no byte read",
+          "[addons][store]") {
+    StoredSample sample;
+    const StoreFolderFacade folder(sample.lay().disk(), sample.root());
+    const RefusalRetryStrategy retries(sample.clock(), RefusalPatience::TriesAgain);
+    const StoredPackageOpening opened =
+        StoredPackageRuleChain::openInPlace(folder, sample.entry(), retries);
+    CHECK_FALSE(opened.refusal.has_value());
+    REQUIRE(opened.file != nullptr);
+    CHECK((sample.calls() == CallKinds{StoreCallKind::List, StoreCallKind::Open}));
+    CHECK((wholeFile(*opened.file) == sample.package().bytes));
+
+    ++sample.entry().fileBytes;
+    const StoredPackageOpening other =
+        StoredPackageRuleChain::openInPlace(folder, sample.entry(), retries);
+    CHECK(other.file == nullptr);
+    CHECK((other.refusal == PackageRefusal{.code = AddonCode::PackageCorrupt}));
+}
+
 #ifndef _WIN32
 TEST_CASE("a file that is cut while it is read is a changed package", "[addons][store]") {
     StoredSample sample;

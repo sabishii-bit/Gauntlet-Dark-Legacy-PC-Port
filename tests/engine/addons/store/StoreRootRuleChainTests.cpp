@@ -359,3 +359,14 @@ TEST_CASE("no folder is a store when the installation or the named folder has no
         CHECK(judgement.error() == refusalOf(AddonCode::StoreRootRefused));
     }
 }
+
+TEST_CASE("a path lies in the launcher's state only when that folder is there and holds it",
+          "[addons][store]") {
+    JudgedFolders folders("root-launcher-state");
+    const StoreRootRuleChain chain(folders.disk(), folders.place("home"));
+    const std::filesystem::path inside = folders.place("home/.gdl-launcher/new.gwad");
+    CHECK(chain.visitLauncherState(inside) == FolderAncestry::Outside);
+    folders.scratch().folder("home/.gdl-launcher");
+    CHECK(chain.visitLauncherState(inside) == FolderAncestry::Inside);
+    CHECK(chain.visitLauncherState(folders.place("home/new.gwad")) == FolderAncestry::Outside);
+}

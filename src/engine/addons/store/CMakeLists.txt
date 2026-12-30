@@ -20,6 +20,8 @@ add_library(engine_addon_store STATIC
     MountPlanBuilder.cpp
     MountedAddon.h
     MountedAddonList.h
+    PackageExportCommand.h
+    PackageExportCommand.cpp
     PackageJudge.h
     PackageMountBuilder.h
     PackageMountBuilder.cpp

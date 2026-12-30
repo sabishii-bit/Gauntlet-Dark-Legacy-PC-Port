@@ -37,9 +37,10 @@ public:
     Expected<StoreRoot, StoreRootRefusal>
     judge(const std::optional<std::filesystem::path>& named = std::nullopt) const;
 
+    FolderAncestry visitLauncherState(const std::filesystem::path& path) const;
+
 private:
     FolderAncestry visitReservedPlaces(const std::filesystem::path& root) const;
-    FolderAncestry visitLauncherState(const std::filesystem::path& root) const;
     bool isDefaultRoot(const std::filesystem::path& root) const;
 
     StoreFileSystem& m_fileSystem;

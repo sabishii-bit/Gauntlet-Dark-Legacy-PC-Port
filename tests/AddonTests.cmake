@@ -44,6 +44,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/IndexPublishCommandTests.cpp
     engine/addons/store/IndexShapeVisitorTests.cpp
     engine/addons/store/MountPlanBuilderTests.cpp
+    engine/addons/store/PackageExportCommandTests.cpp
     engine/addons/store/PackageJudgeTests.cpp
     engine/addons/store/PackageMountBuilderTests.cpp
     engine/addons/store/PackagePartImageAdapterTests.cpp

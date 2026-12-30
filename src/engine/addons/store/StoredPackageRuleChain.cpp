@@ -71,14 +71,19 @@ std::optional<PackageRefusal> judgeFolder(const FileLook& look) {
     }
 }
 
-PackageRefusal inWordsOfTheStore(PackageRefusal refusal) {
-    switch (refusal.code) {
-    case AddonCode::FileIdentity: return {.code = AddonCode::PackageCorrupt};
-    case AddonCode::FileChanged: return {.code = AddonCode::PackageChanged};
-    case AddonCode::FileUnreadable:
-        return {.code = AddonCode::PackageUnreadable, .values = std::move(refusal.values)};
-    default: return refusal;
+std::optional<PackageRefusal> judgePlace(const StoreFolderFacade& folder, StoreFolder place,
+                                         const StoredPackageName& name,
+                                         RefusalRetryStrategy retries) {
+    const FolderLook listing = retries.run([&] { return folder.list(place); });
+    if (std::optional<PackageRefusal> refusal = judgeFolder(listing.folder)) {
+        return refusal;
     }
+    const std::filesystem::path wanted(StoredNameAdapter::textOf(name));
+    const auto listed = std::ranges::find(listing.names, wanted, &ListedName::name);
+    if (listed == listing.names.end()) {
+        return PackageRefusal{.code = AddonCode::PackageMissing};
+    }
+    return judgeFile(listed->look);
 }
 
 bool isOfItsAddon(const PackageManifest& manifest, const StoreEntry& entry) {
@@ -90,6 +95,36 @@ StoredPackageProof refused(PackageRefusal refusal) {
 }
 
 } // namespace
+
+StoredPackageOpening StoredPackageRuleChain::openInPlace(const StoreFolderFacade& folder,
+                                                         const StoreEntry& entry,
+                                                         RefusalRetryStrategy retries) {
+    const StatePlace& state = kPlacesByState.at(std::to_underlying(entry.state));
+    const PackagePlace place{.folder = state.packages,
+                             .name = StoredNameAdapter::packageName(entry.addon, entry.id)};
+    if (std::optional<PackageRefusal> refusal =
+            judgePlace(folder, state.folder, place.name, retries)) {
+        return {.refusal = std::move(refusal)};
+    }
+    StoreFileOpening opening = retries.run([&] { return folder.open(place); });
+    if (std::optional<PackageRefusal> refusal = judgeFile(opening.found)) {
+        return {.refusal = std::move(refusal)};
+    }
+    if (opening.file->length() != entry.fileBytes) {
+        return {.refusal = PackageRefusal{.code = AddonCode::PackageCorrupt}};
+    }
+    return {.file = std::move(opening.file)};
+}
+
+PackageRefusal StoredPackageRuleChain::inWordsOfTheStore(PackageRefusal refusal) {
+    switch (refusal.code) {
+    case AddonCode::FileIdentity: return {.code = AddonCode::PackageCorrupt};
+    case AddonCode::FileChanged: return {.code = AddonCode::PackageChanged};
+    case AddonCode::FileUnreadable:
+        return {.code = AddonCode::PackageUnreadable, .values = std::move(refusal.values)};
+    default: return refusal;
+    }
+}
 
 StoredPackageRuleChain::StoredPackageRuleChain(StoreFolderFacade folder, PackageJudge judge,
                                                RefusalRetryStrategy retries)
@@ -110,18 +145,9 @@ StoredPackageProof StoredPackageRuleChain::prove(const StoreEntry& entry, Intake
 
 StoredPackageProof StoredPackageRuleChain::judgeInOrder(const StoreEntry& entry, IntakeDepth depth,
                                                         const std::stop_token& stop) const {
-    const StatePlace& state = kPlacesByState.at(std::to_underlying(entry.state));
-    const PackagePlace place{.folder = state.packages,
-                             .name = StoredNameAdapter::packageName(entry.addon, entry.id)};
-    if (std::optional<PackageRefusal> refusal = judgePlace(state.folder, place)) {
-        return refused(*std::move(refusal));
-    }
-    StoreFileOpening opening = m_retries.run([&] { return m_folder.open(place); });
-    if (std::optional<PackageRefusal> refusal = judgeFile(opening.found)) {
-        return refused(*std::move(refusal));
-    }
-    if (opening.file->length() != entry.fileBytes) {
-        return refused({.code = AddonCode::PackageCorrupt});
+    StoredPackageOpening opening = openInPlace(m_folder, entry, m_retries);
+    if (opening.refusal.has_value()) {
+        return refused(*std::move(opening.refusal));
     }
     StoredPackageSourceAdapter source(*opening.file, m_retries, stop);
     JudgedPackage judged = m_judge(source, depth, entry.id);
@@ -138,20 +164,6 @@ StoredPackageProof StoredPackageRuleChain::judgeInOrder(const StoreEntry& entry,
                                     .package = std::make_unique<const AcceptedPackage>(
                                         *std::move(judged.result.accepted)),
                                     .labels = *std::move(judged.labels)}};
-}
-
-std::optional<PackageRefusal> StoredPackageRuleChain::judgePlace(StoreFolder folder,
-                                                                 const PackagePlace& place) const {
-    const FolderLook listing = m_retries.run([&] { return m_folder.list(folder); });
-    if (std::optional<PackageRefusal> refusal = judgeFolder(listing.folder)) {
-        return refusal;
-    }
-    const std::filesystem::path name(StoredNameAdapter::textOf(place.name));
-    const auto listed = std::ranges::find(listing.names, name, &ListedName::name);
-    if (listed == listing.names.end()) {
-        return PackageRefusal{.code = AddonCode::PackageMissing};
-    }
-    return judgeFile(listed->look);
 }
 
 } // namespace gdl

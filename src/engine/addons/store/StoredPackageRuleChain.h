@@ -27,8 +27,17 @@ struct StoredPackageProof {
     std::optional<PackageRefusal> refusal = std::nullopt;
 };
 
+struct StoredPackageOpening {
+    std::unique_ptr<const ReadableStoreFile> file = nullptr;
+    std::optional<PackageRefusal> refusal = std::nullopt;
+};
+
 class StoredPackageRuleChain {
 public:
+    static StoredPackageOpening openInPlace(const StoreFolderFacade& folder,
+                                            const StoreEntry& entry, RefusalRetryStrategy retries);
+    static PackageRefusal inWordsOfTheStore(PackageRefusal refusal);
+
     StoredPackageRuleChain(StoreFolderFacade folder, PackageJudge judge,
                            RefusalRetryStrategy retries);
 
@@ -38,7 +47,6 @@ public:
 private:
     StoredPackageProof judgeInOrder(const StoreEntry& entry, IntakeDepth depth,
                                     const std::stop_token& stop) const;
-    std::optional<PackageRefusal> judgePlace(StoreFolder folder, const PackagePlace& place) const;
 
     StoreFolderFacade m_folder;
     PackageJudge m_judge;

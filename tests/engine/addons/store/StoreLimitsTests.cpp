@@ -38,6 +38,7 @@ constexpr std::array kExpected{
     Limit{"longest-path-below-root", 64},
     Limit{"longest-root", 195},
     Limit{"longest-export-target", 254},
+    Limit{"most-compared-part-bytes", 65'536},
     Limit{"longest-file-name-bytes", 255},
     Limit{"lock-tries", 5},
     Limit{"lock-pause-milliseconds", 200},
