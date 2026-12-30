@@ -19,6 +19,7 @@ add_library(engine_addon_store STATIC
     MountPlanBuilder.h
     MountPlanBuilder.cpp
     MountedAddon.h
+    MountedAddonList.h
     PackageJudge.h
     PackageMountBuilder.h
     PackageMountBuilder.cpp
@@ -30,6 +31,8 @@ add_library(engine_addon_store STATIC
     PlatformStoreFileSystemAdapter.cpp
     RefusalRetryStrategy.h
     RefusalRetryStrategy.cpp
+    RunOutcomeBuilder.h
+    RunOutcomeBuilder.cpp
     SettingInheritanceBuilder.h
     SettingInheritanceBuilder.cpp
     StagedArrivalAdapter.h
@@ -55,6 +58,7 @@ add_library(engine_addon_store STATIC
     StoreLimits.h
     StoreLockProxy.h
     StoreLockProxy.cpp
+    StoreMode.h
     StorePathRuleChain.h
     StorePathRuleChain.cpp
     StoreRecoveryBuilder.h

@@ -52,6 +52,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/RecordingFileSystemProxyTests.cpp
     engine/addons/store/RecoveredStoreFixtureTests.cpp
     engine/addons/store/RefusalRetryStrategyTests.cpp
+    engine/addons/store/RunOutcomeBuilderTests.cpp
     engine/addons/store/SettingInheritanceBuilderTests.cpp
     engine/addons/store/StagedArrivalAdapterTests.cpp
     engine/addons/store/StoreClockProxyTests.cpp
