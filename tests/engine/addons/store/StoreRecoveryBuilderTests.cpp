@@ -4,7 +4,6 @@
 #include <new>
 #include <optional>
 #include <ranges>
-#include <stop_token>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -275,7 +274,6 @@ TEST_CASE("a link under the name of a package is never opened and stays", "[addo
 
 TEST_CASE("a rebuild that cannot judge every file writes nothing", "[addons][store]") {
     RecoveredStoreFixture store;
-    std::stop_source stop;
     store.builder()
         .file(kIndex, kHalfAList)
         .package("packages", walk())
@@ -311,10 +309,11 @@ TEST_CASE("a rebuild that cannot judge every file writes nothing", "[addons][sto
         store.judge().hasNoMemory = true;
     }
     SECTION("a wish to stop") {
-        stop.request_stop();
+        store.stop().request_stop();
     }
     const FolderSnapshot before = store.picture();
-    const StoreRecovery recovery = store.recover(loaded, loaded.reading.index, stop.get_token());
+    const StoreRecovery recovery =
+        store.recover(loaded, loaded.reading.index, store.stop().get_token());
     CHECK(recovery.code == AddonCode::StoreIncomplete);
     CHECK_FALSE(recovery.note.has_value());
     CHECK_FALSE(recovery.refusal.has_value());
@@ -342,10 +341,9 @@ TEST_CASE("a file for whose hash there is no memory is not judged", "[addons][st
 
 TEST_CASE("a rebuild without any file to judge ends with a wish to stop too", "[addons][store]") {
     RecoveredStoreFixture store;
-    std::stop_source stop;
-    stop.request_stop();
+    store.stop().request_stop();
     store.builder().file(kIndex, kHalfAList);
-    CHECK(store.recover(stop.get_token()).code == AddonCode::StoreIncomplete);
+    CHECK(store.recover(store.stop().get_token()).code == AddonCode::StoreIncomplete);
     CHECK(store.text(kIndex) == kHalfAList);
 }
 
@@ -371,10 +369,9 @@ TEST_CASE("under a list that was read, a file that cannot be judged now waits fo
 
 TEST_CASE("a wish to stop takes in no further file and keeps the list", "[addons][store]") {
     RecoveredStoreFixture store;
-    std::stop_source stop;
-    stop.request_stop();
+    store.stop().request_stop();
     store.builder().switchedOn(maze()).package("received", lamp());
-    const StoreRecovery recovery = store.recover(stop.get_token());
+    const StoreRecovery recovery = store.recover(store.stop().get_token());
     CHECK(recovery.adopted == 0);
     CHECK_FALSE(recovery.code.has_value());
     CHECK(wordsOf(recovery.index) == Names{"maze.0 installed on"});

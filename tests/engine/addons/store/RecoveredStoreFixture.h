@@ -87,6 +87,7 @@ public:
     RecordingFileSystemProxy& disk() { return m_disk; }
     StoreClockProxy& clock() { return m_clock; }
     AskedJudge& judge() { return m_judge; }
+    std::stop_source& stop() { return m_stop; }
     std::filesystem::path root() const { return m_folder.root(); }
 
     IndexLoading load();
@@ -111,6 +112,7 @@ private:
     StoreFolderFacade m_folder;
     StoreClockProxy m_clock;
     AskedJudge m_judge;
+    std::stop_source m_stop;
     std::unique_ptr<const HeldStoreLock> m_lock;
     usize m_callsBefore = 0;
 };
