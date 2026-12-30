@@ -354,6 +354,20 @@ TEST_CASE("a file that is not on this device is told and not read",
     const test::ReadDenied held(away);
     checkNotOpened(away, found(FilePresence::NotLocal, 4));
 }
+
+TEST_CASE("a pipe or a device at the name is not taken for a file",
+          "[platform][shared-file-read]") {
+    const std::filesystem::path name =
+        LR"(\\.\pipe\gdl-shared-read-)" + std::to_wstring(GetCurrentProcessId());
+    HANDLE handle =
+        CreateNamedPipeW(name.c_str(), PIPE_ACCESS_OUTBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+                         PIPE_TYPE_BYTE | PIPE_REJECT_REMOTE_CLIENTS, 1, 0, 0, 0, nullptr);
+    REQUIRE(handle != INVALID_HANDLE_VALUE);
+    const FileHandle pipe(handle);
+
+    checkNotOpened(name, found(FilePresence::Other));
+    checkNotOpened("NUL", found(FilePresence::Other));
+}
 #else
 usize openDescriptors() {
     const std::filesystem::directory_iterator listing("/proc/self/fd");

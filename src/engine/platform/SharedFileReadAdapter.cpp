@@ -79,6 +79,9 @@ bool SharedFileReadAdapter::OpenedFile::isOpen() const noexcept {
 }
 
 FileLook SharedFileReadAdapter::OpenedFile::look() const {
+    if (GetFileType(m_file) != FILE_TYPE_DISK) {
+        return {.presence = FilePresence::Other, .length = 0, .refusal = std::nullopt};
+    }
     BY_HANDLE_FILE_INFORMATION facts{};
     if (GetFileInformationByHandle(m_file, &facts) == FALSE) {
         return unreadable(lastRefusal());
