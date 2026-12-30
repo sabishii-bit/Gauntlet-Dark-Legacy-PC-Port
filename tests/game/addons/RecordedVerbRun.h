@@ -25,7 +25,7 @@ struct RecordedVerbRun {
 };
 
 inline RecordedVerbRun recordVerbRun(const std::vector<std::string>& words,
-                                     std::vector<game::AddonVerbBinding> commands,
+                                     const std::vector<game::AddonVerbBinding>& commands,
                                      game::ProgramStart start = game::ProgramStart::Sound,
                                      std::string_view gameVersion = "1.2.0-beta") {
     const std::filesystem::path file = scratchDirectory("addon-verb-output") / "output.txt";
@@ -35,8 +35,7 @@ inline RecordedVerbRun recordVerbRun(const std::vector<std::string>& words,
         const std::unique_ptr<std::FILE, error_stream::FileCloser> output{
             error_stream::openForWriting(file)};
         REQUIRE(output != nullptr);
-        const game::AddonVerbFacade facade(output.get(), std::string(gameVersion),
-                                           std::move(commands));
+        const game::AddonVerbFacade facade(output.get(), std::string(gameVersion), commands);
         recorded.log = errorTextWhile([&] { recorded.answer = facade.run(views, start); });
     }
     recorded.output = readTextFile(file);

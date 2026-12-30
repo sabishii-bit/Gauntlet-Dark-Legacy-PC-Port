@@ -36,7 +36,7 @@ struct AddonVerbAnswer {
 class AddonVerbFacade {
 public:
     AddonVerbFacade(std::FILE* output, std::string gameVersion,
-                    std::vector<AddonVerbBinding> commands);
+                    std::span<const AddonVerbBinding> commands);
 
     std::optional<AddonVerbAnswer> run(std::span<const std::string_view> words,
                                        ProgramStart start) const;

@@ -195,8 +195,9 @@ bool isWritten(const std::string& file, const VerbReport& report) {
 } // namespace
 
 AddonVerbFacade::AddonVerbFacade(std::FILE* output, std::string gameVersion,
-                                 std::vector<AddonVerbBinding> commands)
-    : m_output(output), m_gameVersion(std::move(gameVersion)), m_commands(std::move(commands)) {}
+                                 std::span<const AddonVerbBinding> commands)
+    : m_output(output), m_gameVersion(std::move(gameVersion)),
+      m_commands(commands.begin(), commands.end()) {}
 
 std::optional<AddonVerbAnswer> AddonVerbFacade::run(std::span<const std::string_view> words,
                                                     ProgramStart start) const {

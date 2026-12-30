@@ -12,6 +12,8 @@ add_library(game_addon_verbs STATIC
     AddonVerbCommand.h
     AddonVerbFacade.h
     AddonVerbFacade.cpp
+    AddonVerbFactory.h
+    AddonVerbFactory.cpp
     AddonVerbFlyweight.h
     AddonVerbFlyweight.cpp
     AddonVerbRequest.h

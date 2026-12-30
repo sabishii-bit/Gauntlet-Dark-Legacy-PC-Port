@@ -27,6 +27,7 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/AddonPackCommandTests.cpp
     game/addons/AddonRunCommandTests.cpp
     game/addons/AddonVerbFacadeTests.cpp
+    game/addons/AddonVerbFactoryTests.cpp
     game/addons/AddonVerbFlyweightTests.cpp
     game/addons/AddonVerbRequestBuilderTests.cpp
     game/addons/FileRecipeFactoryTests.cpp

@@ -22,11 +22,8 @@
 #include "FolderRecipeFactory.h"
 #include "RecordedVerbRun.h"
 #include "TestSupport.h"
-#include "game/addons/AddonCheckCommand.h"
-#include "game/addons/AddonPackCommand.h"
-#include "game/addons/AddonRunCommand.h"
 #include "game/addons/AddonVerbFacade.h"
-#include "game/addons/AddonVerbFlyweight.h"
+#include "game/addons/AddonVerbFactory.h"
 
 namespace {
 
@@ -184,15 +181,14 @@ void checkCase(const Json& golden, GoldenInput input) {
     const GoldenScratch scratch = scratchFor(name, recipe.reportFolderExists);
     placeInput(golden, scratch, recipe);
     const auto folder = input == GoldenInput::Folder ? folderOf(golden) : nullptr;
-    AddonCheckCommand check(std::string(kGameVersion), recipe.intake);
-    AddonPackCommand pack{std::string(kGameVersion)};
-    AddonRunCommand run(std::string(kGameVersion),
-                        [](std::span<const std::string_view>) { return std::string(); });
-    const auto recorded = test::recordVerbRun(typedWords(golden, scratch),
-                                              {{.verb = AddonVerb::Check, .command = check},
-                                               {.verb = AddonVerb::Pack, .command = pack},
-                                               {.verb = AddonVerb::Run, .command = run}},
-                                              ProgramStart::Sound, kGameVersion);
+    const AddonVerbFactory factory(
+        std::string(kGameVersion), [](std::span<const std::string_view>) { return std::string(); },
+        recipe.intake);
+    const auto bindings = factory.bindings();
+    const auto recorded =
+        test::recordVerbRun(typedWords(golden, scratch),
+                            std::vector<AddonVerbBinding>(bindings.begin(), bindings.end()),
+                            ProgramStart::Sound, kGameVersion);
     REQUIRE(recorded.answer.has_value());
     CHECK(recorded.answer->exitCode == golden.at("exit").get<int>());
     CHECK(recorded.answer->continuesAsGame == golden.contains("continues"));
