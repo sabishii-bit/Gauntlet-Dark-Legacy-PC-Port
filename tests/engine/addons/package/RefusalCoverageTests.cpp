@@ -29,6 +29,7 @@ using Faults = std::vector<std::string>;
 constexpr std::string_view kFileAdapterTests = "engine/addons/PackageFileAdapterTests.cpp";
 constexpr std::string_view kFacadeTests = "engine/addons/package/PackageIntakeFacadeTests.cpp";
 constexpr std::string_view kStoreRootTests = "engine/addons/store/StoreRootRuleChainTests.cpp";
+constexpr std::string_view kIndexPublishTests = "engine/addons/store/IndexPublishCommandTests.cpp";
 constexpr std::string_view kEntryWordTests = "engine/addons/store/StoreEntryWordAdapterTests.cpp";
 constexpr std::string_view kVerbTests = "game/addons/AddonVerbFacadeTests.cpp";
 constexpr std::string_view kRunTests = "game/addons/AddonRunCommandTests.cpp";
@@ -98,6 +99,9 @@ std::vector<NamedTest> namedTests() {
         {{StorePathTooLong},
          "engine/addons/store/StorePathRuleChainTests.cpp",
          "a root is as long as the longest path below it allows and no longer"},
+        {{StoreFull},
+         kIndexPublishTests,
+         "a list longer than the most bytes is not written, and one of that length is"},
         {{StoreLink},
          kStoreRootTests,
          "a link in the place of the store or of one of its three folders is refused"},
@@ -110,6 +114,9 @@ std::vector<NamedTest> namedTests() {
         {{StoreUnknownPackage},
          kEntryWordTests,
          "a word that names no live entry is an unknown package"},
+        {{StoreUnpublishable},
+         kIndexPublishTests,
+         "a list that would not be read back as it is meant is not written"},
         {{StoreUnwritable},
          kStoreRootTests,
          "a root that is no folder or cannot be looked at cannot be written"},
@@ -151,7 +158,6 @@ std::vector<RefusalAnswer> waitingAnswers() {
         {PackageNotRegular},
         {PackageUnreadable},
         {StoreDamaged},
-        {StoreFull},
         {StoreIncomplete},
         {StoreIndexNotLocal},
         {StoreIndexUnreadable},
@@ -166,7 +172,6 @@ std::vector<RefusalAnswer> waitingAnswers() {
         {StoreSourceInside},
         {StoreTargetExists},
         {StoreTargetInside},
-        {StoreUnpublishable},
     };
     // clang-format on
 }

@@ -1,7 +1,11 @@
 add_library(engine_addon_store STATIC
+    DurablePublishCommand.h
+    DurablePublishCommand.cpp
     EnableConflictStrategy.h
     FolderRuleChain.h
     FolderRuleChain.cpp
+    IndexPublishCommand.h
+    IndexPublishCommand.cpp
     IndexShapeVisitor.h
     IndexShapeVisitor.cpp
     MountPlanBuilder.h
