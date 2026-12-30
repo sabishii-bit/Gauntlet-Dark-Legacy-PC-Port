@@ -25,9 +25,13 @@ add_library(game_addon_verbs STATIC
     GameIntakeFacade.cpp
     GameVersionAdapter.h
     GameVersionAdapter.cpp
+    RoomPresetClashStrategy.h
+    RoomPresetClashStrategy.cpp
     RunnableAddon.h
     SourceOverwriteRuleChain.h
     SourceOverwriteRuleChain.cpp
+    StoredLabelsBuilder.h
+    StoredLabelsBuilder.cpp
     VerbReportBuilder.h
     VerbReportBuilder.cpp)
 add_library(gdl::game_addon_verbs ALIAS game_addon_verbs)

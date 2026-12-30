@@ -77,7 +77,9 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/FolderRecipeFactoryTests.cpp
     game/addons/GameIntakeFacadeTests.cpp
     game/addons/GameVersionAdapterTests.cpp
+    game/addons/RoomPresetClashStrategyTests.cpp
     game/addons/SourceOverwriteRuleChainTests.cpp
+    game/addons/StoredLabelsBuilderTests.cpp
     game/addons/VerbCodeListTests.cpp
     game/addons/VerbReportBuilderTests.cpp
     game/addons/VerbReportGoldenTests.cpp)

@@ -62,6 +62,9 @@ std::vector<NamedTest> namedTests() {
         {{ClassSharedPart},
          "engine/addons/package/PackageClassRuleChainTests.cpp",
          "a local package with a part for shared entries is refused at the first such part"},
+        {{DefinitionClash},
+         "game/addons/RoomPresetClashStrategyTests.cpp",
+         "one field that two presets set differently is a clash that names it and both packages"},
         {{IntakeBounds}, kFacadeTests, kFaultOfACheck},
         {{IntakeMemory}, kFacadeTests, kFaultOfACheck},
         {{IntakeInternal}, kFacadeTests, kFaultOfACheck},
@@ -131,7 +134,6 @@ std::vector<NamedTest> namedTests() {
 std::vector<RefusalAnswer> waitingAnswers() {
     using enum AddonCode;
     return {
-        {DefinitionClash},
         {PackageAdopted},
         {PackageCorrupt},
         {PackageMissing},

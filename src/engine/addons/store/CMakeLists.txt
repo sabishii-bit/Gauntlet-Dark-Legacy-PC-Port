@@ -1,4 +1,5 @@
 add_library(engine_addon_store STATIC
+    EnableConflictStrategy.h
     IndexShapeVisitor.h
     IndexShapeVisitor.cpp
     PackageJudge.h
