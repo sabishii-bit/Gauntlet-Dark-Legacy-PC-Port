@@ -1,4 +1,5 @@
 #include <filesystem>
+#include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
@@ -273,6 +274,44 @@ TEST_CASE("a folder that cannot be read is never told as outside", "[platform][f
 }
 
 #ifdef _WIN32
+constexpr usize kLongestPath = 259;
+
+TEST_CASE("nothing can be told about a path that a link makes too long for the system",
+          "[platform][folder-ancestry]") {
+    test::HostileFolderBuilder scratch("ancestry-too-deep");
+    const std::string longName(120, 'n');
+    scratch.folder(longName).folder("elsewhere");
+    REQUIRE(scratch.linkedFolder("way", scratch.path() / longName));
+    scratch.file("way/" + longName + "/addons/index.json", "{}");
+    const std::filesystem::path addons = scratch.path() / "way" / longName / "addons";
+    CHECK(addons.native().size() <= kLongestPath);
+    CHECK(std::filesystem::canonical(addons).native().size() > kLongestPath);
+
+    for (const std::string_view name : {"", "index.json", "new.bin", "new/new.bin"}) {
+        CAPTURE(name);
+        CHECK(told(addons, addons / name) == FolderAncestry::CannotTell);
+        CHECK(told(scratch.path() / "elsewhere", addons / name) == FolderAncestry::CannotTell);
+    }
+    CHECK(told(addons, scratch.path() / "elsewhere") == FolderAncestry::Outside);
+
+    std::error_code refused;
+    std::filesystem::remove_all(scratch.path() / "way" / longName, refused);
+    CHECK_FALSE(refused);
+}
+
+TEST_CASE("the longest path that the system takes is told, and one letter more is not",
+          "[platform][folder-ancestry]") {
+    test::HostileFolderBuilder scratch("ancestry-longest");
+    scratch.folder("addons");
+    const std::filesystem::path addons = std::filesystem::canonical(scratch.path() / "addons");
+    const std::string longest(kLongestPath - (addons / "").native().size(), 'n');
+
+    CHECK(told(addons, addons / longest) == FolderAncestry::Inside);
+    writeTextFile(addons / longest, "x");
+    CHECK(told(addons, addons / longest) == FolderAncestry::Inside);
+    CHECK(told(addons, addons / (longest + "n")) == FolderAncestry::CannotTell);
+}
+
 TEST_CASE("a path on a network share is told up to the share", "[platform][folder-ancestry]") {
     test::HostileFolderBuilder scratch("ancestry-share");
     scratch.file("addons/a.bin").folder("elsewhere");
