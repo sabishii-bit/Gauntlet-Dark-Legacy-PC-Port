@@ -1,16 +1,17 @@
+#include <atomic>
+#include <barrier>
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <utility>
 
 #ifdef _WIN32
 #include <windows.h> // IWYU pragma: keep
 #else
-#include <atomic>
 #include <cerrno>
 #include <fstream>
-#include <thread>
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -418,6 +419,36 @@ TEST_CASE("the probe tells a free lock from one that another process holds, and 
     other.release();
     CHECK(FileLockAdapter::probe(file) == kFree);
     CHECK(tried(file) == FileLockOutcome::Taken);
+}
+
+TEST_CASE("a probe beside the first try never calls the new lock file one that cannot be written",
+          "[platform][file-lock]") {
+    constexpr int kNewFiles = 200;
+    const test::HostileFolderBuilder scratch("lock-probe-overtaken");
+    const auto fileOf = [&](int number) { return scratch.path() / std::to_string(number); };
+    std::barrier together(2);
+    std::atomic<int> triedFiles{0};
+    std::thread trying([&] {
+        for (int number = 0; number < kNewFiles; ++number) {
+            together.arrive_and_wait();
+            static_cast<void>(tried(fileOf(number)));
+            ++triedFiles;
+        }
+    });
+    int wrongAnswers = 0;
+    int freeFiles = 0;
+    for (int number = 0; number < kNewFiles; ++number) {
+        const auto file = fileOf(number);
+        together.arrive_and_wait();
+        while (triedFiles == number) {
+            const FileLockProbe seen = FileLockAdapter::probe(file);
+            wrongAnswers += seen.present && !seen.writable ? 1 : 0;
+        }
+        freeFiles += FileLockAdapter::probe(file) == kFree ? 1 : 0;
+    }
+    trying.join();
+    CHECK(wrongAnswers == 0);
+    CHECK(freeFiles == kNewFiles);
 }
 
 TEST_CASE("two readers that probe at once do not take each other for a holder",

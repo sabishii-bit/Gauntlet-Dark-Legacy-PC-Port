@@ -289,7 +289,7 @@ FileLockProbe FileLockAdapter::probe(const std::filesystem::path& path) {
     }
     const SystemRefusal refusal = lastRefusal();
     const FilePresence presence = FilePresenceAdapter::look(path).presence;
-    if (isMissing(presence)) {
+    if (refusal.meaning() == RefusalMeaning::Gone || isMissing(presence)) {
         return {};
     }
     if (outcomeOfOpening(presence, refusal) == FileLockOutcome::Held) {
