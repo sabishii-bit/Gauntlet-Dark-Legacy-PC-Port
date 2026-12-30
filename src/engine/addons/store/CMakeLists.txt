@@ -34,12 +34,16 @@ add_library(engine_addon_store STATIC
     PackagePartImageAdapter.cpp
     PackagePartProxy.h
     PackagePartProxy.cpp
+    PackageRemovalCommand.h
+    PackageRemovalCommand.cpp
     PackageSwitchCommand.h
     PackageSwitchCommand.cpp
     PlatformStoreFileSystemAdapter.h
     PlatformStoreFileSystemAdapter.cpp
     RefusalRetryStrategy.h
     RefusalRetryStrategy.cpp
+    RemovedFileCommand.h
+    RemovedFileCommand.cpp
     RunOutcomeBuilder.h
     RunOutcomeBuilder.cpp
     SettingInheritanceBuilder.h

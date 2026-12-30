@@ -135,6 +135,9 @@ std::vector<NamedTest> namedTests() {
         {{StoreFull},
          kIndexPublishTests,
          "a list longer than the most bytes is not written, and one of that length is"},
+        {{StoreLeftover},
+         "engine/addons/store/PackageRemovalCommandTests.cpp",
+         "an add-on whose file stays for now is removed, and the next opening deletes the file"},
         {{StoreLink},
          kStoreRootTests,
          "a link in the place of the store or of one of its three folders is refused"},
@@ -206,7 +209,6 @@ std::vector<RefusalAnswer> waitingAnswers() {
     using enum AddonCode;
     // clang-format off
     return {
-        {StoreLeftover},
         {StoreNowTrusted},
         {StorePublishDeferred},
     };

@@ -5,7 +5,6 @@
 #include <memory>
 #include <optional>
 #include <stop_token>
-#include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -18,6 +17,7 @@
 #include "engine/addons/store/IndexLoadChain.h"
 #include "engine/addons/store/OpenStore.h"
 #include "engine/addons/store/RefusalRetryStrategy.h"
+#include "engine/addons/store/RemovedFileCommand.h"
 #include "engine/addons/store/StoreFileSystem.h"
 #include "engine/addons/store/StoreFolderFacade.h"
 #include "engine/addons/store/StoreFolderIterator.h"
@@ -46,16 +46,6 @@ void tellLeftover(std::string_view name, const std::optional<SystemRefusal>& ref
     log::warn("The file {} is not needed any more and could not be deleted yet ({}, {}).", name,
               AddonCodeFlyweight::row(AddonCode::StoreLeftover).spelling,
               refusal.value_or(SystemRefusal{}).number);
-}
-
-StoredPackageName nameOf(const StoreEntry& entry) {
-    return StoredNameAdapter::packageName(entry.addon, entry.id);
-}
-
-bool hasLiveEntryOf(const StoreIndexMemento& index, const StoredPackageName& name) {
-    return std::ranges::any_of(index.entries, [&](const StoreEntry& entry) {
-        return !entry.removing && nameOf(entry) == name;
-    });
 }
 
 class LeftoverSweep {
@@ -89,11 +79,10 @@ public:
             return index;
         }
         const StoreFolderListing folders = StoreFolderIterator::list(m_folder);
+        const RemovedFileCommand deletion(m_folder, m_retries, m_lock);
         std::vector<StoreEntry> staying;
         for (const StoreEntry& entry : index.entries) {
-            const bool isDone =
-                entry.removing && (hasLiveEntryOf(index, nameOf(entry)) || isGone(entry, folders));
-            if (!isDone) {
+            if (!deletion.execute(entry, index, folders)) {
                 staying.push_back(entry);
             }
         }
@@ -107,53 +96,6 @@ private:
         if (removed.outcome == FileChangeOutcome::Refused) {
             tellLeftover(StoredNameAdapter::textOf(name), removed.refusal);
         }
-    }
-
-    bool isGone(const StoreEntry& removed, const StoreFolderListing& folders) const {
-        const PackageFolderListing& own =
-            removed.state == StoredState::Installed ? folders.packages : folders.received;
-        const StoredPackageName name = nameOf(removed);
-        const bool isGoneFromPackages =
-            isGoneFrom({.folder = PackageFolder::Packages, .name = name}, folders.packages);
-        const bool isGoneFromReceived =
-            isGoneFrom({.folder = PackageFolder::Received, .name = name}, folders.received);
-        return isGoneFromPackages && isGoneFromReceived && !own.isLost();
-    }
-
-    bool isGoneFrom(const PackagePlace& place, const PackageFolderListing& listing) const {
-        if (!listing.isComplete()) {
-            return listing.isLost();
-        }
-        const std::string text = StoredNameAdapter::textOf(place.name);
-        const StoredFile* const listed = listing.packageNamed(text);
-        if (listed == nullptr) {
-            return true;
-        }
-        switch (listed->look.presence) {
-        case FilePresence::File:
-        case FilePresence::NotLocal: return isDeleted(place, text);
-        case FilePresence::Unreadable: tellLeftover(text, listed->look.refusal); return false;
-        default: return true;
-        }
-    }
-
-    bool isDeleted(const PackagePlace& place, std::string_view text) const {
-        if (!m_lock.isStillAtItsName()) {
-            return false;
-        }
-        const FileChange removed = m_retries.run([&] { return m_folder.remove(place); });
-        if (removed.outcome == FileChangeOutcome::Refused) {
-            tellLeftover(text, removed.refusal);
-            return false;
-        }
-        const FileChange flushed =
-            m_folder.flushFolder(place.folder == PackageFolder::Packages ? StoreFolder::Packages
-                                                                         : StoreFolder::Received);
-        if (!flushed.isDone()) {
-            log::warn("The folder of the deleted file {} could not be flushed to the device ({}).",
-                      text, flushed.refusal.value_or(SystemRefusal{}).number);
-        }
-        return true;
     }
 
     const StoreFolderFacade& m_folder;

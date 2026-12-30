@@ -60,6 +60,8 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/PackageMountBuilderTests.cpp
     engine/addons/store/PackagePartImageAdapterTests.cpp
     engine/addons/store/PackagePartProxyTests.cpp
+    engine/addons/store/PackageRemovalCommandTests.cpp
+    engine/addons/store/PackageRemovalStepTests.cpp
     engine/addons/store/PackageSwitchCommandTests.cpp
     engine/addons/store/PackageSwitchStepTests.cpp
     engine/addons/store/PlannedCallsBuilderTests.cpp
@@ -67,6 +69,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/RecordingFileSystemProxyTests.cpp
     engine/addons/store/RecoveredStoreFixtureTests.cpp
     engine/addons/store/RefusalRetryStrategyTests.cpp
+    engine/addons/store/RemovedFileCommandTests.cpp
     engine/addons/store/RunOutcomeBuilderTests.cpp
     engine/addons/store/SettingInheritanceBuilderTests.cpp
     engine/addons/store/StagedArrivalAdapterTests.cpp
