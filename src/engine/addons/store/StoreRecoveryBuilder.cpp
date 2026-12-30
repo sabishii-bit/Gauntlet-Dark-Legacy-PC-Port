@@ -341,8 +341,10 @@ StoreRecovery StoreRecoveryBuilder::rebuild(const IndexLoading& loaded,
     if (stop.stop_requested()) {
         return incompleteRebuild();
     }
-    if (loaded.standing == IndexStanding::Damaged) {
+    if (loaded.text.size() > StoreLimits::kMostIndexBytes) {
         setDamagedIndexAside();
+    } else if (loaded.standing == IndexStanding::Damaged) {
+        copyDamagedIndex(loaded.text);
     }
     recovery.refusal = m_publish.execute(std::move(reconciled.index), recovery.index);
     if (recovery.refusal) {

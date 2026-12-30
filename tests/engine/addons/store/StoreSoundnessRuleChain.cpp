@@ -17,6 +17,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/addons/store/FolderSnapshotBuilder.h"
+#include "engine/addons/store/StoreLimits.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/platform/FilePresenceAdapter.h"
@@ -228,7 +229,7 @@ std::optional<std::string> digestOf(const StorePicture& picture, std::string_vie
 }
 
 bool isSetAside(const StorePicture& before, const StorePicture& now) {
-    return before.index && !before.list && !now.index &&
+    return before.index && before.index->size() > StoreLimits::kMostIndexBytes && !now.index &&
            digestOf(before, "index.json") == digestOf(now, "index.json.damaged");
 }
 

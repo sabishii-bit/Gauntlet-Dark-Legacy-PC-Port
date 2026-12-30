@@ -13,6 +13,7 @@
 
 #include "engine/addons/packing/HostileFolderBuilder.h"
 #include "engine/addons/store/StoreFolderBuilder.h"
+#include "engine/addons/store/StoreLimits.h"
 #include "engine/addons/store/StoreSoundnessRuleChain.h"
 #include "engine/addons/store/StoredNameAdapter.h"
 #include "engine/core/Types.h"
@@ -123,17 +124,22 @@ TEST_CASE("after a stop the index is the old one or a published one", "[addons][
     CHECK(StoreSoundnessRuleChain::afterStop(none, {}, none).empty());
 }
 
-TEST_CASE("a damaged index may be set aside whole, and no other one may go", "[addons][store]") {
+TEST_CASE("an index that is too long may be set aside whole, and no other one may go",
+          "[addons][store]") {
     struct SetAside {
         std::string former;
         std::string aside;
         Questions expected;
     };
+    const std::string tooLong(StoreLimits::kMostIndexBytes + 1, ' ');
     const std::string whole = StoreFolderBuilder::indexText({});
     const auto [former, aside, expected] = GENERATE_COPY(
-        SetAside{.former = "half a li", .aside = "half a li", .expected = {}},
+        SetAside{.former = tooLong, .aside = tooLong, .expected = {}},
+        SetAside{.former = tooLong,
+                 .aside = tooLong.substr(1),
+                 .expected = {StoreQuestion::IndexIsOldOrNew}},
         SetAside{.former = "half a li",
-                 .aside = "half a l",
+                 .aside = "half a li",
                  .expected = {StoreQuestion::IndexIsOldOrNew}},
         SetAside{.former = whole, .aside = whole, .expected = {StoreQuestion::IndexIsOldOrNew}});
     const StorePicture before =

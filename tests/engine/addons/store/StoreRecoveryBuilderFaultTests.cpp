@@ -107,11 +107,11 @@ public:
             .endsWith("store.unwritable", {kListRoot})
             .writes("index.json");
     }
-    PlannedCalls& firstPublishes() {
+    PlannedCalls& keepsTheDamagedList() {
         return endsWith("store.lock-moved", {kCompareLock})
-            .endsWith("store.unwritable",
-                      {kListRoot, {.kind = StoreCallKind::Look, .names = "index.json"}})
-            .writes("index.json");
+            .goesOnAfter({kListRoot, {.kind = StoreCallKind::Look, .names = "index.json.damaged"}})
+            .goesOnAfter(writingOf("index.json.damaged"))
+            .goesOnAfter({{.kind = StoreCallKind::FlushFolder, .names = "."}});
     }
     PlannedCalls& moves(std::string_view name, const std::vector<PlannedCall>& madeFirst) {
         goesOnAfter({kCompareLock, {.kind = StoreCallKind::Look, .names = "received"}});
@@ -180,6 +180,19 @@ PlannedCalls callsOfTheLock() {
         {{.kind = StoreCallKind::TakeLock, .names = "lock", .tries = StoreLimits::kLockTries}});
 }
 
+PlannedCalls callsBeforeARebuild() {
+    return callsOfTheLock()
+        .endsWith("store.index-unreadable", readingsOfTheIndex(6))
+        .endsWith("store.incomplete",
+                  {PlannedCalls::kListPackages,
+                   PlannedCalls::kListReceived,
+                   PlannedCalls::kListRoot,
+                   {.kind = StoreCallKind::Open, .names = "index.json.previous"},
+                   {.kind = StoreCallKind::Read,
+                    .names = "index.json.previous",
+                    .tries = kTriesToTheEnd}});
+}
+
 PlannedCall listingOfTheProof() {
     PlannedCall listing = PlannedCalls::kListPackages;
     listing.tries = listingsOfAProof();
@@ -208,6 +221,13 @@ void layADamagedStore(StoreFolderBuilder& store) {
         .withoutFolder("received");
 }
 
+void layADamagedStoreWithALostFolder(StoreFolderBuilder& store) {
+    store.file(kIndex, kHalfAList)
+        .file("notes.txt", "mine")
+        .earlierEntry(entryOf(walk(), settle))
+        .withoutFolder("packages");
+}
+
 void layABrokenEntry(StoreFolderBuilder& store) {
     store.entry(entryOf(maze(), breakIt))
         .switchedOn(walk())
@@ -222,6 +242,11 @@ StoreLayout layOf(StoreContents contents) {
         contents(builder);
         builder.build();
     };
+}
+
+std::string aListThatIsTooLong() {
+    std::string blanks(StoreLimits::kMostIndexBytes + 9, ' ');
+    return blanks;
 }
 
 Names listAfterAnOpening(StoreContents contents) {
@@ -347,20 +372,21 @@ TEST_CASE("a rebuilt list that cannot be written is told, and the next time fini
         .package("packages", walk())
         .package("packages", lamp())
         .earlierEntry(entryOf(walk(), switchOn));
-    store.disk().refuse({.kind = StoreCallKind::Create}, kFull);
+    store.disk().refuse({.kind = StoreCallKind::Create, .nth = 2}, kFull);
     const StoreRecovery recovery = store.recover();
     REQUIRE(recovery.refusal.has_value());
     CHECK(recovery.refusal->code == AddonCode::StoreUnwritable);
     CHECK_FALSE(recovery.note.has_value());
     CHECK(recovery.index == StoreIndexMemento{});
     CHECK(store.has(in("packages", lamp())));
+    CHECK(store.text(kIndex) == kHalfAList);
     CHECK(store.text(kDamaged) == kHalfAList);
     CHECK(store.recover().note == noteOf(AddonCode::StoreRebuilt, {1, 1, 0}));
     CHECK(store.words() == Names{"walk.0 installed on", "lamp.0 received adopted"});
 }
 
 TEST_CASE("a damaged list that is too long is set aside whole", "[addons][store]") {
-    const std::string tooLong(StoreLimits::kMostIndexBytes + 9, ' ');
+    const std::string tooLong = aListThatIsTooLong();
     RecoveredStoreFixture store;
     store.builder().file(kIndex, tooLong);
     CHECK(store.recover().note == noteOf(AddonCode::StoreRebuilt, {0, 0, 0}));
@@ -369,11 +395,13 @@ TEST_CASE("a damaged list that is too long is set aside whole", "[addons][store]
 }
 
 TEST_CASE("a damaged list that cannot be set aside stops nothing", "[addons][store]") {
-    const bool isRebuild = GENERATE(false, true);
+    const std::string damaged =
+        GENERATE(std::string(), std::string(kHalfAList), aListThatIsTooLong());
+    const bool isRebuild = !damaged.empty();
     RecoveredStoreFixture store;
     store.builder().switchedOn(lamp());
     if (isRebuild) {
-        store.builder().file(kIndex, kHalfAList).earlierEntry(entryOf(lamp(), switchOn));
+        store.builder().file(kIndex, damaged).earlierEntry(entryOf(lamp(), switchOn));
     } else {
         store.builder().entry(entryOf(walk(), breakIt));
     }
@@ -462,22 +490,12 @@ TEST_CASE("the log names each file that is taken in or left alone", "[addons][st
 TEST_CASE("a rebuild that is stopped or refused at any step is finished by the next opening",
           "[addons][store]") {
     const std::string cavesFile = in("packages", cave());
-    PlannedCalls calls = callsOfTheLock();
-    calls.endsWith("store.index-unreadable", readingsOfTheIndex(6))
-        .endsWith("store.incomplete",
-                  {PlannedCalls::kListPackages,
-                   PlannedCalls::kListReceived,
-                   PlannedCalls::kListRoot,
-                   {.kind = StoreCallKind::Open, .names = "index.json.previous"},
-                   {.kind = StoreCallKind::Read, .names = "index.json.previous"}})
-        .endsWith("store.incomplete", PlannedCalls::hashOf(cavesFile))
+    PlannedCalls calls = callsBeforeARebuild();
+    calls.endsWith("store.incomplete", PlannedCalls::hashOf(cavesFile))
         .endsWith("store.incomplete", {listingOfTheProof()})
         .endsWith("store.incomplete", PlannedCalls::hashOf(cavesFile))
-        .endsWith("store.lock-moved", {PlannedCalls::kCompareLock})
-        .goesOnAfter({PlannedCalls::kListRoot,
-                      {.kind = StoreCallKind::Look, .names = "index.json.damaged"},
-                      {.kind = StoreCallKind::Replace, .names = "index.json > index.json.damaged"}})
-        .firstPublishes()
+        .keepsTheDamagedList()
+        .publishes()
         .moves(cave().fileName(), {{.kind = StoreCallKind::MakeFolder, .names = "received"},
                                    {.kind = StoreCallKind::FlushFolder, .names = "."}});
     const test::StepReport report =
@@ -486,6 +504,18 @@ TEST_CASE("a rebuild that is stopped or refused at any step is finished by the n
     CHECK(report.runs > 3 * calls.all().size());
     CHECK(listAfterAnOpening(layADamagedStore) ==
           Names{"walk.0 installed on", "cave.0 received adopted"});
+}
+
+TEST_CASE("a rebuild for a lost folder keeps its entries when it is stopped or refused at any step",
+          "[addons][store]") {
+    PlannedCalls calls = callsBeforeARebuild();
+    calls.keepsTheDamagedList().publishes();
+    const test::StepReport report = test::StoreStepIterator::iterate(
+        openingPlan(layOf(layADamagedStoreWithALostFolder), calls));
+    CHECK(report.complaints == kNoComplaints);
+    CHECK(report.runs > 3 * calls.all().size());
+    CHECK(listAfterAnOpening(layADamagedStoreWithALostFolder) ==
+          Names{"walk.0 installed on package.missing"});
 }
 
 TEST_CASE("a repair that is stopped or refused at any step is finished by the next opening",
@@ -497,11 +527,7 @@ TEST_CASE("a repair that is stopped or refused at any step is finished by the ne
         .goesOnAfter(
             {PlannedCalls::kListPackages, PlannedCalls::kListReceived, PlannedCalls::kListRoot})
         .goesOnAfter(PlannedCalls::hashOf(walksFile))
-        .endsWith("store.lock-moved", {PlannedCalls::kCompareLock})
-        .goesOnAfter(
-            {PlannedCalls::kListRoot, {.kind = StoreCallKind::Look, .names = "index.json.damaged"}})
-        .goesOnAfter(PlannedCalls::writingOf("index.json.damaged"))
-        .goesOnAfter({{.kind = StoreCallKind::FlushFolder, .names = "."}})
+        .keepsTheDamagedList()
         .publishes()
         .goesOnAfter({PlannedCalls::kListPackages, PlannedCalls::kListReceived})
         .endsWith("store.lock-moved", {PlannedCalls::kCompareLock})
