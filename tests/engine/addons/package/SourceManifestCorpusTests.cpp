@@ -685,4 +685,10 @@ TEST_CASE("the check of a kind judges an author's entry only where the entry is 
           Lines{"kind.field@" + std::to_string(text.find("},{")) +
                     " 'room-preset' 'a' - none-present",
                 at(text, "kind.field", R"("brutal")", "'room-preset' 'b' 'difficulty' word")});
+    const std::string twice = presets(R"({"auto-aim":true,"kind":"room-preset","name":"a"},)"
+                                      R"({"name":"b","auto-aim":false,"kind":"room-preset"},)"
+                                      R"({"kind":"room-preset","name":"c","auto-aim":true})");
+    CHECK(toldOf(twice, test::GameTablesFactory::create()) ==
+          Lines{"kind.field@" + std::to_string(twice.find(R"(},{"kind")")) +
+                " 'room-preset' 'b' 'auto-aim' second-set"});
 }

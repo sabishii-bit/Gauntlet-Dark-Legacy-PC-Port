@@ -185,6 +185,7 @@ enum class AddonWord : u8 {
     Word,
     LevelKey,
     Source,
+    SecondSet,
     Refused,
     Missing,
     Range,

@@ -301,6 +301,12 @@ std::vector<RefusalVector> specimenVectors() {
     return vectors;
 }
 
+Change withSecondPreset(std::string_view fields) {
+    return Change{.sound = R"("auto-aim":true})",
+                  .hostile = R"("auto-aim":true},{"kind":"room-preset","name":"others",)" +
+                             std::string(fields) + "}"};
+}
+
 std::vector<RefusalVector> gameVectors() {
     using enum AddonCode;
     const auto preset = [](std::string_view name, const Change& change, AddonCode code,
@@ -316,6 +322,8 @@ std::vector<RefusalVector> gameVectors() {
         preset("preset-empty", {R"(,"auto-aim":true)", ""}, KindField, AddonWord::NonePresent),
         preset("preset-word", {R"("auto-aim":true)", R"("difficulty":"brutal")"}, KindField,
                AddonWord::Word),
+        preset("preset-second-set", withSecondPreset(R"("auto-aim":false)"), KindField,
+               AddonWord::SecondSet),
     };
 }
 
@@ -620,7 +628,7 @@ TEST_CASE("each hostile entry of a kind of the game is refused with its code",
             return BuiltManifestFacade::refusalOf(bytes, tables);
         });
     const std::vector<RefusalVector> vectors = gameVectors();
-    CHECK(vectors.size() == 3);
+    CHECK(vectors.size() == 4);
     for (const RefusalVector& vector : vectors) {
         CAPTURE(vector.name);
         CHECK(visitor.visit(vector) == none());
@@ -647,6 +655,23 @@ TEST_CASE("a fault of a kind of the game is told as the golden reports show it",
                          .place = 149,
                          .values = {text("room-preset"), text("rules"), RefusalValue{},
                                     RefusalValue::ofWord(AddonWord::NonePresent)}});
+}
+
+TEST_CASE("a second value for a setting is told at the later room preset, and only a second value",
+          "[addons][package][corpus]") {
+    const test::ManifestTables tables = test::GameTablesFactory::create();
+    const auto text = [](std::string_view characters) { return RefusalValue::ofText(characters); };
+    const auto answerTo = [&tables](std::string_view fields) {
+        return BuiltManifestFacade::refusalOf(
+            packageWith(manifestWith(withSecondPreset(fields), kLanternRoom), {}), tables);
+    };
+    CHECK(answerTo(R"("auto-aim":false)") ==
+          PackageRefusal{.code = AddonCode::KindField,
+                         .place = 221,
+                         .values = {text("room-preset"), text("others"), text("auto-aim"),
+                                    RefusalValue::ofWord(AddonWord::SecondSet)}});
+    CHECK(answerTo(R"("auto-aim":true)") == std::nullopt);
+    CHECK(answerTo(R"("difficulty":"hard")") == std::nullopt);
 }
 
 TEST_CASE("a reference into an expansion is refused undeclared, and declared at this level too",

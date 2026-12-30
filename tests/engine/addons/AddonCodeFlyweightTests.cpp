@@ -94,7 +94,7 @@ std::vector<ExpectedCode> expectedCodes() {
         {KindUnavailable, "kind.unavailable error intake kind:text"},
         {KindLevel, "kind.level error intake kind:text needs:count declared:count"},
         {KindField, "kind.field error intake kind:text name:text? key:text? "
-                    "reason:text=none-present|word|level-key|source"},
+                    "reason:text=none-present|word|level-key|source|second-set"},
         {PaletteKind, "palette.kind error intake name:text?"},
         {PaletteRef, "palette.ref error intake name:text? at:count"},
         {PaletteLender, "palette.lender error intake name:text? reason:text=refused|missing"},
@@ -222,6 +222,7 @@ std::vector<ExpectedWord> expectedWords() {
         {Word, "word"},
         {LevelKey, "level-key"},
         {Source, "source"},
+        {SecondSet, "second-set"},
         {Refused, "refused"},
         {Missing, "missing"},
         {Range, "range"},

@@ -283,7 +283,7 @@ TEST_CASE("the corpus holds its number of vectors in each group, each under its 
                                                  {"identity", 5},
                                                  {"index", 11},
                                                  {"json", 27},
-                                                 {"manifest", 57},
+                                                 {"manifest", 58},
                                                  {"name", 17}});
     std::ranges::sort(names);
     CHECK(std::ranges::adjacent_find(names) == names.end());

@@ -57,6 +57,7 @@ constexpr std::array kWords{
     AddonWordRow{AddonWord::Word, "word"},
     AddonWordRow{AddonWord::LevelKey, "level-key"},
     AddonWordRow{AddonWord::Source, "source"},
+    AddonWordRow{AddonWord::SecondSet, "second-set"},
     AddonWordRow{AddonWord::Refused, "refused"},
     AddonWordRow{AddonWord::Missing, "missing"},
     AddonWordRow{AddonWord::Range, "range"},
@@ -109,7 +110,7 @@ constexpr std::array kManifestIdReasons{AddonWord::Length, AddonWord::Alphabet, 
 constexpr std::array kManifestTextReasons{AddonWord::Empty, AddonWord::Length,
                                           AddonWord::EdgeSpace};
 constexpr std::array kKindFieldReasons{AddonWord::NonePresent, AddonWord::Word, AddonWord::LevelKey,
-                                       AddonWord::Source};
+                                       AddonWord::Source, AddonWord::SecondSet};
 constexpr std::array kPaletteLenderReasons{AddonWord::Refused, AddonWord::Missing};
 constexpr std::array kSettingBoundsReasons{AddonWord::Range, AddonWord::Order, AddonWord::Default};
 constexpr std::array kSettingChoicesReasons{AddonWord::Count, AddonWord::Repeat,

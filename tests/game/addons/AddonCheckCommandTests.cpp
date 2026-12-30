@@ -115,7 +115,7 @@ std::filesystem::path presetBeforeStageList() {
                   R"({"format":1,"id":"both-kinds","version":[1,0,0],"api":1,"draft":1,)"
                   R"("title":"Both Kinds","uses":[],"provides":[)"
                   R"({"kind":"room-preset","name":"rules","auto-aim":true},)"
-                  R"({"kind":"room-preset","name":"other-rules","auto-aim":false},)"
+                  R"({"kind":"room-preset","name":"other-rules","auto-melee":false},)"
                   R"({"kind":"stage-list","name":"walkers","list":"shared/a.json"}],)"
                   R"("palette":[{"name":"w","kind":"enemy","ref":"base:enemies#GRU"}]})")
             .part("shared/a.json",

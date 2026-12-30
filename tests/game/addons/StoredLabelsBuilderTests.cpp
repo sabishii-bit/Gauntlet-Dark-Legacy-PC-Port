@@ -51,11 +51,10 @@ constexpr std::string_view kEveryFact =
     R"("friendly-fire":"stun","auto-melee":true,"auto-activate":false,"expanded-shop":true,)"
     R"("auto-aim":false}],)"
     R"("palette":[{"name":"walker","kind":"enemy","ref":"base:enemies#GRU"}]})";
-constexpr std::string_view kTwoPresetsThatDiffer =
+constexpr std::string_view kTwoPresetsThatAgree =
     R"({"format":1,"id":"abc","version":[1,0,0],"api":1,"draft":1,"title":"A","uses":[],)"
     R"("provides":[{"kind":"room-preset","name":"one","friendly-fire":"hurt","auto-aim":true},)"
-    R"({"kind":"room-preset","name":"two","difficulty":"easy","friendly-fire":"stun",)"
-    R"("auto-aim":false}]})";
+    R"({"kind":"room-preset","name":"two","difficulty":"easy","auto-aim":true}]})";
 
 std::vector<u8> packageOf(std::string_view manifest) {
     return HostilePackageBuilder().part(SampleTextFlyweight::kManifestName, manifest).build().bytes;
@@ -155,9 +154,18 @@ TEST_CASE("a package without a room preset has none in its labels", "[game][addo
     CHECK(labels.preset.empty());
 }
 
-TEST_CASE("a package whose own two presets differ is accepted and the first value counts",
+TEST_CASE("a package whose own two presets differ is refused at every depth and has no labels",
           "[game][addons][store]") {
-    const StoredLabels labels = labelsOf(packageOf(kTwoPresetsThatDiffer));
+    const std::vector<u8> package = packageOf(SampleTextFlyweight::changed(
+        kTwoPresetsThatAgree, R"("auto-aim":true}])", R"("auto-aim":false}])"));
+    for (const IntakeDepth depth : kEveryDepth) {
+        CHECK(refusalOf(judged(package, depth)) == AddonCode::KindField);
+    }
+}
+
+TEST_CASE("the labels hold every setting that one of a package's room presets fixes",
+          "[game][addons][store]") {
+    const StoredLabels labels = labelsOf(packageOf(kTwoPresetsThatAgree));
     CHECK(labels.kinds == std::vector<std::string>{"room-preset"});
     CHECK(labels.preset == std::vector<StoredPresetField>{{"difficulty", "easy"},
                                                           {"friendly-fire", "hurt"},

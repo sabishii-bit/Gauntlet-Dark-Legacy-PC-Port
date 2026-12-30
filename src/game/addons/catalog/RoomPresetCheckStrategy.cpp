@@ -32,6 +32,23 @@ constexpr std::array kFields{
 
 static_assert(kFields.size() <= kMostEntryValues);
 
+std::optional<usize> fieldSetToASecondValue(const ProvidedEntry& entry,
+                                            const PackageManifest& manifest) {
+    const std::span earlier = std::span(manifest.provided).first(manifest.providedCount);
+    for (usize field = 0; field < kFields.size(); ++field) {
+        const EntryValue& value = entry.values.at(field);
+        const auto setsAnotherValue = [&value, field](const ProvidedEntry& other) {
+            const EntryValue& earlierValue = other.values.at(field);
+            return other.kind == RoomPresetCheckStrategy::kKindNumber && earlierValue.given &&
+                   earlierValue.number != value.number;
+        };
+        if (value.given && std::ranges::any_of(earlier, setsAnotherValue)) {
+            return field;
+        }
+    }
+    return std::nullopt;
+}
+
 } // namespace
 
 std::span<const KindField> RoomPresetCheckStrategy::fields() noexcept {
@@ -39,12 +56,18 @@ std::span<const KindField> RoomPresetCheckStrategy::fields() noexcept {
 }
 
 std::optional<KindEntryFault>
-RoomPresetCheckStrategy::checkEntry(const ProvidedEntry& entry, const PackageManifest& /*manifest*/,
+RoomPresetCheckStrategy::checkEntry(const ProvidedEntry& entry, const PackageManifest& manifest,
                                     const PackagePartTable& /*parts*/) const {
-    if (entry.kind != kKindNumber || std::ranges::any_of(entry.values, &EntryValue::given)) {
+    if (entry.kind != kKindNumber) {
         return std::nullopt;
     }
-    return KindEntryFault{.reason = AddonWord::NonePresent};
+    if (std::ranges::none_of(entry.values, &EntryValue::given)) {
+        return KindEntryFault{.reason = AddonWord::NonePresent};
+    }
+    if (const std::optional<usize> field = fieldSetToASecondValue(entry, manifest)) {
+        return KindEntryFault{.reason = AddonWord::SecondSet, .field = field};
+    }
+    return std::nullopt;
 }
 
 } // namespace gdl::game
