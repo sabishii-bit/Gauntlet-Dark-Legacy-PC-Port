@@ -23,6 +23,8 @@ add_library(game_addon_verbs STATIC
     FindingLineBuilder.cpp
     GameIntakeFacade.h
     GameIntakeFacade.cpp
+    GameVersionAdapter.h
+    GameVersionAdapter.cpp
     RunnableAddon.h
     SourceOverwriteRuleChain.h
     SourceOverwriteRuleChain.cpp

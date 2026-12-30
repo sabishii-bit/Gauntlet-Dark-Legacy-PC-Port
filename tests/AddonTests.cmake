@@ -44,6 +44,7 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/FindingLineBuilderTests.cpp
     game/addons/FolderRecipeFactoryTests.cpp
     game/addons/GameIntakeFacadeTests.cpp
+    game/addons/GameVersionAdapterTests.cpp
     game/addons/SourceOverwriteRuleChainTests.cpp
     game/addons/VerbCodeListTests.cpp
     game/addons/VerbReportBuilderTests.cpp
@@ -57,6 +58,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/PackageFileAdapterTests.cpp
     engine/addons/PackageIdTextAdapterTests.cpp
     engine/addons/PackageMemoryAdapterTests.cpp
+    engine/addons/SettingValueRuleChainTests.cpp
     engine/addons/package/AcceptancePinsTests.cpp
     engine/addons/package/AcceptedPackageTests.cpp
     engine/addons/package/BuiltManifestFacade.cpp

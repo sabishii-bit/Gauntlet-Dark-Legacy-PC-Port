@@ -16,6 +16,8 @@ add_library(engine_addons STATIC
     PackageIdTextAdapter.cpp
     PackageMemoryAdapter.h
     PackageMemoryAdapter.cpp
+    SettingValueRuleChain.h
+    SettingValueRuleChain.cpp
     packing/CanonicalJsonBuilder.h
     packing/CanonicalJsonBuilder.cpp
     packing/DefinitionTextBuilder.h
