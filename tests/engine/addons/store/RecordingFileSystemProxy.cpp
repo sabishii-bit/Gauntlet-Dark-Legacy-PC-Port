@@ -1,6 +1,8 @@
 #include "engine/addons/store/RecordingFileSystemProxy.h"
 
 #include <algorithm>
+#include <list>
+#include <ranges>
 #include <span>
 #include <utility>
 
@@ -272,7 +274,7 @@ public:
 
 private:
     void planRefusal(CallCourse& course) {
-        for (PlannedRefusal& planned : m_refusals) {
+        for (PlannedRefusal& planned : m_refusals | std::views::take(m_refusals.size())) {
             if (planned.refuses(m_calls.back()) && !course.refusal) {
                 course.refusal = planned.refusal;
             }
@@ -293,7 +295,7 @@ private:
 
     std::filesystem::path m_root;
     std::vector<StoreCall> m_calls;
-    std::vector<PlannedRefusal> m_refusals;
+    std::list<PlannedRefusal> m_refusals;
     std::optional<PlannedStop> m_stop;
     std::vector<StopObserver*> m_handles;
     StoreCallObserver m_observer;

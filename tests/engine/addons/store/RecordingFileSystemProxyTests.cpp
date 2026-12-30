@@ -14,6 +14,7 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "engine/addons/packing/HostileFolderBuilder.h"
 #include "engine/addons/store/PlatformStoreFileSystemAdapter.h"
@@ -287,6 +288,29 @@ TEST_CASE("a call is refused for as long as the test says", "[addons][store]") {
     CHECK(disk.open(disturbed.at("a")).file != nullptr);
     second = 0;
     CHECK(disk.open(disturbed.at("a")).file != nullptr);
+}
+
+TEST_CASE("a refusal that is planned during a call counts from the next call on",
+          "[addons][store]") {
+    DisturbedFolder disturbed("proxy-plan-within");
+    disturbed.scratch().file("a", "a");
+    RecordingFileSystemProxy& disk = disturbed.proxy();
+    const bool isRefusedItself = GENERATE(true, false);
+    usize asked = 0;
+    disk.refuseWhile({.kind = StoreCallKind::Look}, kHeld, [&] {
+        ++asked;
+        if (asked == 1) {
+            disk.refuse({.kind = StoreCallKind::Look}, kFull);
+        }
+        return isRefusedItself && asked == 1;
+    });
+
+    const FileLook first = disk.look(disturbed.at("a"));
+    CHECK((first == unreadable(kHeld)) == isRefusedItself);
+    CHECK((first.presence == FilePresence::File) == !isRefusedItself);
+    CHECK(disk.look(disturbed.at("a")) == unreadable(kFull));
+    CHECK(disk.look(disturbed.at("a")).presence == FilePresence::File);
+    CHECK(asked == (isRefusedItself ? 2 : 1));
 }
 
 TEST_CASE("each call answers a refusal in its own words and does not reach the disk",
