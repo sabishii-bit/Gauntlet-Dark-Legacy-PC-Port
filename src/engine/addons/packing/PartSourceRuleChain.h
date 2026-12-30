@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/packing/ProjectFolderIterator.h"
 
@@ -24,8 +25,8 @@ struct PartSource {
 
 class PartSourceRuleChain {
 public:
-    PartSourceRuleChain(const ProjectFolderListing& listing, std::string_view folderPath);
-    PartSourceRuleChain(ProjectFolderListing&&, std::string_view) = delete;
+    PartSourceRuleChain(const ProjectFolderListing& listing, EscapedText folderPath);
+    PartSourceRuleChain(ProjectFolderListing&&, EscapedText) = delete;
 
     PartSource sourceOf(const NamedPart& part) const;
 
@@ -41,7 +42,7 @@ private:
     std::vector<Finding> unusedFiles(std::span<const std::string> partNames, AddonCode code) const;
 
     const ProjectFolderListing& m_listing;
-    std::string m_folderPath;
+    EscapedText m_folderPath;
 };
 
 } // namespace gdl

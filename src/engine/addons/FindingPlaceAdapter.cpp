@@ -3,10 +3,11 @@
 #include <algorithm>
 #include <array>
 #include <optional>
-#include <string>
 #include <string_view>
 
 #include "engine/addons/AddonCodeFlyweight.h"
+#include "engine/addons/EscapedText.h"
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/core/Types.h"
@@ -16,7 +17,6 @@ namespace gdl {
 namespace {
 
 constexpr std::string_view kJsonSuffix = ".json";
-constexpr std::string_view kFolderEnds = "/\\";
 constexpr u64 kFirstLine = 1;
 constexpr u64 kFirstColumn = 1;
 
@@ -39,39 +39,34 @@ std::array<RefusalValue, kMostAddonCodeValues> valuesOf(const PackageRefusal& re
 
 } // namespace
 
-Finding FindingPlaceAdapter::inPackage(std::string_view packagePath,
+Finding FindingPlaceAdapter::inPackage(const EscapedText& packagePath,
                                        const PackageRefusal& refusal) {
-    return Finding{.path = std::string(packagePath),
+    return Finding{.path = packagePath,
                    .part = refusal.part,
                    .place = placeInPackage(refusal),
                    .code = refusal.code,
                    .values = valuesOf(refusal)};
 }
 
-Finding FindingPlaceAdapter::inFolder(std::string_view folderPath, const PackageRefusal& refusal,
+Finding FindingPlaceAdapter::inFolder(const EscapedText& folderPath, const PackageRefusal& refusal,
                                       FindingPlace place) {
-    return Finding{.path = refusal.part.empty() ? std::string(folderPath)
-                                                : fileInFolder(folderPath, refusal.part),
+    return Finding{.path = refusal.part.empty()
+                               ? folderPath
+                               : FileNameTextAdapter::fileInFolder(
+                                     folderPath, FileNameTextAdapter::fromBytes(refusal.part)),
                    .place = place,
                    .code = refusal.code,
                    .values = valuesOf(refusal)};
 }
 
-Finding FindingPlaceAdapter::inSource(std::string_view folderPath, const PackageRefusal& refusal) {
+Finding FindingPlaceAdapter::inSource(const EscapedText& folderPath,
+                                      const PackageRefusal& refusal) {
     return inFolder(folderPath, refusal, placeInSource(refusal.source));
 }
 
 FindingPlace FindingPlaceAdapter::placeInSource(const std::optional<SourcePosition>& position) {
     return position ? FindingPlace{.line = position->line, .column = position->column}
                     : FindingPlace{};
-}
-
-std::string FindingPlaceAdapter::fileInFolder(std::string_view folderPath,
-                                              std::string_view filePath) {
-    std::string path(folderPath.substr(0, folderPath.find_last_not_of(kFolderEnds) + 1));
-    path += '/';
-    path += filePath;
-    return path;
 }
 
 } // namespace gdl

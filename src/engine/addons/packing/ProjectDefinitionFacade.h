@@ -2,9 +2,9 @@
 
 #include <optional>
 #include <string>
-#include <string_view>
 #include <vector>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/package/DefinitionSiteBuilder.h"
 #include "engine/addons/package/ManifestBuilder.h"
@@ -24,8 +24,8 @@ struct ProjectDefinition {
 class ProjectDefinitionFacade {
 public:
     ProjectDefinitionFacade(const SourceManifest& source, const ManifestRuleSet& rules,
-                            std::string_view folderPath);
-    ProjectDefinitionFacade(SourceManifest&&, const ManifestRuleSet&, std::string_view) = delete;
+                            EscapedText folderPath);
+    ProjectDefinitionFacade(SourceManifest&&, const ManifestRuleSet&, EscapedText) = delete;
 
     std::vector<usize> partsInPackageOrder() const;
     std::optional<ProjectDefinition> read(usize part, const ProjectFile& file) const;
@@ -35,7 +35,7 @@ private:
 
     const SourceManifest& m_source;
     ManifestRuleSet m_rules;
-    std::string m_folderPath;
+    EscapedText m_folderPath;
     DefinitionSiteBuilder m_sites;
     std::vector<std::string> m_palette;
 };

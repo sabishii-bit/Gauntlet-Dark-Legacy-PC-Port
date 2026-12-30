@@ -1,9 +1,9 @@
 #pragma once
 
 #include <optional>
-#include <string_view>
 #include <vector>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/packing/ProjectFolderIterator.h"
 #include "engine/core/Types.h"
@@ -17,7 +17,8 @@ struct ProjectSource {
 
 class ProjectSourceAdapter {
 public:
-    static ProjectSource read(std::string_view folderPath, const ProjectFile& file, u64 mostBytes);
+    static ProjectSource read(const EscapedText& folderPath, const ProjectFile& file,
+                              u64 mostBytes);
 };
 
 } // namespace gdl

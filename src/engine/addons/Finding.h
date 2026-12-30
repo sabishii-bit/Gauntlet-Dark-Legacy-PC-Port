@@ -2,16 +2,14 @@
 
 #include <array>
 #include <string>
-#include <string_view>
 
 #include "engine/addons/AddonCodeFlyweight.h"
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/core/Types.h"
 
 namespace gdl {
-
-inline constexpr std::string_view kNoFindingFile = "-";
 
 struct FindingPlace {
     u64 line = 0;
@@ -21,7 +19,7 @@ struct FindingPlace {
 };
 
 struct Finding {
-    std::string path{kNoFindingFile};
+    EscapedText path = EscapedText::ofNoFile();
     std::string part{kNoText};
     FindingPlace place{};
     AddonCode code = AddonCode::End;

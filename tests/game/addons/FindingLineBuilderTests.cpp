@@ -1,5 +1,9 @@
+#include <string_view>
+
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/EscapedText.h"
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageRefusal.h"
@@ -11,6 +15,10 @@ using namespace gdl;
 using namespace gdl::game;
 
 namespace {
+
+EscapedText escaped(std::string_view name) {
+    return FileNameTextAdapter::fromBytes(name);
+}
 
 RefusalValue integer(s64 value) {
     return RefusalValue{.form = RefusalValueForm::Integer, .integer = value};
@@ -29,21 +37,21 @@ RefusalValue text(const char* value) {
 TEST_CASE("a finding is one line with its path, its place, its severity and its code",
           "[addons][findings]") {
     CHECK(FindingLineBuilder::build(
-              Finding{.path = "picture.gwad", .code = AddonCode::ContainerMagic}) ==
+              Finding{.path = escaped("picture.gwad"), .code = AddonCode::ContainerMagic}) ==
           "picture.gwad:0:0 error container.magic\n");
-    CHECK(FindingLineBuilder::build(Finding{.path = "appended.gwad",
+    CHECK(FindingLineBuilder::build(Finding{.path = escaped("appended.gwad"),
                                             .place = {.line = 0, .column = 609},
                                             .code = AddonCode::ContainerTrailing,
                                             .values = {integer(10)}}) ==
           "appended.gwad:0:609 error container.trailing extra=10\n");
-    CHECK(FindingLineBuilder::build(Finding{.path = "C:\\work\\my%20walk/README.md",
+    CHECK(FindingLineBuilder::build(Finding{.path = escaped("C:\\work\\my walk/README.md"),
                                             .code = AddonCode::PackLeftOut,
                                             .values = {text("README.md")}}) ==
           "C:\\work\\my%20walk/README.md:0:0 note pack.left-out path=README.md\n");
 }
 
 TEST_CASE("a part of a package stands behind the package's path", "[addons][findings]") {
-    CHECK(FindingLineBuilder::build(Finding{.path = "walk.gwad",
+    CHECK(FindingLineBuilder::build(Finding{.path = escaped("walk.gwad"),
                                             .part = "addon.json",
                                             .place = {.line = 1, .column = 44},
                                             .code = AddonCode::JsonNumber,
@@ -59,7 +67,7 @@ TEST_CASE("a finding that belongs to no file is printed with a dash", "[addons][
 
 TEST_CASE("the values of a finding stand in the order of its code's row", "[addons][findings]") {
     CHECK(FindingLineBuilder::build(
-              Finding{.path = "walk.gwad",
+              Finding{.path = escaped("walk.gwad"),
                       .part = "addon.json",
                       .place = {.line = 1, .column = 242},
                       .code = AddonCode::ManifestUnknownKey,
@@ -67,7 +75,7 @@ TEST_CASE("the values of a finding stand in the order of its code's row", "[addo
           "walk.gwad!addon.json:1:242 error manifest.unknown-key key=lst in=provides "
           "nearest=list\n");
     CHECK(FindingLineBuilder::build(
-              Finding{.path = "walk.gwad",
+              Finding{.path = escaped("walk.gwad"),
                       .code = AddonCode::CheckAccepted,
                       .values = {text("a107"), word(AddonWord::Shared), text("stage-list"),
                                  word(AddonWord::Play), integer(1), integer(1), integer(2),
@@ -89,7 +97,7 @@ TEST_CASE("a value that a finding does not have is left out with its name", "[ad
 }
 
 TEST_CASE("a number is printed whole", "[addons][findings]") {
-    CHECK(FindingLineBuilder::build(Finding{.path = "walk.gwad",
+    CHECK(FindingLineBuilder::build(Finding{.path = escaped("walk.gwad"),
                                             .place = {.line = 0, .column = 18446744073709551615U},
                                             .code = AddonCode::ManifestFormat,
                                             .values = {integer(-9223372036854775807)}}) ==

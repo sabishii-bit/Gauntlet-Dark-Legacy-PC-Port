@@ -2,9 +2,9 @@
 
 #include <optional>
 #include <string>
-#include <string_view>
 #include <utility>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingListBuilder.h"
@@ -46,7 +46,7 @@ std::optional<AddonUsageFault> AddonPackCommand::usageFault(const AddonVerbReque
 }
 
 std::optional<AcceptedAddon> AddonPackCommand::perform(const AddonVerbRequest& request,
-                                                       std::string_view judgedPath,
+                                                       const EscapedText& judgedPath,
                                                        FindingListBuilder& findings) {
     GameIntakeFacade game(m_gameVersion);
     const FolderPackResult folder =

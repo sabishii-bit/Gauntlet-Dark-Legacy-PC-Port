@@ -3,8 +3,8 @@
 #include <functional>
 #include <optional>
 #include <string>
-#include <string_view>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/package/AcceptedPackage.h"
 #include "engine/addons/package/IntakeRequest.h"
@@ -24,7 +24,7 @@ public:
 
     std::optional<AddonUsageFault> usageFault(const AddonVerbRequest& request) const override;
     std::optional<AcceptedAddon> perform(const AddonVerbRequest& request,
-                                         std::string_view judgedPath,
+                                         const EscapedText& judgedPath,
                                          FindingListBuilder& findings) override;
 
 private:

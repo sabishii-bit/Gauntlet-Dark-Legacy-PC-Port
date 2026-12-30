@@ -53,7 +53,7 @@ Json valuesOf(const Finding& finding, const AddonCodeRow& row) {
 Json entryOf(const Finding& finding) {
     const AddonCodeRow& row = AddonCodeFlyweight::row(finding.code);
     Json entry = Json::object();
-    entry["path"] = finding.path;
+    entry["path"] = finding.path.text();
     if (!finding.part.empty()) {
         entry["part"] = finding.part;
     }
@@ -101,7 +101,7 @@ std::string VerbReportBuilder::build(const VerbReport& report) {
         envelope["refusal"] = AddonCodeFlyweight::row(*report.firstError).spelling;
     }
     if (report.result != AddonVerbResult::Usage && report.judgedPath) {
-        envelope["path"] = *report.judgedPath;
+        envelope["path"] = report.judgedPath->text();
     }
     Json findings = Json::array();
     for (const Finding& finding : report.findings) {

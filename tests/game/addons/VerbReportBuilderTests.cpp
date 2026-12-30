@@ -7,6 +7,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageRefusal.h"
@@ -53,7 +54,7 @@ VerbReport reportOf(AddonVerbResult result) {
             .gameVersion = "1.2.0-beta",
             .result = result,
             .firstError = AddonCode::ContainerMagic,
-            .judgedPath = "walk.gwad",
+            .judgedPath = FileNameTextAdapter::fromBytes("walk.gwad"),
             .findings = {},
             .accepted = walk()};
 }
@@ -65,7 +66,7 @@ Json parsed(const VerbReport& report) {
 TEST_CASE("a report is one line of JSON with its members in their order",
           "[game][addons][report]") {
     VerbReport accepted = reportOf(AddonVerbResult::Performed);
-    accepted.findings = {Finding{.path = "walk.gwad",
+    accepted.findings = {Finding{.path = FileNameTextAdapter::fromBytes("walk.gwad"),
                                  .part = "addon.json",
                                  .place = {.line = 1, .column = 242},
                                  .code = AddonCode::ManifestUnknownKey,

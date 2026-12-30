@@ -2,11 +2,11 @@
 
 #include <algorithm>
 #include <optional>
-#include <string>
 #include <utility>
 #include <vector>
 
 #include "engine/addons/AddonCodeFlyweight.h"
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageLimits.h"
@@ -22,7 +22,7 @@ bool isError(const Finding& finding) {
 
 } // namespace
 
-FindingListBuilder::FindingListBuilder(std::string judgedPath)
+FindingListBuilder::FindingListBuilder(EscapedText judgedPath)
     : m_judgedPath(std::move(judgedPath)) {}
 
 void FindingListBuilder::add(Finding finding) {

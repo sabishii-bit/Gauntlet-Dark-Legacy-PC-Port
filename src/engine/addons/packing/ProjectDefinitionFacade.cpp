@@ -6,6 +6,7 @@
 #include <string_view>
 #include <utility>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/FindingPlaceAdapter.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageKind.h"
@@ -31,8 +32,8 @@ u64 mostDefinitionBytes(const PackageKindCatalog& kinds) {
 
 ProjectDefinitionFacade::ProjectDefinitionFacade(const SourceManifest& source,
                                                  const ManifestRuleSet& rules,
-                                                 std::string_view folderPath)
-    : m_source(source), m_rules(rules), m_folderPath(folderPath),
+                                                 EscapedText folderPath)
+    : m_source(source), m_rules(rules), m_folderPath(std::move(folderPath)),
       m_sites(source.manifest, rules.kinds), m_palette(m_sites.paletteNames()) {}
 
 std::vector<usize> ProjectDefinitionFacade::partsInPackageOrder() const {

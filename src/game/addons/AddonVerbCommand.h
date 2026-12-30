@@ -3,9 +3,9 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <vector>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/core/Types.h"
@@ -45,7 +45,7 @@ public:
         return std::nullopt;
     }
     virtual std::optional<AcceptedAddon> perform(const AddonVerbRequest& request,
-                                                 std::string_view judgedPath,
+                                                 const EscapedText& judgedPath,
                                                  FindingListBuilder& findings) = 0;
 };
 

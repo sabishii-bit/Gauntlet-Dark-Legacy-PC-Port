@@ -141,7 +141,7 @@ void checkProgram(std::string_view name) {
     std::string lines;
     for (const Json& line : golden.at("lines")) {
         lines += withPath(line.get<std::string>(), kRootMark,
-                          FileNameTextAdapter::fromBytes(paths::genericUtf8(folder))) +
+                          FileNameTextAdapter::fromBytes(paths::genericUtf8(folder)).text()) +
                  "\n";
     }
     CHECK(run.output == lines);
@@ -225,7 +225,7 @@ TEST_CASE("the game refuses a verb line with a word that is no sound text and wr
     const ProgramRun run = runProgramWithLine(check + L"\"" + report.native() + L"\"", folder);
     CHECK(run.exitCode == 2);
     CHECK(run.output ==
-          "-:0:0 note check.usage argument=" + FileNameTextAdapter::fromPath(report) + "\n");
+          "-:0:0 note check.usage argument=" + FileNameTextAdapter::fromPath(report).text() + "\n");
     CHECK(run.errors.contains("gauntlet [options]"));
     CHECK(std::distance(std::filesystem::directory_iterator(folder), {}) == 3);
 }

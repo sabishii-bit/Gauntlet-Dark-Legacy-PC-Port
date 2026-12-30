@@ -25,7 +25,7 @@ std::string textOf(const RefusalValue& value) {
 
 std::string FindingLineBuilder::build(const Finding& finding) {
     const AddonCodeRow& row = AddonCodeFlyweight::row(finding.code);
-    std::string line = finding.path;
+    std::string line = finding.path.text();
     if (!finding.part.empty()) {
         line += '!';
         line += finding.part;

@@ -13,6 +13,7 @@
 #include <vector>
 
 #include "engine/addons/AddonCodeFlyweight.h"
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingListBuilder.h"
@@ -89,7 +90,7 @@ std::array<RefusalValue, kMostAddonCodeValues> acceptedValues(const AcceptedAddo
             accepted.packRevision ? numberValue(*accepted.packRevision) : RefusalValue{}};
 }
 
-std::optional<std::string> judgedPathOf(const AddonVerbRequest& request) {
+std::optional<EscapedText> judgedPathOf(const AddonVerbRequest& request) {
     const auto kinds = AddonVerbFlyweight::verb(request.verb).arguments;
     for (usize place = 0; place < request.arguments.size(); ++place) {
         if (kinds[place] == AddonWordKind::Path) {
@@ -112,7 +113,7 @@ AddonWord reasonOfCurrentException() {
     return AddonWord::Internal;
 }
 
-Judgement failure(const std::string& path, AddonWord reason) {
+Judgement failure(const EscapedText& path, AddonWord reason) {
     return {
         .result = AddonVerbResult::Failed,
         .closing = {.path = path, .code = AddonCode::CheckFailed, .values = {wordValue(reason)}},
@@ -122,12 +123,12 @@ Judgement failure(const std::string& path, AddonWord reason) {
 Judgement usageFault(const AddonUsageFault& fault) {
     Finding closing{.code = AddonCode::CheckUsage};
     if (fault.argument) {
-        closing.values.front() = textValue(FileNameTextAdapter::fromBytes(*fault.argument));
+        closing.values.front() = textValue(FileNameTextAdapter::fromBytes(*fault.argument).text());
     }
     return {.result = AddonVerbResult::Usage, .closing = closing, .accepted = std::nullopt};
 }
 
-Judgement verdictOn(const std::string& path, const FindingListBuilder& findings,
+Judgement verdictOn(const EscapedText& path, const FindingListBuilder& findings,
                     std::optional<AcceptedAddon> accepted, std::optional<AddonCode> successCode) {
     if (const auto reason = findings.failureReason()) {
         return failure(path, *reason);
@@ -167,7 +168,7 @@ AddonVerbRequest withTheCommandsFault(const AddonVerbRequest& request,
 }
 
 Judgement judge(std::span<const AddonVerbBinding> commands, const AddonVerbRequest& request,
-                const std::string& path, FindingListBuilder& findings) {
+                const EscapedText& path, FindingListBuilder& findings) {
     const auto bound = std::ranges::find(commands, request.verb, &AddonVerbBinding::verb);
     if (bound == commands.end()) {
         return failure(path, AddonWord::Internal);
@@ -227,8 +228,8 @@ AddonVerbAnswer AddonVerbFacade::refuseWord(std::string_view unsoundWord,
 
 AddonVerbAnswer AddonVerbFacade::answer(const AddonVerbRequest& request, ProgramStart start) const {
     const BinaryOutputAdapter binaryOutput(m_output);
-    const std::optional<std::string> judgedPath = judgedPathOf(request);
-    const std::string path = judgedPath.value_or(std::string(kNoFindingFile));
+    const std::optional<EscapedText> judgedPath = judgedPathOf(request);
+    const EscapedText path = judgedPath.value_or(EscapedText::ofNoFile());
     FindingListBuilder findings(path);
     Judgement judgement;
     if (start == ProgramStart::Failed) {
@@ -268,7 +269,7 @@ AddonVerbAnswer AddonVerbFacade::answerWithoutJudging(AddonWord reason) const no
     unjudged.exitCode = exitCodeOf(AddonVerbResult::Failed);
     try {
         const BinaryOutputAdapter binaryOutput(m_output);
-        print(failure(std::string(kNoFindingFile), reason).closing);
+        print(failure(EscapedText::ofNoFile(), reason).closing);
     } catch (...) {
         return unjudged;
     }

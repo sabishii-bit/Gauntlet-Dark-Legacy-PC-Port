@@ -3,7 +3,9 @@
 #include <filesystem>
 #include <string>
 #include <string_view>
+#include <utility>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/core/Types.h"
 
 namespace gdl {
@@ -15,6 +17,7 @@ constexpr u32 kDigitBits = 4;
 constexpr u32 kDigitMask = 0x0F;
 constexpr char kFirstPlain = 0x21;
 constexpr char kLastPlain = 0x7E;
+constexpr std::string_view kFolderEnds = "/\\";
 
 constexpr char32_t kReplacement = 0xFFFD;
 constexpr u32 kSurrogateBits = 10;
@@ -87,11 +90,11 @@ std::string utf8FromUtf16(std::u16string_view units) {
 
 } // namespace
 
-std::string FileNameTextAdapter::fromPath(const std::filesystem::path& path) {
+EscapedText FileNameTextAdapter::fromPath(const std::filesystem::path& path) {
     return fromBytes(utf8Of(path));
 }
 
-std::string FileNameTextAdapter::fromBytes(std::string_view bytes) {
+EscapedText FileNameTextAdapter::fromBytes(std::string_view bytes) {
     std::string text;
     for (const char byte : bytes) {
         if (byte >= kFirstPlain && byte <= kLastPlain && byte != '%') {
@@ -103,11 +106,19 @@ std::string FileNameTextAdapter::fromBytes(std::string_view bytes) {
         text.push_back(kDigits.at(value >> kDigitBits));
         text.push_back(kDigits.at(value & kDigitMask));
     }
-    return text;
+    return EscapedText(std::move(text));
 }
 
-std::string FileNameTextAdapter::fromUtf16(std::u16string_view units) {
+EscapedText FileNameTextAdapter::fromUtf16(std::u16string_view units) {
     return fromBytes(utf8FromUtf16(units));
+}
+
+EscapedText FileNameTextAdapter::fileInFolder(const EscapedText& folder, const EscapedText& file) {
+    const std::string& named = folder.text();
+    std::string path = named.substr(0, named.find_last_not_of(kFolderEnds) + 1);
+    path += '/';
+    path += file.text();
+    return EscapedText(std::move(path));
 }
 
 std::string FileNameTextAdapter::utf8Of(const std::filesystem::path& path) {

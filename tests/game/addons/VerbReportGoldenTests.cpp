@@ -81,9 +81,10 @@ std::string asTyped(std::string word, const GoldenScratch& scratch) {
 }
 
 std::string asPrinted(std::string text, const GoldenScratch& scratch) {
-    replaceAll(text, kRootMark, FileNameTextAdapter::fromBytes(paths::genericUtf8(scratch.root)));
+    replaceAll(text, kRootMark,
+               FileNameTextAdapter::fromBytes(paths::genericUtf8(scratch.root)).text());
     replaceAll(text, kReportMark,
-               FileNameTextAdapter::fromBytes(paths::genericUtf8(scratch.report)));
+               FileNameTextAdapter::fromBytes(paths::genericUtf8(scratch.report)).text());
     return text;
 }
 

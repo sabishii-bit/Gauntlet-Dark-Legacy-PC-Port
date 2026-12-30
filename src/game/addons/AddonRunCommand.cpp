@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include "engine/addons/EscapedText.h"
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/SettingValueRuleChain.h"
@@ -41,9 +43,13 @@ std::vector<s32> initialValues(const PackageManifest& manifest) {
     return values;
 }
 
+RefusalValue nameValue(const AddonSettingAssignment& assignment) {
+    return RefusalValue::ofText(FileNameTextAdapter::fromBytes(assignment.name).text());
+}
+
 std::vector<s32> assignedValues(const PackageManifest& manifest,
                                 std::span<const AddonSettingAssignment> assignments,
-                                std::string_view judgedPath, FindingListBuilder& findings) {
+                                const EscapedText& judgedPath, FindingListBuilder& findings) {
     const auto settings = settingsOf(manifest);
     std::vector<s32> values = initialValues(manifest);
     for (const AddonSettingAssignment& assignment : assignments) {
@@ -51,18 +57,18 @@ std::vector<s32> assignedValues(const PackageManifest& manifest,
             return manifest.bytes.characters(setting.name) == assignment.name;
         });
         if (declared == settings.end()) {
-            findings.add(Finding{.path = std::string(judgedPath),
+            findings.add(Finding{.path = judgedPath,
                                  .code = AddonCode::SettingUndeclared,
-                                 .values = {RefusalValue::ofText(assignment.name)}});
+                                 .values = {nameValue(assignment)}});
             continue;
         }
         const SettingNumber number =
             SettingValueRuleChain::numberOfWord(manifest, *declared, assignment.value);
         if (!number) {
-            findings.add(Finding{.path = std::string(judgedPath),
-                                 .code = AddonCode::SettingValue,
-                                 .values = {RefusalValue::ofText(assignment.name),
-                                            RefusalValue::ofWord(number.error())}});
+            findings.add(
+                Finding{.path = judgedPath,
+                        .code = AddonCode::SettingValue,
+                        .values = {nameValue(assignment), RefusalValue::ofWord(number.error())}});
             continue;
         }
         values.at(static_cast<usize>(declared - settings.begin())) = number.value();
@@ -87,7 +93,7 @@ std::optional<AddonUsageFault> AddonRunCommand::usageFault(const AddonVerbReques
 }
 
 std::optional<AcceptedAddon> AddonRunCommand::perform(const AddonVerbRequest& request,
-                                                      std::string_view judgedPath,
+                                                      const EscapedText& judgedPath,
                                                       FindingListBuilder& findings) {
     GameIntakeFacade game(m_gameVersion);
     FolderPackResult folder =

@@ -2,10 +2,10 @@
 
 #include <filesystem>
 #include <memory>
-#include <string>
 #include <string_view>
 #include <vector>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/package/AcceptedPackage.h"
 #include "engine/addons/package/IntakeRequest.h"
@@ -21,7 +21,7 @@ namespace gdl {
 
 struct FolderPackRequest {
     std::filesystem::path folder;
-    std::string folderPath;
+    EscapedText folderPath;
     u64 mostFileBytes = PackageLimits::kMostImportedBytes;
     IntakeTables tables;
 };

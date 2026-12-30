@@ -8,9 +8,9 @@
 #include <utility>
 #include <vector>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
-#include "engine/addons/FindingPlaceAdapter.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageLimits.h"
 #include "engine/addons/package/PackageRefusal.h"
@@ -35,23 +35,22 @@ RefusalValue integer(s64 value) {
     return RefusalValue{.form = RefusalValueForm::Integer, .integer = value};
 }
 
-std::string pathInFolder(std::string_view folderPath, std::string_view name) {
-    return name.empty() ? std::string(folderPath)
-                        : FindingPlaceAdapter::fileInFolder(folderPath,
+EscapedText pathInFolder(const EscapedText& folderPath, std::string_view name) {
+    return name.empty() ? folderPath
+                        : FileNameTextAdapter::fileInFolder(folderPath,
                                                             FileNameTextAdapter::fromBytes(name));
 }
 
-Finding linkFinding(std::string_view folderPath, std::string_view name) {
+Finding linkFinding(const EscapedText& folderPath, std::string_view name) {
     return Finding{.path = pathInFolder(folderPath, name),
                    .code = AddonCode::PackLink,
-                   .values = {RefusalValue{.form = RefusalValueForm::Text,
-                                           .text = FileNameTextAdapter::fromBytes(name)}}};
+                   .values = {RefusalValue::ofText(FileNameTextAdapter::fromBytes(name).text())}};
 }
 
 } // namespace
 
 ProjectFolderListing ProjectFolderIterator::list(const std::filesystem::path& folder,
-                                                 std::string_view folderPath) {
+                                                 const EscapedText& folderPath) {
     ProjectFolderIterator walk(folder);
     while (walk.goesOn()) {
         walk.visitNextFolder();
@@ -110,10 +109,10 @@ void ProjectFolderIterator::visitEntry(const std::string& folderName,
     }
 }
 
-ProjectFolderListing ProjectFolderIterator::listing(std::string_view folderPath) {
+ProjectFolderListing ProjectFolderIterator::listing(const EscapedText& folderPath) {
     ProjectFolderListing result;
     if (hasTooManyEntries()) {
-        result.findings.push_back(Finding{.path = std::string(folderPath),
+        result.findings.push_back(Finding{.path = folderPath,
                                           .code = AddonCode::PackTooManyFiles,
                                           .values = {integer(static_cast<s64>(m_entries))}});
         return result;
@@ -128,13 +127,12 @@ ProjectFolderListing ProjectFolderIterator::listing(std::string_view folderPath)
     result.files = std::move(m_files);
     result.links = std::move(m_links);
     if (!std::ranges::binary_search(result.files, kProjectManifestName, {}, &ProjectFile::name)) {
-        result.findings.push_back(
-            Finding{.path = std::string(folderPath), .code = AddonCode::PackNoManifest});
+        result.findings.push_back(Finding{.path = folderPath, .code = AddonCode::PackNoManifest});
     }
     return result;
 }
 
-std::vector<Finding> ProjectFolderIterator::entryFindings(std::string_view folderPath) const {
+std::vector<Finding> ProjectFolderIterator::entryFindings(const EscapedText& folderPath) const {
     std::vector<NamedFinding> named;
     named.reserve(m_links.size() + m_unreadable.size());
     for (const std::string& link : m_links) {

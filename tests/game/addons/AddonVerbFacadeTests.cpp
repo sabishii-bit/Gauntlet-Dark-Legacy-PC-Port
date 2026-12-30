@@ -13,6 +13,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include "engine/addons/EscapedText.h"
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/package/AddonCode.h"
@@ -46,6 +48,10 @@ constexpr std::string_view kAcceptedValues =
     "id=a107 class=shared kinds=stage-list,room-preset save=play api=1 draft=1 parts=2 size=609 "
     "intake=1";
 
+EscapedText escaped(std::string_view name) {
+    return FileNameTextAdapter::fromBytes(name);
+}
+
 AcceptedAddon walk() {
     return {.package = "a107",
             .addon = "evening-walk",
@@ -71,10 +77,10 @@ public:
         return m_usageFault;
     }
     std::optional<AcceptedAddon> perform(const AddonVerbRequest& request,
-                                         std::string_view judgedPath,
+                                         const EscapedText& judgedPath,
                                          FindingListBuilder& findings) override {
         m_requests.push_back(request);
-        m_judgedPath = judgedPath;
+        m_judgedPath = judgedPath.text();
         return m_script(findings);
     }
 
@@ -108,7 +114,7 @@ ScriptedCommand acceptingTheRunnable(std::shared_ptr<const RunnableAddon> addon)
 ScriptedCommand finding(std::vector<AddonCode> codes) {
     return ScriptedCommand([codes = std::move(codes)](FindingListBuilder& findings) {
         for (const AddonCode code : codes) {
-            findings.add(Finding{.path = "walk", .code = code});
+            findings.add(Finding{.path = escaped("walk"), .code = code});
         }
         return walk();
     });
@@ -154,7 +160,7 @@ TEST_CASE("an accepted input gives its facts on the last line and in the report"
     const std::string report = freshReport();
     ScriptedCommand check([](FindingListBuilder& findings) {
         findings.add(
-            Finding{.path = "walk/README.md",
+            Finding{.path = escaped("walk/README.md"),
                     .code = AddonCode::PackLeftOut,
                     .values = {RefusalValue{.form = RefusalValueForm::Text, .text = "README.md"}}});
         return walk();
@@ -256,7 +262,7 @@ TEST_CASE("an exception of a verb is a failure and never a refusal", "[game][add
         CAPTURE(thrown.reason, thrown.logged);
         const std::string report = freshReport();
         ScriptedCommand check([&thrown](FindingListBuilder& findings) {
-            findings.add(Finding{.path = "walk", .code = AddonCode::ManifestExpansion});
+            findings.add(Finding{.path = escaped("walk"), .code = AddonCode::ManifestExpansion});
             thrown.raise();
             return walk();
         });
@@ -275,7 +281,7 @@ TEST_CASE("an exception of a verb is a failure and never a refusal", "[game][add
 TEST_CASE("the first failure found gives the reason even when an exception follows",
           "[game][addons][verbs]") {
     ScriptedCommand pack([](FindingListBuilder& findings) -> std::optional<AcceptedAddon> {
-        findings.add(Finding{.path = "walk", .code = AddonCode::PackOutput});
+        findings.add(Finding{.path = escaped("walk"), .code = AddonCode::PackOutput});
         throw std::bad_alloc();
     });
     const auto recorded =

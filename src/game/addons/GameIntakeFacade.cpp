@@ -7,6 +7,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/JsonTextIterator.h"
@@ -68,10 +69,10 @@ IntakeTables GameIntakeFacade::tables() {
 }
 
 FolderPackResult GameIntakeFacade::checkFolder(const std::filesystem::path& folder,
-                                               std::string_view folderPath,
+                                               const EscapedText& folderPath,
                                                FindingListBuilder& findings) {
-    FolderPackResult result = FolderCheckFacade::check(
-        {.folder = folder, .folderPath = std::string(folderPath), .tables = tables()});
+    FolderPackResult result =
+        FolderCheckFacade::check({.folder = folder, .folderPath = folderPath, .tables = tables()});
     std::ranges::for_each(result.findings, [&](const Finding& finding) { findings.add(finding); });
     return result;
 }

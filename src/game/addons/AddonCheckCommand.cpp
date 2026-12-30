@@ -8,6 +8,7 @@
 #include <system_error>
 #include <utility>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/FindingPlaceAdapter.h"
 #include "engine/addons/PackageFileAdapter.h"
@@ -54,7 +55,7 @@ AddonCheckCommand::usageFault(const AddonVerbRequest& request) const {
 }
 
 std::optional<AcceptedAddon> AddonCheckCommand::perform(const AddonVerbRequest& request,
-                                                        std::string_view judgedPath,
+                                                        const EscapedText& judgedPath,
                                                         FindingListBuilder& findings) {
     const std::filesystem::path path = paths::fromUtf8(request.arguments.at(0));
     GameIntakeFacade game(m_gameVersion);

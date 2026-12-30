@@ -3,6 +3,7 @@ add_subdirectory(package)
 add_library(engine_addons STATIC
     AddonCodeFlyweight.h
     AddonCodeFlyweight.cpp
+    EscapedText.h
     FileNameTextAdapter.h
     FileNameTextAdapter.cpp
     Finding.h

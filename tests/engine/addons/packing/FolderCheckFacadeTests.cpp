@@ -5,6 +5,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/HostilePackageBuilder.h"
 #include "engine/addons/package/PackageKindCatalog.h"
@@ -64,7 +65,7 @@ FolderPackResult checked(const HostileFolderBuilder& folder,
                          u64 mostFileBytes = PackageLimits::kMostImportedBytes) {
     const PackageKindCatalog kinds = BuiltManifestFacade::kindsOf(tables);
     return FolderCheckFacade::check({.folder = folder.path(),
-                                     .folderPath = "walk",
+                                     .folderPath = FileNameTextAdapter::fromBytes("walk"),
                                      .mostFileBytes = mostFileBytes,
                                      .tables = BuiltManifestFacade::intakeTables(tables, kinds)});
 }

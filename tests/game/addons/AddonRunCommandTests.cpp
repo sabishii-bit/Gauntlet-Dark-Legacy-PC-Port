@@ -10,6 +10,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
+#include "engine/addons/EscapedText.h"
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/PackageMemoryAdapter.h"
@@ -70,25 +72,29 @@ void placeWalkWithEverySetting(test::HostileFolderBuilder& folder) {
         .file(Sample::kStagesName, Sample::kStages);
 }
 
+EscapedText judgedPath() {
+    return FileNameTextAdapter::fromBytes(kJudgedPath);
+}
+
 RunFolder runOf(const test::HostileFolderBuilder& folder, Assignments settings = {}) {
     AddonVerbRequest request;
     request.verb = AddonVerb::Run;
     request.arguments = {paths::utf8(folder.path())};
     request.settings = std::move(settings);
-    FindingListBuilder findings{std::string(kJudgedPath)};
+    FindingListBuilder findings(judgedPath());
     AddonRunCommand run{std::string(kGameVersion), &soundGameWords};
-    auto accepted = run.perform(request, kJudgedPath, findings);
+    auto accepted = run.perform(request, judgedPath(), findings);
     return {.accepted = std::move(accepted), .findings = findings.build()};
 }
 
 Finding valueFault(std::string_view name, AddonWord reason) {
-    return {.path = std::string(kJudgedPath),
+    return {.path = judgedPath(),
             .code = AddonCode::SettingValue,
             .values = {RefusalValue::ofText(name), RefusalValue::ofWord(reason)}};
 }
 
 Finding undeclared(std::string_view name) {
-    return {.path = std::string(kJudgedPath),
+    return {.path = judgedPath(),
             .code = AddonCode::SettingUndeclared,
             .values = {RefusalValue::ofText(name)}};
 }
@@ -205,6 +211,14 @@ TEST_CASE("every faulty setting is told, in the order of the command line",
     CHECK_FALSE(run.accepted.has_value());
     CHECK(run.findings == std::vector{valueFault("pace", AddonWord::Choice), undeclared("crowed"),
                                       valueFault("crowd", AddonWord::Bounds)});
+}
+
+TEST_CASE("the name of a setting from the command line is told escaped", "[game][addons][verbs]") {
+    test::HostileFolderBuilder folder("addon-run");
+    test::FolderRecipeFactory::create("evening-walk-folder", folder);
+    const RunFolder run = runOf(folder, {{.name = "a\ncrowd", .value = "3"}});
+    CHECK_FALSE(run.accepted.has_value());
+    CHECK(run.findings == std::vector{undeclared("a%0Acrowd")});
 }
 
 TEST_CASE("a faulty setting is told although the notes of its folder fill the list",

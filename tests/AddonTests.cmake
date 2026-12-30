@@ -71,6 +71,7 @@ set_source_files_properties(engine/addons/store/StoreIndexMementoTests.cpp PROPE
     COMPILE_DEFINITIONS GDL_VERSION="${GDL_VERSION}")
 set(GDL_ADDON_READER_TESTS
     engine/addons/AddonCodeFlyweightTests.cpp
+    engine/addons/EscapedTextTests.cpp
     engine/addons/FileNameTextAdapterTests.cpp
     engine/addons/FindingListBuilderTests.cpp
     engine/addons/FindingPlaceAdapterTests.cpp

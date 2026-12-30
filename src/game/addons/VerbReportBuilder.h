@@ -5,6 +5,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/core/Types.h"
@@ -23,7 +24,7 @@ struct VerbReport {
     std::string_view gameVersion;
     AddonVerbResult result = AddonVerbResult::Failed;
     std::optional<AddonCode> firstError;
-    std::optional<std::string> judgedPath;
+    std::optional<EscapedText> judgedPath;
     std::vector<Finding> findings;
     std::optional<AcceptedAddon> accepted;
 };

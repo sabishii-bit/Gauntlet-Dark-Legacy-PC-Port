@@ -1,9 +1,9 @@
 #pragma once
 
 #include <optional>
-#include <string>
 #include <vector>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/core/Types.h"
@@ -14,7 +14,7 @@ enum class FindingVerdict : u8 { Accepted, Refused, Failed };
 
 class FindingListBuilder {
 public:
-    explicit FindingListBuilder(std::string judgedPath);
+    explicit FindingListBuilder(EscapedText judgedPath);
 
     void add(Finding finding);
 
@@ -26,7 +26,7 @@ public:
     FindingVerdict verdict() const noexcept;
 
 private:
-    std::string m_judgedPath;
+    EscapedText m_judgedPath;
     std::vector<Finding> m_listed;
     bool m_truncated = false;
     u64 m_errors = 0;

@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/PackageKind.h"
 #include "engine/addons/package/PackageKindCatalog.h"
@@ -54,7 +55,8 @@ ProjectDefinition readLate(std::string_view text,
     source.parts.at(kLate).position = {.line = 3, .column = 7};
     const PackageKindCatalog kinds = BuiltManifestFacade::kindsOf(tables);
     const ProjectDefinitionFacade definitions(
-        source, BuiltManifestFacade::intakeTables(tables, kinds).manifest, "walk");
+        source, BuiltManifestFacade::intakeTables(tables, kinds).manifest,
+        FileNameTextAdapter::fromBytes("walk"));
     return definitions
         .read(kLate, {.name = "shared/b.json", .path = folder.path() / "shared" / "b.json"})
         .value();
@@ -67,7 +69,8 @@ TEST_CASE("the parts of a folder are read in the order of their names", "[addons
     const auto source = BuiltManifestFacade::readSource(kTwoLists, tables).source;
     const PackageKindCatalog kinds = BuiltManifestFacade::kindsOf(tables);
     const ProjectDefinitionFacade definitions(
-        source, BuiltManifestFacade::intakeTables(tables, kinds).manifest, "walk");
+        source, BuiltManifestFacade::intakeTables(tables, kinds).manifest,
+        FileNameTextAdapter::fromBytes("walk"));
     CHECK(definitions.partsInPackageOrder() == std::vector<usize>{0, 2, 1});
     CHECK_FALSE(definitions.read(0, {}).has_value());
 }

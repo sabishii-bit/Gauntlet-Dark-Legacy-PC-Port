@@ -1,5 +1,6 @@
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #ifndef _WIN32
@@ -10,6 +11,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/EscapedText.h"
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageRefusal.h"
@@ -22,6 +25,10 @@ using namespace gdl;
 
 namespace {
 
+EscapedText escaped(std::string_view name) {
+    return FileNameTextAdapter::fromBytes(name);
+}
+
 RefusalValue integer(s64 value) {
     return RefusalValue{.form = RefusalValueForm::Integer, .integer = value};
 }
@@ -31,7 +38,7 @@ RefusalValue text(const char* value) {
 }
 
 ProjectFolderListing listed(const test::HostileFolderBuilder& folder) {
-    return ProjectFolderIterator::list(folder.path(), "walk");
+    return ProjectFolderIterator::list(folder.path(), escaped("walk"));
 }
 
 std::vector<std::string> names(const ProjectFolderListing& listing) {
@@ -99,10 +106,10 @@ TEST_CASE("a link to a folder is a finding and nothing behind it is listed",
     CHECK(names(listing) == std::vector<std::string>{"addon.json"});
     CHECK(listing.links == std::vector<std::string>{"local/art", "shared/more here"});
     CHECK(listing.findings ==
-          std::vector<Finding>{Finding{.path = "walk/local/art",
+          std::vector<Finding>{Finding{.path = escaped("walk/local/art"),
                                        .code = AddonCode::PackLink,
                                        .values = {text("local/art")}},
-                               Finding{.path = "walk/shared/more%20here",
+                               Finding{.path = escaped("walk/shared/more here"),
                                        .code = AddonCode::PackLink,
                                        .values = {text("shared/more%20here")}}});
 }
@@ -117,11 +124,11 @@ TEST_CASE("a link to a file is a finding, also where it stands for the manifest"
     }
     const ProjectFolderListing listing = listed(folder);
     CHECK(listing.files.empty());
-    CHECK(listing.findings ==
-          std::vector<Finding>{Finding{.path = "walk/addon.json",
-                                       .code = AddonCode::PackLink,
-                                       .values = {text("addon.json")}},
-                               Finding{.path = "walk", .code = AddonCode::PackNoManifest}});
+    CHECK(listing.findings == std::vector<Finding>{Finding{.path = escaped("walk/addon.json"),
+                                                           .code = AddonCode::PackLink,
+                                                           .values = {text("addon.json")}},
+                                                   Finding{.path = escaped("walk"),
+                                                           .code = AddonCode::PackNoManifest}});
 }
 
 #ifndef _WIN32
@@ -132,9 +139,9 @@ TEST_CASE("an entry that is neither file nor folder nor link is refused like a l
     REQUIRE(mkfifo((folder.path() / "pipe").c_str(), S_IRUSR | S_IWUSR) == 0);
     const ProjectFolderListing listing = listed(folder);
     CHECK(names(listing) == std::vector<std::string>{"addon.json"});
-    CHECK(listing.findings ==
-          std::vector<Finding>{
-              Finding{.path = "walk/pipe", .code = AddonCode::PackLink, .values = {text("pipe")}}});
+    CHECK(listing.findings == std::vector<Finding>{Finding{.path = escaped("walk/pipe"),
+                                                           .code = AddonCode::PackLink,
+                                                           .values = {text("pipe")}}});
 }
 #endif
 
@@ -145,7 +152,7 @@ TEST_CASE("the folder that the author names may itself be reached through a link
     test::HostileFolderBuilder holder("listing-holder");
     REQUIRE(holder.linkedFolder("walk", real.path()));
     const ProjectFolderListing listing =
-        ProjectFolderIterator::list(holder.path() / "walk", "walk");
+        ProjectFolderIterator::list(holder.path() / "walk", escaped("walk"));
     CHECK(listing.findings.empty());
     CHECK(names(listing) == std::vector<std::string>{"addon.json", "shared/a.json"});
 }
@@ -154,11 +161,12 @@ TEST_CASE("a folder without the manifest's exact name at its top says so once",
           "[addons][packing][listing]") {
     test::HostileFolderBuilder folder("listing-no-manifest");
     folder.file("Addon.json").file("shared/addon.json");
-    const ProjectFolderListing listing = ProjectFolderIterator::list(folder.path(), "walk/");
+    const ProjectFolderListing listing =
+        ProjectFolderIterator::list(folder.path(), escaped("walk/"));
     CHECK(listing.complete);
     CHECK(names(listing) == std::vector<std::string>{"Addon.json", "shared/addon.json"});
-    CHECK(listing.findings ==
-          std::vector<Finding>{Finding{.path = "walk/", .code = AddonCode::PackNoManifest}});
+    CHECK(listing.findings == std::vector<Finding>{Finding{.path = escaped("walk/"),
+                                                           .code = AddonCode::PackNoManifest}});
 }
 
 TEST_CASE("files, folders and hidden entries count together towards the bound of 4096",
@@ -174,7 +182,7 @@ TEST_CASE("files, folders and hidden entries count together towards the bound of
     const ProjectFolderListing beyond = listed(folder);
     CHECK_FALSE(beyond.complete);
     CHECK(beyond.files.empty());
-    CHECK(beyond.findings == std::vector<Finding>{Finding{.path = "walk",
+    CHECK(beyond.findings == std::vector<Finding>{Finding{.path = escaped("walk"),
                                                           .code = AddonCode::PackTooManyFiles,
                                                           .values = {integer(4'097)}}});
 }
@@ -183,10 +191,10 @@ TEST_CASE("a folder that cannot be read ends without files and with the system's
           "[addons][packing][listing]") {
     const test::HostileFolderBuilder folder("listing-unreadable");
     const ProjectFolderListing listing =
-        ProjectFolderIterator::list(folder.path() / "not-there", "not-there");
+        ProjectFolderIterator::list(folder.path() / "not-there", escaped("not-there"));
     CHECK_FALSE(listing.complete);
     CHECK(listing.files.empty());
-    CHECK(listing.findings == std::vector<Finding>{Finding{.path = "not-there",
+    CHECK(listing.findings == std::vector<Finding>{Finding{.path = escaped("not-there"),
                                                            .code = AddonCode::FileUnreadable,
                                                            .values = {integer(2)}}});
 }
@@ -206,7 +214,7 @@ TEST_CASE("a folder inside that cannot be read is named and leaves no half listi
     }
     CHECK_FALSE(listing.complete);
     CHECK(listing.files.empty());
-    CHECK(listing.findings == std::vector<Finding>{Finding{.path = "walk/shared",
+    CHECK(listing.findings == std::vector<Finding>{Finding{.path = escaped("walk/shared"),
                                                            .code = AddonCode::FileUnreadable,
                                                            .values = {integer(13)}}});
 }

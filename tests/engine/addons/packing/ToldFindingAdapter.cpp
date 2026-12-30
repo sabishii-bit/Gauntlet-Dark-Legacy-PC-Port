@@ -22,7 +22,7 @@ std::string shown(const RefusalValue& value) {
 
 std::string ToldFindingAdapter::told(const Finding& finding) {
     const AddonCodeRow& row = AddonCodeFlyweight::row(finding.code);
-    std::string line = finding.path + (finding.part.empty() ? "" : "!" + finding.part);
+    std::string line = finding.path.text() + (finding.part.empty() ? "" : "!" + finding.part);
     line += std::format(":{}:{} {}", finding.place.line, finding.place.column, row.spelling);
     for (usize index = 0; index < row.valueCount; ++index) {
         const RefusalValue& value = finding.values.at(index);

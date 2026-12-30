@@ -5,6 +5,7 @@
 #include <string_view>
 #include <vector>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/Finding.h"
 #include "engine/core/Types.h"
 
@@ -27,7 +28,7 @@ struct ProjectFolderListing {
 class ProjectFolderIterator {
 public:
     static ProjectFolderListing list(const std::filesystem::path& folder,
-                                     std::string_view folderPath);
+                                     const EscapedText& folderPath);
 
 private:
     struct UnreadableEntry {
@@ -42,8 +43,8 @@ private:
     void visitEntry(const std::string& folderName, const std::filesystem::directory_entry& entry);
 
     bool hasTooManyEntries() const noexcept;
-    ProjectFolderListing listing(std::string_view folderPath);
-    std::vector<Finding> entryFindings(std::string_view folderPath) const;
+    ProjectFolderListing listing(const EscapedText& folderPath);
+    std::vector<Finding> entryFindings(const EscapedText& folderPath) const;
 
     usize m_entries = 0;
     std::vector<ProjectFile> m_waitingFolders;

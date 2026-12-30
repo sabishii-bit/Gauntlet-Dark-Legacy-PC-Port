@@ -8,6 +8,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/addons/AddonCodeFlyweight.h"
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/PackageKindCatalog.h"
@@ -218,7 +219,7 @@ std::vector<std::string> toldOf(const HostileFolderBuilder& folder) {
     const PackageKindCatalog kinds = test::BuiltManifestFacade::kindsOf(tables);
     const FolderPackResult result = FolderCheckFacade::check(
         {.folder = folder.path(),
-         .folderPath = "walk",
+         .folderPath = FileNameTextAdapter::fromBytes("walk"),
          .tables = test::BuiltManifestFacade::intakeTables(tables, kinds)});
     CHECK((result.accepted == nullptr) == !result.findings.empty());
     return test::ToldFindingAdapter::told(result.findings);

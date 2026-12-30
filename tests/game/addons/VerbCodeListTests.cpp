@@ -14,6 +14,7 @@
 #include <nlohmann/json.hpp>
 
 #include "engine/addons/AddonCodeFlyweight.h"
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/package/AddonCode.h"
@@ -62,7 +63,7 @@ std::string_view typeText(AddonValueType type) {
 }
 
 int exitCodeOfError(AddonCode code) {
-    FindingListBuilder findings{std::string(kNoFindingFile)};
+    FindingListBuilder findings(EscapedText::ofNoFile());
     findings.add(Finding{.code = code});
     return findings.verdict() == FindingVerdict::Failed ? kFailedExit : kRefusedExit;
 }

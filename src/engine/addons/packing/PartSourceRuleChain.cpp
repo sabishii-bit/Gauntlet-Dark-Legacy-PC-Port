@@ -9,9 +9,9 @@
 #include <utility>
 #include <vector>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
-#include "engine/addons/FindingPlaceAdapter.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/package/PackageTextAdapter.h"
@@ -75,31 +75,27 @@ bool mayBecomeAPart(std::string_view name) {
                                [&](std::string_view suffix) { return name.ends_with(suffix); });
 }
 
-RefusalValue textValue(std::string text) {
-    return RefusalValue{.form = RefusalValueForm::Text, .text = std::move(text)};
-}
-
 RefusalValue quotedValue(std::string_view authorsText) {
     PackageTextAdapter quoted;
     for (const char character : authorsText) {
         quoted.take(static_cast<u8>(character));
     }
-    return textValue(quoted.text());
+    return RefusalValue::ofText(quoted.text());
 }
 
 RefusalValue pathValue(std::string_view name) {
-    return textValue(FileNameTextAdapter::fromBytes(name));
+    return RefusalValue::ofText(FileNameTextAdapter::fromBytes(name).text());
 }
 
 } // namespace
 
 PartSourceRuleChain::PartSourceRuleChain(const ProjectFolderListing& listing,
-                                         std::string_view folderPath)
-    : m_listing(listing), m_folderPath(folderPath) {}
+                                         EscapedText folderPath)
+    : m_listing(listing), m_folderPath(std::move(folderPath)) {}
 
 PartSource PartSourceRuleChain::sourceOf(const NamedPart& part) const {
-    const std::string manifest =
-        FindingPlaceAdapter::fileInFolder(m_folderPath, kProjectManifestName);
+    const EscapedText manifest = FileNameTextAdapter::fileInFolder(
+        m_folderPath, FileNameTextAdapter::fromBytes(kProjectManifestName));
     if (const std::optional<AddonWord> fault = portabilityFault(part.name)) {
         return {.finding = Finding{
                     .path = manifest,
@@ -160,7 +156,7 @@ bool PartSourceRuleChain::isNamed(const ProjectFile& file,
 }
 
 Finding PartSourceRuleChain::findingOnFile(const ProjectFile& file, AddonCode code) const {
-    return Finding{.path = FindingPlaceAdapter::fileInFolder(
+    return Finding{.path = FileNameTextAdapter::fileInFolder(
                        m_folderPath, FileNameTextAdapter::fromBytes(file.name)),
                    .code = code,
                    .values = {pathValue(file.name)}};

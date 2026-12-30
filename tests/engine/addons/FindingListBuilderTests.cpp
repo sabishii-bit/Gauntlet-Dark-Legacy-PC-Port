@@ -1,12 +1,14 @@
 #include <array>
 #include <optional>
-#include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/addons/AddonCodeFlyweight.h"
+#include "engine/addons/EscapedText.h"
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/package/AddonCode.h"
@@ -16,8 +18,13 @@ using namespace gdl;
 
 namespace {
 
+EscapedText escaped(std::string_view name) {
+    return FileNameTextAdapter::fromBytes(name);
+}
+
 Finding findingAt(AddonCode code, u64 column) {
-    return Finding{.path = "walk/addon.json", .place = {.line = 1, .column = column}, .code = code};
+    return Finding{
+        .path = escaped("walk/addon.json"), .place = {.line = 1, .column = column}, .code = code};
 }
 
 std::vector<Finding> placedFindings(AddonCode code, u64 count) {
@@ -29,7 +36,7 @@ std::vector<Finding> placedFindings(AddonCode code, u64 count) {
 }
 
 FindingListBuilder listWith(const std::vector<Finding>& findings) {
-    FindingListBuilder builder("walk");
+    FindingListBuilder builder(escaped("walk"));
     for (const Finding& finding : findings) {
         builder.add(finding);
     }
@@ -37,12 +44,12 @@ FindingListBuilder listWith(const std::vector<Finding>& findings) {
 }
 
 std::vector<Finding> truncated(std::vector<Finding> listed) {
-    listed.push_back(Finding{.path = "walk", .code = AddonCode::CheckTruncated});
+    listed.push_back(Finding{.path = escaped("walk"), .code = AddonCode::CheckTruncated});
     return listed;
 }
 
 FindingListBuilder listOf(const std::vector<AddonCode>& codes) {
-    FindingListBuilder builder("walk");
+    FindingListBuilder builder(escaped("walk"));
     for (const AddonCode code : codes) {
         builder.add(findingAt(code, 1));
     }
@@ -91,7 +98,7 @@ std::optional<AddonWord> expectedReason(AddonCode code) {
 } // namespace
 
 TEST_CASE("a list without findings accepts", "[addons][findings]") {
-    const FindingListBuilder builder("walk");
+    const FindingListBuilder builder(escaped("walk"));
     CHECK(builder.build().empty());
     CHECK(builder.errors() == 0);
     CHECK_FALSE(builder.firstError().has_value());
@@ -100,7 +107,7 @@ TEST_CASE("a list without findings accepts", "[addons][findings]") {
 }
 
 TEST_CASE("findings are listed in the order they came", "[addons][findings]") {
-    FindingListBuilder builder("walk");
+    FindingListBuilder builder(escaped("walk"));
     builder.add(findingAt(AddonCode::PackLeftOut, 3));
     builder.add(findingAt(AddonCode::ManifestId, 2));
     builder.add(findingAt(AddonCode::ManifestText, 1));
@@ -121,7 +128,7 @@ TEST_CASE("one hundred findings are listed whole and one more ends the list with
     const auto findings = truncated.build();
     REQUIRE(findings.size() == 101);
     CHECK(findings.at(99) == findingAt(AddonCode::DefinitionPalette, 1));
-    CHECK(findings.back() == Finding{.path = "walk", .code = AddonCode::CheckTruncated});
+    CHECK(findings.back() == Finding{.path = escaped("walk"), .code = AddonCode::CheckTruncated});
     CHECK(truncated.build() == findings);
 }
 

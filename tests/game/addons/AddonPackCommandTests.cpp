@@ -9,6 +9,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingListBuilder.h"
@@ -47,22 +48,26 @@ struct PackedFolder {
     std::vector<Finding> findings;
 };
 
+EscapedText judgedPath() {
+    return FileNameTextAdapter::fromBytes(kJudgedPath);
+}
+
 PackedFolder packed(const std::filesystem::path& folder, const std::filesystem::path& target) {
     AddonVerbRequest request;
     request.verb = AddonVerb::Pack;
     request.arguments = {paths::utf8(folder), paths::utf8(target)};
-    FindingListBuilder findings{std::string(kJudgedPath)};
+    FindingListBuilder findings(judgedPath());
     auto accepted =
-        AddonPackCommand{std::string(kGameVersion)}.perform(request, kJudgedPath, findings);
+        AddonPackCommand{std::string(kGameVersion)}.perform(request, judgedPath(), findings);
     return {.accepted = std::move(accepted), .findings = findings.build()};
 }
 
 std::string idOfFile(const std::filesystem::path& file) {
     AddonVerbRequest request;
     request.arguments = {paths::utf8(file)};
-    FindingListBuilder findings{std::string(kJudgedPath)};
+    FindingListBuilder findings(judgedPath());
     const auto accepted =
-        AddonCheckCommand{std::string(kGameVersion)}.perform(request, kJudgedPath, findings);
+        AddonCheckCommand{std::string(kGameVersion)}.perform(request, judgedPath(), findings);
     return accepted ? accepted->package : std::string();
 }
 
@@ -171,7 +176,7 @@ TEST_CASE("a package that cannot be written gives the system's number and leaves
             std::vector{Finding{.path = FileNameTextAdapter::fromBytes(paths::utf8(lost)),
                                 .code = AddonCode::PackOutput,
                                 .values = {RefusalValue::ofInteger(2)}}});
-    CHECK(intoNoFolder.findings.front().path.contains("not%20there"));
+    CHECK(intoNoFolder.findings.front().path.text().contains("not%20there"));
 
     place.folder("taken.gwad");
     const PackedFolder ontoAFolder = packed(walk.path(), place.path() / "taken.gwad");
@@ -199,11 +204,11 @@ TEST_CASE("a package that cannot be written is told although the notes of its fo
 
     REQUIRE(run.answer.has_value());
     CHECK(run.answer->exitCode == 3);
-    const std::string judged = FileNameTextAdapter::fromBytes(folder);
+    const std::string judged = FileNameTextAdapter::fromBytes(folder).text();
     CHECK(run.output.contains(" note pack.left-out "));
     CHECK(run.output.ends_with(
-        "\n" + FileNameTextAdapter::fromBytes(lost) + ":0:0 error pack.output os=2\n" + judged +
-        ":0:0 note check.truncated\n" + judged + ":0:0 note check.failed reason=io\n"));
+        "\n" + FileNameTextAdapter::fromBytes(lost).text() + ":0:0 error pack.output os=2\n" +
+        judged + ":0:0 note check.truncated\n" + judged + ":0:0 note check.failed reason=io\n"));
     CHECK(readTextFile(report).contains(R"("code":"pack.output","values":{"os":2})"));
 }
 
@@ -220,8 +225,8 @@ TEST_CASE("a package may not take the place of a source of its folder", "[game][
             packRun({"--addon-pack", paths::utf8(walk.path()), target, "--report", report});
         REQUIRE(run.answer.has_value());
         CHECK(run.answer->exitCode == 2);
-        CHECK(run.output ==
-              "-:0:0 note check.usage argument=" + FileNameTextAdapter::fromBytes(target) + "\n");
+        CHECK(run.output == "-:0:0 note check.usage argument=" +
+                                FileNameTextAdapter::fromBytes(target).text() + "\n");
         CHECK(readTextFile(place.path() / "report.json").contains("check.usage"));
     }
     CHECK(readTextFile(walk.path() / Sample::kManifestName) == Sample::kWalk);

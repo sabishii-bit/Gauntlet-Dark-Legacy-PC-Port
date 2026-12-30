@@ -6,6 +6,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/EscapedText.h"
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/package/AcceptedPackage.h"
@@ -28,6 +30,10 @@ using namespace gdl::game;
 constexpr std::string_view kGameVersion = "1.2.0-beta";
 constexpr std::string_view kFolderPath = "a/walk";
 
+EscapedText folderPath() {
+    return FileNameTextAdapter::fromBytes(kFolderPath);
+}
+
 } // namespace
 
 TEST_CASE("the tables of the game carry its version, its kinds and its expansions",
@@ -46,20 +52,20 @@ TEST_CASE("each finding of a folder goes into the list of the verb", "[game][add
     test::FolderRecipeFactory::create(
         "evening-walk-folder-with-the-id-evening-and-a-summary-of-161-characters", folder);
     GameIntakeFacade game(kGameVersion);
-    FindingListBuilder findings{std::string(kFolderPath)};
-    const FolderPackResult refused = game.checkFolder(folder.path(), kFolderPath, findings);
+    FindingListBuilder findings(folderPath());
+    const FolderPackResult refused = game.checkFolder(folder.path(), folderPath(), findings);
     CHECK(refused.accepted == nullptr);
     REQUIRE(findings.errors() == 2);
     CHECK(findings.build() == refused.findings);
-    CHECK(findings.build().front().path == "a/walk/addon.json");
+    CHECK(findings.build().front().path.text() == "a/walk/addon.json");
 }
 
 TEST_CASE("the facts of a package are told in the words of the report", "[game][addons]") {
     test::HostileFolderBuilder folder("game-intake");
     test::FolderRecipeFactory::create("evening-walk-folder", folder);
     GameIntakeFacade game(kGameVersion);
-    FindingListBuilder findings{std::string(kFolderPath)};
-    const FolderPackResult walk = game.checkFolder(folder.path(), kFolderPath, findings);
+    FindingListBuilder findings(folderPath());
+    const FolderPackResult walk = game.checkFolder(folder.path(), folderPath(), findings);
     REQUIRE(walk.accepted != nullptr);
     AcceptedAddon facts = game.factsOf(*walk.accepted, 12);
     CHECK(facts.addon == "evening-walk");

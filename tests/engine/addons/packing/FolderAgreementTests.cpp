@@ -6,6 +6,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingPlaceAdapter.h"
 #include "engine/addons/package/AcceptedPackage.h"
@@ -127,7 +128,7 @@ FolderPackResult checkedAsFolder(std::span<const NamedText> parts, const Manifes
     }
     const PackageKindCatalog kinds = BuiltManifestFacade::kindsOf(tables);
     return FolderCheckFacade::check({.folder = folder.path(),
-                                     .folderPath = "walk",
+                                     .folderPath = FileNameTextAdapter::fromBytes("walk"),
                                      .tables = BuiltManifestFacade::intakeTables(tables, kinds)});
 }
 
@@ -144,7 +145,8 @@ void checkThatBothAgree(std::span<const NamedText> parts, AddonCode code,
                         const ManifestTables& tables) {
     const std::optional<PackageRefusal> refusal = refusedAsPackage(parts, tables);
     REQUIRE(refusal.has_value());
-    const Finding ofPackage = FindingPlaceAdapter::inPackage("walk.gwad", *refusal);
+    const Finding ofPackage =
+        FindingPlaceAdapter::inPackage(FileNameTextAdapter::fromBytes("walk.gwad"), *refusal);
     CHECK(ofPackage.code == code);
     const FolderPackResult folder = checkedAsFolder(parts, tables);
     CHECK(folder.accepted == nullptr);

@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <string_view>
 
+#include "engine/addons/EscapedText.h"
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/package/AcceptedPackage.h"
 #include "engine/addons/package/IntakeRequest.h"
@@ -24,7 +25,7 @@ public:
     ~GameIntakeFacade() = default;
 
     IntakeTables tables();
-    FolderPackResult checkFolder(const std::filesystem::path& folder, std::string_view folderPath,
+    FolderPackResult checkFolder(const std::filesystem::path& folder, const EscapedText& folderPath,
                                  FindingListBuilder& findings);
     AcceptedAddon factsOf(const AcceptedPackage& package, u64 fileBytes) const;
 

@@ -2,6 +2,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageRefusal.h"
@@ -11,7 +12,7 @@ using namespace gdl;
 TEST_CASE("a finding belongs to no file, no part and no place until one is named",
           "[addons][findings]") {
     const Finding finding{.code = AddonCode::CheckUsage};
-    CHECK(finding.path == "-");
+    CHECK(finding.path.text() == "-");
     CHECK(finding.part.empty());
     CHECK(finding.place == FindingPlace{.line = 0, .column = 0});
     CHECK(std::ranges::count(finding.values, RefusalValue{}) == 10);
@@ -19,7 +20,7 @@ TEST_CASE("a finding belongs to no file, no part and no place until one is named
 
 TEST_CASE("two findings are the same only when every member is", "[addons][findings]") {
     const Finding finding{
-        .path = "walk.gwad",
+        .path = FileNameTextAdapter::fromBytes("walk.gwad"),
         .part = "addon.json",
         .place = {.line = 1, .column = 59},
         .code = AddonCode::JsonByte,
@@ -27,7 +28,7 @@ TEST_CASE("two findings are the same only when every member is", "[addons][findi
     Finding other = finding;
     CHECK(other == finding);
 
-    other.path = "stroll.gwad";
+    other.path = FileNameTextAdapter::fromBytes("stroll.gwad");
     CHECK(other != finding);
     other = finding;
     other.part = "shared/stages.json";

@@ -8,6 +8,8 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/EscapedText.h"
+#include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/package/AcceptedPackage.h"
@@ -51,13 +53,17 @@ struct SeenRequest {
     bool expectsAnId = true;
 };
 
+EscapedText judgedPath() {
+    return FileNameTextAdapter::fromBytes(kJudgedPath);
+}
+
 CheckedFile checked(AddonCheckCommand& check, const std::filesystem::path& path,
                     AddonCheckDepth depth = AddonCheckDepth::Full) {
     AddonVerbRequest request;
     request.arguments = {paths::utf8(path)};
     request.depth = depth;
-    FindingListBuilder findings{std::string(kJudgedPath)};
-    auto accepted = check.perform(request, kJudgedPath, findings);
+    FindingListBuilder findings(judgedPath());
+    auto accepted = check.perform(request, judgedPath(), findings);
     return {.accepted = std::move(accepted), .findings = findings.build()};
 }
 
@@ -133,7 +139,7 @@ TEST_CASE("a file that is not there gives the system's number for it", "[game][a
     const auto file = checked(test::scratchDirectory("addon-check") / "not-there.gwad");
     CHECK_FALSE(file.accepted.has_value());
     REQUIRE(file.findings.size() == 1);
-    CHECK(file.findings.front().path == kJudgedPath);
+    CHECK(file.findings.front().path == judgedPath());
     CHECK(file.findings.front().code == AddonCode::FileUnreadable);
     CHECK(file.findings.front().values.front() == RefusalValue::ofInteger(2));
 }
@@ -145,7 +151,7 @@ TEST_CASE("a folder is accepted with the facts of the file that packing would gi
     const auto fromFolder = checked(folder.path());
     REQUIRE(fromFolder.findings.size() == 1);
     CHECK(fromFolder.findings.front().code == AddonCode::PackLeftOut);
-    CHECK(fromFolder.findings.front().path == std::string(kJudgedPath) + "/README.md");
+    CHECK(fromFolder.findings.front().path.text() == std::string(kJudgedPath) + "/README.md");
     REQUIRE(fromFolder.accepted.has_value());
     const auto fromFile = checked(fileOf("evening-walk-package"));
     REQUIRE(fromFile.accepted.has_value());
