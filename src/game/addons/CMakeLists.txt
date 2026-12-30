@@ -1,4 +1,5 @@
 add_subdirectory(catalog)
+add_subdirectory(play)
 
 find_package(nlohmann_json CONFIG REQUIRED)
 

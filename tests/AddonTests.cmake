@@ -140,7 +140,9 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/StoredLabelsBuilderTests.cpp
     game/addons/VerbCodeListTests.cpp
     game/addons/VerbReportBuilderTests.cpp
-    game/addons/VerbReportGoldenTests.cpp)
+    game/addons/VerbReportGoldenTests.cpp
+    game/addons/play/PlacementLineTextBuilderTests.cpp
+    game/addons/play/PlacementPoseAdapterTests.cpp)
 set_source_files_properties(engine/addons/store/StoreIndexMementoTests.cpp PROPERTIES
     COMPILE_DEFINITIONS GDL_VERSION="${GDL_VERSION}")
 set(GDL_ADDON_READER_TESTS

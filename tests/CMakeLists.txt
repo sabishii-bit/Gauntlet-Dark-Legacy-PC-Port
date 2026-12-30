@@ -592,7 +592,8 @@ set_target_properties(addonreadertests PROPERTIES
     FOLDER "tests")
 add_executable(addonstoretests ${GDL_ADDON_STORE_TESTS})
 target_link_libraries(addonstoretests PRIVATE
-    addonstorefixtures gdl::game_addon_verbs gdl::engine_addons gdl::engine_base
+    addonstorefixtures gdl::game_addon_play gdl::game_addon_verbs gdl::engine_addons
+    gdl::engine_base
     nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
 target_include_directories(addonstoretests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 gdl_add_debug_reports(addonstoretests)

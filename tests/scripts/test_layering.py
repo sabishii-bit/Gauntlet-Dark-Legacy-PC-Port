@@ -12,6 +12,7 @@ import layering
 
 STORE_FOLDER = "src/engine/addons/store"
 STORE_REACH = {"engine/addons", "engine/core", "engine/io", "engine/platform"}
+PLAY_FOLDER = "src/game/addons/play"
 
 
 def tree(root: pathlib.Path, files: dict[str, str]) -> None:
@@ -249,6 +250,11 @@ class RepositoryTests(unittest.TestCase):
         reached = reach_of(REPO, STORE_FOLDER)
         self.assertIn("engine/addons", reached)
         self.assertEqual(reached - STORE_REACH, set())
+
+    def test_the_rules_of_add_ons_in_play_use_the_engine_and_the_games_add_on_module_alone(self):
+        outside_the_engine = {module for module in reach_of(REPO, PLAY_FOLDER)
+                              if not module.startswith("engine/")}
+        self.assertEqual(outside_the_engine, {"game/addons"})
 
 
 if __name__ == "__main__":
