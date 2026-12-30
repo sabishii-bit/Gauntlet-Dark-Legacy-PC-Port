@@ -143,6 +143,7 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/VerbReportBuilderTests.cpp
     game/addons/VerbReportGoldenTests.cpp
     game/addons/play/ActingStageRuleChainTests.cpp
+    game/addons/play/AddonPlaySetBuilderTests.cpp
     game/addons/play/ArrivalScheduleIteratorTests.cpp
     game/addons/play/PlacementLineTextBuilderTests.cpp
     game/addons/play/PlacementPoseAdapterTests.cpp
@@ -150,6 +151,7 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/play/RoomPresetBuilderTests.cpp
     game/addons/play/RoomPresetSetBuilderTests.cpp
     game/addons/play/StageScheduleBuilderTests.cpp
+    game/addons/play/StageSetRuleChainTests.cpp
     game/menu/addons/AddonPageEntryStrategyTests.cpp
     game/menu/addons/AddonPageHostileRowTests.cpp
     game/menu/addons/AddonPageRowBuilderTests.cpp)

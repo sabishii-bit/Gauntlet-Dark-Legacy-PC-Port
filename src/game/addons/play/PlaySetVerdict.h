@@ -18,6 +18,7 @@ struct SetFinding {
     AddonCode code = AddonCode::End;
     std::array<RefusalValue, kMostAddonCodeValues> values{};
     bool leavesTheSet = false;
+    bool exceedsByItself = false;
 
     bool operator==(const SetFinding& other) const = default;
 };

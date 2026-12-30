@@ -1,7 +1,10 @@
 add_library(game_addon_play STATIC
     ActingStageRuleChain.h
     ActingStageRuleChain.cpp
+    AddonPlayMediator.h
     AddonPlaySet.h
+    AddonPlaySetBuilder.h
+    AddonPlaySetBuilder.cpp
     ArrivalLimits.h
     ArrivalScheduleIterator.h
     ArrivalScheduleIterator.cpp
@@ -21,7 +24,9 @@ add_library(game_addon_play STATIC
     RoomPresetSetBuilder.cpp
     RoomPresetValues.h
     StageScheduleBuilder.h
-    StageScheduleBuilder.cpp)
+    StageScheduleBuilder.cpp
+    StageSetRuleChain.h
+    StageSetRuleChain.cpp)
 add_library(gdl::game_addon_play ALIAS game_addon_play)
 target_link_libraries(game_addon_play
     PUBLIC gdl::engine_addon_lane gdl::engine_addon_store gdl::game_addon_catalog gdl::engine_base)

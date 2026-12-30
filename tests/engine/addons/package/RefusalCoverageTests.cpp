@@ -70,6 +70,9 @@ std::vector<NamedTest> namedTests() {
         {{DefinitionClash},
          "game/addons/RoomPresetClashStrategyTests.cpp",
          "one field that two presets set differently is a clash that names it and both packages"},
+        {{DefinitionSum},
+         "game/addons/play/StageSetRuleChainTests.cpp",
+         "256 placements for a stage are silent and one more is told"},
         {{IntakeBounds}, kFacadeTests, kFaultOfACheck},
         {{IntakeMemory}, kFacadeTests, kFaultOfACheck},
         {{IntakeInternal}, kFacadeTests, kFaultOfACheck},
@@ -214,7 +217,6 @@ std::vector<NamedTest> namedTests() {
 std::vector<RefusalAnswer> waitingAnswers() {
     using enum AddonCode;
     return {
-        {.code = DefinitionSum, .word = AddonWord::End},
         {.code = OpenLoad, .word = AddonWord::End},
         {.code = OpenName, .word = AddonWord::End},
         {.code = RefusedLimit, .word = AddonWord::End},
