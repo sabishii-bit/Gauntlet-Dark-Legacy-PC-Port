@@ -181,6 +181,8 @@ add_executable(tests
     game/console/ConsoleArgumentsTests.cpp
     game/console/ConsoleUsageTests.cpp
     game/console/GiftRequestTests.cpp
+    game/console/SpawnLineCorpusFactory.cpp
+    game/console/SpawnLineCorpusTests.cpp
     game/console/SpawnRequestTests.cpp
     game/console/FixtureRequestTests.cpp
     game/console/PartyCountRequestTests.cpp
