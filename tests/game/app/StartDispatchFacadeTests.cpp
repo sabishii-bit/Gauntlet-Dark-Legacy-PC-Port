@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <span>
@@ -63,6 +64,10 @@ AddonVerbAnswer runTheWalk(const Words& gameWords) {
     return *recorded.answer;
 }
 
+AddonVerbAnswer acceptedRunWithoutAnAddon() {
+    return {.exitCode = 0, .continuesAsGame = true, .gameWords = {"--title"}};
+}
+
 } // namespace
 
 TEST_CASE("a verb that does not go on ends the program with its code and asks no launcher",
@@ -124,6 +129,29 @@ TEST_CASE("the log names the add-on and the package that the game plays with",
         test::errorTextWhile([&] { StartDispatchFacade::dispatch(answer, {}, launcher.system()); });
     log::setRoute(log::Route::Split);
     CHECK(logged.contains("evening-walk (" + std::string(kWalkPackage) + ")"));
+}
+
+TEST_CASE("an accepted run that brings no add-on ends with a failure and starts no game",
+          "[game][addons][launcher-hand-off]") {
+    ReadyLauncher launcher;
+    const StartDispatch start = StartDispatchFacade::dispatch(
+        acceptedRunWithoutAnAddon(), Views{"--addon-run", "walk", "--title"}, launcher.system());
+    CHECK(start.action == StartAction::End);
+    CHECK(start.exitCode == 3);
+    CHECK(start.gameWords.empty());
+    CHECK(start.addon == nullptr);
+    CHECK_FALSE(launcher.wasAsked());
+}
+
+TEST_CASE("the log says why an accepted run without an add-on does not start",
+          "[game][addons][launcher-hand-off]") {
+    ReadyLauncher launcher;
+    log::setRoute(log::Route::ErrorStream);
+    const std::string logged = test::errorTextWhile(
+        [&] { StartDispatchFacade::dispatch(acceptedRunWithoutAnAddon(), {}, launcher.system()); });
+    log::setRoute(log::Route::Split);
+    CHECK(logged.contains("ERROR the run was accepted but brought no add-on"));
+    CHECK(std::ranges::count(logged, '\n') == 1);
 }
 
 TEST_CASE("a plain start is handed to the launcher and one that it leaves is played",
