@@ -572,7 +572,7 @@ set_target_properties(addonstoreprobe PROPERTIES
     FOLDER "tests")
 add_library(addonstorefixtures STATIC ${GDL_ADDON_STORE_FIXTURES})
 target_link_libraries(addonstorefixtures
-    PUBLIC addonfixtures gdl::game_addon_verbs
+    PUBLIC addonfixtures gdl::game_addon_play gdl::game_addon_verbs
     PRIVATE nlohmann_json::nlohmann_json Catch2::Catch2)
 target_include_directories(addonstorefixtures PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_compile_definitions(addonstorefixtures PRIVATE GDL_STORE_PROBE="$<TARGET_FILE:addonstoreprobe>")

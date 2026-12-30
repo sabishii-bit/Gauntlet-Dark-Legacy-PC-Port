@@ -1,9 +1,15 @@
 add_library(game_addon_play STATIC
+    ArrivalLimits.h
+    ArrivalScheduleIterator.h
+    ArrivalScheduleIterator.cpp
     PlacementLine.h
     PlacementLineTextBuilder.h
     PlacementLineTextBuilder.cpp
     PlacementPoseAdapter.h
-    PlacementPoseAdapter.cpp)
+    PlacementPoseAdapter.cpp
+    PlacementReport.h
+    PlayTicksAdapter.h
+    PlayTicksAdapter.cpp)
 add_library(gdl::game_addon_play ALIAS game_addon_play)
 target_link_libraries(game_addon_play
     PUBLIC gdl::engine_addon_lane gdl::engine_addon_store gdl::game_addon_catalog gdl::engine_base)
