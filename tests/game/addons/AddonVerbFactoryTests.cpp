@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <array>
+#include <filesystem>
 #include <span>
 #include <string>
 #include <string_view>
@@ -37,6 +38,7 @@ constexpr std::array kPerformedVerbs{AddonVerb::Check, AddonVerb::Pack, AddonVer
 constexpr std::string_view kGameVersion = "1.2.5-beta";
 constexpr std::string_view kPackageId =
     "a107acd483bcb1903def21eead11896172ea407b52aa0ed104f8d424ba542b7d";
+const std::filesystem::path kNoInstallation;
 constexpr auto kSoundGameWords = [](std::span<const std::string_view>) { return std::string(); };
 
 static_assert(!std::is_copy_constructible_v<AddonVerbFactory>);
@@ -48,11 +50,12 @@ test::RecordedVerbRun recorded(const AddonVerbFactory& factory, const Words& wor
     const auto bindings = factory.bindings();
     return test::recordVerbRun(words,
                                std::vector<AddonVerbBinding>(bindings.begin(), bindings.end()),
-                               ProgramStart::Sound, kGameVersion);
+                               ProgramStart::Sound, kGameVersion, factory.outputPlaces());
 }
 
 test::RecordedVerbRun recorded(const Words& words) {
-    return recorded(AddonVerbFactory(std::string(kGameVersion), kSoundGameWords), words);
+    return recorded(AddonVerbFactory(std::string(kGameVersion), kSoundGameWords, kNoInstallation),
+                    words);
 }
 
 bool isPerformed(AddonVerb verb) {
@@ -78,7 +81,7 @@ void placeWalk(test::HostileFolderBuilder& folder, std::string_view lowestGame) 
 } // namespace
 
 TEST_CASE("every verb that works is bound once and no other verb is", "[game][addons][verbs]") {
-    const AddonVerbFactory factory(std::string(kGameVersion), kSoundGameWords);
+    const AddonVerbFactory factory(std::string(kGameVersion), kSoundGameWords, kNoInstallation);
     for (const AddonVerbRow& row : AddonVerbFlyweight::verbs()) {
         CAPTURE(row.name);
         const auto bound =
@@ -146,17 +149,41 @@ TEST_CASE("the words that a run leaves for the game are judged by the function t
     test::HostileFolderBuilder folder("addon-verb-factory");
     placeWalk(folder, "[1,2,5]");
     std::vector<Words> judged;
-    const AddonVerbFactory factory(std::string(kGameVersion),
-                                   [&](std::span<const std::string_view> words) {
-                                       judged.emplace_back(words.begin(), words.end());
-                                       return std::string("the game takes no such word");
-                                   });
+    const AddonVerbFactory factory(
+        std::string(kGameVersion),
+        [&](std::span<const std::string_view> words) {
+            judged.emplace_back(words.begin(), words.end());
+            return std::string("the game takes no such word");
+        },
+        kNoInstallation);
     const auto run =
         recorded(factory, {"--addon-run", paths::genericUtf8(folder.path()), "--frames", "many"});
     REQUIRE(run.answer.has_value());
     CHECK(run.answer->exitCode == 2);
     CHECK(run.log.contains("the game takes no such word"));
     CHECK(judged == std::vector<Words>{{"--frames", "many"}});
+}
+
+TEST_CASE("the folder of the installation reaches the packing and the place of a report",
+          "[game][addons][verbs]") {
+    const test::HostileFolderBuilder game("addon-verb-factory");
+    test::HostileFolderBuilder walk("addon-verb-factory/walk");
+    placeWalk(walk, "[1,2,5]");
+    const AddonVerbFactory factory(std::string(kGameVersion), kSoundGameWords, game.path());
+    const std::string folder = paths::genericUtf8(walk.path());
+
+    const auto packed = recorded(
+        factory, {"--addon-pack", folder, paths::genericUtf8(game.path() / "addons/walk.gwad")});
+    REQUIRE(packed.answer.has_value());
+    CHECK(packed.answer->exitCode == 1);
+    CHECK(packed.output.contains(":0:0 error store.target-inside\n"));
+
+    const auto reported =
+        recorded(factory, {"--addon-check", folder, "--report",
+                           paths::genericUtf8(game.path() / "addons/report.json")});
+    REQUIRE(reported.answer.has_value());
+    CHECK(reported.answer->exitCode == 2);
+    CHECK_FALSE(std::filesystem::exists(game.path() / "addons"));
 }
 
 TEST_CASE("a file is read through the intake that was given, and through the game's own without",
@@ -166,7 +193,7 @@ TEST_CASE("a file is read through the intake that was given, and through the gam
     writeFile(file, test::FileRecipeFactory::create("evening-walk-package").bytes.value());
     const Words words{"--addon-check", paths::genericUtf8(file)};
     usize reads = 0;
-    const AddonVerbFactory counting(std::string(kGameVersion), kSoundGameWords,
+    const AddonVerbFactory counting(std::string(kGameVersion), kSoundGameWords, kNoInstallation,
                                     [&](const IntakeRequest& request) {
                                         ++reads;
                                         return PackageIntakeFacade::read(request);

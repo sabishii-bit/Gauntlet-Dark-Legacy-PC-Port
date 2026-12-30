@@ -12,12 +12,14 @@
 #include "engine/addons/PackageIdTextAdapter.h"
 #include "engine/addons/package/PackageLimits.h"
 #include "engine/addons/packing/ProjectFolderIterator.h"
+#include "engine/addons/store/StoredNameAdapter.h"
 #include "engine/core/Types.h"
 #include "engine/io/IniFile.h"
 #include "engine/platform/Paths.h"
 
 #include "game/addons/AddonVerbFlyweight.h"
 #include "game/addons/AddonVerbRequest.h"
+#include "game/addons/OutputPlaceRuleChain.h"
 #include "game/addons/SourceOverwriteRuleChain.h"
 
 namespace gdl::game {
@@ -96,9 +98,9 @@ bool isOptionWord(std::string_view word) {
     return word.starts_with("--") || word == "-h";
 }
 
-bool isReportOption(std::string_view word) {
+bool isOption(std::string_view word, AddonOption wanted) {
     const AddonOptionRow* option = AddonVerbFlyweight::optionNamed(word);
-    return option != nullptr && option->option == AddonOption::Report;
+    return option != nullptr && option->option == wanted;
 }
 
 bool isOneFileName(const std::filesystem::path& left, const std::filesystem::path& right) {
@@ -136,23 +138,41 @@ bool isNamedLikeAManifest(const std::filesystem::path& report) {
     return equalsIgnoringAsciiCase(paths::utf8(place.filename()), kProjectManifestName);
 }
 
-bool isNamedElsewhere(std::span<const std::string_view> words, std::string_view report) {
+bool replacesAnExportsPart(AddonVerb verb, const std::filesystem::path& target,
+                           const std::filesystem::path& report) {
+    std::filesystem::path part = target;
+    part += kPartSuffix;
+    return verb == AddonVerb::Export && isOneFile(part, report);
+}
+
+bool isInNamedStore(std::string_view store, const std::filesystem::path& report) {
+    return !store.empty() && OutputPlaceRuleChain::isInStore(paths::fromUtf8(store), report);
+}
+
+bool isNamedElsewhere(std::span<const std::string_view> words, AddonVerb verb,
+                      std::string_view report) {
     const std::filesystem::path output = paths::fromUtf8(report);
     for (usize i = 0; i < words.size(); ++i) {
-        const bool isReportValue = i > 0 && isReportOption(words[i - 1]);
-        if (!isReportValue && replacesAFile(paths::fromUtf8(words[i]), output)) {
+        const std::string_view option = i > 0 ? words[i - 1] : std::string_view{};
+        const std::filesystem::path named = paths::fromUtf8(words[i]);
+        if (!isOption(option, AddonOption::Report) &&
+            (replacesAFile(named, output) || replacesAnExportsPart(verb, named, output))) {
+            return true;
+        }
+        if (isOption(option, AddonOption::Store) && isInNamedStore(words[i], output)) {
             return true;
         }
     }
     return false;
 }
 
-std::optional<std::string> reportOfFaultyLine(std::span<const std::string_view> words) {
+std::optional<std::string> reportOfFaultyLine(std::span<const std::string_view> words,
+                                              AddonVerb verb) {
     for (usize i = 1; i < words.size(); ++i) {
         const std::string_view value = words[i];
-        if (isReportOption(words[i - 1]) && !value.empty() && !isVerb(value)) {
-            const bool isLost =
-                isNamedLikeAManifest(paths::fromUtf8(value)) || isNamedElsewhere(words, value);
+        if (isOption(words[i - 1], AddonOption::Report) && !value.empty() && !isVerb(value)) {
+            const bool isLost = isNamedLikeAManifest(paths::fromUtf8(value)) ||
+                                isNamedElsewhere(words, verb, value);
             return isLost ? std::nullopt : std::optional{std::string(value)};
         }
     }
@@ -190,7 +210,7 @@ AddonVerbRequest AddonVerbRequestBuilder::walk() {
     }
     AddonVerbRequest faulty;
     faulty.verb = m_request.verb;
-    faulty.report = reportOfFaultyLine(m_words);
+    faulty.report = reportOfFaultyLine(m_words, m_request.verb);
     faulty.fault = m_request.fault;
     return faulty;
 }
@@ -225,7 +245,7 @@ void AddonVerbRequestBuilder::takeArgument(std::string_view word) {
 
 void AddonVerbRequestBuilder::takeOption(std::string_view word) {
     const AddonOptionRow* option = AddonVerbFlyweight::optionNamed(word);
-    if (option == nullptr || option->onlyVerb.value_or(m_request.verb) != m_request.verb) {
+    if (option == nullptr || !std::ranges::contains(option->verbs, m_request.verb)) {
         markFault(word);
         return;
     }
@@ -248,6 +268,7 @@ void AddonVerbRequestBuilder::applyOption(const AddonOptionRow& option, std::str
     case AddonOption::Report: applyReport(option, value); break;
     case AddonOption::Depth: applyDepth(option, value); break;
     case AddonOption::Setting: applySetting(value); break;
+    case AddonOption::Store: applyStore(option, value); break;
     case AddonOption::Game: applyGameOption(option, value); break;
     }
 }
@@ -257,14 +278,19 @@ void AddonVerbRequestBuilder::applyReport(const AddonOptionRow& option, std::str
         markFault(option.name);
         return;
     }
-    const std::filesystem::path output = paths::fromUtf8(value);
-    if (std::ranges::any_of(m_paths, [&output](const std::filesystem::path& named) {
-            return replacesAFile(named, output);
-        })) {
+    if (isPlaceOfAnotherFile(paths::fromUtf8(value))) {
         markFault(value);
         return;
     }
     m_request.report = value;
+}
+
+bool AddonVerbRequestBuilder::isPlaceOfAnotherFile(const std::filesystem::path& report) const {
+    return (m_request.store && isInNamedStore(*m_request.store, report)) ||
+           std::ranges::any_of(m_paths, [&](const std::filesystem::path& named) {
+               return replacesAFile(named, report) ||
+                      replacesAnExportsPart(m_request.verb, named, report);
+           });
 }
 
 void AddonVerbRequestBuilder::applyDepth(const AddonOptionRow& option, std::string_view value) {
@@ -284,6 +310,18 @@ void AddonVerbRequestBuilder::applySetting(std::string_view value) {
         return;
     }
     m_request.settings.push_back(std::move(*setting));
+}
+
+void AddonVerbRequestBuilder::applyStore(const AddonOptionRow& option, std::string_view value) {
+    if (m_request.store) {
+        markFault(option.name);
+        return;
+    }
+    if (m_request.report && isInNamedStore(value, paths::fromUtf8(*m_request.report))) {
+        markFault(*m_request.report);
+        return;
+    }
+    m_request.store = value;
 }
 
 void AddonVerbRequestBuilder::applyGameOption(const AddonOptionRow& option,
@@ -306,7 +344,8 @@ void AddonVerbRequestBuilder::takePath(std::string_view word) {
     const std::filesystem::path report = paths::fromUtf8(*m_request.report);
     if (isOneFile(m_paths.back(), report)) {
         markFault(word);
-    } else if (replacesASource(m_paths.back(), report)) {
+    } else if (replacesASource(m_paths.back(), report) ||
+               replacesAnExportsPart(m_request.verb, m_paths.back(), report)) {
         markFault(*m_request.report);
     }
 }

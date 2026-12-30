@@ -46,13 +46,13 @@ struct AddonVerbRow {
     AddonCode successCode;
 };
 
-enum class AddonOption : u8 { Report, Depth, Setting, Game };
+enum class AddonOption : u8 { Report, Depth, Setting, Store, Game };
 
 struct AddonOptionRow {
     AddonOption option;
     std::string_view name;
     std::optional<AddonWordKind> value;
-    std::optional<AddonVerb> onlyVerb;
+    std::span<const AddonVerb> verbs;
 };
 
 class AddonVerbFlyweight {

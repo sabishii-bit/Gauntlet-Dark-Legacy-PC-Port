@@ -239,7 +239,7 @@ TEST_CASE("help and version have no place beside a verb", "[game][addons][verbs]
 TEST_CASE("an unknown option is a fault with every verb", "[game][addons][verbs]") {
     for (const AddonVerbRow& verb : AddonVerbFlyweight::verbs()) {
         for (const std::string_view word :
-             {"--addon-chek", "--addon-store", "--unpacked", "--netplay-room",
+             {"--addon-chek", "--addon-stor", "--unpacked", "--netplay-room",
               "--netplay-auto-start", "--verbose"}) {
             auto words = lineWith(verb, verb.arguments.size());
             words.push_back(word);
@@ -251,7 +251,7 @@ TEST_CASE("an unknown option is a fault with every verb", "[game][addons][verbs]
 TEST_CASE("an option of another verb is a fault", "[game][addons][verbs]") {
     for (const AddonVerbRow& verb : AddonVerbFlyweight::verbs()) {
         for (const AddonOptionRow& option : AddonVerbFlyweight::options()) {
-            if (!option.onlyVerb || *option.onlyVerb == verb.verb) {
+            if (std::ranges::contains(option.verbs, verb.verb)) {
                 continue;
             }
             auto words = lineWith(verb, verb.arguments.size());
@@ -470,6 +470,85 @@ TEST_CASE("a faulty line gives no report that would replace a source of a folder
             checkFault(words, std::string(line.argument));
             CHECK(requestOf(words).report.has_value() == (report == beside));
         }
+    }
+}
+
+TEST_CASE("a line names the store that its verb works on, once and with a folder",
+          "[game][addons][verbs]") {
+    for (const AddonVerbRow& verb : AddonVerbFlyweight::verbs()) {
+        CAPTURE(verb.name);
+        auto words = lineWith(verb, verb.arguments.size());
+        CHECK_FALSE(soundRequestOf(words).store.has_value());
+        words.insert(words.end(), {"--addon-store", "own"});
+        if (verb.verb == AddonVerb::Pack || verb.verb == AddonVerb::Run) {
+            checkFault(words, "--addon-store");
+            continue;
+        }
+        const auto request = soundRequestOf(words);
+        CHECK(request.store == "own");
+        CHECK(request.arguments.size() == verb.arguments.size());
+        words.insert(words.end(), {"--addon-store", "own"});
+        checkFault(words, "--addon-store");
+        CHECK_FALSE(requestOf(words).store.has_value());
+    }
+    CHECK(soundRequestOf({"--addon-store", "own", "--addon-list"}).store == "own");
+    checkFault({"--addon-list", "--addon-store"}, "--addon-store");
+    checkFault({"--addon-list", "--addon-store", ""}, "--addon-store");
+    checkFault({"--addon-list", "--addon-store", "--addon-check"}, "--addon-check");
+}
+
+TEST_CASE("a report in the store that the line names is the fault of the line",
+          "[game][addons][verbs]") {
+    test::HostileFolderBuilder folder("addon-verb-request");
+    folder.file("own/index.json");
+    for (const std::string_view name : {"own", "not-there"}) {
+        const std::string store = paths::genericUtf8(folder.path() / name);
+        const std::string index = store + "/index.json";
+        CAPTURE(store);
+        checkFault({"--addon-list", "--addon-store", store, "--report", index}, index);
+        checkFault({"--addon-list", "--report", index, "--addon-store", store}, index);
+        checkFault({"--addon-list", "--report", store, "--addon-store", store}, store);
+        for (const Words& faulty : std::initializer_list<Words>{
+                 {"--addon-list", "again", "--addon-store", store},
+                 {"--addon-list", "again", "--addon-store", "other", "--addon-store", store},
+                 {"--addon-pack", "walk", "walk.gwad", "--addon-store", store},
+                 {"--addon-run", "walk", "--addon-store", store}}) {
+            Words words = faulty;
+            words.insert(words.end(), {"--report", index});
+            CAPTURE(words);
+            CHECK(requestOf(words).fault.has_value());
+            CHECK_FALSE(requestOf(words).report.has_value());
+            const std::string beside = store + ".json";
+            words.back() = beside;
+            CHECK(requestOf(words).report == beside);
+        }
+        const std::string beside = store + ".json";
+        CHECK(soundRequestOf({"--addon-list", "--addon-store", store, "--report", beside}).report ==
+              beside);
+        CHECK(soundRequestOf({"--addon-list", "--report", beside, "--addon-store", store}).store ==
+              store);
+    }
+    CHECK(requestOf({"--addon-list", "--report", "report.json", "--addon-store", ""}).report ==
+          "report.json");
+}
+
+TEST_CASE("a report never takes the place of an export's part file", "[game][addons][verbs]") {
+    const std::string full = paths::utf8(std::filesystem::current_path() / "not-there.gwad.part");
+    for (const std::string_view report :
+         std::initializer_list<std::string_view>{"not-there.gwad.part", full}) {
+        CAPTURE(report);
+        for (const Words& words : std::initializer_list<Words>{
+                 {"--addon-export", kPackage, "not-there.gwad", "--report", report},
+                 {"--addon-export", kPackage, "--report", report, "not-there.gwad"}}) {
+            checkFault(words, std::string(report));
+            CHECK_FALSE(requestOf(words).report.has_value());
+        }
+        const Words faulty{"--addon-export", kPackage,   "not-there.gwad",
+                           "again",          "--report", report};
+        checkFault(faulty, "again");
+        CHECK_FALSE(requestOf(faulty).report.has_value());
+        CHECK(soundRequestOf({"--addon-check", "not-there.gwad", "--report", report}).report ==
+              report);
     }
 }
 

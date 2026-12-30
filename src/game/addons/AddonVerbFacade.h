@@ -16,6 +16,7 @@
 #include "game/addons/AddonVerbCommand.h"
 #include "game/addons/AddonVerbFlyweight.h"
 #include "game/addons/AddonVerbRequest.h"
+#include "game/addons/OutputPlaceRuleChain.h"
 
 namespace gdl::game {
 
@@ -36,7 +37,7 @@ struct AddonVerbAnswer {
 class AddonVerbFacade {
 public:
     AddonVerbFacade(std::FILE* output, std::string gameVersion,
-                    std::span<const AddonVerbBinding> commands);
+                    std::span<const AddonVerbBinding> commands, OutputPlaceRuleChain places);
 
     std::optional<AddonVerbAnswer> run(std::span<const std::string_view> words,
                                        ProgramStart start) const;
@@ -51,6 +52,7 @@ private:
     std::FILE* m_output;
     std::string m_gameVersion;
     std::vector<AddonVerbBinding> m_commands;
+    OutputPlaceRuleChain m_places;
 };
 
 } // namespace gdl::game

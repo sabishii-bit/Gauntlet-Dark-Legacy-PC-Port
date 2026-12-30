@@ -25,6 +25,8 @@ add_library(game_addon_verbs STATIC
     GameIntakeFacade.cpp
     GameVersionAdapter.h
     GameVersionAdapter.cpp
+    OutputPlaceRuleChain.h
+    OutputPlaceRuleChain.cpp
     RoomPresetClashStrategy.h
     RoomPresetClashStrategy.cpp
     RunnableAddon.h

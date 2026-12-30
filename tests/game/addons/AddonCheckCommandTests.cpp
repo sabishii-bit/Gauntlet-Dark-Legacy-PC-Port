@@ -187,6 +187,14 @@ TEST_CASE("the depth of the check is a fault of the usage for a folder alone",
     CHECK_FALSE(refusedArgument(folder.path() / "not-there", {"--depth", "full"}));
 }
 
+TEST_CASE("a store beside a check is a fault of the usage for a folder alone",
+          "[game][addons][verbs]") {
+    const test::HostileFolderBuilder folder("addon-check-folder");
+    CHECK(refusedArgument(folder.path(), {"--addon-store", "own"}) == "--addon-store");
+    CHECK_FALSE(refusedArgument(fileOf("evening-walk-package"), {"--addon-store", "own"}));
+    CHECK_FALSE(refusedArgument(folder.path() / "not-there", {"--addon-store", "own"}));
+}
+
 TEST_CASE("only the full depth looks into the definitions", "[game][addons][verbs]") {
     const auto path = fileOf("definition-with-format-2");
     const auto first = checked(path, AddonCheckDepth::Manifest);

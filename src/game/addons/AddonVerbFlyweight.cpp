@@ -27,7 +27,7 @@ constexpr AddonCode kAcceptedCode = AddonCode::CheckAccepted;
 constexpr AddonCode kDoneCode = AddonCode::StoreDone;
 
 constexpr std::array kVerbs{
-    AddonVerbRow{AddonVerb::Check, "--addon-check", kOnePath, AddonStoreUse::None, kAccepted,
+    AddonVerbRow{AddonVerb::Check, "--addon-check", kOnePath, AddonStoreUse::Read, kAccepted,
                  kAcceptedCode},
     AddonVerbRow{AddonVerb::Pack, "--addon-pack", kTwoPaths, AddonStoreUse::None, kAccepted,
                  kAcceptedCode},
@@ -50,16 +50,40 @@ constexpr std::array kVerbs{
                  kDoneCode},
 };
 
+constexpr bool takesAReport(const AddonVerbRow& /*row*/) {
+    return true;
+}
+
+constexpr bool takesAStore(const AddonVerbRow& row) {
+    return row.store == AddonStoreUse::Read || row.store == AddonStoreUse::Write;
+}
+
+template <auto Takes> consteval auto verbsThat() {
+    std::array<AddonVerb, std::ranges::count_if(kVerbs, Takes)> verbs{};
+    usize taken = 0;
+    for (const AddonVerbRow& row : kVerbs) {
+        if (Takes(row)) {
+            verbs.at(taken++) = row.verb;
+        }
+    }
+    return verbs;
+}
+
+constexpr auto kVerbsWithAReport = verbsThat<takesAReport>();
+constexpr auto kVerbsWithAStore = verbsThat<takesAStore>();
+constexpr std::array kCheckAlone{AddonVerb::Check};
+constexpr std::array kRunAlone{AddonVerb::Run};
+
 constexpr AddonOptionRow gameOption(std::string_view name,
                                     std::optional<AddonWordKind> value = std::nullopt) {
-    return {AddonOption::Game, name, value, AddonVerb::Run};
+    return {AddonOption::Game, name, value, kRunAlone};
 }
 
 constexpr std::array kOptions{
-    AddonOptionRow{AddonOption::Report, "--report", AddonWordKind::Path, std::nullopt},
-    AddonOptionRow{AddonOption::Depth, "--depth", AddonWordKind::CheckDepth, AddonVerb::Check},
-    AddonOptionRow{AddonOption::Setting, "--setting", AddonWordKind::SettingAssignment,
-                   AddonVerb::Run},
+    AddonOptionRow{AddonOption::Report, "--report", AddonWordKind::Path, kVerbsWithAReport},
+    AddonOptionRow{AddonOption::Depth, "--depth", AddonWordKind::CheckDepth, kCheckAlone},
+    AddonOptionRow{AddonOption::Setting, "--setting", AddonWordKind::SettingAssignment, kRunAlone},
+    AddonOptionRow{AddonOption::Store, "--addon-store", AddonWordKind::Path, kVerbsWithAStore},
     gameOption("--scenario", AddonWordKind::Path),
     gameOption("--assets", AddonWordKind::Path),
     gameOption("--data", AddonWordKind::Path),
@@ -72,6 +96,18 @@ constexpr std::array kOptions{
     gameOption("--validation"),
     gameOption("--no-validation"),
 };
+
+consteval bool hasOneRowForEachOptionOfTheVerbs() {
+    for (usize option = 0; option < static_cast<usize>(AddonOption::Game); ++option) {
+        if (std::ranges::count(kOptions, static_cast<AddonOption>(option),
+                               &AddonOptionRow::option) != 1) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static_assert(hasOneRowForEachOptionOfTheVerbs());
 
 template <class Row> const Row* rowNamed(std::span<const Row> rows, std::string_view word) {
     const auto found = std::ranges::find(rows, word, &Row::name);

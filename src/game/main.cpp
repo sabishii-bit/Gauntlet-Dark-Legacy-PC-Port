@@ -58,8 +58,9 @@ gdl::game::AddonVerbAnswer performAddonVerb(std::span<const std::string_view> wo
     if (!sound) {
         gdl::log::error("{}", numericError);
     }
-    const AddonVerbFactory factory(GDL_VERSION, &faultOfTheGameWords);
-    const AddonVerbFacade verbs(stdout, GDL_VERSION, factory.bindings());
+    const AddonVerbFactory factory(GDL_VERSION, &faultOfTheGameWords,
+                                   gdl::paths::executableDirectory());
+    const AddonVerbFacade verbs(stdout, GDL_VERSION, factory.bindings(), factory.outputPlaces());
     const ProgramStart start = sound ? ProgramStart::Sound : ProgramStart::Failed;
     AddonVerbAnswer answer =
         unsoundWord ? verbs.refuseWord(*unsoundWord, start)

@@ -4,7 +4,6 @@
 #include <filesystem>
 #include <optional>
 #include <string>
-#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -31,10 +30,10 @@ bool isFolder(const std::filesystem::path& path) {
     return std::filesystem::is_directory(path, unknown);
 }
 
-std::string_view depthOption() {
-    return std::ranges::find(AddonVerbFlyweight::options(), AddonOption::Depth,
-                             &AddonOptionRow::option)
-        ->name;
+AddonUsageFault faultOf(AddonOption option) {
+    const auto row =
+        std::ranges::find(AddonVerbFlyweight::options(), option, &AddonOptionRow::option);
+    return {.argument = std::string(row->name)};
 }
 
 IntakeDepth intakeDepthOf(AddonCheckDepth depth) {
@@ -48,10 +47,11 @@ AddonCheckCommand::AddonCheckCommand(std::string gameVersion, PackageIntake inta
 
 std::optional<AddonUsageFault>
 AddonCheckCommand::usageFault(const AddonVerbRequest& request) const {
-    if (request.depthGiven && isFolder(paths::fromUtf8(request.arguments.at(0)))) {
-        return AddonUsageFault{.argument = std::string(depthOption())};
+    const bool forAFile = request.depthGiven || request.store.has_value();
+    if (!forAFile || !isFolder(paths::fromUtf8(request.arguments.at(0)))) {
+        return std::nullopt;
     }
-    return std::nullopt;
+    return faultOf(request.depthGiven ? AddonOption::Depth : AddonOption::Store);
 }
 
 std::optional<AddonVerbOutcome> AddonCheckCommand::perform(const AddonVerbRequest& request,

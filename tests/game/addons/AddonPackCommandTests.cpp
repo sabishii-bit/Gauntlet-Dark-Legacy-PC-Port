@@ -29,6 +29,7 @@
 #include "game/addons/AddonVerbCommand.h"
 #include "game/addons/AddonVerbFacade.h"
 #include "game/addons/AddonVerbRequest.h"
+#include "game/addons/OutputPlaceRuleChain.h"
 
 namespace {
 
@@ -52,13 +53,15 @@ EscapedText judgedPath() {
     return FileNameTextAdapter::fromBytes(kJudgedPath);
 }
 
-PackedFolder packed(const std::filesystem::path& folder, const std::filesystem::path& target) {
+PackedFolder packed(const std::filesystem::path& folder, const std::filesystem::path& target,
+                    const std::filesystem::path& installation = {}) {
     AddonVerbRequest request;
     request.verb = AddonVerb::Pack;
     request.arguments = {paths::utf8(folder), paths::utf8(target)};
     FindingListBuilder findings(judgedPath());
     const auto outcome =
-        AddonPackCommand{std::string(kGameVersion)}.perform(request, judgedPath(), findings);
+        AddonPackCommand{std::string(kGameVersion), OutputPlaceRuleChain(installation)}.perform(
+            request, judgedPath(), findings);
     return {.accepted = test::AcceptedAddonAdapter::fromOutcome(outcome),
             .findings = findings.build()};
 }
@@ -73,7 +76,7 @@ std::string idOfFile(const std::filesystem::path& file) {
 }
 
 test::RecordedVerbRun packRun(const std::vector<std::string>& words) {
-    AddonPackCommand command{std::string(kGameVersion)};
+    AddonPackCommand command{std::string(kGameVersion), test::noInstallation()};
     return test::recordVerbRun(words, {{.verb = AddonVerb::Pack, .command = command}});
 }
 
@@ -188,6 +191,33 @@ TEST_CASE("a package that cannot be written gives the system's number and leaves
 
     CHECK(namesIn(place.path()) == Names{"taken.gwad", "walk"});
     CHECK(namesIn(place.path() / "taken.gwad").empty());
+}
+
+TEST_CASE("no package is packed into the add-ons' folder of the installation",
+          "[game][addons][verbs]") {
+    test::HostileFolderBuilder game("addon-pack");
+    test::HostileFolderBuilder walk("addon-pack/walk");
+    test::FolderRecipeFactory::create("evening-walk-folder", walk);
+    const auto intoTheStore = [&](std::string_view target) {
+        const auto inside = game.path() / target;
+        const PackedFolder pack = packed(walk.path(), inside, game.path());
+        CHECK_FALSE(pack.accepted.has_value());
+        CHECK(pack.findings ==
+              std::vector{Finding{.path = FileNameTextAdapter::fromBytes(paths::utf8(inside)),
+                                  .code = AddonCode::StoreTargetInside}});
+    };
+
+    intoTheStore("addons");
+    intoTheStore("addons/walk.gwad");
+    CHECK(namesIn(game.path()) == Names{"walk"});
+
+    game.file("addons/packages/older.gwad", kOlderFile);
+    intoTheStore("addons/packages/older.gwad");
+    intoTheStore("addons/packages/walk.gwad");
+    CHECK(readTextFile(game.path() / "addons/packages/older.gwad") == kOlderFile);
+    CHECK(namesIn(game.path() / "addons/packages") == Names{"older.gwad"});
+
+    CHECK(packed(walk.path(), game.path() / "walk.gwad", game.path()).accepted.has_value());
 }
 
 TEST_CASE("a package that cannot be written is told although the notes of its folder fill the list",

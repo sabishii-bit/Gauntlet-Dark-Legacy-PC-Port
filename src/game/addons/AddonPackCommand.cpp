@@ -18,6 +18,7 @@
 #include "game/addons/AddonVerbCommand.h"
 #include "game/addons/AddonVerbRequest.h"
 #include "game/addons/GameIntakeFacade.h"
+#include "game/addons/OutputPlaceRuleChain.h"
 #include "game/addons/SourceOverwriteRuleChain.h"
 
 namespace gdl::game {
@@ -34,8 +35,8 @@ const std::string& packageWord(const AddonVerbRequest& request) {
 
 } // namespace
 
-AddonPackCommand::AddonPackCommand(std::string gameVersion)
-    : m_gameVersion(std::move(gameVersion)) {}
+AddonPackCommand::AddonPackCommand(std::string gameVersion, OutputPlaceRuleChain places)
+    : m_gameVersion(std::move(gameVersion)), m_places(std::move(places)) {}
 
 std::optional<AddonUsageFault> AddonPackCommand::usageFault(const AddonVerbRequest& request) const {
     if (SourceOverwriteRuleChain::refuses(paths::fromUtf8(folderWord(request)),
@@ -48,6 +49,11 @@ std::optional<AddonUsageFault> AddonPackCommand::usageFault(const AddonVerbReque
 std::optional<AddonVerbOutcome> AddonPackCommand::perform(const AddonVerbRequest& request,
                                                           const EscapedText& judgedPath,
                                                           FindingListBuilder& findings) {
+    if (m_places.refuses(paths::fromUtf8(packageWord(request)))) {
+        findings.add(Finding{.path = FileNameTextAdapter::fromBytes(packageWord(request)),
+                             .code = AddonCode::StoreTargetInside});
+        return std::nullopt;
+    }
     GameIntakeFacade game(m_gameVersion);
     const FolderPackResult folder =
         game.checkFolder(paths::fromUtf8(folderWord(request)), judgedPath, findings);

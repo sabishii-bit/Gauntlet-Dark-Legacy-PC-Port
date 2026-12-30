@@ -134,6 +134,9 @@ std::vector<NamedTest> namedTests() {
         {{StoreRootRefused},
          kStoreRootTests,
          "no folder of the installation may be named as a store except its add-ons' folder"},
+        {{StoreTargetInside},
+         "game/addons/AddonPackCommandTests.cpp",
+         "no package is packed into the add-ons' folder of the installation"},
         {{StoreUnknownPackage},
          kEntryWordTests,
          "a word that names no live entry is an unknown package"},
@@ -187,7 +190,6 @@ std::vector<RefusalAnswer> waitingAnswers() {
         {StoreRepaired},
         {StoreSourceInside},
         {StoreTargetExists},
-        {StoreTargetInside},
     };
     // clang-format on
 }

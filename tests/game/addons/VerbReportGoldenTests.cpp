@@ -184,12 +184,12 @@ void checkCase(const Json& golden, GoldenInput input) {
     const auto folder = input == GoldenInput::Folder ? folderOf(golden) : nullptr;
     const AddonVerbFactory factory(
         std::string(kGameVersion), [](std::span<const std::string_view>) { return std::string(); },
-        recipe.intake);
+        std::filesystem::path(), recipe.intake);
     const auto bindings = factory.bindings();
     const auto recorded =
         test::recordVerbRun(typedWords(golden, scratch),
                             std::vector<AddonVerbBinding>(bindings.begin(), bindings.end()),
-                            ProgramStart::Sound, kGameVersion);
+                            ProgramStart::Sound, kGameVersion, factory.outputPlaces());
     REQUIRE(recorded.answer.has_value());
     CHECK(recorded.answer->exitCode == golden.at("exit").get<int>());
     CHECK(recorded.answer->continuesAsGame == golden.contains("continues"));

@@ -221,7 +221,7 @@ test::RecordedVerbRun runWithRefusingOutput(const Words& words,
     const OutputFile output = openRefusingOutput();
     REQUIRE(output != nullptr);
     REQUIRE(std::setvbuf(output.get(), nullptr, buffering, kBufferedBytes) == 0);
-    const AddonVerbFacade facade(output.get(), "1.2.0-beta", commands);
+    const AddonVerbFacade facade(output.get(), "1.2.0-beta", commands, test::noInstallation());
     test::RecordedVerbRun recorded;
     recorded.log = test::errorTextWhile([&] { recorded.answer = facade.run(views, start); });
     return recorded;
@@ -860,7 +860,7 @@ TEST_CASE("a folder is packed only when the report on it can be written", "[game
     test::FolderRecipeFactory::create("evening-walk-folder", folder);
     const Words sources = namesIn(folder.path());
     const std::string package = paths::genericUtf8(place.path() / "walk.gwad");
-    AddonPackCommand pack("1.2.0-beta");
+    AddonPackCommand pack("1.2.0-beta", test::noInstallation());
     const auto packWith = [&](const std::filesystem::path& report) {
         return recordVerbRun({"--addon-pack", paths::genericUtf8(folder.path()), package,
                               "--report", paths::genericUtf8(report)},

@@ -185,6 +185,34 @@ TEST_CASE("the game packs an add-on folder into a file that it then accepts",
     CHECK(factsIn(pack.output) == withPath(factsIn(check.output), "\n", " pack=1\n"));
 }
 
+TEST_CASE("the game writes neither a package nor a report into the add-ons' folder beside it",
+          "[game][addons][verbs]") {
+    const test::HostileFolderBuilder place("addon-program-store");
+    test::HostileFolderBuilder walk("addon-program-store/walk");
+    test::FolderRecipeFactory::create("evening-walk-folder", walk);
+    const std::string folder = paths::genericUtf8(walk.path());
+    const std::filesystem::path store = paths::fromUtf8(GDL_GAME_PROGRAM).parent_path() / "addons";
+    const bool wasThere = std::filesystem::exists(store);
+    const std::string target = paths::genericUtf8(store / "walk.gwad");
+
+    const ProgramRun pack = runProgram(Words{"--addon-pack", folder, target}, place.path());
+    CHECK(pack.exitCode == 1);
+    CHECK(pack.output ==
+          FileNameTextAdapter::fromBytes(target).text() + ":0:0 error store.target-inside\n" +
+              FileNameTextAdapter::fromBytes(folder).text() + ":0:0 note check.refused errors=1\n");
+    CHECK(pack.errors.empty());
+
+    const std::string report = paths::genericUtf8(store / "report.json");
+    const ProgramRun check =
+        runProgram(Words{"--addon-check", folder, "--report", report}, place.path());
+    CHECK(check.exitCode == 2);
+    CHECK(check.output == "-:0:0 note check.usage argument=" +
+                              FileNameTextAdapter::fromBytes(report).text() + "\n");
+    CHECK(std::filesystem::exists(store) == wasThere);
+    CHECK_FALSE(std::filesystem::exists(store / "walk.gwad"));
+    CHECK_FALSE(std::filesystem::exists(store / "report.json"));
+}
+
 TEST_CASE("the game refuses to run a folder that is no add-on and does not start to play",
           "[game][addons][verbs]") {
     const ProgramRun run = runWithoutAManifest({"--setting", "crowd=3", "--frames", "1"});

@@ -1,3 +1,4 @@
+#include <algorithm>
 #include <array>
 #include <filesystem>
 #include <sstream>
@@ -227,7 +228,7 @@ TEST_CASE("the game reads each option that a run hands on, with a value where th
         }
         ++handedOn;
         CAPTURE(row.name);
-        CHECK(row.onlyVerb == AddonVerb::Run);
+        CHECK(std::ranges::equal(row.verbs, std::array{AddonVerb::Run}));
         const std::vector<std::string_view> alone{row.name};
         const std::vector<std::string_view> withValue{row.name, "3"};
         const bool takesValue = row.value.has_value();

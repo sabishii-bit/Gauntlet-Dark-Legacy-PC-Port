@@ -78,6 +78,7 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/AddonCheckCommandTests.cpp
     game/addons/AddonPackCommandTests.cpp
     game/addons/AddonRunCommandTests.cpp
+    game/addons/AddonVerbFacadeReportTests.cpp
     game/addons/AddonVerbFacadeTests.cpp
     game/addons/AddonVerbFactoryTests.cpp
     game/addons/AddonVerbFlyweightTests.cpp
@@ -87,6 +88,7 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/FolderRecipeFactoryTests.cpp
     game/addons/GameIntakeFacadeTests.cpp
     game/addons/GameVersionAdapterTests.cpp
+    game/addons/OutputPlaceRuleChainTests.cpp
     game/addons/RoomPresetClashStrategyTests.cpp
     game/addons/SourceOverwriteRuleChainTests.cpp
     game/addons/StoredLabelsBuilderTests.cpp

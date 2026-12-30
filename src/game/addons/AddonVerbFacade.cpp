@@ -41,6 +41,7 @@
 #include "game/addons/AddonVerbRequest.h"
 #include "game/addons/AddonVerbRequestBuilder.h"
 #include "game/addons/FindingLineBuilder.h"
+#include "game/addons/OutputPlaceRuleChain.h"
 #include "game/addons/VerbReportBuilder.h"
 
 #ifndef _WIN32
@@ -217,6 +218,18 @@ Judgement verdictOn(const EscapedText& path, const FindingListBuilder& findings,
             .outcome = std::move(outcome)};
 }
 
+AddonVerbRequest withoutAReportInTheStore(AddonVerbRequest request,
+                                          const OutputPlaceRuleChain& places) {
+    if (!request.report || !places.refuses(paths::fromUtf8(*request.report))) {
+        return request;
+    }
+    AddonVerbRequest faulty;
+    faulty.verb = request.verb;
+    faulty.fault = request.fault ? std::move(request.fault)
+                                 : AddonUsageFault{.argument = std::move(request.report)};
+    return faulty;
+}
+
 AddonVerbRequest withTheCommandsFault(const AddonVerbRequest& request,
                                       std::span<const AddonVerbBinding> commands) {
     const auto bound = std::ranges::find(commands, request.verb, &AddonVerbBinding::verb);
@@ -293,20 +306,22 @@ bool isWritten(const std::string& file, const VerbReport& report) {
 } // namespace
 
 AddonVerbFacade::AddonVerbFacade(std::FILE* output, std::string gameVersion,
-                                 std::span<const AddonVerbBinding> commands)
+                                 std::span<const AddonVerbBinding> commands,
+                                 OutputPlaceRuleChain places)
     : m_output(output), m_gameVersion(std::move(gameVersion)),
-      m_commands(commands.begin(), commands.end()) {}
+      m_commands(commands.begin(), commands.end()), m_places(std::move(places)) {}
 
 std::optional<AddonVerbAnswer> AddonVerbFacade::run(std::span<const std::string_view> words,
                                                     ProgramStart start) const {
     try {
-        const auto request = AddonVerbRequestBuilder::build(words);
-        if (!request) {
+        std::optional<AddonVerbRequest> built = AddonVerbRequestBuilder::build(words);
+        if (!built) {
             return std::nullopt;
         }
+        const AddonVerbRequest request = withoutAReportInTheStore(std::move(*built), m_places);
         return start == ProgramStart::Sound
-                   ? answer(withTheCommandsFault(*request, m_commands), start)
-                   : answer(*request, start);
+                   ? answer(withTheCommandsFault(request, m_commands), start)
+                   : answer(request, start);
     } catch (...) {
         return answerWithoutJudging(reasonOfCurrentException());
     }

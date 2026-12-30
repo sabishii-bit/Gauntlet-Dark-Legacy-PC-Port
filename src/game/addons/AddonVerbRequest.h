@@ -28,6 +28,7 @@ struct AddonUsageFault {
 struct AddonVerbRequest {
     AddonVerb verb = AddonVerb::Check;
     std::optional<std::string> report;
+    std::optional<std::string> store;
     std::optional<AddonUsageFault> fault;
     std::vector<std::string> arguments;
     bool movesToEnd = false;
