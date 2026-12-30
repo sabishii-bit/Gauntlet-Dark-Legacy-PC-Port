@@ -30,6 +30,7 @@
 #include "engine/addons/store/StoreIndexMemento.h"
 #include "engine/addons/store/StoreLimits.h"
 #include "engine/addons/store/StoreOpenFacade.h"
+#include "engine/addons/store/StorePathRuleChain.h"
 #include "engine/addons/store/StoreRootRuleChain.h"
 #include "engine/addons/store/StoredPackageRuleChain.h"
 #include "engine/core/Types.h"
@@ -141,6 +142,7 @@ constexpr std::array kClaims{
     RecipeClaim{"store-with-lantern-room-received", "sound entries=1 untaken=0", kNothing,
                 "sound"}};
 constexpr std::string_view kFullStore = "store-with-256-entries";
+constexpr std::string_view kStoreUnderALongPath = "installation-under-a-path-that-is-too-long";
 
 std::string_view wordOf(StoreCondition condition) {
     switch (condition) {
@@ -222,6 +224,8 @@ TEST_CASE("each store of a golden command line is looked at, opened and proven a
         CAPTURE(claim.input);
         const test::HostileFolderBuilder root("store-recipe");
         const StoreRecipe recipe = StoreRecipeFactory::create(claim.input, root.path());
+        CHECK(recipe.arisesOnThisSystem == (claim.input != kStoreUnderALongPath ||
+                                            kSystemPathMeasure == PathMeasure::WholePath));
         if (!recipe.arisesOnThisSystem) {
             continue;
         }
@@ -342,6 +346,7 @@ TEST_CASE("the entries of the stores have the states that their names tell",
 TEST_CASE("the full store holds as many add-ons as a store takes", "[game][addons][store]") {
     const test::HostileFolderBuilder root("store-recipe");
     const StoreRecipe recipe = StoreRecipeFactory::create(kFullStore, root.path());
+    CHECK(recipe.arisesOnThisSystem);
     REQUIRE(viewOf(recipe).index.entries.size() == StoreLimits::kMostEntries);
     CHECK(toldOf(viewOf(recipe)) == "sound entries=256 untaken=0");
     std::set<StoredState> states;
