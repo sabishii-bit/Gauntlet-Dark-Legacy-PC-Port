@@ -23,8 +23,11 @@ add_library(engine_base STATIC
     math/PortableMath.cpp
     platform/BinaryOutputAdapter.cpp
     platform/FileIdentity.cpp
+    platform/FilePresenceAdapter.h
+    platform/FilePresenceAdapter.cpp
     platform/Paths.cpp
     platform/Process.cpp
+    platform/SystemRefusal.h
     render/Image.cpp)
 add_library(gdl::engine_base ALIAS engine_base)
 target_include_directories(engine_base PUBLIC ${CMAKE_SOURCE_DIR}/src)
