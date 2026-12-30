@@ -191,6 +191,16 @@ std::filesystem::path folderOfAnAbsentDrive() {
 }
 #endif
 
+std::vector<std::filesystem::path> targetsOutOfReach(const ExportStore& store) {
+    return {
+        store.at("out/lost/noise.gwad"),        store.at("out/lost/deeper/noise.gwad"),
+        store.at("out/way-in/noise.gwad"),
+#ifdef _WIN32
+        folderOfAnAbsentDrive() / "noise.gwad", folderOfAnAbsentDrive() / "deeper/noise.gwad",
+#endif
+    };
+}
+
 class CurrentFolder {
 public:
     explicit CurrentFolder(const std::filesystem::path& folder)
@@ -337,13 +347,7 @@ TEST_CASE("a target that cannot be reached is one that cannot be written to", "[
     REQUIRE(store.scratch().linkedFolder("out/lost", store.at("nowhere")));
     REQUIRE(store.scratch().linkedFolder("out/way-in", store.root() / "nowhere"));
     const FolderSnapshot before = store.outside();
-    std::vector<std::filesystem::path> targets{store.at("out/lost/noise.gwad"),
-                                               store.at("out/lost/deeper/noise.gwad"),
-                                               store.at("out/way-in/noise.gwad")};
-#ifdef _WIN32
-    targets.push_back(folderOfAnAbsentDrive() / "noise.gwad");
-    targets.push_back(folderOfAnAbsentDrive() / "deeper/noise.gwad");
-#endif
+    const std::vector<std::filesystem::path> targets = targetsOutOfReach(store);
     for (const std::filesystem::path& target : targets) {
         CAPTURE(target);
         const PackageExportRefusal refusal = store.refusalAt(target);
