@@ -108,6 +108,9 @@ std::vector<NamedTest> namedTests() {
         {{StoreBusy},
          kLockTests,
          "a lock that another process holds is asked for five times and is then busy"},
+        {{StoreDamaged},
+         "engine/addons/store/StoreConditionFacadeTests.cpp",
+         "packages without a list are a damaged store, told after a second look"},
         {{StoreIndexNotLocal},
          kIndexLoadTests,
          "a list that is not on this device is never opened"},
@@ -179,7 +182,6 @@ std::vector<RefusalAnswer> waitingAnswers() {
     // clang-format off
     return {
         {PackageAdopted},
-        {StoreDamaged},
         {StoreIncomplete},
         {StoreLeftover},
         {StoreNameTaken},

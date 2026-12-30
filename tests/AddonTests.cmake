@@ -50,6 +50,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/SettingInheritanceBuilderTests.cpp
     engine/addons/store/StoreClockProxyTests.cpp
     engine/addons/store/StoreClockTests.cpp
+    engine/addons/store/StoreConditionFacadeTests.cpp
     engine/addons/store/StoreEntryBuilderTests.cpp
     engine/addons/store/StoreEntryWordAdapterTests.cpp
     engine/addons/store/StoreFolderBuilderTests.cpp

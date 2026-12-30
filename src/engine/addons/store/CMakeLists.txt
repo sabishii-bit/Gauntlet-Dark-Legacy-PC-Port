@@ -26,6 +26,8 @@ add_library(engine_addon_store STATIC
     SettingInheritanceBuilder.h
     SettingInheritanceBuilder.cpp
     StoreClock.h
+    StoreConditionFacade.h
+    StoreConditionFacade.cpp
     StoreEntryBuilder.h
     StoreEntryBuilder.cpp
     StoreEntryWordAdapter.h
