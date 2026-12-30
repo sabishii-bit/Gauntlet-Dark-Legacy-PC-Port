@@ -23,6 +23,7 @@ struct AddonRow {
     SaveEffect saveEffect = SaveEffect::None;
     AddonRowState state = AddonRowState::Pending;
     std::optional<std::string> code = std::nullopt;
+    std::optional<std::string> note = std::nullopt;
     std::shared_ptr<const MountedAddon> mounted = nullptr;
 
     bool operator==(const AddonRow&) const = default;

@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -124,6 +125,10 @@ public:
     StopOutcome stop(const PackageId& id, AddonCode code) {
         return m_outcome.takeStop(id, code, m_entries);
     }
+    StopOutcome note(const PackageId& id, AddonCode code) {
+        return m_outcome.takeNote(id, code, m_entries);
+    }
+    void show(const PackageId& id, std::optional<AddonCode> code) { m_outcome.showNote(id, code); }
 
     List list() const { return m_outcome.list(); }
     const AddonRow& row(usize place) const { return m_outcome.list()->rows.at(place); }
@@ -136,6 +141,19 @@ private:
     RunOutcomeBuilder m_outcome;
     std::optional<StoredAddonId> m_playedAddon;
 };
+
+constexpr std::array<u8, 5> kNotInPlay{1, 2, 3, 5, 8};
+
+Run runWithRowsOfEveryState() {
+    Run run({entryOf("arch", 1), entryOf("cave", 2), entryOf("dune", 3), entryOf("fern", 4),
+             entryOf("gate", 5, false)});
+    run.plan();
+    run.refuse(1, AddonCode::PackageCorrupt);
+    run.mount(2);
+    run.stop(idOf(3), AddonCode::PackageChanged);
+    run.mount(3);
+    return run;
+}
 
 } // namespace
 
@@ -350,6 +368,187 @@ TEST_CASE("a stop of a package that has no row is logged and dropped", "[addons]
     CHECK((run.entries() == before));
 }
 
+TEST_CASE("a note says why a part of an add-on did not act and leaves the add-on in play",
+          "[addons][store]") {
+    Run run({entryOf("walk", 1), entryOf("moon", 2)});
+    run.plan();
+    run.mount(0);
+    run.mount(1);
+    const Entries before = run.entries();
+    const List list = run.list();
+    StopOutcome noted = StopOutcome::Dropped;
+    const Warnings warnings =
+        test::warningsWhile([&] { noted = run.note(idOf(2), AddonCode::OpenName); });
+    CHECK(noted == StopOutcome::ListedAndNoted);
+    CHECK((run.entry(1) == withLastRun(before.at(1), "open.name")));
+    CHECK((run.entry(0) == before.at(0)));
+    CHECK(run.list() == list);
+    CHECK(run.row(1).state == AddonRowState::Mounted);
+    CHECK(run.row(1).mounted != nullptr);
+    CHECK(run.row(1).code == std::nullopt);
+    CHECK(run.row(1).note == std::nullopt);
+    CHECK(warnings.empty());
+}
+
+TEST_CASE("the first note of a run stands and the next run begins without it", "[addons][store]") {
+    Run run({entryOf("walk", 1)});
+    run.plan();
+    run.mount(0);
+    CHECK(run.note(idOf(1), AddonCode::DefinitionClash) == StopOutcome::ListedAndNoted);
+    const Entries before = run.entries();
+    CHECK(run.note(idOf(1), AddonCode::OpenLoad) == StopOutcome::Dropped);
+    CHECK(run.note(idOf(1), AddonCode::DefinitionClash) == StopOutcome::Dropped);
+    CHECK((run.entries() == before));
+    CHECK(run.entry(0).lastRun == "definition.clash");
+
+    Run next(run.entries());
+    next.plan();
+    next.mount(0);
+    CHECK(next.entry(0).lastRun.empty());
+    CHECK(next.note(idOf(1), AddonCode::OpenLoad) == StopOutcome::ListedAndNoted);
+    CHECK(next.entry(0).lastRun == "open.load");
+}
+
+TEST_CASE("a stop takes the place of a note and of the reason that the row shows",
+          "[addons][store]") {
+    Run run({entryOf("walk", 1)});
+    run.plan();
+    run.mount(0);
+    run.note(idOf(1), AddonCode::OpenName);
+    run.show(idOf(1), AddonCode::DefinitionClash);
+    REQUIRE(run.row(0).note == "definition.clash");
+    CHECK(run.stop(idOf(1), AddonCode::PackageChanged) == StopOutcome::ListedAndNoted);
+    CHECK((run.list()->rows == std::vector<AddonRow>{{.id = idOf(1),
+                                                      .addon = "walk",
+                                                      .kinds = {},
+                                                      .state = AddonRowState::Stopped,
+                                                      .code = "package.changed"}}));
+    CHECK(run.entry(0).lastRun == "package.changed");
+    CHECK(run.note(idOf(1), AddonCode::OpenLoad) == StopOutcome::Dropped);
+    CHECK(run.entry(0).lastRun == "package.changed");
+}
+
+TEST_CASE("a note is dropped while this process cannot write the store", "[addons][store]") {
+    for (const StoreMode mode : {StoreMode::Empty, StoreMode::Waiting, StoreMode::Unavailable}) {
+        INFO("mode " << static_cast<int>(mode));
+        Run run({entryOf("walk", 1)});
+        run.plan();
+        run.mount(0);
+        run.outcome().takeMode(mode);
+        const Entries before = run.entries();
+        const List list = run.list();
+        CHECK(run.note(idOf(1), AddonCode::OpenName) == StopOutcome::Dropped);
+        CHECK((run.entries() == before));
+        CHECK(run.list() == list);
+    }
+}
+
+TEST_CASE("a note of the played folder is not written to the same package in the store",
+          "[addons][store]") {
+    for (const bool enabled : {true, false}) {
+        INFO("switched on " << enabled);
+        Entries entries{entryOf("walk", 9, enabled)};
+        entries.front().lastRun.clear();
+        Run run(entries, folderOf("walk", 9));
+        run.plan();
+        CHECK(run.note(idOf(9), AddonCode::OpenName) == StopOutcome::Dropped);
+        CHECK((run.entries() == entries));
+        CHECK(run.row(0).state == AddonRowState::Mounted);
+    }
+}
+
+TEST_CASE("a note of an add-on that is not in play is dropped", "[addons][store]") {
+    Run run = runWithRowsOfEveryState();
+    const List list = run.list();
+    Entries entries = run.entries();
+    for (StoreEntry& entry : entries) {
+        entry.lastRun.clear();
+    }
+    const Entries before = entries;
+    for (const u8 firstOfId : kNotInPlay) {
+        INFO("package " << static_cast<int>(firstOfId));
+        CHECK(run.outcome().takeNote(idOf(firstOfId), AddonCode::OpenName, entries) ==
+              StopOutcome::Dropped);
+    }
+    CHECK((entries == before));
+    CHECK(run.list() == list);
+    CHECK(run.outcome().takeNote(idOf(4), AddonCode::OpenName, {}) == StopOutcome::Dropped);
+    CHECK(run.outcome().takeNote(idOf(4), AddonCode::OpenName, entries) ==
+          StopOutcome::ListedAndNoted);
+}
+
+TEST_CASE("the row of a mounted add-on shows the reason that holds now and its entry does not",
+          "[addons][store]") {
+    Run run({entryOf("walk", 1), entryOf("moon", 2), entryOf("sand", 3)});
+    run.plan();
+    run.mount(0);
+    run.mount(1);
+    run.note(idOf(2), AddonCode::OpenName);
+    const Entries before = run.entries();
+    MountedAddonList expected = *run.list();
+    REQUIRE_FALSE(expected.settled);
+    for (const auto& [code, note] :
+         {std::pair<std::optional<AddonCode>, std::optional<std::string>>{
+              AddonCode::DefinitionClash, "definition.clash"},
+          {AddonCode::OpenLoad, "open.load"},
+          {std::nullopt, std::nullopt},
+          {AddonCode::DefinitionSum, "definition.sum"}}) {
+        INFO("reason " << note.value_or("none"));
+        run.show(idOf(2), code);
+        expected.rows.at(1).note = note;
+        CHECK((*run.list() == expected));
+        CHECK((run.entries() == before));
+    }
+    CHECK(run.entry(1).lastRun == "open.name");
+}
+
+TEST_CASE("a reason that the row shows already makes no new list", "[addons][store]") {
+    Run run({entryOf("walk", 1)});
+    run.plan();
+    run.mount(0);
+    const List withoutAReason = run.list();
+    run.show(idOf(1), std::nullopt);
+    CHECK(run.list() == withoutAReason);
+
+    run.show(idOf(1), AddonCode::DefinitionClash);
+    const List withAReason = run.list();
+    CHECK(withAReason != withoutAReason);
+    run.show(idOf(1), AddonCode::DefinitionClash);
+    CHECK(run.list() == withAReason);
+}
+
+TEST_CASE("only the row of a mounted add-on takes a reason that holds now", "[addons][store]") {
+    Run run = runWithRowsOfEveryState();
+    REQUIRE(statesOf(run.list()) == States{AddonRowState::Pending, AddonRowState::LeftOut,
+                                           AddonRowState::Stopped, AddonRowState::Mounted});
+    const List list = run.list();
+    for (const u8 firstOfId : kNotInPlay) {
+        INFO("package " << static_cast<int>(firstOfId));
+        run.show(idOf(firstOfId), AddonCode::OpenName);
+        CHECK(run.list() == list);
+        run.show(idOf(firstOfId), std::nullopt);
+        CHECK(run.list() == list);
+    }
+}
+
+TEST_CASE("the row of a played folder shows a reason in every mode of the store",
+          "[addons][store]") {
+    RunOutcomeBuilder outcome(folderOf("evening-walk", 9));
+    outcome.showNote(idOf(9), AddonCode::OpenName);
+    CHECK(outcome.list()->rows.at(0).note == "open.name");
+    for (const StoreMode mode :
+         {StoreMode::Empty, StoreMode::Waiting, StoreMode::Writer, StoreMode::Unavailable}) {
+        INFO("mode " << static_cast<int>(mode));
+        outcome.takeMode(mode);
+        CHECK(outcome.list()->rows.at(0).note == "open.name");
+        outcome.showNote(idOf(9), std::nullopt);
+        CHECK(outcome.list()->rows.at(0).note == std::nullopt);
+        outcome.showNote(idOf(9), AddonCode::OpenName);
+        CHECK(outcome.list()->rows.at(0).note == "open.name");
+        CHECK(outcome.list()->rows.at(0).state == AddonRowState::Mounted);
+    }
+}
+
 TEST_CASE("every code can be stored as the outcome of a run", "[addons][store]") {
     for (const AddonCodeRow& code : AddonCodeFlyweight::rows()) {
         INFO(code.spelling);
@@ -380,6 +579,12 @@ TEST_CASE("a list that was handed out never changes", "[addons][store]") {
     run.refuse(1, AddonCode::PackageCorrupt);
     handOut();
     run.mount(2);
+    handOut();
+    run.show(idOf(1), AddonCode::OpenName);
+    handOut();
+    run.show(idOf(1), std::nullopt);
+    handOut();
+    run.show(idOf(1), AddonCode::DefinitionClash);
     handOut();
     run.stop(idOf(1), AddonCode::PackageChanged);
     handOut();

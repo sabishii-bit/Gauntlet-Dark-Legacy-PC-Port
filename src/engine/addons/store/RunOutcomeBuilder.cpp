@@ -156,16 +156,53 @@ StopOutcome RunOutcomeBuilder::takeStop(const PackageId& id, AddonCode code,
     }
     row->state = AddonRowState::Stopped;
     row->code = spelled(code);
+    row->note.reset();
     row->mounted.reset();
-    const bool canBeNoted = next.mode == StoreMode::Writer && m_playedFromAFolder != id;
     replaceList(std::move(next));
 
-    const auto entry = std::ranges::find(entries, id, &StoreEntry::id);
-    if (!canBeNoted || entry == entries.end()) {
+    StoreEntry* const entry = entryToNote(id, entries);
+    if (entry == nullptr) {
         return StopOutcome::Listed;
     }
     entry->lastRun = spelled(code);
     return StopOutcome::ListedAndNoted;
+}
+
+StopOutcome RunOutcomeBuilder::takeNote(const PackageId& id, AddonCode code,
+                                        std::span<StoreEntry> entries) {
+    const auto row = std::ranges::find(m_list->rows, id, &AddonRow::id);
+    if (row == m_list->rows.end() || row->state != AddonRowState::Mounted) {
+        return StopOutcome::Dropped;
+    }
+    StoreEntry* const entry = entryToNote(id, entries);
+    if (entry == nullptr || !entry->lastRun.empty()) {
+        return StopOutcome::Dropped;
+    }
+    entry->lastRun = spelled(code);
+    return StopOutcome::ListedAndNoted;
+}
+
+void RunOutcomeBuilder::showNote(const PackageId& id, std::optional<AddonCode> code) {
+    MountedAddonList next = *m_list;
+    const auto row = std::ranges::find(next.rows, id, &AddonRow::id);
+    if (row == next.rows.end() || row->state != AddonRowState::Mounted) {
+        return;
+    }
+    std::optional<std::string> note = code.transform(spelled);
+    if (row->note == note) {
+        return;
+    }
+    row->note = std::move(note);
+    replaceList(std::move(next));
+}
+
+StoreEntry* RunOutcomeBuilder::entryToNote(const PackageId& id,
+                                           std::span<StoreEntry> entries) const {
+    if (m_list->mode != StoreMode::Writer || m_playedFromAFolder == id) {
+        return nullptr;
+    }
+    const auto entry = std::ranges::find(entries, id, &StoreEntry::id);
+    return entry == entries.end() ? nullptr : &*entry;
 }
 
 void RunOutcomeBuilder::replaceList(MountedAddonList next) {

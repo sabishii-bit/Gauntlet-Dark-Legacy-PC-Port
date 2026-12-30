@@ -35,8 +35,11 @@ public:
     void takePlan(const MountPlan& plan, std::span<StoreEntry> entries);
     void takeMount(PackageMount mount, StoreEntry& entry);
     StopOutcome takeStop(const PackageId& id, AddonCode code, std::span<StoreEntry> entries);
+    StopOutcome takeNote(const PackageId& id, AddonCode code, std::span<StoreEntry> entries);
+    void showNote(const PackageId& id, std::optional<AddonCode> code);
 
 private:
+    StoreEntry* entryToNote(const PackageId& id, std::span<StoreEntry> entries) const;
     void replaceList(MountedAddonList next);
 
     std::shared_ptr<const MountedAddonList> m_list;
