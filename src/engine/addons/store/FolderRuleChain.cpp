@@ -85,7 +85,7 @@ bool staysInTheList(StoreEntry& entry, const StoreFolderListing& folders,
         }
         return true;
     }
-    if (cannotBeJudged(other)) {
+    if (!own.isLost() && cannotBeJudged(other)) {
         return true;
     }
     if (own.isLost() || std::ranges::contains(own.inAnotherCase, name) ||

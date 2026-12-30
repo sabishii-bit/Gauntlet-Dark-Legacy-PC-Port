@@ -339,6 +339,33 @@ TEST_CASE("an entry that was marked as missing outlives a folder that came back 
     }
 }
 
+TEST_CASE("an entry whose folder is lost is marked as missing also when the other folder cannot be "
+          "read, and outlives both when they come back empty",
+          "[addons][store]") {
+    ReconciledStore store("rule-lost-and-unreadable");
+    const std::string state = GENERATE("installed", "received");
+    CAPTURE(state);
+    store.layout().withoutFolder(folderOf(state));
+    store.disk().refuse({.kind = StoreCallKind::List, .name = otherFolderOf(state)}, kRefusal);
+    const StoreIndexMemento marked = indexOf({changed(
+        entryOf(maze(), state), [](SampleEntry& entry) { entry.problem = "package.missing"; })});
+
+    const FolderReconciliation reconciled = store.reconcile({entryOf(maze(), state)});
+
+    CHECK(reconciled.index == marked);
+    checkNothingToDo(reconciled);
+    CHECK(reconciled.code == AddonCode::StoreIncomplete);
+
+    StoreFolderListing cameBackEmpty;
+    cameBackEmpty.packages.folder = lookWith(FilePresence::Folder);
+    cameBackEmpty.received.folder = lookWith(FilePresence::Folder);
+    const FolderReconciliation later = FolderRuleChain::reconcile(cameBackEmpty, reconciled.index);
+
+    CHECK(later.index == marked);
+    checkNothingToDo(later);
+    CHECK(later.code == std::nullopt);
+}
+
 TEST_CASE("a folder that cannot be read keeps every entry as it is, and the store is incomplete",
           "[addons][store]") {
     ReconciledStore store("rule-unreadable-folder");
