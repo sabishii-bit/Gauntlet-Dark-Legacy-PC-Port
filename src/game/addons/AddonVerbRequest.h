@@ -30,6 +30,7 @@ struct AddonVerbRequest {
     std::optional<std::string> report;
     std::optional<AddonUsageFault> fault;
     std::vector<std::string> arguments;
+    bool movesToEnd = false;
     AddonCheckDepth depth = AddonCheckDepth::Full;
     bool depthGiven = false;
     std::vector<AddonSettingAssignment> settings;

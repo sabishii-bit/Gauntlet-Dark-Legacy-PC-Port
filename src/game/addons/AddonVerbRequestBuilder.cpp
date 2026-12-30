@@ -9,6 +9,7 @@
 #include <system_error>
 #include <utility>
 
+#include "engine/addons/PackageIdTextAdapter.h"
 #include "engine/addons/package/PackageLimits.h"
 #include "engine/addons/packing/ProjectFolderIterator.h"
 #include "engine/core/Types.h"
@@ -23,7 +24,7 @@ namespace gdl::game {
 
 namespace {
 
-constexpr usize kPackageIdDigits = 64;
+constexpr std::string_view kEndOfOrder = "end";
 
 bool isLowerLetter(char c) {
     return c >= 'a' && c <= 'z';
@@ -34,8 +35,7 @@ bool isDigit(char c) {
 }
 
 bool isPackageId(std::string_view word) {
-    return word.size() == kPackageIdDigits &&
-           std::ranges::all_of(word, [](char c) { return isDigit(c) || (c >= 'a' && c <= 'f'); });
+    return PackageIdTextAdapter::fromText(word).has_value();
 }
 
 bool isAddonId(std::string_view word) {
@@ -75,8 +75,9 @@ std::optional<AddonCheckDepth> checkDepth(std::string_view word) {
 bool fits(AddonWordKind kind, std::string_view word) {
     switch (kind) {
     case AddonWordKind::PackageId: return isPackageId(word);
-    case AddonWordKind::PackageOrAddonId:
-    case AddonWordKind::OrderPlace: return isPackageId(word) || isAddonId(word);
+    case AddonWordKind::PackageOrAddonId: return isPackageId(word) || isAddonId(word);
+    case AddonWordKind::OrderPlace:
+        return word == kEndOfOrder || isPackageId(word) || isAddonId(word);
     case AddonWordKind::SettingName: return isSettingName(word);
     case AddonWordKind::SettingAssignment: return settingAssignment(word).has_value();
     case AddonWordKind::CheckDepth: return checkDepth(word).has_value();
@@ -218,6 +219,7 @@ void AddonVerbRequestBuilder::takeArgument(std::string_view word) {
     if (kinds[taken] == AddonWordKind::Path) {
         takePath(word);
     }
+    m_request.movesToEnd = kinds[taken] == AddonWordKind::OrderPlace && word == kEndOfOrder;
     m_request.arguments.emplace_back(word);
 }
 

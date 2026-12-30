@@ -12,6 +12,8 @@ add_library(engine_addons STATIC
     FindingPlaceAdapter.cpp
     PackageFileAdapter.h
     PackageFileAdapter.cpp
+    PackageIdTextAdapter.h
+    PackageIdTextAdapter.cpp
     PackageMemoryAdapter.h
     PackageMemoryAdapter.cpp
     packing/CanonicalJsonBuilder.h

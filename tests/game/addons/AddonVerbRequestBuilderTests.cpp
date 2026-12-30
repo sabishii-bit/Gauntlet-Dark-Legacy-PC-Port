@@ -559,6 +559,25 @@ TEST_CASE("settings and order also take an add-on id", "[game][addons][verbs]") 
     }
 }
 
+TEST_CASE("the word end in the place of an order is the end of the list and never an id",
+          "[game][addons][verbs]") {
+    for (const std::string_view id : {kPackage, std::string_view{"evening-walk"}}) {
+        const auto request = soundRequestOf({"--addon-order", id, "end"});
+        CHECK(request.movesToEnd);
+        CHECK(request.arguments == std::vector<std::string>{std::string(id), "end"});
+    }
+    for (const std::string_view neighbour :
+         {kPackage, std::string_view{"evening-walk"}, std::string_view{"ends"},
+          std::string_view{"end-of-day"}, std::string_view{"the-end"}}) {
+        CAPTURE(neighbour);
+        CHECK_FALSE(soundRequestOf({"--addon-order", kPackage, neighbour}).movesToEnd);
+    }
+    CHECK_FALSE(requestOf({"--addon-order", "end", kPackage}).movesToEnd);
+    CHECK_FALSE(requestOf({"--addon-set", kPackage, "crowd", "end"}).movesToEnd);
+    CHECK_FALSE(requestOf({"--addon-order", kPackage, "end", "surplus"}).movesToEnd);
+    checkFault({"--addon-order", kPackage, "END"}, "END");
+}
+
 TEST_CASE("a stored setting's name is judged and its value is not", "[game][addons][verbs]") {
     CHECK(soundRequestOf({"--addon-set", kPackage, "a_b-1", "-5"}).arguments.back() == "-5");
     CHECK(soundRequestOf({"--addon-set", kPackage, kLongestName, "Any word"}).arguments.back() ==

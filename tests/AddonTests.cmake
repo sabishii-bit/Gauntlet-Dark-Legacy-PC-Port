@@ -45,6 +45,7 @@ set(GDL_ADDON_READER_TESTS
     engine/addons/FindingPlaceAdapterTests.cpp
     engine/addons/FindingTests.cpp
     engine/addons/PackageFileAdapterTests.cpp
+    engine/addons/PackageIdTextAdapterTests.cpp
     engine/addons/PackageMemoryAdapterTests.cpp
     engine/addons/package/AcceptancePinsTests.cpp
     engine/addons/package/AcceptedPackageTests.cpp
