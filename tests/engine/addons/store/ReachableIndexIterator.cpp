@@ -295,7 +295,7 @@ ReachedActKind ReachableIndexIterator::drawKind() {
         sides += act.weight;
     }
     usize rolled = roll(sides);
-    const auto drawn = std::ranges::find_if(kActs, [&rolled](const WeightedAct& act) {
+    const auto drawn = std::ranges::find_if(std::span(kActs), [&rolled](const WeightedAct& act) {
         const bool isDrawn = rolled < act.weight;
         rolled -= isDrawn ? 0 : act.weight;
         return isDrawn;
