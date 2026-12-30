@@ -31,6 +31,11 @@ namespace gdl {
 
 namespace {
 
+struct EarlierFile {
+    FileLook found;
+    std::optional<std::string> text = std::nullopt;
+};
+
 PublishRefusal unwritable(PublishStep step, const std::optional<SystemRefusal>& refusal) {
     return {.code = AddonCode::StoreUnwritable, .step = step, .refusal = refusal};
 }
@@ -48,6 +53,23 @@ FilePresence presenceOfTheEarlierList(const FolderLook& root) {
 bool mayGiveAList(FilePresence presence) {
     return presence == FilePresence::File || presence == FilePresence::NotLocal ||
            presence == FilePresence::Unreadable;
+}
+
+EarlierFile readWhole(const StoreFolderFacade& folder) {
+    const StoreFileOpening opening = folder.open(IndexFile::Earlier);
+    if (opening.file == nullptr) {
+        return {.found = opening.found};
+    }
+    if (opening.file->length() > StoreLimits::kMostIndexBytes) {
+        return {.found = opening.found, .text = std::string()};
+    }
+    std::vector<u8> bytes(static_cast<usize>(opening.file->length()));
+    const FileReading reading = opening.file->readAt(0, bytes);
+    if (reading.outcome != FileReadOutcome::Whole) {
+        return {.found = {
+                    .presence = FilePresence::Unreadable, .length = 0, .refusal = reading.refusal}};
+    }
+    return {.found = opening.found, .text = std::string(bytes.begin(), bytes.end())};
 }
 
 bool isOfPackage(const StoreEntry& entry, const StoredPackageName& package) {
@@ -132,23 +154,11 @@ EarlierGenerationProxy::EarlierText EarlierGenerationProxy::read() const {
     if (listed == FilePresence::NotLocal) {
         return {.refusal = unwritable(PublishStep::LookAtName, std::nullopt)};
     }
-    const StoreFileOpening opening =
-        m_retries.run([&] { return m_folder.open(IndexFile::Earlier); });
-    if (opening.file == nullptr) {
-        return mayGiveAList(opening.found.presence)
-                   ? EarlierText{.refusal =
-                                     unwritable(PublishStep::LookAtName, opening.found.refusal)}
-                   : EarlierText{};
+    EarlierFile earlier = m_retries.run([&] { return readWhole(m_folder); });
+    if (!earlier.text && mayGiveAList(earlier.found.presence)) {
+        return {.refusal = unwritable(PublishStep::LookAtName, earlier.found.refusal)};
     }
-    if (opening.file->length() > StoreLimits::kMostIndexBytes) {
-        return {.bytes = std::string()};
-    }
-    std::vector<u8> bytes(static_cast<usize>(opening.file->length()));
-    const FileReading reading = opening.file->readAt(0, bytes);
-    if (reading.outcome != FileReadOutcome::Whole) {
-        return {.refusal = unwritable(PublishStep::LookAtName, reading.refusal)};
-    }
-    return {.bytes = std::string(bytes.begin(), bytes.end())};
+    return {.bytes = std::move(earlier.text)};
 }
 
 std::optional<PublishRefusal> EarlierGenerationProxy::publish(std::string_view text) const {

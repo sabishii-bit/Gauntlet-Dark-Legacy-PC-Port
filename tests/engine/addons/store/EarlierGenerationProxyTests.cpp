@@ -280,7 +280,7 @@ TEST_CASE("an earlier list that cannot be read now is not taken for an absent on
         store.disk().refuse({.kind = StoreCallKind::Open}, kDenied, kTriesToTheEnd);
     }
     SECTION("its bytes are refused") {
-        store.disk().refuse({.kind = StoreCallKind::Read}, kDenied);
+        store.disk().refuse({.kind = StoreCallKind::Read}, kDenied, kTriesToTheEnd);
     }
     SECTION("its bytes are not on this device") {
         store.disk().answerLook(kEarlier,
@@ -302,10 +302,14 @@ TEST_CASE("a placeholder of the earlier list is never opened", "[addons][store]"
 }
 
 TEST_CASE("an earlier list that is held for a moment is waited for", "[addons][store]") {
+    const StoreCallKind held = GENERATE(StoreCallKind::Open, StoreCallKind::Read);
     EarlierStore store;
     store.earlier({entryOf(walk(), switchOn)});
-    store.disk().refuse({.kind = StoreCallKind::Open}, kDenied, kTriesToTheEnd - 1);
-    CHECK(store.proxy().provenEntries(StoreLimits::kLatestDay).value().size() == 1);
+    store.disk().refuse({.kind = held}, kDenied, kTriesToTheEnd - 1);
+    const auto entries = store.proxy().provenEntries(StoreLimits::kLatestDay);
+    REQUIRE(entries.has_value());
+    CHECK(idsOf(*entries) == Ids{walk().fileName()});
+    CHECK(store.count(held) == kTriesToTheEnd);
 }
 
 TEST_CASE("what is no plain file at the name of the earlier list proves nothing and stays",
@@ -436,6 +440,20 @@ TEST_CASE("nothing is written when the earlier list has nothing to give back", "
     CHECK(store.hasOnlyLooked());
 }
 
+TEST_CASE("an earlier list that is held for a moment is changed and stays", "[addons][store]") {
+    const StoreCallKind held = GENERATE(StoreCallKind::Open, StoreCallKind::Read);
+    const bool isRemoval = GENERATE(false, true);
+    EarlierStore store;
+    store.earlier({entryOf(walk(), switchOn), entryOf(lamp(), settle)});
+    store.disk().refuse({.kind = held}, kDenied, kTriesToTheEnd - 1);
+    CHECK(takeOut(store.proxy(), isRemoval, walk()) == std::nullopt);
+    REQUIRE(store.hasEarlier());
+    const std::vector left = isRemoval ? std::vector{entryOf(lamp(), settle)}
+                                       : std::vector{entryOf(walk()), entryOf(lamp(), settle)};
+    CHECK(listIn(store.earlierText()).entries == listIn(textOf(left)).entries);
+    CHECK(store.count(held) == kTriesToTheEnd);
+}
+
 TEST_CASE("an earlier list that cannot be changed goes, and the act goes on", "[addons][store]") {
     const bool isRemoval = GENERATE(false, true);
     EarlierStore store;
@@ -444,7 +462,7 @@ TEST_CASE("an earlier list that cannot be changed goes, and the act goes on", "[
         store.disk().refuse({.kind = StoreCallKind::Open}, kDenied, kTriesToTheEnd);
     }
     SECTION("its bytes are refused") {
-        store.disk().refuse({.kind = StoreCallKind::Read}, kDenied);
+        store.disk().refuse({.kind = StoreCallKind::Read}, kDenied, kTriesToTheEnd);
     }
     SECTION("the disk is full") {
         store.disk().refuse({.kind = StoreCallKind::Write}, kFull);
@@ -628,9 +646,10 @@ std::vector<PlannedCall> callsOfTheAct() {
                                  .names = "lock",
                                  .refused = {.code = "store.lock-moved"}};
     std::vector<PlannedCall> earlier = written("index.json.previous.new");
-    earlier.insert(earlier.begin(),
-                   {{.kind = StoreCallKind::Open, .names = "index.json.previous"},
-                    {.kind = StoreCallKind::Read, .names = "index.json.previous"}});
+    earlier.insert(
+        earlier.begin(),
+        {{.kind = StoreCallKind::Open, .names = "index.json.previous"},
+         {.kind = StoreCallKind::Read, .names = "index.json.previous", .tries = kTriesToTheEnd}});
     earlier.push_back(
         {.kind = StoreCallKind::Replace, .names = "index.json.previous.new > index.json.previous"});
     earlier.push_back({.kind = StoreCallKind::FlushFolder, .names = "."});
@@ -723,7 +742,7 @@ TEST_CASE("an act that takes an add-on away can stop at any step", "[addons][sto
     plan.patience = RefusalPatience::TriesAgain;
     const StepReport report = StoreStepIterator::iterate(plan);
     CHECK(report.complaints == kNoComplaints);
-    CHECK(report.runs == 68);
+    CHECK(report.runs == 69);
 }
 
 TEST_CASE("no stop and no refusal lets the earlier list bring an add-on back", "[addons][store]") {
