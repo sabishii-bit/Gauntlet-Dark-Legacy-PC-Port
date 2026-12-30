@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -57,9 +56,8 @@ TEST_CASE("the table holds the eleven add-on verbs and each is found by its name
         CHECK(std::ranges::equal(found->arguments, row.arguments));
         CHECK(found->store == row.store);
         CHECK(found->successResult == row.successResult);
-        CHECK(found->successCode == (row.successResult == "accepted"
-                                         ? std::optional{AddonCode::CheckAccepted}
-                                         : std::nullopt));
+        CHECK(found->successCode ==
+              (row.successResult == "accepted" ? AddonCode::CheckAccepted : AddonCode::StoreDone));
     }
 }
 

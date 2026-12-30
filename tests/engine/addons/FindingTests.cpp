@@ -1,13 +1,18 @@
 #include <algorithm>
+#include <type_traits>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/AddonCodeFlyweight.h"
 #include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageRefusal.h"
 
 using namespace gdl;
+
+static_assert(!std::is_constructible_v<LoweredSeverity, AddonCodeSeverity>);
+static_assert(!std::is_assignable_v<decltype(Finding::lowered)&, AddonCodeSeverity>);
 
 TEST_CASE("a finding belongs to no file, no part and no place until one is named",
           "[addons][findings]") {
@@ -45,4 +50,28 @@ TEST_CASE("two findings are the same only when every member is", "[addons][findi
     other = finding;
     other.values.front().integer = 45;
     CHECK(other != finding);
+    other = finding;
+    other.lowered = LoweredSeverity::Warning;
+    CHECK(other != finding);
+}
+
+TEST_CASE("a finding weighs as much as its code until it is lowered", "[addons][findings]") {
+    Finding damaged{.code = AddonCode::StoreDamaged};
+    CHECK(damaged.severity() == AddonCodeSeverity::Error);
+    damaged.lowered = LoweredSeverity::Warning;
+    CHECK(damaged.severity() == AddonCodeSeverity::Warning);
+    damaged.lowered = LoweredSeverity::Note;
+    CHECK(damaged.severity() == AddonCodeSeverity::Note);
+}
+
+TEST_CASE("no finding weighs more than its code", "[addons][findings]") {
+    for (const AddonCodeRow& row : AddonCodeFlyweight::rows()) {
+        CAPTURE(row.spelling);
+        const bool isNote = row.severity == AddonCodeSeverity::Note;
+        CHECK(Finding{.code = row.code}.severity() == row.severity);
+        CHECK(Finding{.code = row.code, .lowered = LoweredSeverity::Warning}.severity() ==
+              (isNote ? AddonCodeSeverity::Note : AddonCodeSeverity::Warning));
+        CHECK(Finding{.code = row.code, .lowered = LoweredSeverity::Note}.severity() ==
+              AddonCodeSeverity::Note);
+    }
 }

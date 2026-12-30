@@ -3,11 +3,13 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <variant>
 
 #include <nlohmann/json.hpp>
 
 #include "engine/addons/AddonCodeFlyweight.h"
 #include "engine/addons/Finding.h"
+#include "engine/addons/package/PackageIdentityBuilder.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/core/Types.h"
 
@@ -59,7 +61,7 @@ Json entryOf(const Finding& finding) {
     }
     entry["line"] = finding.place.line;
     entry["column"] = finding.place.column;
-    entry["severity"] = AddonCodeFlyweight::spelling(row.severity);
+    entry["severity"] = AddonCodeFlyweight::spelling(finding.severity());
     entry["code"] = row.spelling;
     entry["values"] = valuesOf(finding, row);
     return entry;
@@ -88,6 +90,46 @@ Json dataOf(const AcceptedAddon& accepted) {
     return data;
 }
 
+Json dataOf(const StoreChange& change) {
+    Json data = Json::object();
+    data["package"] = packageIdText(change.package);
+    data["changed"] = change.changed;
+    if (change.disabled) {
+        data["disabled"] = packageIdText(*change.disabled);
+    }
+    return data;
+}
+
+Json dataOf(const StoreExport& written) {
+    Json data = Json::object();
+    data["package"] = packageIdText(written.package);
+    data["bytes"] = written.bytes;
+    return data;
+}
+
+Json dataOf(const StoreListing& listing) {
+    Json entries = Json::array();
+    for (const ListedAddon& listed : listing.entries) {
+        Json entry = Json::object();
+        entry["package"] = packageIdText(listed.package);
+        entry["addon"] = listed.addon;
+        entry["title"] = listed.title;
+        entry["version"] = listed.version;
+        entries.push_back(entry);
+    }
+    Json data = Json::object();
+    data["entries"] = entries;
+    return data;
+}
+
+Json dataOf(const StoreOutcome& outcome) {
+    return std::visit([](const auto& shape) { return dataOf(shape); }, outcome);
+}
+
+Json dataOf(const AddonVerbOutcome& outcome) {
+    return std::visit([](const auto& form) { return dataOf(form); }, outcome);
+}
+
 } // namespace
 
 std::string VerbReportBuilder::build(const VerbReport& report) {
@@ -108,8 +150,8 @@ std::string VerbReportBuilder::build(const VerbReport& report) {
         findings.push_back(entryOf(finding));
     }
     envelope["findings"] = findings;
-    if (report.result == AddonVerbResult::Performed && report.accepted) {
-        envelope["data"] = dataOf(*report.accepted);
+    if (report.result == AddonVerbResult::Performed && report.outcome) {
+        envelope["data"] = dataOf(*report.outcome);
     }
     return envelope.dump(kOnOneLine, ' ', kAsciiOnly, Json::error_handler_t::replace) + "\n";
 }

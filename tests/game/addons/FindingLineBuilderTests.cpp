@@ -103,3 +103,12 @@ TEST_CASE("a number is printed whole", "[addons][findings]") {
                                             .values = {integer(-9223372036854775807)}}) ==
           "walk.gwad:0:18446744073709551615 error manifest.format found=-9223372036854775807\n");
 }
+
+TEST_CASE("a finding that weighs less than its code is printed with its own severity",
+          "[addons][findings]") {
+    CHECK(FindingLineBuilder::build(Finding{.code = AddonCode::StoreDamaged}) ==
+          "-:0:0 error store.damaged\n");
+    CHECK(FindingLineBuilder::build(
+              Finding{.code = AddonCode::StoreDamaged, .lowered = LoweredSeverity::Warning}) ==
+          "-:0:0 warning store.damaged\n");
+}

@@ -43,7 +43,7 @@ struct AddonVerbRow {
     std::span<const AddonWordKind> arguments;
     AddonStoreUse store;
     std::string_view successResult;
-    std::optional<AddonCode> successCode;
+    AddonCode successCode;
 };
 
 enum class AddonOption : u8 { Report, Depth, Setting, Game };

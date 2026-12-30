@@ -27,6 +27,12 @@ Finding findingAt(AddonCode code, u64 column) {
         .path = escaped("walk/addon.json"), .place = {.line = 1, .column = column}, .code = code};
 }
 
+Finding warningAt(AddonCode code, u64 column) {
+    Finding finding = findingAt(code, column);
+    finding.lowered = LoweredSeverity::Warning;
+    return finding;
+}
+
 std::vector<Finding> placedFindings(AddonCode code, u64 count) {
     std::vector<Finding> findings;
     for (u64 column = 1; column <= count; ++column) {
@@ -222,4 +228,43 @@ TEST_CASE("a verdict beside a failure stays a failure, and the first failure giv
     CHECK(builder.errors() == 3);
     CHECK(listOf({AddonCode::FileUnreadable, AddonCode::ManifestId}).verdict() ==
           FindingVerdict::Failed);
+}
+
+TEST_CASE("an error that is lowered to a warning is listed and neither refuses nor fails",
+          "[addons][findings]") {
+    for (const AddonCode code : {AddonCode::StoreDamaged, AddonCode::PackageCorrupt}) {
+        CAPTURE(AddonCodeFlyweight::row(code).spelling);
+        const FindingListBuilder builder = listWith({warningAt(code, 1)});
+        CHECK(builder.build() == std::vector{warningAt(code, 1)});
+        CHECK(builder.errors() == 0);
+        CHECK_FALSE(builder.firstError().has_value());
+        CHECK_FALSE(builder.failureReason().has_value());
+        CHECK(builder.verdict() == FindingVerdict::Accepted);
+    }
+}
+
+TEST_CASE("beside a warning only the errors are counted and give the verdict",
+          "[addons][findings]") {
+    const FindingListBuilder builder = listWith(
+        {warningAt(AddonCode::StoreDamaged, 1), findingAt(AddonCode::StoreUnknownPackage, 2)});
+    CHECK(builder.errors() == 1);
+    CHECK(builder.firstError() == AddonCode::StoreUnknownPackage);
+    CHECK_FALSE(builder.failureReason().has_value());
+    CHECK(builder.verdict() == FindingVerdict::Refused);
+}
+
+TEST_CASE("a warning keeps its place in a full list and takes none from another finding",
+          "[addons][findings]") {
+    std::vector<Finding> expected = placedFindings(AddonCode::PackLeftOut, 100);
+    expected.back() = warningAt(AddonCode::StoreDamaged, 100);
+    FindingListBuilder builder = listWith(expected);
+
+    builder.add(warningAt(AddonCode::StoreNewer, 101));
+    CHECK(builder.build() == truncated(expected));
+
+    const Finding late = findingAt(AddonCode::ManifestId, 102);
+    builder.add(late);
+    expected.erase(expected.begin() + 98);
+    expected.push_back(late);
+    CHECK(builder.build() == truncated(expected));
 }

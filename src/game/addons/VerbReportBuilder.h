@@ -26,7 +26,7 @@ struct VerbReport {
     std::optional<AddonCode> firstError;
     std::optional<EscapedText> judgedPath;
     std::vector<Finding> findings;
-    std::optional<AcceptedAddon> accepted;
+    std::optional<AddonVerbOutcome> outcome;
 };
 
 class VerbReportBuilder {

@@ -26,6 +26,7 @@
 #include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 
+#include "AcceptedAddonAdapter.h"
 #include "FolderRecipeFactory.h"
 #include "RecordedVerbRun.h"
 #include "SampleTextFlyweight.h"
@@ -83,8 +84,9 @@ RunFolder runOf(const test::HostileFolderBuilder& folder, Assignments settings =
     request.settings = std::move(settings);
     FindingListBuilder findings(judgedPath());
     AddonRunCommand run{std::string(kGameVersion), &soundGameWords};
-    auto accepted = run.perform(request, judgedPath(), findings);
-    return {.accepted = std::move(accepted), .findings = findings.build()};
+    const auto outcome = run.perform(request, judgedPath(), findings);
+    return {.accepted = test::AcceptedAddonAdapter::fromOutcome(outcome),
+            .findings = findings.build()};
 }
 
 Finding valueFault(std::string_view name, AddonWord reason) {

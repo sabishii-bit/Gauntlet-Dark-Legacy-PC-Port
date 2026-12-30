@@ -23,8 +23,8 @@ constexpr std::array kAddonAndPlace{AddonWordKind::PackageOrAddonId, AddonWordKi
 
 constexpr std::string_view kAccepted = "accepted";
 constexpr std::string_view kDone = "done";
-constexpr std::optional kAcceptedCode = AddonCode::CheckAccepted;
-constexpr std::optional<AddonCode> kNoCode;
+constexpr AddonCode kAcceptedCode = AddonCode::CheckAccepted;
+constexpr AddonCode kDoneCode = AddonCode::StoreDone;
 
 constexpr std::array kVerbs{
     AddonVerbRow{AddonVerb::Check, "--addon-check", kOnePath, AddonStoreUse::None, kAccepted,
@@ -34,20 +34,20 @@ constexpr std::array kVerbs{
     AddonVerbRow{AddonVerb::Run, "--addon-run", kOnePath, AddonStoreUse::Mount, kAccepted,
                  kAcceptedCode},
     AddonVerbRow{AddonVerb::Install, "--addon-install", kOnePath, AddonStoreUse::Write, kDone,
-                 kNoCode},
+                 kDoneCode},
     AddonVerbRow{AddonVerb::Remove, "--addon-remove", kOnePackage, AddonStoreUse::Write, kDone,
-                 kNoCode},
+                 kDoneCode},
     AddonVerbRow{AddonVerb::Enable, "--addon-enable", kOnePackage, AddonStoreUse::Write, kDone,
-                 kNoCode},
+                 kDoneCode},
     AddonVerbRow{AddonVerb::Disable, "--addon-disable", kOnePackage, AddonStoreUse::Write, kDone,
-                 kNoCode},
+                 kDoneCode},
     AddonVerbRow{AddonVerb::Export, "--addon-export", kPackageAndPath, AddonStoreUse::Read, kDone,
-                 kNoCode},
-    AddonVerbRow{AddonVerb::List, "--addon-list", {}, AddonStoreUse::Read, kDone, kNoCode},
+                 kDoneCode},
+    AddonVerbRow{AddonVerb::List, "--addon-list", {}, AddonStoreUse::Read, kDone, kDoneCode},
     AddonVerbRow{AddonVerb::Set, "--addon-set", kAddonAndSetting, AddonStoreUse::Write, kDone,
-                 kNoCode},
+                 kDoneCode},
     AddonVerbRow{AddonVerb::Order, "--addon-order", kAddonAndPlace, AddonStoreUse::Write, kDone,
-                 kNoCode},
+                 kDoneCode},
 };
 
 constexpr AddonOptionRow gameOption(std::string_view name,

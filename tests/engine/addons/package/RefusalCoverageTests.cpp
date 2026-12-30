@@ -100,6 +100,9 @@ std::vector<NamedTest> namedTests() {
         {{StoreUnwritable},
          kStoreRootTests,
          "a root that is no folder or cannot be looked at cannot be written"},
+        {{StoreDone},
+         kVerbTests,
+         "a verb of the store that did its work ends with one line that belongs to no file"},
         {{CheckAccepted},
          kVerbTests,
          "an accepted input gives its facts on the last line and in the report"},
@@ -113,6 +116,9 @@ std::vector<NamedTest> namedTests() {
         {{CheckFailed, AddonWord::Report},
          kVerbTests,
          "a report that cannot be written makes a failure of any result"},
+        {{CheckFailed, AddonWord::Store},
+         kVerbTests,
+         "a verb that the store stops has failed, and the store is the reason"},
         {{CheckUsage},
          kVerbTests,
          "a faulty command line names its word, escaped, and performs nothing"},
@@ -125,7 +131,6 @@ std::vector<NamedTest> namedTests() {
 std::vector<RefusalAnswer> waitingAnswers() {
     using enum AddonCode;
     return {
-        {CheckFailed, AddonWord::Store},
         {DefinitionClash},
         {PackageAdopted},
         {PackageCorrupt},
@@ -135,7 +140,6 @@ std::vector<RefusalAnswer> waitingAnswers() {
         {PackageUnreadable},
         {StoreAmbiguousId},
         {StoreDamaged},
-        {StoreDone},
         {StoreFull},
         {StoreIncomplete},
         {StoreIndexNotLocal},

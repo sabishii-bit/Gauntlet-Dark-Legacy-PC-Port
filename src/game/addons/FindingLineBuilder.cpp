@@ -33,7 +33,7 @@ std::string FindingLineBuilder::build(const Finding& finding) {
     line += ':' + std::to_string(finding.place.line);
     line += ':' + std::to_string(finding.place.column);
     line += ' ';
-    line += AddonCodeFlyweight::spelling(row.severity);
+    line += AddonCodeFlyweight::spelling(finding.severity());
     line += ' ';
     line += row.spelling;
     for (usize slot = 0; slot < row.valueCount; ++slot) {

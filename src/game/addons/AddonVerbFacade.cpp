@@ -10,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "engine/addons/AddonCodeFlyweight.h"
@@ -18,6 +19,8 @@
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/PackageIdentity.h"
+#include "engine/addons/package/PackageIdentityBuilder.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
@@ -41,7 +44,7 @@ constexpr std::string_view kKindSeparator = ",";
 struct Judgement {
     AddonVerbResult result = AddonVerbResult::Failed;
     Finding closing;
-    std::optional<AcceptedAddon> accepted;
+    std::optional<AddonVerbOutcome> outcome;
 };
 
 constexpr int exitCodeOf(AddonVerbResult result) {
@@ -117,7 +120,7 @@ Judgement failure(const EscapedText& path, AddonWord reason) {
     return {
         .result = AddonVerbResult::Failed,
         .closing = {.path = path, .code = AddonCode::CheckFailed, .values = {wordValue(reason)}},
-        .accepted = std::nullopt};
+        .outcome = std::nullopt};
 }
 
 Judgement usageFault(const AddonUsageFault& fault) {
@@ -125,11 +128,31 @@ Judgement usageFault(const AddonUsageFault& fault) {
     if (fault.argument) {
         closing.values.front() = textValue(FileNameTextAdapter::fromBytes(*fault.argument).text());
     }
-    return {.result = AddonVerbResult::Usage, .closing = closing, .accepted = std::nullopt};
+    return {.result = AddonVerbResult::Usage, .closing = closing, .outcome = std::nullopt};
+}
+
+std::optional<PackageId> packageOf(const StoreOutcome& outcome) {
+    if (const auto* change = std::get_if<StoreChange>(&outcome)) {
+        return change->package;
+    }
+    if (const auto* written = std::get_if<StoreExport>(&outcome)) {
+        return written->package;
+    }
+    return std::nullopt;
+}
+
+Finding successOf(const EscapedText& path, const AddonVerbOutcome& outcome) {
+    if (const auto* accepted = std::get_if<AcceptedAddon>(&outcome)) {
+        return {
+            .path = path, .code = AddonCode::CheckAccepted, .values = acceptedValues(*accepted)};
+    }
+    const auto package = packageOf(std::get<StoreOutcome>(outcome));
+    return {.code = AddonCode::StoreDone,
+            .values = {package ? textValue(packageIdText(*package)) : RefusalValue{}}};
 }
 
 Judgement verdictOn(const EscapedText& path, const FindingListBuilder& findings,
-                    std::optional<AcceptedAddon> accepted, std::optional<AddonCode> successCode) {
+                    std::optional<AddonVerbOutcome> outcome, AddonCode successCode) {
     if (const auto reason = findings.failureReason()) {
         return failure(path, *reason);
     }
@@ -138,14 +161,18 @@ Judgement verdictOn(const EscapedText& path, const FindingListBuilder& findings,
                 .closing = {.path = path,
                             .code = AddonCode::CheckRefused,
                             .values = {numberValue(findings.errors())}},
-                .accepted = std::nullopt};
+                .outcome = std::nullopt};
     }
-    if (!accepted || !successCode) {
+    if (!outcome) {
+        return failure(path, AddonWord::Internal);
+    }
+    Finding closing = successOf(path, *outcome);
+    if (closing.code != successCode) {
         return failure(path, AddonWord::Internal);
     }
     return {.result = AddonVerbResult::Performed,
-            .closing = {.path = path, .code = *successCode, .values = acceptedValues(*accepted)},
-            .accepted = std::move(accepted)};
+            .closing = std::move(closing),
+            .outcome = std::move(outcome)};
 }
 
 AddonVerbRequest withTheCommandsFault(const AddonVerbRequest& request,
@@ -174,8 +201,8 @@ Judgement judge(std::span<const AddonVerbBinding> commands, const AddonVerbReque
         return failure(path, AddonWord::Internal);
     }
     try {
-        auto accepted = bound->command.get().perform(request, path, findings);
-        return verdictOn(path, findings, std::move(accepted),
+        auto outcome = bound->command.get().perform(request, path, findings);
+        return verdictOn(path, findings, std::move(outcome),
                          AddonVerbFlyweight::verb(request.verb).successCode);
     } catch (...) {
         const AddonWord reason = reasonOfCurrentException();
@@ -251,7 +278,7 @@ AddonVerbAnswer AddonVerbFacade::answer(const AddonVerbRequest& request, Program
                                                        .firstError = findings.firstError(),
                                                        .judgedPath = judgedPath,
                                                        .findings = std::move(listed),
-                                                       .accepted = judgement.accepted})) {
+                                                       .outcome = judgement.outcome})) {
         judgement = failure(path, AddonWord::Report);
     }
     print(judgement.closing);
@@ -261,7 +288,8 @@ AddonVerbAnswer AddonVerbFacade::answer(const AddonVerbRequest& request, Program
     return {.exitCode = exitCodeOf(judgement.result),
             .continuesAsGame = continues,
             .gameWords = continues ? request.gameWords : std::vector<std::string>{},
-            .runnable = continues ? judgement.accepted.value().runnable : nullptr};
+            .runnable =
+                continues ? std::get<AcceptedAddon>(judgement.outcome.value()).runnable : nullptr};
 }
 
 AddonVerbAnswer AddonVerbFacade::answerWithoutJudging(AddonWord reason) const noexcept {

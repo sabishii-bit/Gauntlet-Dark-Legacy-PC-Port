@@ -18,6 +18,7 @@
 #include "engine/addons/Finding.h"
 #include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/PackageIdentity.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/addons/packing/HostileFolderBuilder.h"
 #include "engine/io/File.h"
@@ -44,6 +45,12 @@ using Words = std::vector<std::string>;
 
 constexpr std::string_view kPackageId =
     "a107acd483bcb1903def21eead11896172ea407b52aa0ed104f8d424ba542b7d";
+constexpr PackageId kStored{.bytes = {0xA1, 0x07}};
+constexpr PackageId kEarlier{.bytes = {0x55, 0x66}};
+constexpr std::string_view kStoredId =
+    "a107000000000000000000000000000000000000000000000000000000000000";
+constexpr std::string_view kEarlierId =
+    "5566000000000000000000000000000000000000000000000000000000000000";
 constexpr std::string_view kAcceptedValues =
     "id=a107 class=shared kinds=stage-list,room-preset save=play api=1 draft=1 parts=2 size=609 "
     "intake=1";
@@ -69,16 +76,16 @@ AcceptedAddon walk() {
 
 class ScriptedCommand : public AddonVerbCommand {
 public:
-    using Script = std::function<std::optional<AcceptedAddon>(FindingListBuilder&)>;
+    using Script = std::function<std::optional<AddonVerbOutcome>(FindingListBuilder&)>;
 
     explicit ScriptedCommand(Script script) : m_script(std::move(script)) {}
 
     std::optional<AddonUsageFault> usageFault(const AddonVerbRequest& /*request*/) const override {
         return m_usageFault;
     }
-    std::optional<AcceptedAddon> perform(const AddonVerbRequest& request,
-                                         const EscapedText& judgedPath,
-                                         FindingListBuilder& findings) override {
+    std::optional<AddonVerbOutcome> perform(const AddonVerbRequest& request,
+                                            const EscapedText& judgedPath,
+                                            FindingListBuilder& findings) override {
         m_requests.push_back(request);
         m_judgedPath = judgedPath.text();
         return m_script(findings);
@@ -118,6 +125,16 @@ ScriptedCommand finding(std::vector<AddonCode> codes) {
         }
         return walk();
     });
+}
+
+ScriptedCommand answering(StoreOutcome outcome, std::vector<Finding> told = {}) {
+    return ScriptedCommand(
+        [outcome = std::move(outcome), told = std::move(told)](FindingListBuilder& findings) {
+            for (const Finding& finding : told) {
+                findings.add(finding);
+            }
+            return outcome;
+        });
 }
 
 std::string freshReport() {
@@ -280,7 +297,7 @@ TEST_CASE("an exception of a verb is a failure and never a refusal", "[game][add
 
 TEST_CASE("the first failure found gives the reason even when an exception follows",
           "[game][addons][verbs]") {
-    ScriptedCommand pack([](FindingListBuilder& findings) -> std::optional<AcceptedAddon> {
+    ScriptedCommand pack([](FindingListBuilder& findings) -> std::optional<AddonVerbOutcome> {
         findings.add(Finding{.path = escaped("walk"), .code = AddonCode::PackOutput});
         throw std::bad_alloc();
     });
@@ -317,15 +334,146 @@ TEST_CASE("a verb that nothing performs has failed and still writes its report",
     CHECK(other.requests().empty());
 }
 
-TEST_CASE("a verb without a code of success cannot succeed", "[game][addons][verbs]") {
+TEST_CASE("a verb succeeds only with the form of answer that belongs to it",
+          "[game][addons][verbs]") {
     for (const AddonVerbRow& row : AddonVerbFlyweight::verbs()) {
         CAPTURE(row.name);
-        ScriptedCommand command = accepting();
-        const auto recorded = recordVerbRun(wordsOf(row), {{row.verb, command}});
-        REQUIRE(recorded.answer.has_value());
-        CHECK(command.requests().size() == 1);
-        CHECK(recorded.answer->exitCode == (row.successCode ? 0 : 3));
+        const bool judgesPackages = row.successCode == AddonCode::CheckAccepted;
+        ScriptedCommand judged = accepting();
+        ScriptedCommand stored = answering(StoreChange{.package = kStored});
+        const auto afterJudging = recordVerbRun(wordsOf(row), {{row.verb, judged}});
+        const auto afterStoring = recordVerbRun(wordsOf(row), {{row.verb, stored}});
+        REQUIRE(afterJudging.answer.has_value());
+        REQUIRE(afterStoring.answer.has_value());
+        CHECK(afterJudging.answer->exitCode == (judgesPackages ? 0 : 3));
+        CHECK(afterStoring.answer->exitCode == (judgesPackages ? 3 : 0));
+        const std::string& unfit = judgesPackages ? afterStoring.output : afterJudging.output;
+        CHECK(unfit.ends_with(":0:0 note check.failed reason=internal\n"));
+        CHECK(judged.requests().size() == 1);
+        CHECK(stored.requests().size() == 1);
     }
+}
+
+TEST_CASE("a verb of the store that did its work ends with one line that belongs to no file",
+          "[game][addons][verbs]") {
+    struct Expected {
+        AddonVerb verb;
+        StoreOutcome outcome;
+        std::string values;
+        Json data;
+    };
+    const std::string named = " package=" + std::string(kStoredId);
+    const std::vector<Expected> cases{
+        {AddonVerb::Install,
+         StoreChange{.package = kStored, .changed = true},
+         named,
+         {{"package", kStoredId}, {"changed", true}}},
+        {AddonVerb::Enable,
+         StoreChange{.package = kStored, .changed = true, .disabled = kEarlier},
+         named,
+         {{"package", kStoredId}, {"changed", true}, {"disabled", kEarlierId}}},
+        {AddonVerb::Order,
+         StoreChange{.package = kStored},
+         named,
+         {{"package", kStoredId}, {"changed", false}}},
+        {AddonVerb::Export,
+         StoreExport{.package = kStored, .bytes = 609},
+         named,
+         {{"package", kStoredId}, {"bytes", 609}}},
+        {AddonVerb::List, StoreListing{}, "", {{"entries", Json::array()}}}};
+    for (const Expected& expected : cases) {
+        const AddonVerbRow& row = AddonVerbFlyweight::verb(expected.verb);
+        CAPTURE(row.name);
+        const std::string report = freshReport();
+        Words words = wordsOf(row);
+        words.insert(words.end(), {"--report", report});
+        ScriptedCommand command = answering(expected.outcome);
+        const auto recorded = recordVerbRun(words, {{expected.verb, command}});
+        REQUIRE(recorded.answer.has_value());
+        CHECK(recorded.answer->exitCode == 0);
+        CHECK_FALSE(recorded.answer->continuesAsGame);
+        CHECK(recorded.answer->runnable == nullptr);
+        CHECK(recorded.output == "-:0:0 note store.done" + expected.values + "\n");
+        const Json envelope = readReport(report);
+        CHECK(envelope.at("result") == "done");
+        CHECK(envelope.at("findings").size() == 1);
+        CHECK(envelope.at("findings").back().at("path") == "-");
+        CHECK(envelope.at("data") == expected.data);
+        const bool namesAFile =
+            expected.verb == AddonVerb::Install || expected.verb == AddonVerb::Export;
+        CHECK(envelope.contains("path") == namesAFile);
+    }
+}
+
+TEST_CASE("a verb that the store stops has failed, and the store is the reason",
+          "[game][addons][verbs]") {
+    struct Expected {
+        AddonVerb verb;
+        std::string_view path;
+    };
+    for (const Expected& expected :
+         {Expected{AddonVerb::Install, "walk1"}, Expected{AddonVerb::Remove, "-"}}) {
+        const AddonVerbRow& row = AddonVerbFlyweight::verb(expected.verb);
+        CAPTURE(row.name);
+        const std::string report = freshReport();
+        Words words = wordsOf(row);
+        words.insert(words.end(), {"--report", report});
+        ScriptedCommand command = answering(StoreChange{.package = kStored, .changed = true},
+                                            {Finding{.code = AddonCode::StoreBusy}});
+        const auto recorded = recordVerbRun(words, {{expected.verb, command}});
+        REQUIRE(recorded.answer.has_value());
+        CHECK(recorded.answer->exitCode == 3);
+        CHECK(recorded.output == "-:0:0 error store.busy\n" + std::string(expected.path) +
+                                     ":0:0 note check.failed reason=store\n");
+        const Json envelope = readReport(report);
+        CHECK(envelope.at("result") == "failed");
+        CHECK_FALSE(envelope.contains("refusal"));
+        CHECK_FALSE(envelope.contains("data"));
+    }
+}
+
+TEST_CASE("a verb that the store refuses names the code and gives no data",
+          "[game][addons][verbs]") {
+    const std::string report = freshReport();
+    ScriptedCommand install =
+        answering(StoreChange{.package = kStored}, {Finding{.code = AddonCode::StoreNameTaken}});
+    const auto recorded = recordVerbRun({"--addon-install", "walk.gwad", "--report", report},
+                                        {{AddonVerb::Install, install}});
+    REQUIRE(recorded.answer.has_value());
+    CHECK(recorded.answer->exitCode == 1);
+    CHECK(recorded.output == "-:0:0 error store.name-taken\n"
+                             "walk.gwad:0:0 note check.refused errors=1\n");
+    const Json envelope = readReport(report);
+    CHECK(envelope.at("result") == "refused");
+    CHECK(envelope.at("refusal") == "store.name-taken");
+    CHECK_FALSE(envelope.contains("data"));
+}
+
+TEST_CASE("an error of the store that is lowered to a warning leaves the verb its success",
+          "[game][addons][verbs]") {
+    const std::string report = freshReport();
+    const Finding damaged{.code = AddonCode::StoreDamaged, .lowered = LoweredSeverity::Warning};
+    ScriptedCommand list = answering(StoreListing{}, {damaged});
+    const auto recorded =
+        recordVerbRun({"--addon-list", "--report", report}, {{AddonVerb::List, list}});
+    REQUIRE(recorded.answer.has_value());
+    CHECK(recorded.answer->exitCode == 0);
+    CHECK(recorded.output == "-:0:0 warning store.damaged\n"
+                             "-:0:0 note store.done\n");
+    const Json envelope = readReport(report);
+    CHECK(envelope.at("result") == "done");
+    CHECK(envelope.at("findings").front().at("severity") == "warning");
+    CHECK(envelope.contains("data"));
+
+    ScriptedCommand remove = answering(StoreChange{.package = kStored},
+                                       {damaged, Finding{.code = AddonCode::StoreUnknownPackage}});
+    const auto refused =
+        recordVerbRun({"--addon-remove", std::string(kPackageId)}, {{AddonVerb::Remove, remove}});
+    REQUIRE(refused.answer.has_value());
+    CHECK(refused.answer->exitCode == 1);
+    CHECK(refused.output == "-:0:0 warning store.damaged\n"
+                            "-:0:0 error store.unknown-package\n"
+                            "-:0:0 note check.refused errors=1\n");
 }
 
 TEST_CASE("the path that a verb judges is its first file or folder", "[game][addons][verbs]") {

@@ -16,8 +16,8 @@ namespace gdl {
 
 namespace {
 
-bool isError(const Finding& finding) {
-    return AddonCodeFlyweight::row(finding.code).severity == AddonCodeSeverity::Error;
+bool isNote(const Finding& finding) {
+    return finding.severity() == AddonCodeSeverity::Note;
 }
 
 } // namespace
@@ -26,7 +26,7 @@ FindingListBuilder::FindingListBuilder(EscapedText judgedPath)
     : m_judgedPath(std::move(judgedPath)) {}
 
 void FindingListBuilder::add(Finding finding) {
-    const bool addsAnError = isError(finding);
+    const bool addsAnError = finding.severity() == AddonCodeSeverity::Error;
     if (addsAnError) {
         ++m_errors;
         if (!m_firstError) {
@@ -38,7 +38,7 @@ void FindingListBuilder::add(Finding finding) {
     }
     if (m_listed.size() == PackageLimits::kMostFindings) {
         m_truncated = true;
-        const auto lastNote = std::ranges::find_last_if_not(m_listed, isError);
+        const auto lastNote = std::ranges::find_last_if(m_listed, isNote);
         if (!addsAnError || lastNote.empty()) {
             return;
         }

@@ -3,7 +3,6 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -25,6 +24,7 @@
 #include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 
+#include "AcceptedAddonAdapter.h"
 #include "FileRecipeFactory.h"
 #include "FolderRecipeFactory.h"
 #include "TestSupport.h"
@@ -63,8 +63,9 @@ CheckedFile checked(AddonCheckCommand& check, const std::filesystem::path& path,
     request.arguments = {paths::utf8(path)};
     request.depth = depth;
     FindingListBuilder findings(judgedPath());
-    auto accepted = check.perform(request, judgedPath(), findings);
-    return {.accepted = std::move(accepted), .findings = findings.build()};
+    const auto outcome = check.perform(request, judgedPath(), findings);
+    return {.accepted = test::AcceptedAddonAdapter::fromOutcome(outcome),
+            .findings = findings.build()};
 }
 
 CheckedFile checked(const std::filesystem::path& path,

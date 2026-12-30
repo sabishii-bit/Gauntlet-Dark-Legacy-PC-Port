@@ -45,9 +45,9 @@ std::optional<AddonUsageFault> AddonPackCommand::usageFault(const AddonVerbReque
     return std::nullopt;
 }
 
-std::optional<AcceptedAddon> AddonPackCommand::perform(const AddonVerbRequest& request,
-                                                       const EscapedText& judgedPath,
-                                                       FindingListBuilder& findings) {
+std::optional<AddonVerbOutcome> AddonPackCommand::perform(const AddonVerbRequest& request,
+                                                          const EscapedText& judgedPath,
+                                                          FindingListBuilder& findings) {
     GameIntakeFacade game(m_gameVersion);
     const FolderPackResult folder =
         game.checkFolder(paths::fromUtf8(folderWord(request)), judgedPath, findings);

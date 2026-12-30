@@ -84,7 +84,6 @@ TEST_CASE("every verb that works is bound once and no other verb is", "[game][ad
         const auto bound =
             std::ranges::count(factory.bindings(), row.verb, &AddonVerbBinding::verb);
         CHECK(bound == (isPerformed(row.verb) ? 1 : 0));
-        CHECK((bound == 0 || row.successCode.has_value()));
     }
     CHECK(factory.bindings().size() == kPerformedVerbs.size());
 }

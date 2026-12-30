@@ -16,9 +16,9 @@ public:
     explicit AddonPackCommand(std::string gameVersion);
 
     std::optional<AddonUsageFault> usageFault(const AddonVerbRequest& request) const override;
-    std::optional<AcceptedAddon> perform(const AddonVerbRequest& request,
-                                         const EscapedText& judgedPath,
-                                         FindingListBuilder& findings) override;
+    std::optional<AddonVerbOutcome> perform(const AddonVerbRequest& request,
+                                            const EscapedText& judgedPath,
+                                            FindingListBuilder& findings) override;
 
 private:
     std::string m_gameVersion;

@@ -3,6 +3,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
@@ -10,6 +11,7 @@
 #include "engine/addons/FileNameTextAdapter.h"
 #include "engine/addons/Finding.h"
 #include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/PackageIdentity.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/core/Types.h"
 
@@ -22,6 +24,13 @@ namespace {
 using namespace gdl;
 using namespace gdl::game;
 using Json = nlohmann::json;
+
+constexpr PackageId kWalk{.bytes = {0xA1, 0x07}};
+constexpr PackageId kStroll{.bytes = {0x55, 0x66}};
+constexpr std::string_view kWalkId =
+    "a107000000000000000000000000000000000000000000000000000000000000";
+constexpr std::string_view kStrollId =
+    "5566000000000000000000000000000000000000000000000000000000000000";
 
 RefusalValue integer(s64 value) {
     return RefusalValue{.form = RefusalValueForm::Integer, .integer = value};
@@ -56,7 +65,18 @@ VerbReport reportOf(AddonVerbResult result) {
             .firstError = AddonCode::ContainerMagic,
             .judgedPath = FileNameTextAdapter::fromBytes("walk.gwad"),
             .findings = {},
-            .accepted = walk()};
+            .outcome = walk()};
+}
+
+VerbReport reportOf(AddonVerb verb, const StoreOutcome& outcome) {
+    VerbReport report = reportOf(AddonVerbResult::Performed);
+    report.verb = verb;
+    report.outcome = outcome;
+    return report;
+}
+
+std::string dataTextOf(const VerbReport& report) {
+    return nlohmann::ordered_json::parse(VerbReportBuilder::build(report)).at("data").dump();
 }
 
 Json parsed(const VerbReport& report) {
@@ -124,9 +144,11 @@ TEST_CASE("the refusal, the path and the data stand only beside the results they
 TEST_CASE("a member without a value is absent and never null", "[game][addons][report]") {
     VerbReport report = reportOf(AddonVerbResult::Performed);
     report.judgedPath.reset();
-    report.accepted->author.reset();
-    report.accepted->summary.reset();
-    report.accepted->license.reset();
+    AcceptedAddon nameless = walk();
+    nameless.author.reset();
+    nameless.summary.reset();
+    nameless.license.reset();
+    report.outcome = nameless;
     report.findings = {
         Finding{.code = AddonCode::CheckUsage},
         Finding{.code = AddonCode::ApiDraft, .values = {integer(1), RefusalValue{}, integer(-3)}}};
@@ -145,10 +167,63 @@ TEST_CASE("a member without a value is absent and never null", "[game][addons][r
     CHECK(envelope.at("findings").at(1).at("values") == Json{{"declared", 1}, {"needs", -3}});
 }
 
+TEST_CASE("a finding that weighs less than its code has its own severity in the report",
+          "[game][addons][report]") {
+    VerbReport report = reportOf(AddonVerb::List, StoreListing{});
+    report.findings = {
+        Finding{.code = AddonCode::StoreDamaged, .lowered = LoweredSeverity::Warning},
+        Finding{.code = AddonCode::StoreDamaged}};
+    const Json findings = parsed(report).at("findings");
+    CHECK(findings.at(0).at("severity") == "warning");
+    CHECK(findings.at(0).at("code") == "store.damaged");
+    CHECK(findings.at(1).at("severity") == "error");
+}
+
+TEST_CASE("a verb that changed the store tells the package and whether anything changed",
+          "[game][addons][report]") {
+    CHECK(dataTextOf(reportOf(AddonVerb::Remove, StoreChange{.package = kWalk, .changed = true})) ==
+          R"({"package":")" + std::string(kWalkId) + R"(","changed":true})");
+    CHECK(dataTextOf(reportOf(AddonVerb::Install, StoreChange{.package = kWalk})) ==
+          R"({"package":")" + std::string(kWalkId) + R"(","changed":false})");
+    CHECK(
+        dataTextOf(reportOf(AddonVerb::Enable,
+                            StoreChange{.package = kWalk, .changed = true, .disabled = kStroll})) ==
+        R"({"package":")" + std::string(kWalkId) + R"(","changed":true,"disabled":")" +
+            std::string(kStrollId) + R"("})");
+}
+
+TEST_CASE("a verb that wrote a package out of the store tells the package and its length",
+          "[game][addons][report]") {
+    CHECK(dataTextOf(
+              reportOf(AddonVerb::Export, StoreExport{.package = kWalk, .bytes = 268435456})) ==
+          R"({"package":")" + std::string(kWalkId) + R"(","bytes":268435456})");
+}
+
+TEST_CASE("a verb that lists the store tells its entries in their order",
+          "[game][addons][report]") {
+    CHECK(dataTextOf(reportOf(AddonVerb::List, StoreListing{})) == R"({"entries":[]})");
+    const StoreListing two{.entries = {{.package = kStroll,
+                                        .addon = "morning-stroll",
+                                        .title = "Morning Stroll",
+                                        .version = "2.0.1"},
+                                       {.package = kWalk,
+                                        .addon = "evening-walk",
+                                        .title = "Evening Walk",
+                                        .version = "1.0.0"}}};
+    CHECK(dataTextOf(reportOf(AddonVerb::List, two)) ==
+          R"({"entries":[{"package":")" + std::string(kStrollId) +
+              R"(","addon":"morning-stroll","title":"Morning Stroll","version":"2.0.1"},)"
+              R"({"package":")" +
+              std::string(kWalkId) +
+              R"(","addon":"evening-walk","title":"Evening Walk","version":"1.0.0"}]})");
+}
+
 TEST_CASE("a report is ASCII whatever a text of it holds", "[game][addons][report]") {
     VerbReport report = reportOf(AddonVerbResult::Performed);
-    report.accepted->title = "Caf\xC3\xA9";
-    report.accepted->author = "\xFF";
+    AcceptedAddon cafe = walk();
+    cafe.title = "Caf\xC3\xA9";
+    cafe.author = "\xFF";
+    report.outcome = cafe;
     const std::string built = VerbReportBuilder::build(report);
     CHECK(std::ranges::all_of(built, [](char c) { return static_cast<u8>(c) < 0x80; }));
     CHECK(Json::parse(built).at("data").at("title") == "Caf\xC3\xA9");

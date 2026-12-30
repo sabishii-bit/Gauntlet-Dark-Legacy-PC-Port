@@ -4,7 +4,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -21,6 +20,7 @@
 #include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 
+#include "AcceptedAddonAdapter.h"
 #include "FolderRecipeFactory.h"
 #include "RecordedVerbRun.h"
 #include "SampleTextFlyweight.h"
@@ -57,17 +57,18 @@ PackedFolder packed(const std::filesystem::path& folder, const std::filesystem::
     request.verb = AddonVerb::Pack;
     request.arguments = {paths::utf8(folder), paths::utf8(target)};
     FindingListBuilder findings(judgedPath());
-    auto accepted =
+    const auto outcome =
         AddonPackCommand{std::string(kGameVersion)}.perform(request, judgedPath(), findings);
-    return {.accepted = std::move(accepted), .findings = findings.build()};
+    return {.accepted = test::AcceptedAddonAdapter::fromOutcome(outcome),
+            .findings = findings.build()};
 }
 
 std::string idOfFile(const std::filesystem::path& file) {
     AddonVerbRequest request;
     request.arguments = {paths::utf8(file)};
     FindingListBuilder findings(judgedPath());
-    const auto accepted =
-        AddonCheckCommand{std::string(kGameVersion)}.perform(request, judgedPath(), findings);
+    const auto accepted = test::AcceptedAddonAdapter::fromOutcome(
+        AddonCheckCommand{std::string(kGameVersion)}.perform(request, judgedPath(), findings));
     return accepted ? accepted->package : std::string();
 }
 
