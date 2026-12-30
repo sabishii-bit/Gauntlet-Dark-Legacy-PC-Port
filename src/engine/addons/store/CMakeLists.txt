@@ -2,6 +2,8 @@ add_library(engine_addon_store STATIC
     EnableConflictStrategy.h
     IndexShapeVisitor.h
     IndexShapeVisitor.cpp
+    MountPlanBuilder.h
+    MountPlanBuilder.cpp
     PackageJudge.h
     PackagePartImageAdapter.h
     PackagePartImageAdapter.cpp
@@ -14,6 +16,8 @@ add_library(engine_addon_store STATIC
     SettingInheritanceBuilder.h
     SettingInheritanceBuilder.cpp
     StoreClock.h
+    StoreEntryWordAdapter.h
+    StoreEntryWordAdapter.cpp
     StoreFileSystem.h
     StoreFolderFacade.h
     StoreFolderFacade.cpp

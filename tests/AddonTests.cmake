@@ -35,6 +35,7 @@ set(GDL_ADDON_STORE_FIXTURES
 set(GDL_ADDON_STORE_TESTS
     engine/addons/store/FolderSnapshotBuilderTests.cpp
     engine/addons/store/IndexShapeVisitorTests.cpp
+    engine/addons/store/MountPlanBuilderTests.cpp
     engine/addons/store/PackageJudgeTests.cpp
     engine/addons/store/PackagePartImageAdapterTests.cpp
     engine/addons/store/PackagePartProxyTests.cpp
@@ -44,6 +45,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/SettingInheritanceBuilderTests.cpp
     engine/addons/store/StoreClockProxyTests.cpp
     engine/addons/store/StoreClockTests.cpp
+    engine/addons/store/StoreEntryWordAdapterTests.cpp
     engine/addons/store/StoreFolderBuilderTests.cpp
     engine/addons/store/StoreFolderFacadeTests.cpp
     engine/addons/store/StoreIndexMementoTests.cpp

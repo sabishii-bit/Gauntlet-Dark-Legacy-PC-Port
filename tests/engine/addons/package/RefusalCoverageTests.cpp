@@ -29,6 +29,7 @@ using Faults = std::vector<std::string>;
 constexpr std::string_view kFileAdapterTests = "engine/addons/PackageFileAdapterTests.cpp";
 constexpr std::string_view kFacadeTests = "engine/addons/package/PackageIntakeFacadeTests.cpp";
 constexpr std::string_view kStoreRootTests = "engine/addons/store/StoreRootRuleChainTests.cpp";
+constexpr std::string_view kEntryWordTests = "engine/addons/store/StoreEntryWordAdapterTests.cpp";
 constexpr std::string_view kVerbTests = "game/addons/AddonVerbFacadeTests.cpp";
 constexpr std::string_view kRunTests = "game/addons/AddonRunCommandTests.cpp";
 constexpr std::string_view kLockTests = "engine/addons/store/StoreLockProxyTests.cpp";
@@ -83,6 +84,9 @@ std::vector<NamedTest> namedTests() {
         {{PackageChanged},
          "engine/addons/store/PackagePartProxyTests.cpp",
          "after a change no further part is read, and it is told once"},
+        {{StoreAmbiguousId},
+         kEntryWordTests,
+         "an add-on id that several live entries have is ambiguous, whichever is switched on"},
         {{StoreBusy},
          kLockTests,
          "a lock that another process holds is asked for five times and is then busy"},
@@ -100,6 +104,9 @@ std::vector<NamedTest> namedTests() {
         {{StoreRootRefused},
          kStoreRootTests,
          "no folder of the installation may be named as a store except its add-ons' folder"},
+        {{StoreUnknownPackage},
+         kEntryWordTests,
+         "a word that names no live entry is an unknown package"},
         {{StoreUnwritable},
          kStoreRootTests,
          "a root that is no folder or cannot be looked at cannot be written"},
@@ -133,6 +140,7 @@ std::vector<NamedTest> namedTests() {
 
 std::vector<RefusalAnswer> waitingAnswers() {
     using enum AddonCode;
+    // clang-format off
     return {
         {PackageAdopted},
         {PackageCorrupt},
@@ -140,7 +148,6 @@ std::vector<RefusalAnswer> waitingAnswers() {
         {PackageNotLocal},
         {PackageNotRegular},
         {PackageUnreadable},
-        {StoreAmbiguousId},
         {StoreDamaged},
         {StoreFull},
         {StoreIncomplete},
@@ -157,9 +164,9 @@ std::vector<RefusalAnswer> waitingAnswers() {
         {StoreSourceInside},
         {StoreTargetExists},
         {StoreTargetInside},
-        {StoreUnknownPackage},
         {StoreUnpublishable},
     };
+    // clang-format on
 }
 
 std::filesystem::path testFile(std::string_view name) {
