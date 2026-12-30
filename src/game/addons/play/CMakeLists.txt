@@ -8,6 +8,8 @@ add_library(game_addon_play STATIC
     ArrivalLimits.h
     ArrivalScheduleIterator.h
     ArrivalScheduleIterator.cpp
+    PaletteLineBuilder.h
+    PaletteLineBuilder.cpp
     PaletteWarmCommand.h
     PaletteWarmCommand.cpp
     PaletteWarmStrategy.h
