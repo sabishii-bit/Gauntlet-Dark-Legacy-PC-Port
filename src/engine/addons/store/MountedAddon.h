@@ -11,7 +11,7 @@
 
 namespace gdl {
 
-enum class AddonOrigin : u8 { File, Room };
+enum class AddonOrigin : u8 { File, Room, Folder };
 
 struct MountedAddon {
     PackageId id;

@@ -145,7 +145,9 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/play/ArrivalScheduleIteratorTests.cpp
     game/addons/play/PlacementLineTextBuilderTests.cpp
     game/addons/play/PlacementPoseAdapterTests.cpp
-    game/addons/play/PlayTicksAdapterTests.cpp)
+    game/addons/play/PlayTicksAdapterTests.cpp
+    game/addons/play/RoomPresetBuilderTests.cpp
+    game/addons/play/RoomPresetSetBuilderTests.cpp)
 set_source_files_properties(engine/addons/store/StoreIndexMementoTests.cpp PROPERTIES
     COMPILE_DEFINITIONS GDL_VERSION="${GDL_VERSION}")
 set(GDL_ADDON_READER_TESTS
