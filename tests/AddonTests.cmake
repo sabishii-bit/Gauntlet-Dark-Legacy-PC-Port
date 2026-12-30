@@ -149,6 +149,7 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/play/PlacementLineTextBuilderTests.cpp
     game/addons/play/PlacementPoseAdapterTests.cpp
     game/addons/play/PlayTicksAdapterTests.cpp
+    game/addons/play/PlayableAddonBuilderTests.cpp
     game/addons/play/RoomPresetBuilderTests.cpp
     game/addons/play/RoomPresetSetBuilderTests.cpp
     game/addons/play/StagePaletteBuilderTests.cpp

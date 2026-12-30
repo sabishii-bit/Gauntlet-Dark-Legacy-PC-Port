@@ -21,6 +21,8 @@ add_library(game_addon_play STATIC
     PlaySetVerdict.h
     PlayTicksAdapter.h
     PlayTicksAdapter.cpp
+    PlayableAddonBuilder.h
+    PlayableAddonBuilder.cpp
     RoomPresetBuilder.h
     RoomPresetBuilder.cpp
     RoomPresetSetBuilder.h
@@ -34,6 +36,7 @@ add_library(game_addon_play STATIC
     StageSetRuleChain.cpp)
 add_library(gdl::game_addon_play ALIAS game_addon_play)
 target_link_libraries(game_addon_play
-    PUBLIC gdl::engine_addon_lane gdl::engine_addon_store gdl::game_addon_catalog gdl::engine_base)
+    PUBLIC gdl::engine_addon_lane gdl::engine_addon_store gdl::game_addon_catalog
+        gdl::game_addon_verbs gdl::engine_base)
 gdl_apply_compiler_options(game_addon_play)
 set_target_properties(game_addon_play PROPERTIES FOLDER "game")

@@ -15,6 +15,7 @@
 
 #include "game/addons/AddonVerbCommand.h"
 #include "game/addons/catalog/AddonKindCheckComposite.h"
+#include "game/addons/catalog/StageListCheckStrategy.h"
 
 namespace gdl::game {
 
@@ -28,6 +29,7 @@ public:
     FolderPackResult checkFolder(const std::filesystem::path& folder, const EscapedText& folderPath,
                                  FindingListBuilder& findings);
     AcceptedAddon factsOf(const AcceptedPackage& package, u64 fileBytes) const;
+    const StageListCheckStrategy& stageLists() const noexcept;
 
 private:
     VersionNumbers m_gameVersion;

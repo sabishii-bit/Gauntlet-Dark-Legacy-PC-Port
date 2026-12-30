@@ -96,4 +96,8 @@ AcceptedAddon GameIntakeFacade::factsOf(const AcceptedPackage& package, u64 file
             .intakeRevision = package.intakeRevision};
 }
 
+const StageListCheckStrategy& GameIntakeFacade::stageLists() const noexcept {
+    return m_checks.stageLists();
+}
+
 } // namespace gdl::game

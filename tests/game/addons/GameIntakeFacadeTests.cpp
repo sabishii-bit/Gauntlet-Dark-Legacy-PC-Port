@@ -21,6 +21,8 @@
 #include "FolderRecipeFactory.h"
 #include "game/addons/AddonVerbCommand.h"
 #include "game/addons/GameIntakeFacade.h"
+#include "game/addons/catalog/StageListBuilder.h"
+#include "game/addons/catalog/StageListCheckStrategy.h"
 
 namespace {
 
@@ -58,6 +60,20 @@ TEST_CASE("each finding of a folder goes into the list of the verb", "[game][add
     REQUIRE(findings.errors() == 2);
     CHECK(findings.build() == refused.findings);
     CHECK(findings.build().front().path.text() == "a/walk/addon.json");
+}
+
+TEST_CASE("the stage lists of the package read last can be asked for", "[game][addons]") {
+    test::HostileFolderBuilder folder("game-intake");
+    test::FolderRecipeFactory::create("evening-walk-folder", folder);
+    GameIntakeFacade game(kGameVersion);
+    CHECK(game.stageLists().listOf(0) == nullptr);
+    FindingListBuilder findings(folderPath());
+    REQUIRE(game.checkFolder(folder.path(), folderPath(), findings).accepted != nullptr);
+    const StageList* list = game.stageLists().listOf(0);
+    REQUIRE(list != nullptr);
+    REQUIRE(list->stages.size() == 1);
+    CHECK(list->stages.front().level == "G1");
+    CHECK(game.stageLists().listOf(1) == nullptr);
 }
 
 TEST_CASE("the facts of a package are told in the words of the report", "[game][addons]") {
