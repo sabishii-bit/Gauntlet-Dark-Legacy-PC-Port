@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <filesystem>
 #include <iterator>
 #include <optional>
 #include <ranges>
@@ -159,6 +160,57 @@ TEST_CASE("no folder is made while the marks of the opening are not on the disk"
 
     CHECK(opening.store->publish(opening.store->index()) == std::nullopt);
     CHECK(store.words() == Names{"walk.0 installed on package.missing"});
+    CHECK(opening.store->makeFolders() == std::nullopt);
+    CHECK(store.has("packages"));
+}
+
+TEST_CASE("a folder that is lost after the opening is not made again before its entries are marked",
+          "[addons][store]") {
+    OpenedStoreFixture store;
+    store.builder()
+        .installed(cave())
+        .entry(entryOf(walk(), settle))
+        .package("packages", walk())
+        .received(lamp());
+    StoreIndexMemento expected =
+        readingOf(textOf({entryOf(cave()), entryOf(walk(), settle), entryOf(lamp(), receive)}))
+            .index;
+    const std::string lost = GENERATE("packages", "received");
+    const bool wasListed = GENERATE(true, false);
+    if (!wasListed) {
+        store.disk().refuse({.kind = StoreCallKind::List, .name = lost}, kDenied);
+    }
+    {
+        const StoreOpening opening = store.open();
+        REQUIRE(opening.store != nullptr);
+        CHECK(opening.store->index() == expected);
+        std::filesystem::remove_all(store.root() / lost);
+        CHECK(opening.store->makeFolders() == refusedAt(PublishStep::MakeFolder));
+        CHECK_FALSE(store.has(lost));
+        CHECK(store.list() == expected);
+    }
+    for (StoreEntry& entry : expected.entries) {
+        if ((entry.state == StoredState::Received) == (lost == "received")) {
+            entry.problem = "package.missing";
+        }
+    }
+    {
+        const StoreOpening opening = store.open();
+        REQUIRE(opening.store != nullptr);
+        CHECK(store.list() == expected);
+        CHECK(opening.store->makeFolders() == std::nullopt);
+        CHECK(store.has(lost));
+    }
+    CHECK(store.open().mode == StoreMode::Writer);
+    CHECK(store.list() == expected);
+}
+
+TEST_CASE("a removed add-on does not keep its lost folder from being made", "[addons][store]") {
+    OpenedStoreFixture store;
+    store.builder().entry(entryOf(maze(), markRemoved)).withoutFolder("packages");
+    const StoreOpening opening = store.open();
+    REQUIRE(opening.store != nullptr);
+    CHECK(wordsOf(opening.store->index()) == Names{"maze.0 installed removing"});
     CHECK(opening.store->makeFolders() == std::nullopt);
     CHECK(store.has("packages"));
 }

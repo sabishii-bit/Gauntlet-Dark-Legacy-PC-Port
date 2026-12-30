@@ -1,9 +1,11 @@
 #pragma once
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <utility>
 
+#include "engine/addons/AddonCodeFlyweight.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageManifest.h"
 #include "engine/addons/store/DurablePublishCommand.h"
@@ -79,6 +81,9 @@ public:
                                       .step = PublishStep::MakeFolder,
                                       .refusal = found.refusal};
             }
+            if (hasUnmarkedEntriesOf(folder)) {
+                return PublishRefusal{.step = PublishStep::MakeFolder};
+            }
             if (const FileChange made = m_folder.makeFolder(folder); !made.isDone()) {
                 return PublishRefusal{.step = PublishStep::MakeFolder, .refusal = made.refusal};
             }
@@ -91,6 +96,15 @@ public:
     }
 
 private:
+    bool hasUnmarkedEntriesOf(StoreFolder folder) const {
+        return std::ranges::any_of(m_index.entries, [folder](const StoreEntry& entry) {
+            const StoreFolder own = entry.state == StoredState::Installed ? StoreFolder::Packages
+                                                                          : StoreFolder::Received;
+            return own == folder && !entry.removing &&
+                   entry.problem != AddonCodeFlyweight::row(AddonCode::PackageMissing).spelling;
+        });
+    }
+
     void flushRoot() const {
         if (const FileChange flushed = m_folder.flushRoot(); !flushed.isDone()) {
             log::warn("The new folders of add-ons could not be flushed to the device ({}).",
