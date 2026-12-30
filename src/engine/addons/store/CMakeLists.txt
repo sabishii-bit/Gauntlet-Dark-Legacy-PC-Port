@@ -18,7 +18,10 @@ add_library(engine_addon_store STATIC
     IndexShapeVisitor.cpp
     MountPlanBuilder.h
     MountPlanBuilder.cpp
+    MountedAddon.h
     PackageJudge.h
+    PackageMountBuilder.h
+    PackageMountBuilder.cpp
     PackagePartImageAdapter.h
     PackagePartImageAdapter.cpp
     PackagePartProxy.h
