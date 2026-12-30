@@ -127,6 +127,13 @@ class RuleTests(unittest.TestCase):
         }), {"src/game/addons/catalog/AddonKindCatalogFactory.cpp -> game/scenes",
              "src/game/console/DevConsole.cpp -> game/addons"})
 
+    def test_the_menus_page_of_add_ons_reads_the_engines_store_and_not_the_games_add_on_module(self):
+        self.assertEqual(self.found({
+            "src/game/menu/addons/AddonPageRowBuilder.cpp": (
+                '#include "engine/addons/store/MountedAddonList.h"\n'
+                '#include "game/addons/AddonVerbFacade.h"\n'),
+        }), {"src/game/menu/addons/AddonPageRowBuilder.cpp -> game/addons"})
+
     def test_the_reach_of_a_folder_is_every_module_that_its_files_include(self):
         tree(self.root, {
             "src/engine/addons/store/StoreIndex.h": '#include "engine/render/Image.h"\n',

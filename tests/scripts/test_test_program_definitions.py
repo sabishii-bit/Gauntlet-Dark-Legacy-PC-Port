@@ -5,7 +5,8 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 TESTS = ROOT / "tests"
 SUPPORT = TESTS / "TestSupport.h"
-ONE_PROGRAM_FOLDERS = ("engine/addons", "engine/io/checked", "fixtures", "game/addons")
+ONE_PROGRAM_FOLDERS = ("engine/addons", "engine/io/checked", "fixtures", "game/addons",
+                       "game/menu/addons")
 SET_APART = re.compile(r'\[(?:[.!][^\]"]*|serial|gpu|assets|unpacked)\]')
 OWN_MACHINE = re.compile(r"\[(?:serial|gpu|assets|unpacked)\]")
 READERS = {
