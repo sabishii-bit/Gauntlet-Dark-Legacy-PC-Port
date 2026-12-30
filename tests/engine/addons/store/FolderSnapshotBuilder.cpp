@@ -29,10 +29,14 @@ std::string_view wordOf(FilePresence kind) {
     return kKindWords.at(std::to_underlying(kind));
 }
 
+[[noreturn]] void refusePicture(const std::filesystem::path& path, const FileLook& look) {
+    throw FileError(std::format("cannot take a picture of {}", paths::utf8(path)),
+                    static_cast<s32>(look.refusal.value_or(SystemRefusal{}).number));
+}
+
 void refuseUnreadable(const std::filesystem::path& path, const FileLook& look) {
     if (look.presence == FilePresence::Unreadable) {
-        throw FileError(std::format("cannot take a picture of {}", paths::utf8(path)),
-                        static_cast<s32>(look.refusal.value_or(SystemRefusal{}).number));
+        refusePicture(path, look);
     }
 }
 
@@ -59,7 +63,7 @@ std::ostream& operator<<(std::ostream& out, const FolderSnapshot& snapshot) {
 }
 
 FolderSnapshot FolderSnapshotBuilder::build(const std::filesystem::path& folder) {
-    FolderSnapshot snapshot{.folder = FilePresenceAdapter::look(folder).presence, .entries = {}};
+    FolderSnapshot snapshot;
     std::vector<std::filesystem::path> unlisted{std::filesystem::path{}};
     while (!unlisted.empty()) {
         const std::filesystem::path inside = std::move(unlisted.back());
@@ -67,6 +71,11 @@ FolderSnapshot FolderSnapshotBuilder::build(const std::filesystem::path& folder)
         const std::filesystem::path place = inside.empty() ? folder : folder / inside;
         const FolderLook listing = FilePresenceAdapter::list(place);
         refuseUnreadable(place, listing.folder);
+        if (inside.empty()) {
+            snapshot.folder = listing.folder.presence;
+        } else if (!listing.isComplete()) {
+            refusePicture(place, listing.folder);
+        }
         for (const auto& [name, look] : listing.names) {
             refuseUnreadable(place / name, look);
             snapshot.entries.push_back({.name = inside / name,

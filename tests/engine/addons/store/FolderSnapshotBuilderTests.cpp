@@ -15,6 +15,7 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include "engine/addons/packing/HostileFolderBuilder.h"
 #include "engine/addons/store/FolderSnapshotBuilder.h"
@@ -172,6 +173,10 @@ FileHandle holdListing(const std::filesystem::path& path) {
     return FileHandle(handle == INVALID_HANDLE_VALUE ? nullptr : handle);
 }
 
+std::filesystem::path takenLiterally(const std::filesystem::path& path) {
+    return LR"(\\?\)" + std::filesystem::absolute(path).make_preferred().native();
+}
+
 } // namespace
 
 TEST_CASE("a picture is taken while an empty lock file is held", "[addons][store]") {
@@ -190,6 +195,15 @@ TEST_CASE("a folder that cannot be listed gives no picture", "[addons][store]") 
     const FileHandle held = holdListing(scratch.path() / "closed");
     REQUIRE(held != nullptr);
     CHECK_THROWS_AS(FolderSnapshotBuilder::build(scratch.path()), FileError);
+}
+
+TEST_CASE("a folder that is listed but not found by its name gives no picture", "[addons][store]") {
+    const std::wstring name = GENERATE(std::wstring(250, L'n'), std::wstring(L"ends-with-a-dot."));
+    const test::HostileFolderBuilder scratch("snapshot-lost");
+    const std::filesystem::path lost = takenLiterally(scratch.path()) / name;
+    REQUIRE(std::filesystem::create_directories(lost / "inside"));
+    CHECK_THROWS_AS(FolderSnapshotBuilder::build(scratch.path()), FileError);
+    std::filesystem::remove_all(lost);
 }
 
 TEST_CASE("a changed byte shows also in a file that is marked as not on this device",
