@@ -643,8 +643,11 @@ add_library(game STATIC
     scenes/play/PlayMementoOriginator.cpp
     scenes/PlayScene.cpp
     scenes/PlaySceneAdmission.cpp
+    scenes/PlacementStance.h
     scenes/SharedConsoleVerbs.h
     scenes/SharedConsoleVerbs.cpp
+    scenes/ThingPlacementFacade.h
+    scenes/ThingPlacementFacade.cpp
     scenes/SharedConsoleCommand.h
     scenes/SharedConsoleCommand.cpp
     scenes/LevelListings.h

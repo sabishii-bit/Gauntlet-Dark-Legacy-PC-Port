@@ -7,22 +7,19 @@
 #include <numbers>
 #include <optional>
 
-#include "engine/assets/WorldLayout.h"
-
 #include "game/characters/CharacterSave.h"
 #include "game/characters/Inventory.h"
 #include "game/characters/Progression.h"
 #include "game/console/GiftRequest.h"
 #include "game/console/GotoRequest.h"
 #include "game/console/SpawnRequest.h"
-#include "game/critters/CombatantKind.h"
-#include "game/enemies/Generators.h"
-#include "game/level/TowerAccess.h"
 #include "game/players/ItemPickup.h"
 #include "game/players/PlayerActor.h"
 #include "game/rollback/SharedConsoleWords.h"
 #include "game/scenes/ConsoleReplies.h"
 #include "game/scenes/ConsoleStageFacade.h"
+#include "game/scenes/PlacementStance.h"
+#include "game/scenes/ThingPlacementFacade.h"
 
 namespace gdl::game {
 namespace {
@@ -36,9 +33,6 @@ constexpr f32 kMaximumPowerupCounter = 10000000.0f; ///< a powerup's charge or s
                                                     ///< may take it to
 constexpr f32 kMaximumCoordinate = 1.0e6f;          ///< a console place's farthest on any axis
 constexpr f32 kAhead = 6.0f;                        ///< units before the character
-constexpr f32 kApart = 3.0f;                        ///< between several
-constexpr f32 kProbeAbove = 3.0f;
-constexpr f32 kProbeBelow = 10.0f;
 
 /** Words a parser could not read: its usage when that is all it says, else its message. */
 ConsoleRefusal unreadable(std::string text, const std::string& usage) {
@@ -290,123 +284,58 @@ public:
                 return unknownMapReply(play, *spawn->map);
             }
         }
-        const Vec3 facing = owner->facing();
-        const f32 yaw = owner->yaw() + std::numbers::pi_v<f32>;
-        const auto spotAt = [&](s32 index) {
-            Vec3 spot = owner->position() + facing * (kAhead + kApart * static_cast<f32>(index));
-            if (const auto floor = stage.collision().floorAt(spot + Vec3{0.0f, kProbeAbove, 0.0f},
-                                                             kProbeAbove, kProbeBelow)) {
-                spot.y = floor->y;
+        ThingPlacementFacade placing(stage);
+        const auto outcome = placing.place(*spawn, from, standingBefore(*owner), spawn->count);
+        return placedReply(play, *spawn, outcome, from ? from->name : stage.level().name);
+    }
+
+private:
+    static PlacementStance standingBefore(const PlayerActor& owner) {
+        const Vec3 facing = owner.facing();
+        return {.anchor = owner.position(),
+                .step = facing,
+                .lead = kAhead,
+                .facing = -facing,
+                .yaw = owner.yaw() + std::numbers::pi_v<f32>};
+    }
+    static std::string placedReply(ConsolePlay play, const SpawnRequest& spawn,
+                                   const ThingPlacementFacade::Outcome& outcome,
+                                   std::string_view source) {
+        using Refusal = ThingPlacementFacade::Refusal;
+        if (outcome.refusal) {
+            switch (*outcome.refusal) {
+            case Refusal::BroodRealm: return std::string(broodRealmRefusal(play));
+            case Refusal::LenderItems: return std::format("{} lends no item archive", source);
+            case Refusal::LentPickup: return std::string(pickupWithMapRefusal(play));
             }
-            return spot;
-        };
-        std::optional<std::string> voices;
-        const auto borrowVoices = [&] {
-            if (from && !stage.borrowVoices(*from)) {
-                voices = voicesNote(play, from->name);
-            }
-        };
+        }
+        return afterNotes(
+            std::array{outcome.voiceless ? voicesNote(play, source) : std::nullopt,
+                       outcome.layoutMissing ? notUnpackedNote(play, source) : std::nullopt},
+            resultReply(play, spawn, outcome, source));
+    }
+    static std::string resultReply(ConsolePlay play, const SpawnRequest& spawn,
+                                   const ThingPlacementFacade::Outcome& outcome,
+                                   std::string_view source) {
         using Kind = SpawnRequest::Kind;
-        switch (spawn->kind) {
-        case Kind::Enemy: {
-            const auto views = stage.opponentViews();
-            s32 count = 0;
-            for (s32 i = 0; i < spawn->count && stage.spawnRoom(); ++i) {
-                if (stage.loadEnemyKind(spawn->enemyKind) &&
-                    stage.spawnEnemy({.kind = spawn->enemyKind,
-                                      .tier = spawn->tier,
-                                      .position = spotAt(i),
-                                      .direction = -facing,
-                                      .placed = true},
-                                     views)) {
-                    ++count;
-                    stage.countSpawn();
-                }
-            }
-            if (count > 0) {
-                borrowVoices();
-            }
-            return afterNotes(std::array{voices},
-                              spawnedEnemiesReply(play, count, spawn->name, spawn->tier));
-        }
-        case Kind::Critter: {
-            const char realm = from && !from->name.empty() ? from->name.front() : '\0';
-            std::optional<s32> id;
-            switch (spawn->critter) {
-            case CombatantKind::Golem: id = stage.spawnGolem(spotAt(0), yaw, realm); break;
-            case CombatantKind::General: id = stage.spawnGeneral(spotAt(0), yaw, 0, realm); break;
-            case CombatantKind::Gargoyle:
-                id = stage.spawnGargoyle(spotAt(0), yaw, spawn->form, realm);
-                break;
-            case CombatantKind::Unknown:
-            case CombatantKind::Boss: break;
-            }
-            if (id) {
-                stage.countSpawn();
-            }
-            return critterReply(play, id.has_value(), spawn->name, spawn->form);
-        }
-        case Kind::Generator: {
-            s32 kind = spawn->enemyKind;
-            const LevelRef* source = nullptr;
-            const ItemInfo* record = nullptr;
-            std::optional<std::string> unpacked;
-            if (spawn->brood) {
-                const s32 realm = from ? from->realmId : stage.level().realmId;
-                if (realm != TowerAccess::kTempleWorld && realm != TowerAccess::kUnderworldWorld) {
-                    return std::string(broodRealmRefusal(play));
-                }
-                kind = realm == TowerAccess::kTempleWorld ? Generators::kTempleBrood
-                                                          : Generators::kHellBrood;
-                if (from) {
-                    source = &*from;
-                    if (!stage.borrowItems(*source)) {
-                        return std::format("{} lends no item archive", from->name);
-                    }
-                    if (const WorldLayout* layout = stage.borrowLayout(*from)) {
-                        record = generatorRecord(*layout, "SPECIAL");
-                    } else {
-                        unpacked = notUnpackedNote(play, from->name);
-                    }
-                }
-            }
-            const auto id = stage.spawnGenerator(kind, spawn->tier, spotAt(0), yaw, source, record);
-            if (id) {
-                stage.countSpawn();
-                borrowVoices();
-            }
-            return afterNotes(
-                std::array{voices, unpacked},
-                id ? std::format("Stood a tier {} {} generator", spawn->tier, spawn->name)
-                   : std::format("No {} generator could stand here", spawn->name));
-        }
-        case Kind::Item: {
-            if (from) {
-                return std::string(pickupWithMapRefusal(play));
-            }
-            const bool placed = stage.placeItem(spawn->name, spotAt(0));
+        const bool placed = outcome.placed > 0;
+        switch (outcome.kind) {
+        case Kind::Enemy: return spawnedEnemiesReply(play, outcome.placed, spawn.name, spawn.tier);
+        case Kind::Critter: return critterReply(play, placed, spawn.name, spawn.form);
+        case Kind::Generator:
+            return placed ? std::format("Stood a tier {} {} generator", spawn.tier, spawn.name)
+                          : std::format("No {} generator could stand here", spawn.name);
+        case Kind::Item:
+            return placed ? std::format("Dropped {}", spawn.name)
+                          : pickupMissingReply(play, spawn.name);
+        case Kind::Object:
             if (placed) {
-                stage.countSpawn();
+                return std::format("Stood {} of {}", spawn.name, source);
             }
-            return placed ? std::format("Dropped {}", spawn->name)
-                          : pickupMissingReply(play, spawn->name);
-        }
-        case Kind::Thing:
-            if (!from && stage.placeItem(spawn->name, spotAt(0))) {
-                stage.countSpawn();
-                return std::format("Dropped {}", spawn->name);
-            }
-            [[fallthrough]];
-        case Kind::Object: {
-            const LevelRef source = from.value_or(stage.level());
-            if (stage.spawnObject(source, spawn->name, spotAt(0), yaw)) {
-                stage.countSpawn();
-                return std::format("Stood {} of {}", spawn->name, source.name);
-            }
-            return spawn->kind == Kind::Thing && !from
-                       ? thingMissingReply(play, spawn->name, source.name)
-                       : objectMissingReply(play, spawn->name, source.name);
-        }
+            return spawn.kind == Kind::Thing && !spawn.map
+                       ? thingMissingReply(play, spawn.name, source)
+                       : objectMissingReply(play, spawn.name, source);
+        case Kind::Thing: break;
         }
         return "Unknown spawn kind.";
     }
