@@ -770,7 +770,8 @@ TEST_CASE("a target is as long as its part file allows and no longer", "[addons]
     const usize longestName = kLongestTarget - folder.native().size() - 1;
 #else
     const std::filesystem::path folder = store.at("out");
-    constexpr usize longestName = 250;
+    constexpr usize kLongestName = 250;
+    const usize longestName = kLongestName;
 #endif
     const std::filesystem::path fits = folder / std::string(longestName, 'n');
     const std::filesystem::path tooLong = folder / std::string(longestName + 1, 'n');
