@@ -28,6 +28,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/platform/FileMoveAdapterTests.cpp
     engine/platform/FilePresenceAdapterTests.cpp
     engine/platform/FolderAncestryVisitorTests.cpp
+    engine/platform/SharedFileReadAdapterTests.cpp
     engine/platform/SystemRefusalTests.cpp
     game/addons/AddonCheckCommandTests.cpp
     game/addons/AddonPackCommandTests.cpp

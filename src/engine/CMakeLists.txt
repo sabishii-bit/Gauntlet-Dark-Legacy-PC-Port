@@ -33,6 +33,8 @@ add_library(engine_base STATIC
     platform/FolderAncestryVisitor.cpp
     platform/Paths.cpp
     platform/Process.cpp
+    platform/SharedFileReadAdapter.h
+    platform/SharedFileReadAdapter.cpp
     platform/SystemRefusal.h
     render/Image.cpp)
 add_library(gdl::engine_base ALIAS engine_base)
