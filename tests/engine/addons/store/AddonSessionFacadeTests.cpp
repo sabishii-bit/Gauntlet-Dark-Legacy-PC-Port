@@ -467,6 +467,29 @@ TEST_CASE("a change that the opening could not save goes out once at the close",
     CHECK(store.isLockFree());
 }
 
+TEST_CASE("a change whose saving is refused until the session is closed goes out once at the close",
+          "[addons][store]") {
+    SessionStoreFixture store;
+    store.leaveAnEntryToFinish();
+    store.refuseTheListWhile([&] { return !store.heldClock().stop().stop_requested(); });
+    store.heldClock().holdTheWait(1);
+    const std::string list = store.text(kIndex);
+    AddonSessionFacade session;
+    const Names told = warningsOfTheSession([&] {
+        session.open(store.requestWithTheHeldClock());
+        REQUIRE(store.heldClock().isHolding());
+        CHECK(store.text(kIndex) == list);
+        session.close();
+    });
+    CHECK(told.empty());
+    CHECK(session.mounted()->mode == StoreMode::Writer);
+    CHECK_FALSE(session.mounted()->modeCode.has_value());
+    CHECK(store.heldClock().waits() == 1);
+    CHECK(store.publishes() == 1);
+    CHECK(store.words() == Names{"walk.0 installed on"});
+    CHECK(store.isLockFree());
+}
+
 TEST_CASE("a change that stays refused is tried five times at the close and then left",
           "[addons][store]") {
     SessionStoreFixture store;
