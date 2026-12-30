@@ -169,6 +169,18 @@ TEST_CASE("a sound list is read once, and the bytes it was read from are told", 
     CHECK(store.clock().pauses().empty());
 }
 
+TEST_CASE("no day of a list lies after today", "[addons][store]") {
+    constexpr u32 kToday = test::kSampleDay - 2;
+    LoadedStore store("load-days", [](StoreFolderBuilder& builder) { builder.installed(walk()); });
+    store.clock().setDay(kToday);
+
+    const IndexLoading loading = store.load();
+
+    REQUIRE(loading.reading.index.entries.size() == 1);
+    CHECK(loading.reading.index.entries.front().addedDay == kToday);
+    CHECK(loading.reading.index.entries.front().usedDay == kToday);
+}
+
 TEST_CASE("a list with a broken entry is sound without it, and its bytes are kept",
           "[addons][store]") {
     SampleEntry broken(walk());
@@ -464,6 +476,23 @@ TEST_CASE("a link, a folder or a device at the name of the list is unreadable an
     CHECK(store.count(StoreCallKind::Open) == 0);
 }
 
+TEST_CASE("a list that is there and cannot be looked at is out of reach and not lost",
+          "[addons][store]") {
+    const std::string name = GENERATE("index.json", "index.json.new");
+    CAPTURE(name);
+    LoadedStore store("load-unlooked", [&](StoreFolderBuilder& builder) {
+        builder.withoutIndex().package("packages", walk()).file(name, listOfWalk());
+    });
+    store.disk().answerLook(name,
+                            {.presence = FilePresence::Unreadable, .length = 0, .refusal = kFinal});
+
+    const IndexLoading loading = store.load();
+
+    checkOutOfReach(loading, IndexStanding::Unreadable, AddonCode::StoreIndexUnreadable);
+    CHECK(loading.refusal == kFinal);
+    CHECK(store.kinds() == Kinds{StoreCallKind::List});
+}
+
 TEST_CASE("a list that the system refuses is tried for eight seconds and is then unreadable",
           "[addons][store]") {
     const StoreCallKind kind = GENERATE(StoreCallKind::Open, StoreCallKind::Read);
@@ -632,6 +661,19 @@ TEST_CASE(
     free.disk().answerLook("index.json", lookWith(FilePresence::Absent));
     CHECK(free.load().standing == IndexStanding::Empty);
     CHECK(store.count(StoreCallKind::Open) + free.count(StoreCallKind::Open) == 0);
+}
+
+TEST_CASE("a whole list that waits is not taken up while another case of the name is in its way",
+          "[addons][store]") {
+    LoadedStore store("load-case-pending", [](StoreFolderBuilder& builder) {
+        builder.withoutIndex()
+            .file("INDEX.JSON", listOfWalk())
+            .file("index.json.new", listOfWalk());
+    });
+    store.disk().answerLook("index.json", lookWith(FilePresence::File));
+
+    checkOutOfReach(store.load(), IndexStanding::NameTaken, AddonCode::StoreNameTaken);
+    CHECK(store.count(StoreCallKind::Open) == 0);
 }
 
 TEST_CASE("a list that another program holds is read when that program lets go",
