@@ -1,0 +1,59 @@
+#include "engine/addons/store/StorePathRuleChain.h"
+
+#include <filesystem>
+#include <optional>
+#include <system_error>
+
+#include "engine/addons/package/AddonCode.h"
+#include "engine/addons/store/StoreLimits.h"
+#include "engine/addons/store/StoredNameAdapter.h"
+#include "engine/core/Types.h"
+
+namespace gdl {
+
+namespace {
+
+static_assert(StoreLimits::kLongestExportTarget + kPartSuffix.size() == StoreLimits::kLongestPath);
+
+std::filesystem::path wholePath(const std::filesystem::path& path) {
+    std::error_code failure;
+    const std::filesystem::path whole = std::filesystem::absolute(path, failure);
+    return failure ? path : whole;
+}
+
+std::filesystem::path withoutLastSeparator(std::filesystem::path path) {
+    while (!path.has_filename() && path.has_relative_path()) {
+        path = path.parent_path();
+    }
+    return path;
+}
+
+usize utf16Units(const std::filesystem::path& path) {
+    return path.u16string().size();
+}
+
+std::optional<AddonCode> faultUnless(bool fits) {
+    return fits ? std::nullopt : std::optional(AddonCode::StorePathTooLong);
+}
+
+} // namespace
+
+std::optional<AddonCode> StorePathRuleChain::rootFault(const std::filesystem::path& root,
+                                                       PathMeasure measure) {
+    if (measure == PathMeasure::FileName) {
+        return std::nullopt;
+    }
+    return faultUnless(utf16Units(withoutLastSeparator(wholePath(root))) <=
+                       StoreLimits::kLongestRoot);
+}
+
+std::optional<AddonCode> StorePathRuleChain::exportTargetFault(const std::filesystem::path& target,
+                                                               PathMeasure measure) {
+    if (measure == PathMeasure::FileName) {
+        return faultUnless(target.filename().u8string().size() + kPartSuffix.size() <=
+                           StoreLimits::kLongestFileNameBytes);
+    }
+    return faultUnless(utf16Units(wholePath(target)) <= StoreLimits::kLongestExportTarget);
+}
+
+} // namespace gdl

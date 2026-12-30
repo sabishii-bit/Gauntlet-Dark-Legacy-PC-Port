@@ -10,6 +10,9 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "scripts" / "checks"))
 import layering
 
+STORE_FOLDER = "src/engine/addons/store"
+STORE_REACH = {"engine/addons", "engine/core", "engine/io", "engine/platform"}
+
 
 def tree(root: pathlib.Path, files: dict[str, str]) -> None:
     for relative, content in files.items():
@@ -23,6 +26,15 @@ def run(*argv: str) -> tuple[int, str, str]:
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
         code = layering.main(list(argv))
     return code, out.getvalue(), err.getvalue()
+
+
+def reach_of(root: pathlib.Path, folder: str) -> set[str]:
+    reached = set()
+    for path in (root / folder).rglob("*"):
+        if path.suffix in layering.SOURCE_SUFFIXES:
+            found = map(layering.INCLUDE.match, path.read_text(encoding="utf-8").splitlines())
+            reached |= {f"{match.group(1)}/{match.group(2)}" for match in found if match}
+    return reached
 
 
 class RuleTests(unittest.TestCase):
@@ -113,6 +125,17 @@ class RuleTests(unittest.TestCase):
             "src/game/app/Gauntlet.cpp": '#include "game/addons/AddonVerbFacade.h"\n',
         }), {"src/game/addons/catalog/AddonKindCatalogFactory.cpp -> game/scenes",
              "src/game/console/DevConsole.cpp -> game/addons"})
+
+    def test_the_reach_of_a_folder_is_every_module_that_its_files_include(self):
+        tree(self.root, {
+            "src/engine/addons/store/StoreIndex.h": '#include "engine/render/Image.h"\n',
+            "src/engine/addons/store/deep/StoreLock.cpp": ('#include <vector>\n'
+                                                           '#include "engine/addons/Finding.h"\n'
+                                                           '#include "game/app/Gauntlet.h"\n'),
+            "src/engine/addons/Finding.h": '#include "engine/core/Types.h"\n',
+        })
+        self.assertEqual(reach_of(self.root, STORE_FOLDER),
+                         {"engine/addons", "engine/render", "game/app"})
 
     def test_a_mod_builds_on_the_engine_and_the_game_alone(self):
         self.assertEqual(self.found({
@@ -221,6 +244,11 @@ class RepositoryTests(unittest.TestCase):
     def test_the_tree_adds_no_break_to_the_baseline(self):
         code, _, err = run("--root", str(REPO))
         self.assertEqual(code, 0, err)
+
+    def test_the_add_on_store_uses_the_value_and_file_modules_and_its_own_alone(self):
+        reached = reach_of(REPO, STORE_FOLDER)
+        self.assertIn("engine/addons", reached)
+        self.assertEqual(reached - STORE_REACH, set())
 
 
 if __name__ == "__main__":

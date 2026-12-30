@@ -1,0 +1,12 @@
+add_library(engine_addon_store STATIC
+    StoreLimits.h
+    StorePathRuleChain.h
+    StorePathRuleChain.cpp
+    StoredNameAdapter.h
+    StoredNameAdapter.cpp)
+add_library(gdl::engine_addon_store ALIAS engine_addon_store)
+target_link_libraries(engine_addon_store
+    PUBLIC gdl::engine_addons gdl::engine_base
+    PRIVATE nlohmann_json::nlohmann_json)
+gdl_apply_compiler_options(engine_addon_store)
+set_target_properties(engine_addon_store PROPERTIES FOLDER "engine")

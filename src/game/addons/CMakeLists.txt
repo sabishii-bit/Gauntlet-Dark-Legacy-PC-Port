@@ -30,7 +30,7 @@ add_library(game_addon_verbs STATIC
     VerbReportBuilder.cpp)
 add_library(gdl::game_addon_verbs ALIAS game_addon_verbs)
 target_link_libraries(game_addon_verbs
-    PUBLIC gdl::engine_addons gdl::game_addon_catalog
+    PUBLIC gdl::engine_addon_store gdl::engine_addons gdl::game_addon_catalog
     PRIVATE nlohmann_json::nlohmann_json)
 gdl_apply_compiler_options(game_addon_verbs)
 set_target_properties(game_addon_verbs PROPERTIES FOLDER "game")
