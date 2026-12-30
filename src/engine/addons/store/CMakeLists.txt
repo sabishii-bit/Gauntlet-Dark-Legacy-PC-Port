@@ -1,4 +1,6 @@
 add_library(engine_addon_store STATIC
+    AddonSessionFacade.h
+    AddonSessionFacade.cpp
     ArrivalCapacityRuleChain.h
     ArrivalCapacityRuleChain.cpp
     DurablePublishCommand.h
@@ -83,7 +85,7 @@ add_library(engine_addon_store STATIC
     StoredSettingsBuilder.cpp)
 add_library(gdl::engine_addon_store ALIAS engine_addon_store)
 target_link_libraries(engine_addon_store
-    PUBLIC gdl::engine_addons gdl::engine_base
+    PUBLIC gdl::engine_addons gdl::engine_base Threads::Threads
     PRIVATE nlohmann_json::nlohmann_json)
 gdl_apply_compiler_options(engine_addon_store)
 set_target_properties(engine_addon_store PROPERTIES FOLDER "engine")

@@ -50,6 +50,8 @@ public:
     const HeldStoreLock& lock() const noexcept { return *m_lock; }
     const StoreIndexMemento& index() const noexcept { return m_index; }
 
+    const std::optional<PublishRefusal>& unpublished() const noexcept { return m_unpublished; }
+
     std::optional<PublishRefusal> publish(StoreIndexMemento wanted) {
         const IndexPublishCommand command(m_folder, m_means.retries(), *m_lock, m_means.game);
         std::optional<PublishRefusal> refusal = command.execute(std::move(wanted), m_index);

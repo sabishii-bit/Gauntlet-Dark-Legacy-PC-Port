@@ -40,6 +40,7 @@ set(GDL_ADDON_STORE_FIXTURES
     game/addons/SampleTextFlyweight.cpp
     game/addons/StoreRecipeFactory.cpp)
 set(GDL_ADDON_STORE_TESTS
+    engine/addons/store/AddonSessionFacadeTests.cpp
     engine/addons/store/ArrivalCapacityRuleChainTests.cpp
     engine/addons/store/DurablePublishCommandTests.cpp
     engine/addons/store/EarlierGenerationProxyTests.cpp

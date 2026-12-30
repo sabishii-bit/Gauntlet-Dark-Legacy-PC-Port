@@ -155,10 +155,12 @@ TEST_CASE("no folder is made while the marks of the opening are not on the disk"
     const StoreOpening opening = store.open();
     REQUIRE(opening.store != nullptr);
     CHECK(opening.code == AddonCode::StoreUnwritable);
+    CHECK(opening.store->unpublished() == unwritableAt(PublishStep::CreatePending, kFull));
     CHECK(opening.store->makeFolders() == unwritableAt(PublishStep::CreatePending, kFull));
     CHECK_FALSE(store.has("packages"));
 
     CHECK(opening.store->publish(opening.store->index()) == std::nullopt);
+    CHECK_FALSE(opening.store->unpublished().has_value());
     CHECK(store.words() == Names{"walk.0 installed on package.missing"});
     CHECK(opening.store->makeFolders() == std::nullopt);
     CHECK(store.has("packages"));
