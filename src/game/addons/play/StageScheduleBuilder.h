@@ -18,7 +18,7 @@ struct StagePaletteRow {
     usize addon = 0;
     u8 paletteEntry = 0;
 
-    bool operator==(const StagePaletteRow& other) const = default;
+    auto operator<=>(const StagePaletteRow& other) const = default;
 };
 
 struct StageArrival {
@@ -39,8 +39,7 @@ struct StageSchedule {
 
 class StageScheduleBuilder {
 public:
-    static StageSchedule build(const AddonPlaySet& set, std::string_view stage,
-                               std::span<const StagePaletteRow> leftOut);
+    static StageSchedule build(const AddonPlaySet& set, std::string_view stage);
 };
 
 } // namespace gdl::game

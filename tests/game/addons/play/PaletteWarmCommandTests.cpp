@@ -32,11 +32,11 @@ using game::ListedStage;
 using game::PaletteWarmCommand;
 using game::PlayableAddon;
 using game::PlayFinding;
-using game::StageArrival;
 using game::StageList;
 using game::StageListEntry;
 using game::StagePaletteBuilder;
 using game::StagePaletteRow;
+using game::StageSchedule;
 using game::StageScheduleBuilder;
 using game::WarmAnswer;
 using game::WarmedPalette;
@@ -133,7 +133,7 @@ AddonPlaySet setOf(std::vector<SharedAddon> addons) {
 
 WarmedPalette warmed(const AddonPlaySet& set, ScriptedWarmStrategy& strategy) {
     return PaletteWarmCommand(set, kStage, strategy)
-        .execute(StagePaletteBuilder::build(set, kStage));
+        .execute(StagePaletteBuilder::build(StageScheduleBuilder::build(set, kStage)));
 }
 
 PlayFinding finding(u8 number, AddonCode code, std::string_view name) {
@@ -207,10 +207,25 @@ TEST_CASE("a palette entry is told once, however many arrivals use it, and all o
     strategy.lack("relic");
     const WarmedPalette palette = warmed(set, strategy);
     CHECK(palette.findings == Findings{finding(1, AddonCode::OpenName, "relic")});
-    const std::vector<StageArrival> arrivals =
-        StageScheduleBuilder::build(set, kStage, palette.dropped).arrivals;
-    REQUIRE(arrivals.size() == 1);
-    CHECK(arrivals.front().source == 40);
+    StageSchedule schedule = StageScheduleBuilder::build(set, kStage);
+    schedule.leaveOut(palette.dropped);
+    REQUIRE(schedule.arrivals.size() == 1);
+    CHECK(schedule.arrivals.front().source == 40);
+}
+
+TEST_CASE("an add-on that rests as the ninth is not asked for and not told that it lacks a name",
+          "[addons][play]") {
+    ScriptedWarmStrategy strategy;
+    strategy.lack("relic");
+    std::vector<SharedAddon> addons;
+    for (u8 number = 1; number <= 8; ++number) {
+        addons.push_back(addonPlacing(number, {kWalker}));
+    }
+    addons.push_back(addonPlacing(9, {kRelic}));
+    const WarmedPalette palette = warmed(setOf(std::move(addons)), strategy);
+    CHECK(palette.dropped.empty());
+    CHECK(palette.findings.empty());
+    CHECK_FALSE(std::ranges::contains(strategy.asked(), "names LOST_RELIC"));
 }
 
 TEST_CASE("each add-on is told what it lacks itself, the missing names first", "[addons][play]") {

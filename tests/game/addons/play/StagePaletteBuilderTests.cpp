@@ -22,6 +22,7 @@ using game::StageList;
 using game::StageListEntry;
 using game::StagePaletteBuilder;
 using game::StagePaletteRow;
+using game::StageScheduleBuilder;
 
 namespace {
 
@@ -56,7 +57,8 @@ SharedAddon addonPlacing(const std::vector<u8>& paletteEntries) {
 }
 
 Rows rowsOf(const std::vector<SharedAddon>& addons) {
-    return StagePaletteBuilder::build(AddonPlaySet{.addons = addons, .preset = {}}, kStage);
+    return StagePaletteBuilder::build(
+        StageScheduleBuilder::build(AddonPlaySet{.addons = addons, .preset = {}}, kStage));
 }
 
 } // namespace
@@ -96,6 +98,20 @@ TEST_CASE("the add-ons follow in the set's order, and each needs its things for 
                                                  {.addon = 0, .paletteEntry = 7},
                                                  {.addon = 2, .paletteEntry = 0},
                                                  {.addon = 2, .paletteEntry = 1}});
+}
+
+TEST_CASE("a stage needs nothing for an add-on that rests as its ninth or for an entry past 255",
+          "[addons][play]") {
+    std::vector<u8> greedy(257, 2);
+    greedy.back() = 9;
+    std::vector<SharedAddon> addons{addonPlacing(greedy)};
+    Rows expected{{.addon = 0, .paletteEntry = 2}};
+    for (usize index = 1; index < 8; ++index) {
+        addons.push_back(addonPlacing({1}));
+        expected.push_back({.addon = index, .paletteEntry = 1});
+    }
+    addons.push_back(addonPlacing({1, 3}));
+    CHECK(rowsOf(addons) == expected);
 }
 
 TEST_CASE("a list that places its whole palette many times needs each entry of it once",

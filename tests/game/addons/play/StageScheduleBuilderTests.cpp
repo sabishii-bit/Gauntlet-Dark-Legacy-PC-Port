@@ -107,8 +107,10 @@ SharedAddon addonElsewhere(u8 number) {
 
 StageSchedule scheduleOf(const AddonList& addons, const Rows& leftOut = {},
                          std::string_view stage = kStage) {
-    return StageScheduleBuilder::build(AddonPlaySet{.addons = addons, .preset = {}}, stage,
-                                       leftOut);
+    StageSchedule schedule =
+        StageScheduleBuilder::build(AddonPlaySet{.addons = addons, .preset = {}}, stage);
+    schedule.leaveOut(leftOut);
+    return schedule;
 }
 
 Texts placesOf(const StageSchedule& schedule) {
@@ -191,8 +193,8 @@ TEST_CASE("the folder under test has the first place, and the eighth installed a
     addons.push_back(addonOf(50, {entryNamed("mine")}, AddonOrigin::Folder));
     const auto verdict = RoomPresetSetBuilder::build(addons);
     StageSchedule schedule;
-    const Texts warnings = test::warningsWhile(
-        [&] { schedule = StageScheduleBuilder::build(*verdict.set, kStage, {}); });
+    const Texts warnings =
+        test::warningsWhile([&] { schedule = StageScheduleBuilder::build(*verdict.set, kStage); });
     const Texts places = placesOf(schedule);
     REQUIRE(places.size() == 8);
     CHECK(places.front() == "0/0 add-on-50 mine");
@@ -297,10 +299,7 @@ TEST_CASE("what lacks its palette entry leaves a finished schedule without a fur
     }
     const Rows leftOut{{.addon = 0, .paletteEntry = 3}, {.addon = 1, .paletteEntry = 3}};
     StageSchedule schedule;
-    const Texts warnings = test::warningsWhile([&] {
-        schedule = scheduleOf(addons);
-        schedule.leaveOut(leftOut);
-    });
+    const Texts warnings = test::warningsWhile([&] { schedule = scheduleOf(addons, leftOut); });
     CHECK(warnings.size() == 1);
     const Texts places = placesOf(schedule);
     REQUIRE(places.size() == 8);

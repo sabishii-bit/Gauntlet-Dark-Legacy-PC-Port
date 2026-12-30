@@ -70,8 +70,7 @@ void StageSchedule::leaveOut(std::span<const StagePaletteRow> rows) {
     });
 }
 
-StageSchedule StageScheduleBuilder::build(const AddonPlaySet& set, std::string_view stage,
-                                          std::span<const StagePaletteRow> leftOut) {
+StageSchedule StageScheduleBuilder::build(const AddonPlaySet& set, std::string_view stage) {
     StageSchedule schedule;
     usize place = 0;
     for (usize index = 0; index < set.addons.size(); ++index) {
@@ -99,7 +98,6 @@ StageSchedule StageScheduleBuilder::build(const AddonPlaySet& set, std::string_v
         }
         ++place;
     }
-    schedule.leaveOut(leftOut);
     return schedule;
 }
 
