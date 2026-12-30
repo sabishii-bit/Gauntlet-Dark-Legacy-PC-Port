@@ -280,6 +280,24 @@ class ReleaseTests(unittest.TestCase):
         files = public_runtime_files([(root / name, Path(name)) for name in tracked], set(tracked))
         self.assertIn("licenses/lz4.txt", [name for _, name in files])
 
+    def test_no_name_at_the_top_of_a_release_is_the_folder_of_the_players_add_ons(self):
+        store = (ROOT / "src/engine/addons/store/StoreRootRuleChain.h").read_text(encoding="utf-8")
+        (folder,) = re.findall(r'kStoreRootName = "([^"]+)";', store)
+        self.assertEqual(folder, "addons")
+        rules = (ROOT / "src/launcher/crates/gdl-install/src/payload/mod.rs").read_text(encoding="utf-8")
+        texts = dict(re.findall(r'const (\w+): &str = "([^"]*)";', rules))
+        allowed = set()
+        for listing in ("ROOT_FILES", "ROOT_FOLDERS"):
+            ((count, items),) = re.findall(rf"pub const {listing}: \[&str; (\d+)\] = \[([^\]]*)\];", rules)
+            names = [texts.get(item, item.strip('"')) for item in re.findall(r'"[^"]*"|\w+', items)]
+            self.assertEqual(len(names), int(count))
+            allowed.update(name.casefold() for name in names)
+        self.assertLessEqual({"shaders", "data", "licenses", "lib", "version"}, allowed)
+        self.assertNotIn(folder, allowed)
+        tracked = subprocess.check_output(["git", "ls-files", "data"], cwd=ROOT, text=True).splitlines()
+        files = public_runtime_files([(ROOT / name, Path(name)) for name in tracked], set(tracked))
+        self.assertLessEqual({name.split("/")[0] for _, name in files + project_notices(ROOT)}, allowed)
+
     def test_networking_notices_require_locked_target_graph_and_nonempty_output(self):
         for windows, target in ((True, "x86_64-pc-windows-msvc"),
                                 (False, "x86_64-unknown-linux-gnu")):

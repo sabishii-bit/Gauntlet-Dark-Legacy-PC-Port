@@ -44,6 +44,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/StoreIndexTextBuilderTests.cpp
     engine/addons/store/StoreLimitsTests.cpp
     engine/addons/store/StorePathRuleChainTests.cpp
+    engine/addons/store/StoreRootRuleChainTests.cpp
     engine/addons/store/StoredNameAdapterTests.cpp
     engine/addons/store/StoredSettingsBuilderTests.cpp
     engine/platform/DurableFileAdapterTests.cpp

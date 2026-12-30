@@ -104,6 +104,16 @@ TEST_CASE("a whole root stays as it is when it is made whole again, and has the 
     CHECK(StorePathRuleChain::wholeRoot(rootOfTheVolume()) == rootOfTheVolume());
 }
 
+TEST_CASE("a whole root names its folder itself and not the folder's own entry in it",
+          "[addons][store]") {
+    const std::filesystem::path root = pathOf(195);
+    for (const std::string_view ending : {".", "./", "./.", "././"}) {
+        CAPTURE(ending);
+        CHECK(StorePathRuleChain::wholeRoot(root / ending).native() == root.native());
+        CHECK(StorePathRuleChain::wholeRoot(rootOfTheVolume() / ending) == rootOfTheVolume());
+    }
+}
+
 TEST_CASE("below a whole root that was written with a space at its end the longest name can stand",
           "[addons][store]") {
     const test::HostileFolderBuilder scratch("path-rule-whole-root");

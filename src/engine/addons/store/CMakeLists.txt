@@ -21,6 +21,8 @@ add_library(engine_addon_store STATIC
     StoreLimits.h
     StorePathRuleChain.h
     StorePathRuleChain.cpp
+    StoreRootRuleChain.h
+    StoreRootRuleChain.cpp
     StoredLabels.h
     StoredNameAdapter.h
     StoredNameAdapter.cpp

@@ -22,8 +22,8 @@ std::filesystem::path wholePath(const std::filesystem::path& path) {
     return failure ? path : whole;
 }
 
-std::filesystem::path withoutLastSeparator(std::filesystem::path path) {
-    while (!path.has_filename() && path.has_relative_path()) {
+std::filesystem::path withoutEmptyEnding(std::filesystem::path path) {
+    while ((!path.has_filename() || path.filename() == ".") && path.has_relative_path()) {
         path = path.parent_path();
     }
     return path;
@@ -41,10 +41,10 @@ std::optional<AddonCode> faultUnless(bool fits) {
 
 std::filesystem::path StorePathRuleChain::wholeRoot(const std::filesystem::path& root) {
     std::filesystem::path written = root;
-    std::filesystem::path whole = withoutLastSeparator(wholePath(written));
+    std::filesystem::path whole = withoutEmptyEnding(wholePath(written));
     while (whole != written) {
         written = std::move(whole);
-        whole = withoutLastSeparator(wholePath(written));
+        whole = withoutEmptyEnding(wholePath(written));
     }
     return whole;
 }

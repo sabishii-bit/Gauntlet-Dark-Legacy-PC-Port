@@ -28,6 +28,7 @@ using Faults = std::vector<std::string>;
 
 constexpr std::string_view kFileAdapterTests = "engine/addons/PackageFileAdapterTests.cpp";
 constexpr std::string_view kFacadeTests = "engine/addons/package/PackageIntakeFacadeTests.cpp";
+constexpr std::string_view kStoreRootTests = "engine/addons/store/StoreRootRuleChainTests.cpp";
 constexpr std::string_view kVerbTests = "game/addons/AddonVerbFacadeTests.cpp";
 constexpr std::string_view kRunTests = "game/addons/AddonRunCommandTests.cpp";
 constexpr std::string_view kFaultOfACheck =
@@ -76,6 +77,18 @@ std::vector<NamedTest> namedTests() {
         {{StorePathTooLong},
          "engine/addons/store/StorePathRuleChainTests.cpp",
          "a root is as long as the longest path below it allows and no longer"},
+        {{StoreLink},
+         kStoreRootTests,
+         "a link in the place of the store or of one of its three folders is refused"},
+        {{StoreNotAStore},
+         kStoreRootTests,
+         "a named folder with content and without the lock file is somebody else's"},
+        {{StoreRootRefused},
+         kStoreRootTests,
+         "no folder of the installation may be named as a store except its add-ons' folder"},
+        {{StoreUnwritable},
+         kStoreRootTests,
+         "a root that is no folder or cannot be looked at cannot be written"},
         {{CheckAccepted},
          kVerbTests,
          "an accepted input gives its facts on the last line and in the report"},
@@ -119,24 +132,20 @@ std::vector<RefusalAnswer> waitingAnswers() {
         {StoreIndexNotLocal},
         {StoreIndexUnreadable},
         {StoreLeftover},
-        {StoreLink},
         {StoreLockMoved},
         {StoreNameTaken},
         {StoreNewer},
         {StoreNoLock},
         {StoreNoSpace},
-        {StoreNotAStore},
         {StoreNowTrusted},
         {StorePublishDeferred},
         {StoreRebuilt},
         {StoreRepaired},
-        {StoreRootRefused},
         {StoreSourceInside},
         {StoreTargetExists},
         {StoreTargetInside},
         {StoreUnknownPackage},
         {StoreUnpublishable},
-        {StoreUnwritable},
     };
 }
 
