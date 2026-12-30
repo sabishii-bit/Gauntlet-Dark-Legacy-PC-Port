@@ -49,6 +49,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/SettingInheritanceBuilderTests.cpp
     engine/addons/store/StoreClockProxyTests.cpp
     engine/addons/store/StoreClockTests.cpp
+    engine/addons/store/StoreEntryBuilderTests.cpp
     engine/addons/store/StoreEntryWordAdapterTests.cpp
     engine/addons/store/StoreFolderBuilderTests.cpp
     engine/addons/store/StoreFolderFacadeTests.cpp
@@ -63,6 +64,8 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/StoreSoundnessRuleChainTests.cpp
     engine/addons/store/StoreStepIteratorTests.cpp
     engine/addons/store/StoredNameAdapterTests.cpp
+    engine/addons/store/StoredPackageRuleChainTests.cpp
+    engine/addons/store/StoredPackageSourceAdapterTests.cpp
     engine/addons/store/StoredSettingsBuilderTests.cpp
     engine/platform/DurableFileAdapterTests.cpp
     engine/platform/FileLockAdapterTests.cpp

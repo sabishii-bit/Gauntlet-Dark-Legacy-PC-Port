@@ -24,6 +24,8 @@ add_library(engine_addon_store STATIC
     SettingInheritanceBuilder.h
     SettingInheritanceBuilder.cpp
     StoreClock.h
+    StoreEntryBuilder.h
+    StoreEntryBuilder.cpp
     StoreEntryWordAdapter.h
     StoreEntryWordAdapter.cpp
     StoreFileSystem.h
@@ -47,6 +49,10 @@ add_library(engine_addon_store STATIC
     StoredLabels.h
     StoredNameAdapter.h
     StoredNameAdapter.cpp
+    StoredPackageRuleChain.h
+    StoredPackageRuleChain.cpp
+    StoredPackageSourceAdapter.h
+    StoredPackageSourceAdapter.cpp
     StoredSettingsBuilder.h
     StoredSettingsBuilder.cpp)
 add_library(gdl::engine_addon_store ALIAS engine_addon_store)

@@ -32,6 +32,7 @@ constexpr std::string_view kStoreRootTests = "engine/addons/store/StoreRootRuleC
 constexpr std::string_view kIndexLoadTests = "engine/addons/store/IndexLoadChainTests.cpp";
 constexpr std::string_view kIndexPublishTests = "engine/addons/store/IndexPublishCommandTests.cpp";
 constexpr std::string_view kEntryWordTests = "engine/addons/store/StoreEntryWordAdapterTests.cpp";
+constexpr std::string_view kProofTests = "engine/addons/store/StoredPackageRuleChainTests.cpp";
 constexpr std::string_view kVerbTests = "game/addons/AddonVerbFacadeTests.cpp";
 constexpr std::string_view kRunTests = "game/addons/AddonRunCommandTests.cpp";
 constexpr std::string_view kLockTests = "engine/addons/store/StoreLockProxyTests.cpp";
@@ -86,9 +87,21 @@ std::vector<NamedTest> namedTests() {
         {{PackageChanged},
          "engine/addons/store/PackagePartProxyTests.cpp",
          "after a change no further part is read, and it is told once"},
+        {{PackageCorrupt},
+         kProofTests,
+         "one changed byte makes a package corrupt, wherever it lies"},
         {{PackageMissing},
          "engine/addons/store/FolderRuleChainTests.cpp",
          "an entry whose folder is lost stays in its place and is marked as missing"},
+        {{PackageNotLocal},
+         kProofTests,
+         "a package that is not on this device is told so and never opened"},
+        {{PackageNotRegular},
+         kProofTests,
+         "a folder or a link under the name of a package is no package and is never opened"},
+        {{PackageUnreadable},
+         kProofTests,
+         "a package that another program holds is tried again and is then unreadable"},
         {{StoreAmbiguousId},
          kEntryWordTests,
          "an add-on id that several live entries have is ambiguous, whichever is switched on"},
@@ -163,10 +176,6 @@ std::vector<RefusalAnswer> waitingAnswers() {
     // clang-format off
     return {
         {PackageAdopted},
-        {PackageCorrupt},
-        {PackageNotLocal},
-        {PackageNotRegular},
-        {PackageUnreadable},
         {StoreDamaged},
         {StoreIncomplete},
         {StoreLeftover},
