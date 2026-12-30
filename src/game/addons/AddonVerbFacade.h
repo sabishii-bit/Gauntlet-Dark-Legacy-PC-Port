@@ -46,6 +46,7 @@ private:
     AddonVerbAnswer answer(const AddonVerbRequest& request, ProgramStart start) const;
     AddonVerbAnswer answerWithoutJudging(AddonWord reason) const noexcept;
     void print(const Finding& finding) const;
+    void noteLostLines() const;
 
     std::FILE* m_output;
     std::string m_gameVersion;

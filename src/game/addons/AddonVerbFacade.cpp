@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdio>
 #include <exception>
+#include <filesystem>
+#include <format>
 #include <new>
 #include <optional>
 #include <span>
@@ -23,10 +26,15 @@
 #include "engine/addons/package/PackageIdentityBuilder.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/core/Log.h"
+#include "engine/core/SpecialMembers.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/platform/BinaryOutputAdapter.h"
+#include "engine/platform/DurableFileAdapter.h"
+#include "engine/platform/FileMoveAdapter.h"
+#include "engine/platform/FilePresenceAdapter.h"
 #include "engine/platform/Paths.h"
+#include "engine/platform/SystemRefusal.h"
 
 #include "game/addons/AddonVerbCommand.h"
 #include "game/addons/AddonVerbFlyweight.h"
@@ -34,6 +42,10 @@
 #include "game/addons/AddonVerbRequestBuilder.h"
 #include "game/addons/FindingLineBuilder.h"
 #include "game/addons/VerbReportBuilder.h"
+
+#ifndef _WIN32
+#include <csignal>
+#endif
 
 namespace gdl::game {
 
@@ -45,6 +57,36 @@ struct Judgement {
     AddonVerbResult result = AddonVerbResult::Failed;
     Finding closing;
     std::optional<AddonVerbOutcome> outcome;
+};
+
+using SignalHandler = void (*)(int);
+
+#ifdef _WIN32
+SignalHandler ignoreClosedPipes() {
+    return nullptr;
+}
+
+void restorePipeSignal(SignalHandler /*previous*/) {}
+#else
+SignalHandler ignoreClosedPipes() {
+    return std::signal(SIGPIPE, SIG_IGN);
+}
+
+void restorePipeSignal(SignalHandler previous) {
+    if (previous != SIG_ERR) {
+        std::signal(SIGPIPE, previous);
+    }
+}
+#endif
+
+class PipeSignalMemento {
+public:
+    PipeSignalMemento() : m_previous(ignoreClosedPipes()) {}
+    ~PipeSignalMemento() { restorePipeSignal(m_previous); }
+    GDL_NON_COPYABLE_NON_MOVABLE(PipeSignalMemento);
+
+private:
+    SignalHandler m_previous;
 };
 
 constexpr int exitCodeOf(AddonVerbResult result) {
@@ -210,6 +252,34 @@ Judgement judge(std::span<const AddonVerbBinding> commands, const AddonVerbReque
     }
 }
 
+bool changesFiles(AddonVerb verb) {
+    return verb == AddonVerb::Pack || verb == AddonVerb::Export ||
+           AddonVerbFlyweight::verb(verb).store == AddonStoreUse::Write;
+}
+
+bool canTakeAReport(const std::string& file) {
+    try {
+        const std::filesystem::path report = paths::fromUtf8(file);
+        if (FilePresenceAdapter::look(report).presence == FilePresence::Folder) {
+            log::error("the report {} cannot take the place of a folder", file);
+            return false;
+        }
+        std::filesystem::path part = report;
+        part +=
+            std::format(".{}.0.tmp", std::chrono::steady_clock::now().time_since_epoch().count());
+        const FileChange made = DurableFileAdapter::create(part).change;
+        const FileChange tried = made.isDone() ? FileMoveAdapter::remove(part) : made;
+        if (tried.isDone()) {
+            return true;
+        }
+        log::error("no report can be written to {}: system error {}", file,
+                   tried.refusal.value_or(SystemRefusal{}).number);
+    } catch (const std::exception& failure) {
+        log::error("{}", failure.what());
+    }
+    return false;
+}
+
 bool isWritten(const std::string& file, const VerbReport& report) {
     try {
         replaceTextFile(paths::fromUtf8(file), VerbReportBuilder::build(report));
@@ -254,15 +324,20 @@ AddonVerbAnswer AddonVerbFacade::refuseWord(std::string_view unsoundWord,
 }
 
 AddonVerbAnswer AddonVerbFacade::answer(const AddonVerbRequest& request, ProgramStart start) const {
+    const PipeSignalMemento pipeSignal;
     const BinaryOutputAdapter binaryOutput(m_output);
     const std::optional<EscapedText> judgedPath = judgedPathOf(request);
     const EscapedText path = judgedPath.value_or(EscapedText::ofNoFile());
     FindingListBuilder findings(path);
+    std::optional<std::string> report = request.report;
     Judgement judgement;
     if (start == ProgramStart::Failed) {
         judgement = failure(path, AddonWord::Internal);
     } else if (request.fault) {
         judgement = usageFault(*request.fault);
+    } else if (report && changesFiles(request.verb) && !canTakeAReport(*report)) {
+        judgement = failure(path, AddonWord::Report);
+        report.reset();
     } else {
         judgement = judge(m_commands, request, path, findings);
     }
@@ -272,16 +347,17 @@ AddonVerbAnswer AddonVerbFacade::answer(const AddonVerbRequest& request, Program
         print(finding);
     }
     listed.push_back(judgement.closing);
-    if (request.report && !isWritten(*request.report, {.verb = request.verb,
-                                                       .gameVersion = m_gameVersion,
-                                                       .result = judgement.result,
-                                                       .firstError = findings.firstError(),
-                                                       .judgedPath = judgedPath,
-                                                       .findings = std::move(listed),
-                                                       .outcome = judgement.outcome})) {
+    if (report && !isWritten(*report, {.verb = request.verb,
+                                       .gameVersion = m_gameVersion,
+                                       .result = judgement.result,
+                                       .firstError = findings.firstError(),
+                                       .judgedPath = judgedPath,
+                                       .findings = std::move(listed),
+                                       .outcome = judgement.outcome})) {
         judgement = failure(path, AddonWord::Report);
     }
     print(judgement.closing);
+    noteLostLines();
 
     const bool continues =
         judgement.result == AddonVerbResult::Performed && request.verb == AddonVerb::Run;
@@ -296,8 +372,10 @@ AddonVerbAnswer AddonVerbFacade::answerWithoutJudging(AddonWord reason) const no
     AddonVerbAnswer unjudged;
     unjudged.exitCode = exitCodeOf(AddonVerbResult::Failed);
     try {
+        const PipeSignalMemento pipeSignal;
         const BinaryOutputAdapter binaryOutput(m_output);
         print(failure(EscapedText::ofNoFile(), reason).closing);
+        noteLostLines();
     } catch (...) {
         return unjudged;
     }
@@ -306,6 +384,12 @@ AddonVerbAnswer AddonVerbFacade::answerWithoutJudging(AddonWord reason) const no
 
 void AddonVerbFacade::print(const Finding& finding) const {
     std::fputs(FindingLineBuilder::build(finding).c_str(), m_output);
+}
+
+void AddonVerbFacade::noteLostLines() const {
+    if (std::fflush(m_output) != 0 || std::ferror(m_output) != 0) {
+        log::warn("not every line of the add-on verb could be written to standard output");
+    }
 }
 
 } // namespace gdl::game

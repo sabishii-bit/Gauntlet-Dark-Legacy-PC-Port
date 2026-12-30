@@ -1,6 +1,9 @@
+#include <algorithm>
 #include <array>
+#include <cstdio>
 #include <filesystem>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <new>
 #include <optional>
@@ -25,14 +28,28 @@
 #include "engine/platform/Paths.h"
 
 #include "FolderRecipeFactory.h"
+#include "LogCapture.h"
 #include "RecordedVerbRun.h"
 #include "TestSupport.h"
 #include "game/addons/AddonCheckCommand.h"
+#include "game/addons/AddonPackCommand.h"
 #include "game/addons/AddonVerbCommand.h"
 #include "game/addons/AddonVerbFacade.h"
 #include "game/addons/AddonVerbFlyweight.h"
 #include "game/addons/AddonVerbRequest.h"
 #include "game/addons/RunnableAddon.h"
+
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#else
+#include <csignal>
+#include <system_error>
+
+#include <unistd.h>
+
+#include "engine/core/SpecialMembers.h"
+#endif
 
 namespace {
 
@@ -146,6 +163,70 @@ std::string reportInAMissingFolder() {
                               "report.json");
 }
 
+ScriptedCommand succeedingAt(const AddonVerbRow& verb) {
+    return verb.successCode == AddonCode::CheckAccepted
+               ? accepting()
+               : answering(StoreChange{.package = kStored, .changed = true});
+}
+
+Words namesIn(const std::filesystem::path& folder) {
+    Words names;
+    std::ranges::transform(std::filesystem::directory_iterator(folder), std::back_inserter(names),
+                           [](const std::filesystem::directory_entry& entry) {
+                               return paths::utf8(entry.path().filename());
+                           });
+    std::ranges::sort(names);
+    return names;
+}
+
+using OutputFile = std::unique_ptr<std::FILE, test::error_stream::FileCloser>;
+
+OutputFile openRefusingOutput() {
+    std::array<int, 2> ends{};
+#ifdef _WIN32
+    constexpr unsigned kPipeBytes = 512;
+    REQUIRE(_pipe(ends.data(), kPipeBytes, _O_BINARY) == 0);
+    REQUIRE(_close(ends[0]) == 0);
+    return OutputFile(_fdopen(ends[1], "wb"));
+#else
+    REQUIRE(pipe(ends.data()) == 0);
+    REQUIRE(close(ends[0]) == 0);
+    return OutputFile(fdopen(ends[1], "wb"));
+#endif
+}
+
+#ifndef _WIN32
+class FolderClosedToNewNames {
+public:
+    explicit FolderClosedToNewNames(std::filesystem::path folder) : m_folder(std::move(folder)) {
+        std::filesystem::permissions(m_folder, std::filesystem::perms::owner_read |
+                                                   std::filesystem::perms::owner_exec);
+    }
+    ~FolderClosedToNewNames() {
+        std::error_code ignored;
+        std::filesystem::permissions(m_folder, std::filesystem::perms::owner_all, ignored);
+    }
+    GDL_NON_COPYABLE_NON_MOVABLE(FolderClosedToNewNames);
+
+private:
+    std::filesystem::path m_folder;
+};
+#endif
+
+test::RecordedVerbRun runWithRefusingOutput(const Words& words,
+                                            const std::vector<AddonVerbBinding>& commands,
+                                            ProgramStart start, int buffering) {
+    constexpr usize kBufferedBytes = 4096;
+    const std::vector<std::string_view> views(words.begin(), words.end());
+    const OutputFile output = openRefusingOutput();
+    REQUIRE(output != nullptr);
+    REQUIRE(std::setvbuf(output.get(), nullptr, buffering, kBufferedBytes) == 0);
+    const AddonVerbFacade facade(output.get(), "1.2.0-beta", commands);
+    test::RecordedVerbRun recorded;
+    recorded.log = test::errorTextWhile([&] { recorded.answer = facade.run(views, start); });
+    return recorded;
+}
+
 Json readReport(const std::string& file) {
     return Json::parse(readTextFile(paths::fromUtf8(file)));
 }
@@ -159,6 +240,20 @@ Words wordsOf(const AddonVerbRow& verb) {
         words.emplace_back(isId ? kPackageId : "walk" + std::to_string(words.size()));
     }
     return words;
+}
+
+void checkThatNothingWasDone(const AddonVerbRow& verb, const std::string& report) {
+    CAPTURE(verb.name, report);
+    ScriptedCommand command = succeedingAt(verb);
+    Words words = wordsOf(verb);
+    words.insert(words.end(), {"--report", report});
+    const auto recorded = recordVerbRun(words, {{verb.verb, command}});
+    REQUIRE(recorded.answer.has_value());
+    CHECK(command.requests().empty());
+    CHECK(recorded.answer->exitCode == 3);
+    CHECK(recorded.output.ends_with(":0:0 note check.failed reason=report\n"));
+    CHECK(std::ranges::count(recorded.output, '\n') == 1);
+    CHECK(std::ranges::count(recorded.log, '\n') == 1);
 }
 
 TEST_CASE("a command line without a verb is no verb run and nothing is written",
@@ -656,6 +751,178 @@ TEST_CASE("a report that cannot be written makes a failure of any result",
     CHECK(usage.output == "-:0:0 note check.failed reason=report\n");
 }
 
+TEST_CASE("a verb that changes files does nothing when its report has no place",
+          "[game][addons][verbs]") {
+    constexpr std::array kJudging{AddonVerb::Check, AddonVerb::Run, AddonVerb::List};
+    const std::string report = reportInAMissingFolder();
+    for (const AddonVerbRow& row : AddonVerbFlyweight::verbs()) {
+        if (!std::ranges::contains(kJudging, row.verb)) {
+            checkThatNothingWasDone(row, report);
+            continue;
+        }
+        CAPTURE(row.name);
+        ScriptedCommand command =
+            row.verb == AddonVerb::List ? answering(StoreListing{}) : succeedingAt(row);
+        Words words = wordsOf(row);
+        words.insert(words.end(), {"--report", report});
+        const auto recorded = recordVerbRun(words, {{row.verb, command}});
+        REQUIRE(recorded.answer.has_value());
+        CHECK(command.requests().size() == 1);
+        CHECK(recorded.answer->exitCode == 3);
+        CHECK(recorded.output.ends_with(":0:0 note check.failed reason=report\n"));
+    }
+    CHECK_FALSE(std::filesystem::exists(paths::fromUtf8(report).parent_path()));
+}
+
+TEST_CASE("a verb that changes files does nothing when the system refuses its report",
+          "[game][addons][verbs]") {
+    constexpr usize kLettersWithoutRoomForThePart = 250;
+    const AddonVerbRow& install = AddonVerbFlyweight::verb(AddonVerb::Install);
+    test::HostileFolderBuilder place("addon-verb-refused-report");
+    place.file("a-file", "kept").folder("a-folder");
+
+    checkThatNothingWasDone(install, paths::genericUtf8(place.path() / "a-file" / "report.json"));
+    checkThatNothingWasDone(install, paths::genericUtf8(place.path() / "a-folder"));
+    checkThatNothingWasDone(
+        install,
+        paths::genericUtf8(place.path() / std::string(kLettersWithoutRoomForThePart, 'r')));
+
+    CHECK(namesIn(place.path()) == Words{"a-file", "a-folder"});
+    CHECK(namesIn(place.path() / "a-folder").empty());
+    CHECK(readTextFile(place.path() / "a-file") == "kept");
+}
+
+#ifndef _WIN32
+TEST_CASE("a verb that changes files does nothing when the folder of its report is closed",
+          "[game][addons][verbs]") {
+    if (geteuid() == 0) {
+        SKIP("the superuser may write into every folder");
+    }
+    test::HostileFolderBuilder place("addon-verb-closed-report");
+    place.file("report.json", "an earlier report");
+    const FolderClosedToNewNames closed(place.path());
+    checkThatNothingWasDone(AddonVerbFlyweight::verb(AddonVerb::Install),
+                            paths::genericUtf8(place.path() / "report.json"));
+    CHECK(readTextFile(place.path() / "report.json") == "an earlier report");
+}
+#endif
+
+TEST_CASE("a try of the report's place leaves nothing behind and keeps an earlier report",
+          "[game][addons][verbs]") {
+    test::HostileFolderBuilder place("addon-verb-tried-report");
+    place.file("report.json", "an earlier report");
+    const std::string report = paths::genericUtf8(place.path() / "report.json");
+    ScriptedCommand install([&](FindingListBuilder&) {
+        CHECK(namesIn(place.path()) == Words{"report.json"});
+        CHECK(readTextFile(place.path() / "report.json") == "an earlier report");
+        return StoreOutcome{StoreChange{.package = kStored, .changed = true}};
+    });
+    const auto recorded = recordVerbRun({"--addon-install", "walk.gwad", "--report", report},
+                                        {{AddonVerb::Install, install}});
+    REQUIRE(recorded.answer.has_value());
+    CHECK(recorded.answer->exitCode == 0);
+    CHECK(recorded.log.empty());
+    CHECK(install.requests().size() == 1);
+    CHECK(namesIn(place.path()) == Words{"report.json"});
+    CHECK(readReport(report).at("result") == "done");
+}
+
+TEST_CASE("a report whose place is lost during the work is a failure, and the work stays",
+          "[game][addons][verbs]") {
+    for (const AddonVerb verb : {AddonVerb::Install, AddonVerb::Pack}) {
+        const AddonVerbRow& row = AddonVerbFlyweight::verb(verb);
+        CAPTURE(row.name);
+        test::HostileFolderBuilder place("addon-verb-lost-report");
+        place.folder("reports");
+        ScriptedCommand command([&](FindingListBuilder&) -> std::optional<AddonVerbOutcome> {
+            place.file("work", "done");
+            std::filesystem::remove(place.path() / "reports");
+            if (row.successCode == AddonCode::CheckAccepted) {
+                return walk();
+            }
+            return StoreChange{.package = kStored, .changed = true};
+        });
+        Words words = wordsOf(row);
+        words.insert(words.end(),
+                     {"--report", paths::genericUtf8(place.path() / "reports" / "report.json")});
+        const auto recorded = recordVerbRun(words, {{verb, command}});
+        REQUIRE(recorded.answer.has_value());
+        CHECK(command.requests().size() == 1);
+        CHECK(recorded.answer->exitCode == 3);
+        CHECK(recorded.output == "walk1:0:0 note check.failed reason=report\n");
+        CHECK(namesIn(place.path()) == Words{"work"});
+    }
+}
+
+TEST_CASE("a folder is packed only when the report on it can be written", "[game][addons][verbs]") {
+    const test::HostileFolderBuilder place("addon-verb-packed");
+    test::HostileFolderBuilder folder("addon-verb-packed/walk");
+    test::FolderRecipeFactory::create("evening-walk-folder", folder);
+    const Words sources = namesIn(folder.path());
+    const std::string package = paths::genericUtf8(place.path() / "walk.gwad");
+    AddonPackCommand pack("1.2.0-beta");
+    const auto packWith = [&](const std::filesystem::path& report) {
+        return recordVerbRun({"--addon-pack", paths::genericUtf8(folder.path()), package,
+                              "--report", paths::genericUtf8(report)},
+                             {{AddonVerb::Pack, pack}});
+    };
+
+    const auto refused = packWith(place.path() / "not-there" / "report.json");
+    REQUIRE(refused.answer.has_value());
+    CHECK(refused.answer->exitCode == 3);
+    CHECK(namesIn(place.path()) == Words{"walk"});
+
+    const auto written = packWith(place.path() / "report.json");
+    REQUIRE(written.answer.has_value());
+    CHECK(written.answer->exitCode == 0);
+    CHECK(namesIn(place.path()) == Words{"report.json", "walk", "walk.gwad"});
+    CHECK(namesIn(folder.path()) == sources);
+}
+
+TEST_CASE("lines that the output refuses are noted once in the log and change no answer",
+          "[game][addons][verbs]") {
+    struct Expected {
+        ScriptedCommand command;
+        ProgramStart start;
+        int exitCode;
+        std::string_view result;
+    };
+    std::vector<Expected> cases{
+        {acceptingTheRunnable(std::make_shared<const RunnableAddon>()), ProgramStart::Sound, 0,
+         "accepted"},
+        {finding({AddonCode::ManifestExpansion}), ProgramStart::Sound, 1, "refused"},
+        {accepting().refusingTheUsage("--title"), ProgramStart::Sound, 2, "usage"},
+        {accepting(), ProgramStart::Failed, 3, "failed"}};
+    for (const int buffering : {_IOFBF, _IONBF}) {
+        for (Expected& expected : cases) {
+            CAPTURE(buffering, expected.result);
+            const std::string report = freshReport();
+            const auto recorded = runWithRefusingOutput({"--addon-run", "walk", "--report", report},
+                                                        {{AddonVerb::Run, expected.command}},
+                                                        expected.start, buffering);
+            REQUIRE(recorded.answer.has_value());
+            CHECK(recorded.answer->exitCode == expected.exitCode);
+            CHECK(recorded.answer->continuesAsGame == (expected.exitCode == 0));
+            CHECK(std::ranges::count(recorded.log, '\n') == 1);
+            CHECK(recorded.log.contains("standard output"));
+            CHECK(readReport(report).at("result").get<std::string>() == expected.result);
+        }
+    }
+}
+
+#ifndef _WIN32
+TEST_CASE("a pipe that nobody reads ends no verb, and later writes meet the signal as before",
+          "[game][addons][verbs]") {
+    const auto before = std::signal(SIGPIPE, SIG_DFL);
+    ScriptedCommand check = accepting();
+    const auto recorded = runWithRefusingOutput(
+        {"--addon-check", "walk"}, {{AddonVerb::Check, check}}, ProgramStart::Sound, _IOFBF);
+    CHECK(std::signal(SIGPIPE, before) == SIG_DFL);
+    REQUIRE(recorded.answer.has_value());
+    CHECK(recorded.answer->exitCode == 0);
+}
+#endif
+
 TEST_CASE("only an accepted run goes on as the game, with the words that are left",
           "[game][addons][verbs]") {
     const Words words{"--addon-run", "walk", "--title", "--frames", "3"};
@@ -706,6 +973,12 @@ TEST_CASE("a command line that cannot be read ends with a failure", "[game][addo
     CHECK(recorded.answer->exitCode == 3);
     CHECK_FALSE(recorded.answer->continuesAsGame);
     CHECK(recorded.output == "-:0:0 note check.failed reason=internal\n");
+
+    const auto unheard =
+        runWithRefusingOutput({"--addon-check", "\xFF"}, {}, ProgramStart::Sound, _IOFBF);
+    REQUIRE(unheard.answer.has_value());
+    CHECK(unheard.answer->exitCode == 3);
+    CHECK(unheard.log.contains("standard output"));
 }
 #endif
 
