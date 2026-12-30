@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -13,6 +14,9 @@
 #include "engine/addons/package/IntakeRequest.h"
 #include "engine/addons/package/PackageIntakeFacade.h"
 #include "engine/addons/packing/HostileFolderBuilder.h"
+#include "engine/addons/store/PlatformStoreFileSystemAdapter.h"
+#include "engine/addons/store/RecordingFileSystemProxy.h"
+#include "engine/addons/store/RecoveredStoreFixture.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/platform/Paths.h"
@@ -34,7 +38,11 @@ using Json = nlohmann::json;
 using Sample = test::SampleTextFlyweight;
 using Words = std::vector<std::string>;
 
-constexpr std::array kPerformedVerbs{AddonVerb::Check, AddonVerb::Pack, AddonVerb::Run};
+constexpr std::array kPerformedVerbs{
+    AddonVerb::Check,
+    AddonVerb::Pack,
+    AddonVerb::Run,
+};
 constexpr std::string_view kGameVersion = "1.2.5-beta";
 constexpr std::string_view kPackageId =
     "a107acd483bcb1903def21eead11896172ea407b52aa0ed104f8d424ba542b7d";
@@ -207,4 +215,28 @@ TEST_CASE("a file is read through the intake that was given, and through the gam
         CHECK(run.answer->exitCode == 0);
     }
     CHECK(counted.output == plain.output);
+}
+
+TEST_CASE("the services that were given do the work of the packing", "[game][addons][verbs]") {
+    const test::HostileFolderBuilder place("addon-verb-factory");
+    test::HostileFolderBuilder walk("addon-verb-factory/walk");
+    placeWalk(walk, "[1,2,5]");
+    PlatformStoreFileSystemAdapter platform;
+    const auto disk = std::make_shared<test::RecordingFileSystemProxy>(platform, place.path());
+    disk->refuseWhile({.kind = test::StoreCallKind::Create}, test::recovered::kDenied,
+                      [] { return true; });
+    const AddonVerbFactory factory(std::string(kGameVersion), kSoundGameWords, kNoInstallation,
+                                   &PackageIntakeFacade::read, {.fileSystem = disk});
+    const auto target = place.path() / "walk.gwad";
+    const Words words{"--addon-pack", paths::genericUtf8(walk.path()), paths::genericUtf8(target)};
+    const auto refused = recorded(factory, words);
+    REQUIRE(refused.answer.has_value());
+    CHECK(refused.answer->exitCode == 3);
+    CHECK(refused.output.contains(" error pack.output os="));
+    CHECK_FALSE(std::filesystem::exists(target));
+
+    const auto packed = recorded(words);
+    REQUIRE(packed.answer.has_value());
+    CHECK(packed.answer->exitCode == 0);
+    CHECK(std::filesystem::exists(target));
 }

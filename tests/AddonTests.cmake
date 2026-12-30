@@ -12,7 +12,10 @@ set(GDL_ADDON_TESTS
 target_sources(tests PRIVATE ${GDL_ADDON_TESTS})
 set_source_files_properties(game/addons/AddonProgramTests.cpp PROPERTIES COMPILE_DEFINITIONS
     "GDL_GAME_PROGRAM=\"$<TARGET_FILE:gauntlet>\";GDL_TEST_ADDON_VECTOR_DIR=\"${PROJECT_SOURCE_DIR}/tests/scripts/data/addons\"")
-set_source_files_properties(game/addons/VerbCodeListTests.cpp game/addons/VerbReportGoldenTests.cpp
+set_source_files_properties(
+    game/addons/StoreRecipeFactoryTests.cpp
+    game/addons/VerbCodeListTests.cpp
+    game/addons/VerbReportGoldenTests.cpp
     PROPERTIES COMPILE_DEFINITIONS
     GDL_TEST_ADDON_VECTOR_DIR="${PROJECT_SOURCE_DIR}/tests/scripts/data/addons")
 set(GDL_ADDON_FIXTURES
@@ -34,7 +37,8 @@ set(GDL_ADDON_STORE_FIXTURES
     engine/platform/StoreProbeFacade.cpp
     game/addons/FileRecipeFactory.cpp
     game/addons/FolderRecipeFactory.cpp
-    game/addons/SampleTextFlyweight.cpp)
+    game/addons/SampleTextFlyweight.cpp
+    game/addons/StoreRecipeFactory.cpp)
 set(GDL_ADDON_STORE_TESTS
     engine/addons/store/ArrivalCapacityRuleChainTests.cpp
     engine/addons/store/DurablePublishCommandTests.cpp
@@ -97,6 +101,7 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/AddonCheckCommandTests.cpp
     game/addons/AddonPackCommandTests.cpp
     game/addons/AddonRunCommandTests.cpp
+    game/addons/AddonStoreProxyTests.cpp
     game/addons/AddonVerbFacadeReportTests.cpp
     game/addons/AddonVerbFacadeTests.cpp
     game/addons/AddonVerbFactoryTests.cpp
@@ -110,6 +115,8 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/OutputPlaceRuleChainTests.cpp
     game/addons/RoomPresetClashStrategyTests.cpp
     game/addons/SourceOverwriteRuleChainTests.cpp
+    game/addons/StoreFindingAdapterTests.cpp
+    game/addons/StoreRecipeFactoryTests.cpp
     game/addons/StoredLabelsBuilderTests.cpp
     game/addons/VerbCodeListTests.cpp
     game/addons/VerbReportBuilderTests.cpp

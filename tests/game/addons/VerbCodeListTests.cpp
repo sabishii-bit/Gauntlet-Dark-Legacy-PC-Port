@@ -30,8 +30,6 @@ using namespace gdl;
 using Json = nlohmann::json;
 
 constexpr std::string_view kListName = "verb-codes.json";
-constexpr std::string_view kPerformedStep = "M1a";
-constexpr usize kPerformedCases = 120;
 constexpr usize kWordsBeforeCode = 2;
 constexpr int kRefusedExit = 1;
 constexpr int kFailedExit = 3;
@@ -200,8 +198,7 @@ TEST_CASE("a list of codes that differs from the table leaves the right one in a
     CHECK(Json::parse(expected).at("codes").size() == AddonCodeFlyweight::rows().size());
 }
 
-TEST_CASE("no golden line of the authoring verbs has a code outside the table or lacks a value",
-          "[game][addons][codes]") {
+TEST_CASE("no golden line has a code outside the table or lacks a value", "[game][addons][codes]") {
     const std::vector<std::string> strangers{"-:0:0 note check.usage argument=x",
                                              "a!b:1:2 error pack.nothing", "-:0:0 note no.such"};
     CHECK(codesOutsideTheTable(strangers) == std::set<std::string>{"no.such", "pack.nothing"});
@@ -210,11 +207,8 @@ TEST_CASE("no golden line of the authoring verbs has a code outside the table or
     CHECK(valuesLeftOutOf("-:0:0 note check.usage").empty());
 
     const Json goldens = Json::parse(readTextFile(committedFile("verb-reports.json")));
-    usize performed = 0;
+    CHECK_FALSE(goldens.at("cases").empty());
     for (const Json& golden : goldens.at("cases")) {
-        if (golden.at("step").get<std::string>() != kPerformedStep) {
-            continue;
-        }
         CAPTURE(golden.at("name").get<std::string>());
         const auto lines = golden.at("lines").get<std::vector<std::string>>();
         CHECK_FALSE(lines.empty());
@@ -225,9 +219,7 @@ TEST_CASE("no golden line of the authoring verbs has a code outside the table or
             CAPTURE(line);
             CHECK(valuesLeftOutOf(line).empty());
         }
-        ++performed;
     }
-    CHECK(performed == kPerformedCases);
 }
 
 } // namespace

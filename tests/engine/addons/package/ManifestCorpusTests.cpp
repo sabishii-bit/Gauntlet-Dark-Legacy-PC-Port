@@ -353,7 +353,7 @@ std::vector<std::string> none() {
 }
 
 struct GoldenPlace {
-    std::string_view sample;
+    std::string_view goldenCase;
     Change change;
     AddonCode code = AddonCode::End;
     usize column = 0;
@@ -362,30 +362,38 @@ struct GoldenPlace {
 std::vector<GoldenPlace> goldenPlaces() {
     using enum AddonCode;
     return {
-        {"VR-43", {R"("license")", R"("licence")"}, ManifestUnknownKey, 162},
-        {"VR-44", {kUses, ""}, ManifestMissingKey, 182},
-        {"VR-45", before(kUses, R"("class":"shared",)"), ManifestReservedKey, 182},
-        {"VR-46",
+        {"check-manifest-unknown-key-at-the-top",
+         {R"("license")", R"("licence")"},
+         ManifestUnknownKey,
+         162},
+        {"check-manifest-missing-key", {kUses, ""}, ManifestMissingKey, 182},
+        {"check-manifest-reserved-key", before(kUses, R"("class":"shared",)"), ManifestReservedKey,
+         182},
+        {"check-manifest-level-key",
          {R"("shared/stages.json"}])", R"("shared/stages.json"}],"assets":[])"},
          ManifestLevelKey,
          272},
-        {"VR-47", {R"("format":1)", R"("format":2)"}, ManifestFormat, 11},
-        {"VR-48", {R"("evening-walk")", R"("Evening-Walk")"}, ManifestId, 18},
-        {"VR-49", {R"("evening-walk")", R"("game")"}, ManifestId, 18},
-        {"VR-50", {"[1,0,0]", "[1,0,65536]"}, ManifestVersion, 43},
-        {"VR-51", {R"("Evening Walk")", '"' + std::string(49, 'a') + '"'}, ManifestText, 77},
-        {"VR-55", before(kUses, R"("expansions":["snes"],)"), ManifestExpansion, 196},
-        {"VR-56", {kUses, R"("uses":["hud"],)"}, ManifestModule, 190},
-        {"VR-63", {R"("api":1)", R"("api":0)"}, ApiUnknown, 57},
-        {"VR-64", {R"("api":1)", R"("api":2)"}, ApiNewer, 57},
-        {"VR-65", {R"("draft":1)", R"("draft":2)"}, ApiDraft, 67},
-        {"VR-66", {R"("draft":1,)", ""}, ApiDraft, 57},
-        {"VR-67", before(kUses, R"("game":{"min":[1,3,0]},)"), GameTooOld, 196},
+        {"check-manifest-format", {R"("format":1)", R"("format":2)"}, ManifestFormat, 11},
+        {"check-manifest-id-alphabet", {R"("evening-walk")", R"("Evening-Walk")"}, ManifestId, 18},
+        {"check-manifest-id-reserved", {R"("evening-walk")", R"("game")"}, ManifestId, 18},
+        {"check-manifest-version", {"[1,0,0]", "[1,0,65536]"}, ManifestVersion, 43},
+        {"check-manifest-text",
+         {R"("Evening Walk")", '"' + std::string(49, 'a') + '"'},
+         ManifestText,
+         77},
+        {"check-manifest-expansion", before(kUses, R"("expansions":["snes"],)"), ManifestExpansion,
+         196},
+        {"check-manifest-module", {kUses, R"("uses":["hud"],)"}, ManifestModule, 190},
+        {"check-api-unknown", {R"("api":1)", R"("api":0)"}, ApiUnknown, 57},
+        {"check-api-newer", {R"("api":1)", R"("api":2)"}, ApiNewer, 57},
+        {"check-api-draft-other", {R"("draft":1)", R"("draft":2)"}, ApiDraft, 67},
+        {"check-api-draft-missing", {R"("draft":1,)", ""}, ApiDraft, 57},
+        {"check-game-too-old", before(kUses, R"("game":{"min":[1,3,0]},)"), GameTooOld, 196},
     };
 }
 
 struct GoldenEntry {
-    std::string_view sample;
+    std::string_view goldenCase;
     Change change;
     std::optional<usize> column;
     AddonCode code = AddonCode::End;
@@ -402,51 +410,59 @@ std::vector<GoldenEntry> goldenEntries() {
     const RefusalValue provides = text("provides");
     const RefusalValue list = text("shared/stages.json");
     return {
-        {"VR-52",
+        {"check-manifest-count",
          tooManyEntries(),
          203,
          ManifestCount,
          {provides, number(65), number(64)},
          partsOfTooManyEntries()},
-        {"VR-53", {R"("walkers")", R"("2walkers")"}, 232, ManifestName, {provides, number(0)}},
-        {"VR-54", withSecond("walkers"), 299, ManifestDuplicateName, {provides, text("walkers")}},
-        {"VR-57",
+        {"check-manifest-name",
+         {R"("walkers")", R"("2walkers")"},
+         232,
+         ManifestName,
+         {provides, number(0)}},
+        {"check-manifest-duplicate-name",
+         withSecond("walkers"),
+         299,
+         ManifestDuplicateName,
+         {provides, text("walkers")}},
+        {"check-manifest-part-missing",
          {kStagesName, R"("shared/stage.json")"},
          249,
          ManifestPartMissing,
          {text("walkers"), text("shared/stage.json")}},
-        {"VR-58",
+        {"check-manifest-part-suffix",
          {kStagesName, R"("shared/stages.luau")"},
          249,
          ManifestPartSuffix,
          {text("shared/stages.luau"), word(AddonWord::Definition)},
          partNamed("shared/stages.luau")},
-        {"VR-59",
+        {"check-manifest-part-folder",
          {kStagesName, R"("local/stages.json")"},
          249,
          ManifestPartFolder,
          {text("local/stages.json"), word(AddonWord::Shared)},
          partNamed("local/stages.json")},
-        {"VR-60",
+        {"check-manifest-part-size",
          entriesOf(std::string(kWalkers)),
          249,
          ManifestPartSize,
          {list, number(kDefinitionCap + 1), number(kDefinitionCap)},
          stagesAboveTheCap()},
-        {"VR-61", withSecond("others"), 315, ManifestPartTwice, {list}},
-        {"VR-62",
+        {"check-manifest-part-twice", withSecond("others"), 315, ManifestPartTwice, {list}},
+        {"check-manifest-part-unnamed",
          entriesOf(std::string(kWalkers)),
          std::nullopt,
          ManifestPartUnnamed,
          {text("shared/unused.json")},
          stagesAnd("shared/unused.json"),
          "shared/unused.json"},
-        {"VR-68",
+        {"check-kind-unknown",
          {kStageList, R"("stage-lits")"},
          212,
          KindUnknown,
          {text("stage-lits"), text("stage-list")}},
-        {"VR-69",
+        {"check-kind-unavailable",
          {kStageList, R"("title-backdrop")"},
          212,
          KindUnavailable,
@@ -455,7 +471,7 @@ std::vector<GoldenEntry> goldenEntries() {
 }
 
 struct GoldenRefusal {
-    std::string_view sample;
+    std::string_view goldenCase;
     Change change;
     usize column = 0;
     AddonCode code = AddonCode::End;
@@ -467,38 +483,42 @@ std::vector<GoldenRefusal> goldenRefusals() {
     const RefusalValue walker = RefusalValue::ofText("walker");
     const RefusalValue crowd = RefusalValue::ofText("crowd");
     return {
-        {"VR-72", {R"("enemy")", R"("enmy")"}, 307, PaletteKind, {walker}},
-        {"VR-73",
+        {"check-palette-kind", {R"("enemy")", R"("enmy")"}, 307, PaletteKind, {walker}},
+        {"check-palette-ref-spelling",
          {kReference, R"("base:enemies#gru")"},
          321,
          PaletteRef,
          {walker, RefusalValue::ofInteger(13)}},
-        {"VR-74",
+        {"check-palette-ref-source",
          {kReference, R"("n64:enemies#GRU")"},
          321,
          PaletteRef,
          {walker, RefusalValue::ofInteger(0)}},
-        {"VR-75",
+        {"check-palette-lender",
          {kEnemyReference, R"("object","ref":"base:objects#ROCK")"},
          341,
          PaletteLender,
          {walker, RefusalValue::ofWord(AddonWord::Missing)}},
-        {"VR-76",
+        {"check-setting-field",
          {kNumberSetting, R"("type":"boolean","label":"Crowd","min":1,"default":true)"},
          418,
          SettingField,
          {crowd, RefusalValue::ofText("min")}},
-        {"VR-77",
+        {"check-setting-bounds",
          {R"("default":2)", R"("default":9)"},
          444,
          SettingBounds,
          {crowd, RefusalValue::ofWord(AddonWord::Default)}},
-        {"VR-78",
+        {"check-setting-choices",
          {kNumberSetting, choiceSetting(R"(["few"])", R"("few")")},
          427,
          SettingChoices,
          {crowd, RefusalValue::ofWord(AddonWord::Count)}},
-        {"VR-79", nineOfTheRoom(), 353, SettingRoomCount, {RefusalValue::ofInteger(9)}},
+        {"check-setting-room-count",
+         nineOfTheRoom(),
+         353,
+         SettingRoomCount,
+         {RefusalValue::ofInteger(9)}},
     };
 }
 
@@ -654,7 +674,7 @@ TEST_CASE("a room setting that nothing shared reads is refused", "[addons][packa
 TEST_CASE("a fault of the head or of a plain field is found where the golden reports show it",
           "[addons][package][corpus]") {
     for (const GoldenPlace& golden : goldenPlaces()) {
-        CAPTURE(golden.sample);
+        CAPTURE(golden.goldenCase);
         const std::optional<PackageRefusal> refusal =
             BuiltManifestFacade::refusalOf(packageWith(manifestWith(golden.change)));
         REQUIRE(refusal.has_value());
@@ -666,7 +686,7 @@ TEST_CASE("a fault of the head or of a plain field is found where the golden rep
 TEST_CASE("a fault of an entry or of its part is told as the golden reports show it",
           "[addons][package][corpus]") {
     for (const GoldenEntry& golden : goldenEntries()) {
-        CAPTURE(golden.sample);
+        CAPTURE(golden.goldenCase);
         PackageRefusal expected{
             .code = golden.code, .part = std::string(golden.part), .values = golden.values};
         if (golden.column.has_value()) {
@@ -680,7 +700,7 @@ TEST_CASE("a fault of an entry or of its part is told as the golden reports show
 TEST_CASE("a fault of the palette or of a setting is told as the golden reports show it",
           "[addons][package][corpus]") {
     for (const GoldenRefusal& golden : goldenRefusals()) {
-        CAPTURE(golden.sample);
+        CAPTURE(golden.goldenCase);
         CHECK(BuiltManifestFacade::refusalOf(packageWith(manifestWith(golden.change))) ==
               PackageRefusal{
                   .code = golden.code, .place = golden.column - 1, .values = golden.values});

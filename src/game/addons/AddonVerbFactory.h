@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -9,8 +10,9 @@
 #include "engine/core/SpecialMembers.h"
 
 #include "game/addons/AddonCheckCommand.h"
-#include "game/addons/AddonPackCommand.h"
 #include "game/addons/AddonRunCommand.h"
+#include "game/addons/AddonStoreProxy.h"
+#include "game/addons/AddonVerbCommand.h"
 #include "game/addons/AddonVerbFacade.h"
 #include "game/addons/OutputPlaceRuleChain.h"
 
@@ -20,7 +22,8 @@ class AddonVerbFactory {
 public:
     AddonVerbFactory(const std::string& gameVersion, GameWordsJudge faultOfTheGameWords,
                      const std::filesystem::path& installation,
-                     PackageIntake intake = &PackageIntakeFacade::read);
+                     PackageIntake intake = &PackageIntakeFacade::read,
+                     AddonStoreServices services = {});
     GDL_NON_COPYABLE_NON_MOVABLE(AddonVerbFactory);
     ~AddonVerbFactory() = default;
 
@@ -29,9 +32,7 @@ public:
 
 private:
     OutputPlaceRuleChain m_outputPlaces;
-    AddonCheckCommand m_check;
-    AddonPackCommand m_pack;
-    AddonRunCommand m_run;
+    std::vector<std::unique_ptr<AddonVerbCommand>> m_commands;
     std::vector<AddonVerbBinding> m_bindings;
 };
 

@@ -9,6 +9,8 @@ add_library(game_addon_verbs STATIC
     AddonPackCommand.cpp
     AddonRunCommand.h
     AddonRunCommand.cpp
+    AddonStoreProxy.h
+    AddonStoreProxy.cpp
     AddonVerbCommand.h
     AddonVerbFacade.h
     AddonVerbFacade.cpp
@@ -32,6 +34,8 @@ add_library(game_addon_verbs STATIC
     RunnableAddon.h
     SourceOverwriteRuleChain.h
     SourceOverwriteRuleChain.cpp
+    StoreFindingAdapter.h
+    StoreFindingAdapter.cpp
     StoredLabelsBuilder.h
     StoredLabelsBuilder.cpp
     VerbReportBuilder.h

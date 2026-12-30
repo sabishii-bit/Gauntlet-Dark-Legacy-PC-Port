@@ -2,11 +2,15 @@
 #include <array>
 #include <filesystem>
 #include <format>
+#include <iterator>
 #include <memory>
+#include <optional>
 #include <regex>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
@@ -21,7 +25,9 @@
 #include "FileRecipeFactory.h"
 #include "FolderRecipeFactory.h"
 #include "RecordedVerbRun.h"
+#include "StoreRecipeFactory.h"
 #include "TestSupport.h"
+#include "game/addons/AddonStoreProxy.h"
 #include "game/addons/AddonVerbFacade.h"
 #include "game/addons/AddonVerbFactory.h"
 
@@ -31,20 +37,32 @@ using namespace gdl;
 using namespace gdl::game;
 using Json = nlohmann::json;
 
-enum class GoldenInput : u8 { None, File, Folder };
+enum class GoldenInput : u8 { None, File, Folder, Store };
 
-struct GoldenGroup {
-    std::string_view name;
+struct GoldenRow {
+    std::string_view group;
+    std::string_view verb;
     usize cases;
     GoldenInput input;
 };
 
-constexpr std::array kPerformedGroups{
-    GoldenGroup{.name = "usage", .cases = 14, .input = GoldenInput::None},
-    GoldenGroup{.name = "file", .cases = 88, .input = GoldenInput::File},
-    GoldenGroup{.name = "folder", .cases = 13, .input = GoldenInput::Folder},
-    GoldenGroup{.name = "pack", .cases = 3, .input = GoldenInput::Folder},
-    GoldenGroup{.name = "run", .cases = 2, .input = GoldenInput::Folder}};
+constexpr std::array kPerformedRows{GoldenRow{"file", "--addon-check", 88, GoldenInput::File},
+                                    GoldenRow{"folder", "--addon-check", 13, GoldenInput::Folder},
+                                    GoldenRow{"pack", "--addon-pack", 3, GoldenInput::Folder},
+                                    GoldenRow{"run", "--addon-run", 2, GoldenInput::Folder},
+                                    GoldenRow{"usage", "--addon-check", 4, GoldenInput::None},
+                                    GoldenRow{"usage", "--addon-disable", 1, GoldenInput::None},
+                                    GoldenRow{"usage", "--addon-enable", 1, GoldenInput::None},
+                                    GoldenRow{"usage", "--addon-export", 1, GoldenInput::None},
+                                    GoldenRow{"usage", "--addon-install", 1, GoldenInput::None},
+                                    GoldenRow{"usage", "--addon-list", 1, GoldenInput::None},
+                                    GoldenRow{"usage", "--addon-order", 1, GoldenInput::None},
+                                    GoldenRow{"usage", "--addon-pack", 1, GoldenInput::None},
+                                    GoldenRow{"usage", "--addon-remove", 1, GoldenInput::None},
+                                    GoldenRow{"usage", "--addon-run", 1, GoldenInput::None},
+                                    GoldenRow{"usage", "--addon-set", 1, GoldenInput::None}};
+constexpr std::array kRowsWithoutTheirVerb{
+    GoldenRow{"store", "--addon-list", 2, GoldenInput::Store}};
 constexpr std::string_view kScratchName = "golden verb reports";
 constexpr std::string_view kNoInput = "nothing";
 constexpr std::string_view kGameVersion = "1.2.0-beta";
@@ -172,24 +190,62 @@ void checkReport(const Json& golden, const GoldenScratch& scratch) {
           withAnySystemNumber(expected));
 }
 
-void checkCase(const Json& golden, GoldenInput input) {
-    const auto name = golden.at("name").get<std::string>();
-    CAPTURE(name);
-    const test::FileRecipe recipe =
+struct GoldenScene {
+    test::FileRecipe file;
+    std::unique_ptr<test::HostileFolderBuilder> folder = nullptr;
+    std::optional<test::StoreRecipe> store = std::nullopt;
+};
+
+GoldenScene arrange(const Json& golden, GoldenInput input, const GoldenScratch& scratch,
+                    test::FileRecipe file) {
+    GoldenScene scene{.file = std::move(file)};
+    if (input == GoldenInput::File) {
+        placeInput(golden, scratch, scene.file);
+    } else if (input == GoldenInput::Folder) {
+        scene.folder = folderOf(golden);
+    } else if (input == GoldenInput::Store) {
+        scene.store =
+            test::StoreRecipeFactory::create(golden.at("input").get<std::string>(), scratch.root);
+    }
+    return scene;
+}
+
+AddonVerbFactory factoryFor(const GoldenScene& scene) {
+    return AddonVerbFactory(
+        std::string(kGameVersion), [](std::span<const std::string_view>) { return std::string(); },
+        scene.store ? scene.store->installation : std::filesystem::path(), scene.file.intake,
+        scene.store ? scene.store->services : AddonStoreServices{});
+}
+
+struct PerformedCase {
+    GoldenScratch scratch;
+    test::RecordedVerbRun run;
+    bool arisesOnThisSystem = true;
+};
+
+PerformedCase perform(const Json& golden, GoldenInput input) {
+    test::FileRecipe file =
         input == GoldenInput::File
             ? test::FileRecipeFactory::create(golden.at("input").get<std::string>())
             : test::FileRecipe{};
-    const GoldenScratch scratch = scratchFor(name, recipe.reportFolderExists);
-    placeInput(golden, scratch, recipe);
-    const auto folder = input == GoldenInput::Folder ? folderOf(golden) : nullptr;
-    const AddonVerbFactory factory(
-        std::string(kGameVersion), [](std::span<const std::string_view>) { return std::string(); },
-        std::filesystem::path(), recipe.intake);
+    const GoldenScratch scratch =
+        scratchFor(golden.at("name").get<std::string>(), file.reportFolderExists);
+    const GoldenScene scene = arrange(golden, input, scratch, std::move(file));
+    const AddonVerbFactory factory = factoryFor(scene);
     const auto bindings = factory.bindings();
-    const auto recorded =
-        test::recordVerbRun(typedWords(golden, scratch),
-                            std::vector<AddonVerbBinding>(bindings.begin(), bindings.end()),
-                            ProgramStart::Sound, kGameVersion, factory.outputPlaces());
+    return {.scratch = scratch,
+            .run =
+                test::recordVerbRun(typedWords(golden, scratch),
+                                    std::vector<AddonVerbBinding>(bindings.begin(), bindings.end()),
+                                    ProgramStart::Sound, kGameVersion, factory.outputPlaces()),
+            .arisesOnThisSystem = !scene.store || scene.store->arisesOnThisSystem};
+}
+
+void checkCase(const Json& golden, GoldenInput input) {
+    const auto [scratch, recorded, arisesOnThisSystem] = perform(golden, input);
+    if (!arisesOnThisSystem) {
+        return;
+    }
     REQUIRE(recorded.answer.has_value());
     CHECK(recorded.answer->exitCode == golden.at("exit").get<int>());
     CHECK(recorded.answer->continuesAsGame == golden.contains("continues"));
@@ -198,21 +254,66 @@ void checkCase(const Json& golden, GoldenInput input) {
     checkReport(golden, scratch);
 }
 
-TEST_CASE("each golden command line gives its lines, its exit code and its report",
-          "[game][addons][verbs]") {
-    const Json goldens = Json::parse(
-        readTextFile(std::filesystem::path(GDL_TEST_ADDON_VECTOR_DIR) / "verb-reports.json"));
-    for (const GoldenGroup& group : kPerformedGroups) {
-        CAPTURE(group.name);
-        usize performed = 0;
-        for (const Json& golden : goldens.at("cases")) {
-            if (golden.at("group").get<std::string>() == group.name) {
-                checkCase(golden, group.input);
-                ++performed;
-            }
+void checkThatTheVerbIsMissing(const Json& golden, GoldenInput input) {
+    const PerformedCase performed = perform(golden, input);
+    REQUIRE(performed.run.answer.has_value());
+    CHECK(performed.run.output.ends_with(" note check.failed reason=internal\n"));
+}
+
+Json goldenCases() {
+    return Json::parse(
+               readTextFile(std::filesystem::path(GDL_TEST_ADDON_VECTOR_DIR) / "verb-reports.json"))
+        .at("cases");
+}
+
+std::vector<Json> casesOf(const Json& goldens, const GoldenRow& row) {
+    std::vector<Json> cases;
+    std::ranges::copy_if(goldens, std::back_inserter(cases), [&](const Json& golden) {
+        return golden.at("group").get<std::string>() == row.group &&
+               golden.at("arguments").at(0).get<std::string>() == row.verb;
+    });
+    return cases;
+}
+
+template <typename Check>
+void checkRows(const Json& goldens, std::span<const GoldenRow> rows, const Check& check) {
+    for (const GoldenRow& row : rows) {
+        CAPTURE(row.group, row.verb);
+        const std::vector<Json> cases = casesOf(goldens, row);
+        CHECK(cases.size() == row.cases);
+        for (const Json& golden : cases) {
+            CAPTURE(golden.at("name").get<std::string>());
+            check(golden, row.input);
         }
-        CHECK(performed == group.cases);
     }
 }
 
 } // namespace
+
+TEST_CASE("each golden command line gives its lines, its exit code and its report",
+          "[game][addons][verbs]") {
+    checkRows(goldenCases(), kPerformedRows, checkCase);
+}
+
+TEST_CASE("a golden command line waits only as long as its verb is missing",
+          "[game][addons][verbs]") {
+    checkRows(goldenCases(), kRowsWithoutTheirVerb, checkThatTheVerbIsMissing);
+}
+
+TEST_CASE("every golden command line stands in one row", "[game][addons][verbs]") {
+    const Json goldens = goldenCases();
+    std::set<std::string> listed;
+    usize inRows = 0;
+    for (const std::span<const GoldenRow> rows :
+         {std::span<const GoldenRow>(kPerformedRows),
+          std::span<const GoldenRow>(kRowsWithoutTheirVerb)}) {
+        for (const GoldenRow& row : rows) {
+            for (const Json& golden : casesOf(goldens, row)) {
+                listed.insert(golden.at("name").get<std::string>());
+                ++inRows;
+            }
+        }
+    }
+    CHECK(listed.size() == goldens.size());
+    CHECK(inRows == goldens.size());
+}
