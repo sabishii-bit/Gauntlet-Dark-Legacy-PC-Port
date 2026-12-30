@@ -5,6 +5,7 @@ set(GDL_ADDON_TESTS
     game/addons/CatalogAgreementTests.cpp
     game/app/CommandWordAdapterTests.cpp
     game/app/StartDispatchFacadeTests.cpp
+    game/scenes/EngineLineRefusalTests.cpp
     game/scenes/StepFixture.cpp
     game/scenes/StepFixtureTests.cpp
     game/scenes/SyntheticStageBuilder.cpp

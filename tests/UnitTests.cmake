@@ -152,6 +152,8 @@ add_executable(tests
     game/enemies/PlacedEnemiesTests.cpp
     game/critters/CritterStatuesLocalRewindTests.cpp
     game/enemies/OpponentSimulationTests.cpp
+    game/netplay/EngineLineAdmissionTests.cpp
+    game/netplay/MatchSessionConsoleTests.cpp
     game/netplay/MatchSessionTests.cpp
     game/netplay/MatchControlTests.cpp
     game/netplay/MatchSessionMembershipTests.cpp

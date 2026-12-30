@@ -385,4 +385,32 @@ TEST_CASE("the console's session says which game its lines run in",
     CHECK(consolePlayOf({.role = ConsoleRole::NetplayMenus, .modal = {}}) == Play::Shared);
 }
 
+TEST_CASE("a typed spawn with a placement's tail is answered as before and asks nothing of a game",
+          "[dev-console][online-console][placement-tail]") {
+    constexpr std::string_view kGargoyle =
+        "A gargoyle is an eagl, a lion or a serp, then a map at most";
+    Console fixture;
+    for (const ConsoleSession& session : {kOffline, kGuest, kHost}) {
+        for (const auto& [body, answer] : std::to_array<std::pair<std::string_view, std::string>>(
+                 {{"spawn enemy GRU 1 6", shownAs(kSpawnUsage)},
+                  {"spawn enemy GRU 1 6 E1", shownAs(kSpawnUsage)},
+                  {"spawn critter golem", shownAs(kSpawnUsage)},
+                  {"spawn critter general E1", shownAs(kSpawnUsage)},
+                  {"spawn critter gargoyle LION", shownAs(kGargoyle)},
+                  {"spawn generator GRU 2", shownAs(kSpawnUsage)},
+                  {"spawn item TIN_CUP", shownAs(kSpawnUsage)},
+                  {"spawn object OLD_BELL E1", shownAs(kSpawnUsage)},
+                  {"spawn enemy NOBODY 1 6",
+                   shownAs("No enemy kind named NOBODY; list enemies names them")}})) {
+            for (const std::string_view tail :
+                 {"at 125000 0 -400000 900000 by 0 3 0", "at 0125 1.5 x -1 by 9 999 none"}) {
+                const std::string line = std::format("{} {}", body, tail);
+                CAPTURE(line);
+                CHECK(fixture.say(line, session) == answer);
+            }
+        }
+    }
+    CHECK(fixture.sink.take().empty());
+}
+
 } // namespace

@@ -84,9 +84,10 @@ bool MatchSession::setConsolePermissions(bool enabled) {
 }
 bool MatchSession::admitConsole(u8 peer, u64 epoch, u64 revision, u64 request, u32 grant,
                                 const ConsoleAction& action) {
-    if (!host() || !consoleReady() || !action.valid() || peer == 0 || peer > 4 || dropped(peer) ||
-        epoch != m_context.epoch || m_context.owners[action.seat] != peer ||
-        m_context.grants[action.seat] != grant || request == 0 || request <= m_consoleSeen[peer] ||
+    if (!host() || !consoleReady() || !action.valid() || action.hasPlacementTail() || peer == 0 ||
+        peer > 4 || dropped(peer) || epoch != m_context.epoch ||
+        m_context.owners[action.seat] != peer || m_context.grants[action.seat] != grant ||
+        request == 0 || request <= m_consoleSeen[peer] ||
         (peer != 1 && (!m_consolePermissions || revision != m_consoleRevision)) ||
         m_consoleRequests.size() >= kConsoleRequests) {
         return false;
@@ -96,8 +97,8 @@ bool MatchSession::admitConsole(u8 peer, u64 epoch, u64 revision, u64 request, u
     return true;
 }
 bool MatchSession::requestConsole(const ConsoleAction& action) {
-    if (!consoleReady() || !action.valid() || m_context.owners[action.seat] != m_local ||
-        (!host() && !m_consolePermissions) ||
+    if (!consoleReady() || !action.valid() || action.hasPlacementTail() ||
+        m_context.owners[action.seat] != m_local || (!host() && !m_consolePermissions) ||
         m_consoleNextRequest == std::numeric_limits<u64>::max()) {
         return false;
     }

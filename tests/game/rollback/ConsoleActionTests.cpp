@@ -2,6 +2,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -134,6 +135,57 @@ TEST_CASE("a console line's packet bytes stay as they are",
     REQUIRE(chunkBack);
     REQUIRE(chunkBack->commands.size() == 1);
     CHECK(chunkBack->commands.front().console == command.console);
+}
+
+TEST_CASE("a line has a placement's tail by its first word and its last nine alone",
+          "[netplay][console-input][placement-tail]") {
+    const std::string longest = "spawn object " + std::string(32, 'O') + " " +
+                                std::string(16, 'M') +
+                                " at -655360000 -655360000 -655360000 3599999 by 7 256 65535";
+    for (const std::string& line : std::vector<std::string>{
+             "spawn enemy GRU 1 6 at 125000 0 -400000 900000 by 0 3 0",
+             "spawn enemy GRU 1 6 E1 at 125000 0 -400000 900000 by 0 3 0",
+             "spawn critter golem at 0 0 0 0 by 0 0 0",
+             "spawn critter gargoyle LION at 0 0 0 0 by 0 0 0",
+             "spawn generator SPECIAL 2 at 0 0 0 0 by 0 0 0",
+             "spawn item TIN_CUP at 0 0 0 0 by 0 0 0", "spawn item AT at 0 0 0 0 by 0 0 0",
+             "spawn object OLD_BELL E1 at 0 0 0 0 by 0 0 0", "spawn at 0 0 0 0 by 0 0 0",
+             "SPAWN item TIN_CUP AT 0 0 0 0 By 0 0 0",
+             "  spawn  item TIN_CUP  at 0 0 0  0 by 0 0 0  ",
+             "spawn item TIN_CUP at 01 1.5 x -1 by 9 999 none",
+             "spawn enemy GRU 1 6 at 0 0 0 0 by 0 0 0 at 0 0 0 0 by 0 0 0", longest}) {
+        CAPTURE(line);
+        const ConsoleAction action{0, line};
+        CHECK(action.hasPlacementTail());
+        CHECK(action.valid());
+    }
+    for (const std::string_view line :
+         {"", "   ", "spawn", "god", "spawn enemy GRU 1 6 E1", "spawn tin_cup at",
+          "at 0 0 0 0 by 0 0 0", "get item TIN_CUP at 0 0 0 0 by 0 0 0",
+          "respawn item TIN_CUP at 0 0 0 0 by 0 0 0", "spawn item TIN_CUP at 0 0 0 0 by 0 0",
+          "spawn item TIN_CUP at 0 0 0 0 by 0 0 0 0", "spawn item TIN_CUP at 0 0 0 0 by 0 0 0 E1",
+          "spawn item TIN_CUP at 0 0 0 by 0 0 0 0", "spawn item TIN_CUP by 0 0 0 0 at 0 0 0",
+          "spawn item TIN_CUP at 0 0 0 0 0 0 0 0", "spawn item TIN_CUP 0 0 0 0 0 by 0 0 0",
+          "spawn item TIN_CUP at0 0 0 0 0 by 0 0 0", "spawn item TIN_CUP at\t0 0 0 0 by 0 0 0"}) {
+        CAPTURE(line);
+        CHECK_FALSE(ConsoleAction{0, std::string(line)}.hasPlacementTail());
+    }
+}
+
+TEST_CASE("the wire's form still takes a line with a placement's tail",
+          "[netplay][console-input][placement-tail]") {
+    InputCommand command;
+    command.epoch = 3;
+    command.tick = 7;
+    command.grant = 9;
+    command.console = ConsoleAction{0, "spawn item TIN_CUP at 0 0 0 0 by 0 0 0"};
+    REQUIRE(command.console->hasPlacementTail());
+    const auto input = InputPacket::encode(std::array{command});
+    REQUIRE(input);
+    const auto decoded = InputPacket::decode(*input);
+    REQUIRE(decoded);
+    REQUIRE(decoded->size() == 1);
+    CHECK(decoded->front().console == command.console);
 }
 
 } // namespace

@@ -11,6 +11,7 @@
 #include "engine/io/Sha256.h"
 
 #include "game/console/SpawnLineCorpusFactory.h"
+#include "game/rollback/ConsoleAction.h"
 #include "game/rollback/SharedConsoleWords.h"
 
 namespace {
@@ -201,4 +202,26 @@ TEST_CASE("no accepted reading of spawn is as long as the shortest line with a t
     CHECK(accepted > 0);
     CHECK(longest == 6);
     CHECK(wordsOf("spawn item TIN_CUP at 0 0 0 0 by 0 0 0") == 12);
+}
+
+TEST_CASE("no accepted reading of spawn has a placement's tail, and none is accepted with one",
+          "[dev-console][commands][placement-tail]") {
+    usize accepted = 0;
+    usize tailed = 0;
+    usize untailed = 0;
+    usize acceptedWithTail = 0;
+    for (const std::string& line : SpawnLineCorpusFactory::lines()) {
+        if (SpawnLineCorpusFactory::answerTo(line).starts_with('!')) {
+            continue;
+        }
+        ++accepted;
+        tailed += game::ConsoleAction{0, line}.hasPlacementTail() ? 1 : 0;
+        const std::string longer = line + " at 125000 0 -400000 900000 by 0 3 0";
+        untailed += game::ConsoleAction{0, longer}.hasPlacementTail() ? 0 : 1;
+        acceptedWithTail += SpawnLineCorpusFactory::answerTo(longer).starts_with('!') ? 0 : 1;
+    }
+    CHECK(accepted > 0);
+    CHECK(tailed == 0);
+    CHECK(untailed == 0);
+    CHECK(acceptedWithTail == 0);
 }
