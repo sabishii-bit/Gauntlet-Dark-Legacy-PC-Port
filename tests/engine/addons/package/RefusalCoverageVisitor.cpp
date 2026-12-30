@@ -37,8 +37,10 @@ std::string spelled(const RefusalAnswer& answer) {
 } // namespace
 
 RefusalCoverageVisitor::RefusalCoverageVisitor(std::vector<RefusalAnswer> ofVectors,
-                                               std::vector<RefusalAnswer> ofNamedTests)
-    : m_ofVectors(std::move(ofVectors)), m_ofNamedTests(std::move(ofNamedTests)) {}
+                                               std::vector<RefusalAnswer> ofNamedTests,
+                                               std::vector<RefusalAnswer> waiting)
+    : m_ofVectors(std::move(ofVectors)), m_ofNamedTests(std::move(ofNamedTests)),
+      m_waiting(std::move(waiting)) {}
 
 std::vector<std::string> RefusalCoverageVisitor::visit(std::span<const AddonCodeRow> rows) const {
     std::vector<std::string> faults;
@@ -46,15 +48,24 @@ std::vector<std::string> RefusalCoverageVisitor::visit(std::span<const AddonCode
     for (const RefusalAnswer& answer : asked) {
         const bool hasVector = std::ranges::contains(m_ofVectors, answer);
         const auto namedTests = std::ranges::count(m_ofNamedTests, answer);
+        const auto waits = std::ranges::count(m_waiting, answer);
+        if (waits > 1) {
+            faults.push_back(spelled(answer) + " waits twice");
+        }
+        if (waits > 0 && (hasVector || namedTests > 0)) {
+            faults.push_back(spelled(answer) + " is reached and still waits");
+        }
         if (!hasVector && namedTests == 0) {
-            faults.push_back(spelled(answer) + " has no vector and no named test");
+            if (waits == 0) {
+                faults.push_back(spelled(answer) + " has no vector and no named test");
+            }
         } else if (hasVector && namedTests > 0) {
             faults.push_back(spelled(answer) + " has a vector and a named test");
         } else if (namedTests > 1) {
             faults.push_back(spelled(answer) + " has more than one named test");
         }
     }
-    for (const std::vector<RefusalAnswer>* answers : {&m_ofVectors, &m_ofNamedTests}) {
+    for (const std::vector<RefusalAnswer>* answers : {&m_ofVectors, &m_ofNamedTests, &m_waiting}) {
         for (const RefusalAnswer& answer : *answers) {
             if (!std::ranges::contains(asked, answer)) {
                 faults.push_back(spelled(answer) + " is asked by no row");

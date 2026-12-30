@@ -5,15 +5,17 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 #include <nlohmann/json.hpp>
 
 #include "engine/addons/AddonCodeFlyweight.h"
+#include "engine/addons/Finding.h"
+#include "engine/addons/FindingListBuilder.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
@@ -30,6 +32,8 @@ constexpr std::string_view kListName = "verb-codes.json";
 constexpr std::string_view kPerformedStep = "M1a";
 constexpr usize kPerformedCases = 120;
 constexpr usize kWordsBeforeCode = 2;
+constexpr int kRefusedExit = 1;
+constexpr int kFailedExit = 3;
 
 std::filesystem::path committedFile(std::string_view name) {
     return std::filesystem::path(GDL_TEST_ADDON_VECTOR_DIR) / name;
@@ -39,8 +43,9 @@ std::string_view classText(AddonCodeClass codeClass) {
     switch (codeClass) {
     case AddonCodeClass::Intake: return "intake";
     case AddonCodeClass::Verb: return "verb";
+    case AddonCodeClass::Store: return "store";
     }
-    std::unreachable();
+    throw std::out_of_range("a class of codes has no word");
 }
 
 std::string_view typeText(AddonValueType type) {
@@ -53,18 +58,35 @@ std::string_view typeText(AddonValueType type) {
     case AddonValueType::Path: return "path";
     case AddonValueType::Time: return "time";
     }
-    std::unreachable();
+    throw std::out_of_range("a type of values has no word");
+}
+
+int exitCodeOfError(AddonCode code) {
+    FindingListBuilder findings{std::string(kNoFindingFile)};
+    findings.add(Finding{.code = code});
+    return findings.verdict() == FindingVerdict::Failed ? kFailedExit : kRefusedExit;
+}
+
+std::string outcomeOf(const AddonCodeRow& row) {
+    if (row.severity != AddonCodeSeverity::Error) {
+        return "";
+    }
+    const std::string exit = std::format(R"("exit":{},)", exitCodeOfError(row.code));
+    return row.failureReason ? exit + std::format(R"("reason":"{}",)",
+                                                  AddonCodeFlyweight::spelling(*row.failureReason))
+                             : exit;
 }
 
 std::string lineOf(const AddonCodeRow& row) {
     std::string values;
     for (const AddonValueRow& value : row.values()) {
-        values += std::format(R"({}{{"name":"{}","type":"{}"}})", values.empty() ? "" : ",",
-                              value.name, typeText(value.type));
+        values +=
+            std::format(R"({}{{"name":"{}","type":"{}"{}}})", values.empty() ? "" : ",", value.name,
+                        typeText(value.type), value.mayBeAbsent ? R"(,"optional":true)" : "");
     }
-    return std::format(R"({{"code":"{}","severity":"{}","class":"{}","values":[{}]}})",
+    return std::format(R"({{"code":"{}","severity":"{}","class":"{}",{}"values":[{}]}})",
                        row.spelling, AddonCodeFlyweight::spelling(row.severity),
-                       classText(row.codeClass), values);
+                       classText(row.codeClass), outcomeOf(row), values);
 }
 
 std::string listOf(std::span<const AddonCodeRow> rows) {
@@ -102,6 +124,20 @@ std::string codeOf(std::string_view line) {
     return std::string(line.substr(0, line.find(' ')));
 }
 
+std::vector<std::string> valuesLeftOutOf(std::string_view line) {
+    const std::string code = codeOf(line);
+    std::vector<std::string> leftOut;
+    for (const AddonCodeRow& row : AddonCodeFlyweight::rows()) {
+        for (const AddonValueRow& value : row.values()) {
+            if (row.spelling == code && !value.mayBeAbsent &&
+                !line.contains(std::format(" {}=", value.name))) {
+                leftOut.push_back(std::format("{} {}", code, value.name));
+            }
+        }
+    }
+    return leftOut;
+}
+
 std::set<std::string> codesOutsideTheTable(std::span<const std::string> lines) {
     std::set<std::string> outside;
     for (const std::string& line : lines) {
@@ -122,22 +158,32 @@ TEST_CASE("the launcher's list of add-on codes is the game's table", "[game][add
     }
 }
 
-TEST_CASE("the list of codes has one line a code, sorted, with its severity, class and values",
+TEST_CASE("the list of codes has one line a code, sorted, with its outcome and its values",
           "[game][addons][codes]") {
-    const std::array rows{AddonCodeFlyweight::row(AddonCode::PackLeftOut),
+    const std::array rows{AddonCodeFlyweight::row(AddonCode::StoreUnwritable),
+                          AddonCodeFlyweight::row(AddonCode::PackLeftOut),
                           AddonCodeFlyweight::row(AddonCode::FileIdentity),
                           AddonCodeFlyweight::row(AddonCode::ContainerMagic)};
     CHECK(listOf(rows) ==
           "{\"format\":1,\n"
           "\"codes\":[\n"
           "{\"code\":\"container.magic\",\"severity\":\"error\",\"class\":\"intake\","
-          "\"values\":[]},\n"
+          "\"exit\":1,\"values\":[]},\n"
           "{\"code\":\"file.identity\",\"severity\":\"error\",\"class\":\"intake\","
-          "\"values\":[{\"name\":\"expected\",\"type\":\"id\"},"
+          "\"exit\":3,\"reason\":\"io\",\"values\":[{\"name\":\"expected\",\"type\":\"id\"},"
           "{\"name\":\"found\",\"type\":\"id\"}]},\n"
           "{\"code\":\"pack.left-out\",\"severity\":\"note\",\"class\":\"verb\","
-          "\"values\":[{\"name\":\"path\",\"type\":\"path\"}]}\n"
+          "\"values\":[{\"name\":\"path\",\"type\":\"path\"}]},\n"
+          "{\"code\":\"store.unwritable\",\"severity\":\"error\",\"class\":\"store\","
+          "\"exit\":3,\"reason\":\"store\",\"values\":[{\"name\":\"os\",\"type\":\"count\","
+          "\"optional\":true}]}\n"
           "]}\n");
+}
+
+TEST_CASE("a class of codes or a type of values without a word ends the test that asks for it",
+          "[game][addons][codes]") {
+    CHECK_THROWS_AS(classText(static_cast<AddonCodeClass>(0xFF)), std::out_of_range);
+    CHECK_THROWS_AS(typeText(static_cast<AddonValueType>(0xFF)), std::out_of_range);
 }
 
 TEST_CASE("a list of codes that differs from the table leaves the right one in a folder",
@@ -153,11 +199,14 @@ TEST_CASE("a list of codes that differs from the table leaves the right one in a
     CHECK(Json::parse(expected).at("codes").size() == AddonCodeFlyweight::rows().size());
 }
 
-TEST_CASE("no golden line of the authoring verbs has a code outside the table",
+TEST_CASE("no golden line of the authoring verbs has a code outside the table or lacks a value",
           "[game][addons][codes]") {
     const std::vector<std::string> strangers{"-:0:0 note check.usage argument=x",
                                              "a!b:1:2 error pack.nothing", "-:0:0 note no.such"};
     CHECK(codesOutsideTheTable(strangers) == std::set<std::string>{"no.such", "pack.nothing"});
+    CHECK(valuesLeftOutOf("a:1:2 error pack.text path=a offset=1") ==
+          std::vector<std::string>{"pack.text reason"});
+    CHECK(valuesLeftOutOf("-:0:0 note check.usage").empty());
 
     const Json goldens = Json::parse(readTextFile(committedFile("verb-reports.json")));
     usize performed = 0;
@@ -171,6 +220,10 @@ TEST_CASE("no golden line of the authoring verbs has a code outside the table",
         const std::set<std::string> outside = codesOutsideTheTable(lines);
         CAPTURE(outside);
         CHECK(outside.empty());
+        for (const std::string& line : lines) {
+            CAPTURE(line);
+            CHECK(valuesLeftOutOf(line).empty());
+        }
         ++performed;
     }
     CHECK(performed == kPerformedCases);

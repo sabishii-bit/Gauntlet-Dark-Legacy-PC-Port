@@ -58,6 +58,11 @@ void judgeRefusal(const PackageRefusal& refusal, const RefusalVector& vector,
     if (const AddonWord reason = reasonOf(refusal); reason != vector.word) {
         faults.push_back("the reason is " + spelled(reason));
     }
+    if (refusal.code == vector.code) {
+        for (const std::string& value : RefusalVectorVisitor::valuesLeftOutOf(refusal)) {
+            faults.push_back("no value is given for " + value);
+        }
+    }
     if (vector.detail.has_value()) {
         judgeDetail(refusal, *vector.detail, faults);
     }
@@ -95,6 +100,18 @@ std::optional<usize> RefusalVectorVisitor::reasonSlotOf(const AddonCodeRow& row)
         }
     }
     return std::nullopt;
+}
+
+std::vector<std::string> RefusalVectorVisitor::valuesLeftOutOf(const PackageRefusal& refusal) {
+    const std::span<const AddonValueRow> values = AddonCodeFlyweight::row(refusal.code).values();
+    std::vector<std::string> leftOut;
+    for (usize index = 0; index < values.size(); ++index) {
+        if (!values[index].mayBeAbsent &&
+            refusal.values.at(index).form == RefusalValueForm::Absent) {
+            leftOut.emplace_back(values[index].name);
+        }
+    }
+    return leftOut;
 }
 
 std::vector<std::string> RefusalVectorVisitor::memoryFaults(const AllocationAccount& account) {

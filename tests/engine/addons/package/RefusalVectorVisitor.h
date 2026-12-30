@@ -37,6 +37,7 @@ public:
     std::vector<std::string> visit(const RefusalVector& vector) const;
 
     static std::optional<usize> reasonSlotOf(const AddonCodeRow& row);
+    static std::vector<std::string> valuesLeftOutOf(const PackageRefusal& refusal);
     static std::vector<std::string> memoryFaults(const AllocationAccount& account);
 
 private:

@@ -207,8 +207,8 @@ TEST_CASE("an add-on id is refused for its length, then its alphabet, its first 
 
 TEST_CASE("the reserved add-on ids are refused and longer ids that hold them are not",
           "[addons][package]") {
-    constexpr std::array<std::string_view, 10> kExpected{
-        "game", "base", "self", "gdl", "n64", "dc", "addon", "assets", "local", "shared"};
+    constexpr std::array<std::string_view, 11> kExpected{
+        "game", "base", "self", "gdl", "n64", "dc", "addon", "assets", "local", "shared", "end"};
     CHECK(kReservedAddonIds == kExpected);
     for (const std::string_view reserved : kExpected) {
         CAPTURE(reserved);

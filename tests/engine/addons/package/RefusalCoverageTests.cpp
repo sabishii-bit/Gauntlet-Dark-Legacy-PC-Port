@@ -95,6 +95,49 @@ std::vector<NamedTest> namedTests() {
     };
 }
 
+std::vector<RefusalAnswer> waitingAnswers() {
+    using enum AddonCode;
+    return {
+        {CheckFailed, AddonWord::Store},
+        {DefinitionClash},
+        {PackageAdopted},
+        {PackageChanged},
+        {PackageCorrupt},
+        {PackageMissing},
+        {PackageNotLocal},
+        {PackageNotRegular},
+        {PackageUnreadable},
+        {StoreAmbiguousId},
+        {StoreBusy},
+        {StoreDamaged},
+        {StoreDone},
+        {StoreFull},
+        {StoreIncomplete},
+        {StoreIndexNotLocal},
+        {StoreIndexUnreadable},
+        {StoreLeftover},
+        {StoreLink},
+        {StoreLockMoved},
+        {StoreNameTaken},
+        {StoreNewer},
+        {StoreNoLock},
+        {StoreNoSpace},
+        {StoreNotAStore},
+        {StoreNowTrusted},
+        {StorePathTooLong},
+        {StorePublishDeferred},
+        {StoreRebuilt},
+        {StoreRepaired},
+        {StoreRootRefused},
+        {StoreSourceInside},
+        {StoreTargetExists},
+        {StoreTargetInside},
+        {StoreUnknownPackage},
+        {StoreUnpublishable},
+        {StoreUnwritable},
+    };
+}
+
 std::filesystem::path testFile(std::string_view name) {
     return std::filesystem::path(GDL_TEST_SOURCE_DIR) / name;
 }
@@ -120,20 +163,22 @@ Faults none() {
 }
 
 Faults faultsOf(const std::vector<AddonCode>& asked, std::vector<RefusalAnswer> ofVectors,
-                std::vector<RefusalAnswer> ofNamedTests) {
+                std::vector<RefusalAnswer> ofNamedTests, std::vector<RefusalAnswer> waiting = {}) {
     std::vector<AddonCodeRow> rows;
     rows.reserve(asked.size());
     for (const AddonCode code : asked) {
         rows.push_back(AddonCodeFlyweight::row(code));
     }
-    return RefusalCoverageVisitor(std::move(ofVectors), std::move(ofNamedTests)).visit(rows);
+    return RefusalCoverageVisitor(std::move(ofVectors), std::move(ofNamedTests), std::move(waiting))
+        .visit(rows);
 }
 
 } // namespace
 
-TEST_CASE("every code and every reason word has a vector or one named test, and never both",
+TEST_CASE("every code and every reason word has a vector or one named test, or it still waits",
           "[addons][package][corpus]") {
-    const RefusalCoverageVisitor coverage(answersOfTheCorpus(), answersBesideTheCorpus());
+    const RefusalCoverageVisitor coverage(answersOfTheCorpus(), answersBesideTheCorpus(),
+                                          waitingAnswers());
     CHECK(coverage.visit(AddonCodeFlyweight::rows()) == none());
 }
 
@@ -161,7 +206,7 @@ TEST_CASE("the corpus holds its number of vectors in each group, each under its 
                                                  {"identity", 5},
                                                  {"index", 11},
                                                  {"json", 27},
-                                                 {"manifest", 56},
+                                                 {"manifest", 57},
                                                  {"name", 17}});
     std::ranges::sort(names);
     CHECK(std::ranges::adjacent_find(names) == names.end());
@@ -188,6 +233,23 @@ TEST_CASE("a code with two kinds of answer or with two named tests is a fault",
           Faults{"pack.text mark has a vector and a named test"});
     CHECK(faultsOf({PackText}, {mark}, {cr, cr}) ==
           Faults{"pack.text cr has more than one named test"});
+}
+
+TEST_CASE("an answer waits until a vector or a named test reaches it, and only once",
+          "[addons][package][corpus]") {
+    using enum AddonCode;
+    const RefusalAnswer busy{.code = StoreBusy};
+    const RefusalAnswer store{.code = CheckFailed, .word = AddonWord::Store};
+    CHECK(faultsOf({StoreBusy}, {}, {}, {busy}) == none());
+    CHECK(faultsOf({StoreBusy}, {}, {}, {}) ==
+          Faults{"store.busy has no vector and no named test"});
+    CHECK(faultsOf({StoreBusy}, {busy}, {}, {busy}) ==
+          Faults{"store.busy is reached and still waits"});
+    CHECK(faultsOf({StoreBusy}, {}, {busy}, {busy}) ==
+          Faults{"store.busy is reached and still waits"});
+    CHECK(faultsOf({StoreBusy}, {}, {}, {busy, busy}) == Faults{"store.busy waits twice"});
+    CHECK(faultsOf({StoreBusy}, {}, {}, {busy, store}) ==
+          Faults{"check.failed store is asked by no row"});
 }
 
 TEST_CASE("an answer that no row asks for is a fault", "[addons][package][corpus]") {

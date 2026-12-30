@@ -6,11 +6,14 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/BuiltManifestFacade.h"
 #include "engine/addons/package/JsonShapeDecorator.h"
+#include "engine/addons/package/PackageKindCatalog.h"
 #include "engine/addons/package/PackageLimits.h"
 #include "engine/addons/package/PackageManifest.h"
 #include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/RefusalVectorVisitor.h"
 #include "engine/addons/package/SourcePartBuilder.h"
 #include "engine/addons/package/SpecimenCatalogFactory.h"
 #include "engine/addons/package/ToldRefusalAdapter.h"
@@ -25,6 +28,7 @@ namespace {
 
 using test::BuiltManifestFacade;
 using test::ManifestTables;
+using test::RefusalVectorVisitor;
 using test::SourceReading;
 using test::ToldRefusalAdapter;
 using Lines = std::vector<std::string>;
@@ -559,6 +563,52 @@ TEST_CASE("a setting's mistakes are told without those that only follow from the
     CHECK(toldOfSetting(choices(R"(["Few"])", "1")) == Lines{"manifest.name@58 'choices' 0",
                                                              "setting.choices@57 'crowd' count",
                                                              "json.type@75 'default' string"});
+}
+
+TEST_CASE("a mistake in an entry without a name is told without the name, where its code allows it",
+          "[addons][package]") {
+    const auto toldOfNameless = [](const std::string& text, const ManifestTables& tables = {}) {
+        Lines lines;
+        for (const PackageRefusal& refusal :
+             BuiltManifestFacade::readSource(text, tables).findings.refusals) {
+            CAPTURE(ToldRefusalAdapter::told(refusal));
+            CHECK(RefusalVectorVisitor::valuesLeftOutOf(refusal).empty());
+            if (refusal.code != AddonCode::ManifestMissingKey) {
+                PackageRefusal unplaced = refusal;
+                unplaced.place.reset();
+                lines.push_back(ToldRefusalAdapter::told(unplaced));
+            }
+        }
+        return lines;
+    };
+    const auto namelessPalette = [&](std::string_view entry) {
+        return toldOfNameless(walkWith({{kPaletteEntry, std::string(entry)}}));
+    };
+    const auto namelessSetting = [&](std::string_view setting) {
+        return toldOfNameless(walkWith({{kSetting, std::string(setting)}}));
+    };
+    CHECK(namelessPalette(R"({"kind":"enmy","ref":"base:enemies#GRU"})") ==
+          Lines{"palette.kind@-"});
+    CHECK(namelessPalette(R"({"kind":"object","ref":"n65:x#Y"})") ==
+          Lines{"palette.ref@- - 2", "palette.lender@- - missing"});
+    CHECK(namelessSetting(R"({"scope":"hall","type":"boolean","label":"L","default":true})") ==
+          Lines{"setting.field@- - 'scope'"});
+    CHECK(namelessSetting(
+              R"({"scope":"room","type":"integer","label":"L","min":5,"max":2,"default":2})") ==
+          Lines{"setting.bounds@- - order"});
+    CHECK(namelessSetting(
+              R"({"scope":"room","type":"choice","label":"L","choices":["a"],"default":"a"})") ==
+          Lines{"setting.choices@- - count"});
+    const PackageKindCatalog specimens = test::SpecimenCatalogFactory::catalog();
+    CHECK(toldOfNameless(
+              walkWith({{R"("expansions":["dc","n64"],)", ""},
+                        {kPaletteEntry, R"({"kind":"specimen-beast","ref":"n64:beasts#A"})"}}),
+              {.paletteKinds = specimens.paletteKinds()}) ==
+          Lines{"expansion.undeclared@- - 'n64'"});
+    std::string map = mapWith(R"("G2":"shared/b.json")");
+    map.replace(map.find(R"("name":"m",)"), 11, "");
+    CHECK(toldOfNameless(map, specimenTables()) ==
+          Lines{"kind.field@- 'specimen-map' - 'levels' level-key"});
 }
 
 TEST_CASE("the ninth setting of the room is told once, and refused settings count too",

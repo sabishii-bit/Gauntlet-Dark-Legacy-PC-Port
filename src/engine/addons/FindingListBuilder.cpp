@@ -20,18 +20,6 @@ bool isError(const Finding& finding) {
     return AddonCodeFlyweight::row(finding.code).severity == AddonCodeSeverity::Error;
 }
 
-std::optional<AddonWord> failureReasonOf(AddonCode code) {
-    switch (code) {
-    case AddonCode::FileUnreadable:
-    case AddonCode::FileChanged:
-    case AddonCode::PackOutput: return AddonWord::Io;
-    case AddonCode::IntakeMemory: return AddonWord::Memory;
-    case AddonCode::IntakeBounds: return AddonWord::Bounds;
-    case AddonCode::IntakeInternal: return AddonWord::Internal;
-    default: return std::nullopt;
-    }
-}
-
 } // namespace
 
 FindingListBuilder::FindingListBuilder(std::string judgedPath)
@@ -45,7 +33,7 @@ void FindingListBuilder::add(Finding finding) {
             m_firstError = finding.code;
         }
         if (!m_failureReason) {
-            m_failureReason = failureReasonOf(finding.code);
+            m_failureReason = AddonCodeFlyweight::row(finding.code).failureReason;
         }
     }
     if (m_listed.size() == PackageLimits::kMostFindings) {

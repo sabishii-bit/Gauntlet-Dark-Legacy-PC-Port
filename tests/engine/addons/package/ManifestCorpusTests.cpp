@@ -133,6 +133,7 @@ std::vector<RefusalVector> manifestVectors() {
         vectorOf("missing-uses", {kUses, ""}, ManifestMissingKey),
         vectorOf("format-mismatch", {R"("format":1)", R"("format":2)"}, ManifestFormat),
         vectorOf("id-reserved", {id, R"("game")"}, ManifestId, AddonWord::Reserved),
+        vectorOf("id-end", {id, R"("end")"}, ManifestId, AddonWord::Reserved),
         vectorOf("id-short", {id, R"("ab")"}, ManifestId, AddonWord::Length),
         vectorOf("id-digit-first", {id, R"("2nd-walk")"}, ManifestId, AddonWord::First),
         vectorOf("id-upper-case", {id, R"("Evening-Walk")"}, ManifestId, AddonWord::Alphabet),
@@ -526,7 +527,7 @@ TEST_CASE("each hostile head or plain field of a manifest is refused with its co
         return BuiltManifestFacade::refusalOf(bytes);
     });
     const std::vector<RefusalVector> vectors = manifestVectors();
-    CHECK(vectors.size() == 22);
+    CHECK(vectors.size() == 23);
     for (const RefusalVector& vector : vectors) {
         CAPTURE(vector.name);
         CHECK(visitor.visit(vector) == none());

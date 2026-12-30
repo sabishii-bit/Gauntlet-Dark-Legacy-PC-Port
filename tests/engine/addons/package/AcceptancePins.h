@@ -10,7 +10,7 @@ namespace gdl::test {
 struct AcceptancePins {
     static constexpr u32 kIntakeRevision = 1;
     static constexpr std::string_view kTablesDigest =
-        "790471378790c3ddb3ab82234e9148b7d246a7ac4e02b69d0043ac7c9d83cac0";
+        "774ac5cd39c9dcaea02e1f71e9e1b53e015fd7eca626c19409fea792567ddbc8";
     static constexpr std::array<std::array<u32, 8>, 4> kAcceptedMutants{{
         {184, 202, 158, 173, 186, 181, 182, 178},
         {174, 204, 158, 181, 188, 177, 180, 204},

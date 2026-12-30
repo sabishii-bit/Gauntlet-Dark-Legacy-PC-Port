@@ -25,8 +25,8 @@ std::optional<PartNameFault> firstPartNameFault(const CheckedBytesProxy& name);
 std::optional<PartNameFault> laterPartNameFault(const CheckedBytesProxy& name);
 std::optional<PartFolder> partFolder(const CheckedBytesProxy& name);
 
-inline constexpr std::array<std::string_view, 10> kReservedAddonIds{
-    "game", "base", "self", "gdl", "n64", "dc", "addon", "assets", "local", "shared"};
+inline constexpr std::array<std::string_view, 11> kReservedAddonIds{
+    "game", "base", "self", "gdl", "n64", "dc", "addon", "assets", "local", "shared", "end"};
 
 struct WrittenText {
     WrittenText(const CheckedBytesProxy& written, usize characterCount) noexcept;

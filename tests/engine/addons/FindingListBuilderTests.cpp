@@ -56,10 +56,27 @@ FindingListBuilder listOf(AddonCode code, usize count) {
 constexpr std::array kFailures{
     std::pair{AddonCode::FileUnreadable, AddonWord::Io},
     std::pair{AddonCode::FileChanged, AddonWord::Io},
+    std::pair{AddonCode::FileIdentity, AddonWord::Io},
     std::pair{AddonCode::PackOutput, AddonWord::Io},
     std::pair{AddonCode::IntakeMemory, AddonWord::Memory},
     std::pair{AddonCode::IntakeBounds, AddonWord::Bounds},
     std::pair{AddonCode::IntakeInternal, AddonWord::Internal},
+    std::pair{AddonCode::PackageNotLocal, AddonWord::Store},
+    std::pair{AddonCode::PackageUnreadable, AddonWord::Store},
+    std::pair{AddonCode::PackageChanged, AddonWord::Store},
+    std::pair{AddonCode::StoreBusy, AddonWord::Store},
+    std::pair{AddonCode::StoreUnwritable, AddonWord::Store},
+    std::pair{AddonCode::StoreNoSpace, AddonWord::Store},
+    std::pair{AddonCode::StoreNoLock, AddonWord::Store},
+    std::pair{AddonCode::StoreLockMoved, AddonWord::Store},
+    std::pair{AddonCode::StoreLink, AddonWord::Store},
+    std::pair{AddonCode::StoreNewer, AddonWord::Store},
+    std::pair{AddonCode::StoreIndexUnreadable, AddonWord::Store},
+    std::pair{AddonCode::StoreIndexNotLocal, AddonWord::Store},
+    std::pair{AddonCode::StoreDamaged, AddonWord::Store},
+    std::pair{AddonCode::StoreIncomplete, AddonWord::Store},
+    std::pair{AddonCode::StoreUnpublishable, AddonWord::Store},
+    std::pair{AddonCode::StorePathTooLong, AddonWord::Store},
 };
 
 std::optional<AddonWord> expectedReason(AddonCode code) {

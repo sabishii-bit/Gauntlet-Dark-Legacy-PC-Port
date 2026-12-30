@@ -1,6 +1,7 @@
 #include "engine/addons/AddonCodeFlyweight.h"
 
 #include <initializer_list>
+#include <optional>
 
 namespace gdl {
 
@@ -86,6 +87,7 @@ constexpr std::array kWords{
     AddonWordRow{AddonWord::Memory, "memory"},
     AddonWordRow{AddonWord::Internal, "internal"},
     AddonWordRow{AddonWord::Report, "report"},
+    AddonWordRow{AddonWord::Store, "store"},
 };
 
 constexpr std::array kStages{AddonWord::S0, AddonWord::S1, AddonWord::S2, AddonWord::S3,
@@ -124,8 +126,8 @@ constexpr std::array kDefinitionFieldReasons{AddonWord::UnknownKey,   AddonWord:
                                              AddonWord::YawRange};
 constexpr std::array kPackUnportableNameReasons{AddonWord::Device, AddonWord::Dot};
 constexpr std::array kPackTextReasons{AddonWord::Mark, AddonWord::Cr};
-constexpr std::array kCheckFailedReasons{AddonWord::Io, AddonWord::Memory, AddonWord::Bounds,
-                                         AddonWord::Internal, AddonWord::Report};
+constexpr std::array kCheckFailedReasons{AddonWord::Io,       AddonWord::Memory, AddonWord::Bounds,
+                                         AddonWord::Internal, AddonWord::Report, AddonWord::Store};
 
 consteval AddonValueRow text(std::string_view name) {
     return {.name = name, .type = AddonValueType::Text, .words = {}};
@@ -159,6 +161,11 @@ consteval AddonValueRow path() {
     return {.name = "path", .type = AddonValueType::Path, .words = {}};
 }
 
+consteval AddonValueRow optional(AddonValueRow value) {
+    value.mayBeAbsent = true;
+    return value;
+}
+
 consteval AddonCodeRow codeRow(AddonCode code, std::string_view spelling,
                                AddonCodeSeverity severity, AddonCodeClass codeClass,
                                std::initializer_list<AddonValueRow> values) {
@@ -169,6 +176,7 @@ consteval AddonCodeRow codeRow(AddonCode code, std::string_view spelling,
                      .name = spelling.substr(stop + 1),
                      .severity = severity,
                      .codeClass = codeClass,
+                     .failureReason = std::nullopt,
                      .valueSlots = {},
                      .valueCount = 0};
     for (const AddonValueRow& value : values) {
@@ -193,28 +201,51 @@ consteval AddonCodeRow verbNote(AddonCode code, std::string_view spelling,
     return codeRow(code, spelling, AddonCodeSeverity::Note, AddonCodeClass::Verb, values);
 }
 
+consteval AddonCodeRow storeError(AddonCode code, std::string_view spelling,
+                                  std::initializer_list<AddonValueRow> values = {}) {
+    return codeRow(code, spelling, AddonCodeSeverity::Error, AddonCodeClass::Store, values);
+}
+
+consteval AddonCodeRow storeNote(AddonCode code, std::string_view spelling,
+                                 std::initializer_list<AddonValueRow> values = {}) {
+    return codeRow(code, spelling, AddonCodeSeverity::Note, AddonCodeClass::Store, values);
+}
+
+consteval AddonCodeRow failing(AddonWord reason, AddonCodeRow error) {
+    error.failureReason = reason;
+    return error;
+}
+
+consteval AddonCodeRow storeFailure(AddonCode code, std::string_view spelling,
+                                    std::initializer_list<AddonValueRow> values = {}) {
+    return failing(AddonWord::Store, storeError(code, spelling, values));
+}
+
 constexpr std::array kCodes{
-    intakeError(FileUnreadable, "file.unreadable", {count("os")}),
-    intakeError(FileChanged, "file.changed", {bytes("expected"), bytes("found")}),
+    failing(AddonWord::Io, intakeError(FileUnreadable, "file.unreadable", {count("os")})),
+    failing(AddonWord::Io,
+            intakeError(FileChanged, "file.changed", {bytes("expected"), bytes("found")})),
     intakeError(FileTooLarge, "file.too-large", {bytes("size"), bytes("limit")}),
-    intakeError(FileIdentity, "file.identity", {id("expected"), id("found")}),
+    failing(AddonWord::Io,
+            intakeError(FileIdentity, "file.identity", {id("expected"), id("found")})),
     intakeError(ContainerTruncated, "container.truncated", {bytes("size"), bytes("needed")}),
     intakeError(ContainerMagic, "container.magic"),
     intakeError(ContainerFormat, "container.format", {count("found"), count("highest")}),
     intakeError(ContainerCount, "container.count", {count("found")}),
     intakeError(ContainerIndexSize, "container.index-size", {bytes("found")}),
     intakeError(ContainerTrailing, "container.trailing", {bytes("extra")}),
-    intakeError(IndexNameLength, "index.name-length", {count("record"), count("found")}),
+    intakeError(IndexNameLength, "index.name-length", {optional(count("record")), count("found")}),
     intakeError(IndexOverrun, "index.overrun", {count("record")}),
     intakeError(IndexSlack, "index.slack", {bytes("unused")}),
     intakeError(IndexFirst, "index.first"),
     intakeError(IndexOrder, "index.order", {count("record")}),
     intakeError(IndexDuplicate, "index.duplicate", {count("record"), text("name")}),
     intakeError(IndexEmptyPart, "index.empty-part", {count("record"), text("name")}),
-    intakeError(NameAlphabet, "name.alphabet", {count("record"), count("at"), count("byte")}),
-    intakeError(NameSegment, "name.segment", {count("record"), count("at")}),
-    intakeError(NameRoot, "name.root", {count("record")}),
-    intakeError(NameSuffix, "name.suffix", {count("record")}),
+    intakeError(NameAlphabet, "name.alphabet",
+                {optional(count("record")), count("at"), count("byte")}),
+    intakeError(NameSegment, "name.segment", {optional(count("record")), count("at")}),
+    intakeError(NameRoot, "name.root", {optional(count("record"))}),
+    intakeError(NameSuffix, "name.suffix", {optional(count("record"))}),
     intakeError(JsonByte, "json.byte", {count("byte")}),
     intakeError(JsonWhitespace, "json.whitespace"),
     intakeError(JsonEscape, "json.escape", {count("byte")}),
@@ -227,11 +258,11 @@ constexpr std::array kCodes{
     intakeError(JsonDuplicateKey, "json.duplicate-key", {text("key")}),
     intakeError(JsonKeyOrder, "json.key-order", {text("key")}),
     intakeError(JsonSetOrder, "json.set-order"),
-    intakeError(JsonType, "json.type", {text("key"), word("expected", kJsonTypes)}),
+    intakeError(JsonType, "json.type", {optional(text("key")), word("expected", kJsonTypes)}),
     intakeError(JsonEmptyOptional, "json.empty-optional", {text("key")}),
     intakeError(ManifestTooLarge, "manifest.too-large", {bytes("size")}),
     intakeError(ManifestUnknownKey, "manifest.unknown-key",
-                {text("key"), word("in", kManifestRecords), text("nearest")}),
+                {text("key"), word("in", kManifestRecords), optional(text("nearest"))}),
     intakeError(ManifestReservedKey, "manifest.reserved-key", {text("key")}),
     intakeError(ManifestMissingKey, "manifest.missing-key",
                 {text("key"), word("in", kManifestRecords)}),
@@ -245,7 +276,7 @@ constexpr std::array kCodes{
     intakeError(ManifestName, "manifest.name", {text("key"), count("entry")}),
     intakeError(ManifestDuplicateName, "manifest.duplicate-name", {text("key"), text("name")}),
     intakeError(ManifestExpansion, "manifest.expansion"),
-    intakeError(ManifestModule, "manifest.module", {text("module"), count("needs")}),
+    intakeError(ManifestModule, "manifest.module", {text("module"), optional(count("needs"))}),
     intakeError(ManifestPartMissing, "manifest.part-missing", {text("in"), text("name")}),
     intakeError(ManifestPartSuffix, "manifest.part-suffix",
                 {text("part"), word("role", kPartRoles)}),
@@ -257,35 +288,46 @@ constexpr std::array kCodes{
     intakeError(ManifestPartUnnamed, "manifest.part-unnamed", {text("part")}),
     intakeError(ApiUnknown, "api.unknown", {count("declared")}),
     intakeError(ApiNewer, "api.newer", {count("declared"), count("highest")}),
-    intakeError(ApiDraft, "api.draft", {count("declared"), count("found"), count("needs")}),
+    intakeError(ApiDraft, "api.draft",
+                {count("declared"), optional(count("found")), count("needs")}),
     intakeError(GameTooOld, "game.too-old", {version("needs"), version("have")}),
-    intakeError(KindUnknown, "kind.unknown", {text("kind"), text("nearest")}),
+    intakeError(KindUnknown, "kind.unknown", {text("kind"), optional(text("nearest"))}),
     intakeError(KindUnavailable, "kind.unavailable", {text("kind")}),
     intakeError(KindLevel, "kind.level", {text("kind"), count("needs"), count("declared")}),
-    intakeError(KindField, "kind.field",
-                {text("kind"), text("name"), text("key"), reason(kKindFieldReasons)}),
-    intakeError(PaletteKind, "palette.kind", {text("name")}),
-    intakeError(PaletteRef, "palette.ref", {text("name"), count("at")}),
-    intakeError(PaletteLender, "palette.lender", {text("name"), reason(kPaletteLenderReasons)}),
-    intakeError(ExpansionUndeclared, "expansion.undeclared", {text("name"), text("source")}),
+    intakeError(
+        KindField, "kind.field",
+        {text("kind"), optional(text("name")), optional(text("key")), reason(kKindFieldReasons)}),
+    intakeError(PaletteKind, "palette.kind", {optional(text("name"))}),
+    intakeError(PaletteRef, "palette.ref", {optional(text("name")), count("at")}),
+    intakeError(PaletteLender, "palette.lender",
+                {optional(text("name")), reason(kPaletteLenderReasons)}),
+    intakeError(ExpansionUndeclared, "expansion.undeclared",
+                {optional(text("name")), text("source")}),
     intakeError(ExpansionShared, "expansion.shared",
                 {text("name"), text("source"), count("declared")}),
-    intakeError(SettingField, "setting.field", {text("name"), text("key")}),
-    intakeError(SettingBounds, "setting.bounds", {text("name"), reason(kSettingBoundsReasons)}),
-    intakeError(SettingChoices, "setting.choices", {text("name"), reason(kSettingChoicesReasons)}),
+    intakeError(SettingField, "setting.field", {optional(text("name")), text("key")}),
+    intakeError(SettingBounds, "setting.bounds",
+                {optional(text("name")), reason(kSettingBoundsReasons)}),
+    intakeError(SettingChoices, "setting.choices",
+                {optional(text("name")), reason(kSettingChoicesReasons)}),
     intakeError(SettingRoomCount, "setting.room-count", {count("found")}),
     verbError(SettingUndeclared, "setting.undeclared", {text("name")}),
     verbError(SettingValue, "setting.value", {text("name"), reason(kSettingValueReasons)}),
     intakeError(ClassSharedPart, "class.shared-part", {text("part")}),
     intakeError(ClassSharedEntry, "class.shared-entry", {text("key"), text("name")}),
-    intakeError(DefinitionFormat, "definition.format", {count("found"), count("needs")}),
+    intakeError(DefinitionFormat, "definition.format", {optional(count("found")), count("needs")}),
     intakeError(DefinitionField, "definition.field",
                 {count("offset"), text("key"), reason(kDefinitionFieldReasons)}),
     intakeError(DefinitionCount, "definition.count", {count("found"), count("limit")}),
     intakeError(DefinitionPalette, "definition.palette", {text("name")}),
-    intakeError(IntakeBounds, "intake.bounds", {word("stage", kStages)}),
-    intakeError(IntakeMemory, "intake.memory", {word("stage", kStages), bytes("bytes")}),
-    intakeError(IntakeInternal, "intake.internal", {word("stage", kStages)}),
+    storeError(DefinitionClash, "definition.clash",
+               {text("kind"), text("thing"), id("first"), id("second")}),
+    failing(AddonWord::Bounds,
+            intakeError(IntakeBounds, "intake.bounds", {word("stage", kStages)})),
+    failing(AddonWord::Memory, intakeError(IntakeMemory, "intake.memory",
+                                           {word("stage", kStages), optional(bytes("bytes"))})),
+    failing(AddonWord::Internal,
+            intakeError(IntakeInternal, "intake.internal", {word("stage", kStages)})),
     verbError(PackNoManifest, "pack.no-manifest"),
     verbError(PackLink, "pack.link", {path()}),
     verbError(PackNameCase, "pack.name-case", {path()}),
@@ -296,14 +338,51 @@ constexpr std::array kCodes{
     verbError(PackSourceSize, "pack.source-size", {path(), bytes("size"), bytes("limit")}),
     verbError(PackText, "pack.text", {path(), count("offset"), reason(kPackTextReasons)}),
     verbError(PackTooManyFiles, "pack.too-many-files", {count("found")}),
-    verbError(PackOutput, "pack.output", {count("os")}),
+    failing(AddonWord::Io, verbError(PackOutput, "pack.output", {count("os")})),
+    storeError(PackageMissing, "package.missing"),
+    storeError(PackageCorrupt, "package.corrupt"),
+    storeError(PackageNotRegular, "package.not-regular"),
+    storeFailure(PackageNotLocal, "package.not-local"),
+    storeFailure(PackageUnreadable, "package.unreadable", {optional(count("os"))}),
+    storeFailure(PackageChanged, "package.changed"),
+    storeNote(PackageAdopted, "package.adopted"),
+    storeError(StoreRootRefused, "store.root-refused"),
+    storeError(StoreNotAStore, "store.not-a-store"),
+    storeFailure(StoreBusy, "store.busy"),
+    storeFailure(StoreUnwritable, "store.unwritable", {optional(count("os"))}),
+    storeFailure(StoreNoSpace, "store.no-space", {bytes("needed"), bytes("free")}),
+    storeError(StoreFull, "store.full", {count("found"), count("limit"), count("removing")}),
+    storeError(StoreNameTaken, "store.name-taken"),
+    storeError(StoreSourceInside, "store.source-inside"),
+    storeFailure(StoreNoLock, "store.no-lock", {optional(count("os"))}),
+    storeFailure(StoreLockMoved, "store.lock-moved"),
+    storeFailure(StoreLink, "store.link"),
+    storeFailure(StoreNewer, "store.newer",
+                 {optional(version("needs")), optional(version("have"))}),
+    storeFailure(StoreIndexUnreadable, "store.index-unreadable", {optional(count("os"))}),
+    storeFailure(StoreIndexNotLocal, "store.index-not-local"),
+    storeFailure(StoreDamaged, "store.damaged"),
+    storeFailure(StoreIncomplete, "store.incomplete"),
+    storeFailure(StoreUnpublishable, "store.unpublishable"),
+    storeFailure(StorePathTooLong, "store.path-too-long"),
+    storeError(StoreTargetInside, "store.target-inside"),
+    storeError(StoreTargetExists, "store.target-exists"),
+    storeError(StoreUnknownPackage, "store.unknown-package", {text("id")}),
+    storeError(StoreAmbiguousId, "store.ambiguous-id", {text("id"), count("found")}),
+    storeNote(StoreRepaired, "store.repaired", {count("dropped")}),
+    storeNote(StoreRebuilt, "store.rebuilt",
+              {count("restored"), count("adopted"), count("refused")}),
+    storeNote(StoreLeftover, "store.leftover"),
+    storeNote(StoreNowTrusted, "store.now-trusted"),
+    storeNote(StorePublishDeferred, "store.publish-deferred"),
+    storeNote(StoreDone, "store.done", {optional(id("package"))}),
     verbNote(CheckAccepted, "check.accepted",
              {id("id"), word("class", kPackageClasses), text("kinds"), word("save", kSaveEffects),
               count("api"), count("draft"), count("parts"), bytes("size"), count("intake"),
-              count("pack")}),
+              optional(count("pack"))}),
     verbNote(CheckRefused, "check.refused", {count("errors")}),
     verbNote(CheckFailed, "check.failed", {reason(kCheckFailedReasons)}),
-    verbNote(CheckUsage, "check.usage", {text("argument")}),
+    verbNote(CheckUsage, "check.usage", {optional(text("argument"))}),
     verbNote(CheckTruncated, "check.truncated"),
 };
 

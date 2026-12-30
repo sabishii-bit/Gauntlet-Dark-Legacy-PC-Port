@@ -104,9 +104,23 @@ TEST_CASE("another place or another value is a fault of a vector that names them
           Faults{"the place is none"});
 }
 
+TEST_CASE("a value may be absent only where the row of its code says so",
+          "[addons][package][corpus]") {
+    const RefusalValue text = RefusalValue::ofText("walk");
+    CHECK(faultsWith(PackageRefusal{.code = AddonCode::KindUnknown, .values = {text}},
+                     vectorOf(AddonCode::KindUnknown)) == none());
+    CHECK(
+        faultsWith(PackageRefusal{.code = AddonCode::KindUnknown, .values = {RefusalValue{}, text}},
+                   vectorOf(AddonCode::KindUnknown)) == Faults{"no value is given for kind"});
+    CHECK(RefusalVectorVisitor::valuesLeftOutOf({.code = AddonCode::KindLevel}) ==
+          Faults{"kind", "needs", "declared"});
+    CHECK(RefusalVectorVisitor::valuesLeftOutOf({.code = AddonCode::ContainerMagic}) == none());
+}
+
 TEST_CASE("a failure of the reader is a fault even when the vector names its code",
           "[addons][package][corpus]") {
-    CHECK(faultsWith(PackageRefusal{.code = AddonCode::IntakeBounds},
+    CHECK(faultsWith(PackageRefusal{.code = AddonCode::IntakeBounds,
+                                    .values = {RefusalValue::ofWord(AddonWord::S1)}},
                      vectorOf(AddonCode::IntakeBounds)) ==
           Faults{"the reader failed instead of refusing"});
 

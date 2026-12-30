@@ -27,27 +27,27 @@ struct ExpectedWord {
 std::vector<ExpectedCode> expectedCodes() {
     using enum AddonCode;
     return {
-        {FileUnreadable, "file.unreadable error intake os:count"},
-        {FileChanged, "file.changed error intake expected:bytes found:bytes"},
+        {FileUnreadable, "file.unreadable error:io intake os:count"},
+        {FileChanged, "file.changed error:io intake expected:bytes found:bytes"},
         {FileTooLarge, "file.too-large error intake size:bytes limit:bytes"},
-        {FileIdentity, "file.identity error intake expected:id found:id"},
+        {FileIdentity, "file.identity error:io intake expected:id found:id"},
         {ContainerTruncated, "container.truncated error intake size:bytes needed:bytes"},
         {ContainerMagic, "container.magic error intake"},
         {ContainerFormat, "container.format error intake found:count highest:count"},
         {ContainerCount, "container.count error intake found:count"},
         {ContainerIndexSize, "container.index-size error intake found:bytes"},
         {ContainerTrailing, "container.trailing error intake extra:bytes"},
-        {IndexNameLength, "index.name-length error intake record:count found:count"},
+        {IndexNameLength, "index.name-length error intake record:count? found:count"},
         {IndexOverrun, "index.overrun error intake record:count"},
         {IndexSlack, "index.slack error intake unused:bytes"},
         {IndexFirst, "index.first error intake"},
         {IndexOrder, "index.order error intake record:count"},
         {IndexDuplicate, "index.duplicate error intake record:count name:text"},
         {IndexEmptyPart, "index.empty-part error intake record:count name:text"},
-        {NameAlphabet, "name.alphabet error intake record:count at:count byte:count"},
-        {NameSegment, "name.segment error intake record:count at:count"},
-        {NameRoot, "name.root error intake record:count"},
-        {NameSuffix, "name.suffix error intake record:count"},
+        {NameAlphabet, "name.alphabet error intake record:count? at:count byte:count"},
+        {NameSegment, "name.segment error intake record:count? at:count"},
+        {NameRoot, "name.root error intake record:count?"},
+        {NameSuffix, "name.suffix error intake record:count?"},
         {JsonByte, "json.byte error intake byte:count"},
         {JsonWhitespace, "json.whitespace error intake"},
         {JsonEscape, "json.escape error intake byte:count"},
@@ -61,12 +61,12 @@ std::vector<ExpectedCode> expectedCodes() {
         {JsonDuplicateKey, "json.duplicate-key error intake key:text"},
         {JsonKeyOrder, "json.key-order error intake key:text"},
         {JsonSetOrder, "json.set-order error intake"},
-        {JsonType, "json.type error intake key:text "
+        {JsonType, "json.type error intake key:text? "
                    "expected:text=object|array|string|integer|decimal|boolean"},
         {JsonEmptyOptional, "json.empty-optional error intake key:text"},
         {ManifestTooLarge, "manifest.too-large error intake size:bytes"},
         {ManifestUnknownKey, "manifest.unknown-key error intake key:text "
-                             "in:text=manifest|game|provides|palette|settings nearest:text"},
+                             "in:text=manifest|game|provides|palette|settings nearest:text?"},
         {ManifestReservedKey, "manifest.reserved-key error intake key:text"},
         {ManifestMissingKey, "manifest.missing-key error intake key:text "
                              "in:text=manifest|game|provides|palette|settings"},
@@ -79,7 +79,7 @@ std::vector<ExpectedCode> expectedCodes() {
         {ManifestName, "manifest.name error intake key:text entry:count"},
         {ManifestDuplicateName, "manifest.duplicate-name error intake key:text name:text"},
         {ManifestExpansion, "manifest.expansion error intake"},
-        {ManifestModule, "manifest.module error intake module:text needs:count"},
+        {ManifestModule, "manifest.module error intake module:text needs:count?"},
         {ManifestPartMissing, "manifest.part-missing error intake in:text name:text"},
         {ManifestPartSuffix, "manifest.part-suffix error intake part:text role:text=definition"},
         {ManifestPartFolder, "manifest.part-folder error intake part:text needs:text=local|shared"},
@@ -88,36 +88,40 @@ std::vector<ExpectedCode> expectedCodes() {
         {ManifestPartUnnamed, "manifest.part-unnamed error intake part:text"},
         {ApiUnknown, "api.unknown error intake declared:count"},
         {ApiNewer, "api.newer error intake declared:count highest:count"},
-        {ApiDraft, "api.draft error intake declared:count found:count needs:count"},
+        {ApiDraft, "api.draft error intake declared:count found:count? needs:count"},
         {GameTooOld, "game.too-old error intake needs:version have:version"},
-        {KindUnknown, "kind.unknown error intake kind:text nearest:text"},
+        {KindUnknown, "kind.unknown error intake kind:text nearest:text?"},
         {KindUnavailable, "kind.unavailable error intake kind:text"},
         {KindLevel, "kind.level error intake kind:text needs:count declared:count"},
-        {KindField, "kind.field error intake kind:text name:text key:text "
+        {KindField, "kind.field error intake kind:text name:text? key:text? "
                     "reason:text=none-present|word|level-key|source"},
-        {PaletteKind, "palette.kind error intake name:text"},
-        {PaletteRef, "palette.ref error intake name:text at:count"},
-        {PaletteLender, "palette.lender error intake name:text reason:text=refused|missing"},
-        {ExpansionUndeclared, "expansion.undeclared error intake name:text source:text"},
+        {PaletteKind, "palette.kind error intake name:text?"},
+        {PaletteRef, "palette.ref error intake name:text? at:count"},
+        {PaletteLender, "palette.lender error intake name:text? reason:text=refused|missing"},
+        {ExpansionUndeclared, "expansion.undeclared error intake name:text? source:text"},
         {ExpansionShared, "expansion.shared error intake name:text source:text declared:count"},
-        {SettingField, "setting.field error intake name:text key:text"},
-        {SettingBounds, "setting.bounds error intake name:text reason:text=range|order|default"},
-        {SettingChoices, "setting.choices error intake name:text reason:text=count|repeat|default"},
+        {SettingField, "setting.field error intake name:text? key:text"},
+        {SettingBounds, "setting.bounds error intake name:text? reason:text=range|order|default"},
+        {SettingChoices,
+         "setting.choices error intake name:text? reason:text=count|repeat|default"},
         {SettingRoomCount, "setting.room-count error intake found:count"},
         {SettingUndeclared, "setting.undeclared error verb name:text"},
         {SettingValue, "setting.value error verb name:text reason:text=type|bounds|choice"},
         {ClassSharedPart, "class.shared-part error intake part:text"},
         {ClassSharedEntry, "class.shared-entry error intake key:text name:text"},
-        {DefinitionFormat, "definition.format error intake found:count needs:count"},
+        {DefinitionFormat, "definition.format error intake found:count? needs:count"},
         {DefinitionField,
          "definition.field error intake offset:count key:text reason:text=unknown-key|missing-key"
          "|level-key|source|empty|word|name|duplicate-id|time-range|every-without-limit|range"
          "|players-range|tier-for-kind|death-tier|count-for-kind|point-range|yaw-range"},
         {DefinitionCount, "definition.count error intake found:count limit:count"},
         {DefinitionPalette, "definition.palette error intake name:text"},
-        {IntakeBounds, "intake.bounds error intake stage:text=S0|S1|S2|S3|S4|S5|S6|S7"},
-        {IntakeMemory, "intake.memory error intake stage:text=S0|S1|S2|S3|S4|S5|S6|S7 bytes:bytes"},
-        {IntakeInternal, "intake.internal error intake stage:text=S0|S1|S2|S3|S4|S5|S6|S7"},
+        {DefinitionClash, "definition.clash error store kind:text thing:text first:id second:id"},
+        {IntakeBounds, "intake.bounds error:bounds intake stage:text=S0|S1|S2|S3|S4|S5|S6|S7"},
+        {IntakeMemory,
+         "intake.memory error:memory intake stage:text=S0|S1|S2|S3|S4|S5|S6|S7 bytes:bytes?"},
+        {IntakeInternal,
+         "intake.internal error:internal intake stage:text=S0|S1|S2|S3|S4|S5|S6|S7"},
         {PackNoManifest, "pack.no-manifest error verb"},
         {PackLink, "pack.link error verb path:path"},
         {PackNameCase, "pack.name-case error verb path:path"},
@@ -127,13 +131,48 @@ std::vector<ExpectedCode> expectedCodes() {
         {PackSourceSize, "pack.source-size error verb path:path size:bytes limit:bytes"},
         {PackText, "pack.text error verb path:path offset:count reason:text=mark|cr"},
         {PackTooManyFiles, "pack.too-many-files error verb found:count"},
-        {PackOutput, "pack.output error verb os:count"},
+        {PackOutput, "pack.output error:io verb os:count"},
+        {PackageMissing, "package.missing error store"},
+        {PackageCorrupt, "package.corrupt error store"},
+        {PackageNotRegular, "package.not-regular error store"},
+        {PackageNotLocal, "package.not-local error:store store"},
+        {PackageUnreadable, "package.unreadable error:store store os:count?"},
+        {PackageChanged, "package.changed error:store store"},
+        {PackageAdopted, "package.adopted note store"},
+        {StoreRootRefused, "store.root-refused error store"},
+        {StoreNotAStore, "store.not-a-store error store"},
+        {StoreBusy, "store.busy error:store store"},
+        {StoreUnwritable, "store.unwritable error:store store os:count?"},
+        {StoreNoSpace, "store.no-space error:store store needed:bytes free:bytes"},
+        {StoreFull, "store.full error store found:count limit:count removing:count"},
+        {StoreNameTaken, "store.name-taken error store"},
+        {StoreSourceInside, "store.source-inside error store"},
+        {StoreNoLock, "store.no-lock error:store store os:count?"},
+        {StoreLockMoved, "store.lock-moved error:store store"},
+        {StoreLink, "store.link error:store store"},
+        {StoreNewer, "store.newer error:store store needs:version? have:version?"},
+        {StoreIndexUnreadable, "store.index-unreadable error:store store os:count?"},
+        {StoreIndexNotLocal, "store.index-not-local error:store store"},
+        {StoreDamaged, "store.damaged error:store store"},
+        {StoreIncomplete, "store.incomplete error:store store"},
+        {StoreUnpublishable, "store.unpublishable error:store store"},
+        {StorePathTooLong, "store.path-too-long error:store store"},
+        {StoreTargetInside, "store.target-inside error store"},
+        {StoreTargetExists, "store.target-exists error store"},
+        {StoreUnknownPackage, "store.unknown-package error store id:text"},
+        {StoreAmbiguousId, "store.ambiguous-id error store id:text found:count"},
+        {StoreRepaired, "store.repaired note store dropped:count"},
+        {StoreRebuilt, "store.rebuilt note store restored:count adopted:count refused:count"},
+        {StoreLeftover, "store.leftover note store"},
+        {StoreNowTrusted, "store.now-trusted note store"},
+        {StorePublishDeferred, "store.publish-deferred note store"},
+        {StoreDone, "store.done note store package:id?"},
         {CheckAccepted, "check.accepted note verb id:id class:text=local|shared kinds:text "
                         "save:text=none|play api:count draft:count parts:count size:bytes "
-                        "intake:count pack:count"},
+                        "intake:count pack:count?"},
         {CheckRefused, "check.refused note verb errors:count"},
-        {CheckFailed, "check.failed note verb reason:text=io|memory|bounds|internal|report"},
-        {CheckUsage, "check.usage note verb argument:text"},
+        {CheckFailed, "check.failed note verb reason:text=io|memory|bounds|internal|report|store"},
+        {CheckUsage, "check.usage note verb argument:text?"},
         {CheckTruncated, "check.truncated note verb"},
     };
 }
@@ -213,6 +252,7 @@ std::vector<ExpectedWord> expectedWords() {
         {Memory, "memory"},
         {Internal, "internal"},
         {Report, "report"},
+        {Store, "store"},
     };
 }
 
@@ -226,7 +266,12 @@ std::string_view severityText(AddonCodeSeverity severity) {
 }
 
 std::string_view classText(AddonCodeClass codeClass) {
-    return codeClass == AddonCodeClass::Intake ? "intake" : "verb";
+    switch (codeClass) {
+    case AddonCodeClass::Intake: return "intake";
+    case AddonCodeClass::Verb: return "verb";
+    case AddonCodeClass::Store: return "store";
+    }
+    return "";
 }
 
 std::string_view typeText(AddonValueType type) {
@@ -245,9 +290,13 @@ std::string_view typeText(AddonValueType type) {
 std::string rowText(const AddonCodeRow& row) {
     std::string text(row.spelling);
     text.append(" ").append(severityText(row.severity));
+    if (row.failureReason) {
+        text.append(":").append(AddonCodeFlyweight::spelling(*row.failureReason));
+    }
     text.append(" ").append(classText(row.codeClass));
     for (const AddonValueRow& value : row.values()) {
         text.append(" ").append(value.name).append(":").append(typeText(value.type));
+        text.append(value.mayBeAbsent ? "?" : "");
         std::string_view mark = "=";
         for (const AddonWord word : value.words) {
             text.append(mark).append(AddonCodeFlyweight::spelling(word));
@@ -266,11 +315,12 @@ bool isHyphenated(std::string_view text) {
 
 } // namespace
 
-TEST_CASE("the table holds each add-on code in its place with its severity, class and values",
-          "[addons][codes]") {
+TEST_CASE(
+    "the table holds each add-on code in its place with its severity, reason, class and values",
+    "[addons][codes]") {
     const auto expected = expectedCodes();
     const auto rows = AddonCodeFlyweight::rows();
-    CHECK(expected.size() == 98);
+    CHECK(expected.size() == 134);
     REQUIRE(rows.size() == expected.size());
     for (usize place = 0; place < rows.size(); ++place) {
         CAPTURE(place);

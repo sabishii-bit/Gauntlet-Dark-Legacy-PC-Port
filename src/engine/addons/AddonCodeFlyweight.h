@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -11,7 +12,7 @@ namespace gdl {
 
 enum class AddonCodeSeverity : u8 { Error, Warning, Note };
 
-enum class AddonCodeClass : u8 { Intake, Verb };
+enum class AddonCodeClass : u8 { Intake, Verb, Store };
 
 enum class AddonValueType : u8 { Text, Count, Bytes, Id, Version, Path, Time };
 
@@ -19,6 +20,7 @@ struct AddonValueRow {
     std::string_view name;
     AddonValueType type = AddonValueType::Text;
     std::span<const AddonWord> words;
+    bool mayBeAbsent = false;
 };
 
 inline constexpr usize kMostAddonCodeValues = 10;
@@ -30,6 +32,7 @@ struct AddonCodeRow {
     std::string_view name;
     AddonCodeSeverity severity;
     AddonCodeClass codeClass;
+    std::optional<AddonWord> failureReason;
     std::array<AddonValueRow, kMostAddonCodeValues> valueSlots;
     usize valueCount;
 
