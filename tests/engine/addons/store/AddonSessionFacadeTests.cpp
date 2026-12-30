@@ -1,15 +1,10 @@
 #include <algorithm>
 #include <chrono>
-#include <condition_variable>
 #include <filesystem>
 #include <functional>
-#include <iterator>
 #include <memory>
-#include <mutex>
 #include <new>
 #include <optional>
-#include <semaphore>
-#include <stop_token>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -21,145 +16,31 @@
 #include "engine/addons/store/AddonSessionFacade.h"
 #include "engine/addons/store/FolderSnapshotBuilder.h"
 #include "engine/addons/store/MountedAddonList.h"
-#include "engine/addons/store/OpenedStoreFixture.h"
 #include "engine/addons/store/RecordingFileSystemProxy.h"
 #include "engine/addons/store/RecoveredStoreFixture.h"
-#include "engine/addons/store/StoreClock.h"
+#include "engine/addons/store/SessionStoreFixture.h"
 #include "engine/addons/store/StoreFolderBuilder.h"
 #include "engine/addons/store/StoreMode.h"
 #include "engine/core/Types.h"
 #include "engine/platform/FileLockAdapter.h"
-#include "engine/platform/Paths.h"
 #include "engine/platform/StoreProbeFacade.h"
-
-#include "LogCapture.h"
 
 using namespace gdl;
 using namespace gdl::test::recovered;
+using namespace gdl::test::session;
 using namespace std::chrono_literals;
 using test::FolderSnapshot;
 using test::FolderSnapshotBuilder;
 using test::SamplePackage;
 using test::StoreCall;
 using test::StoreCallKind;
-using test::opened::installationBeside;
-using test::opened::OpenedStoreFixture;
 
 namespace {
 
 using Pauses = std::vector<std::chrono::milliseconds>;
 
-constexpr std::chrono::seconds kLongestTestWait{60};
 constexpr usize kReadAtOnce = 65'536;
 constexpr usize kPausesOfAGame = 94;
-
-class MeetingPoint {
-public:
-    void arrive() { m_arrived.release(); }
-    bool isReached() { return m_arrived.try_acquire_for(kLongestTestWait); }
-
-private:
-    std::binary_semaphore m_arrived{0};
-};
-
-void waitForTheStop(const std::stop_token& stop) {
-    std::mutex guard;
-    std::condition_variable_any wakesAtAStop;
-    std::unique_lock held(guard);
-    wakesAtAStop.wait_for(held, stop, kLongestTestWait, [] { return false; });
-}
-
-class HeldClockProxy final : public StoreClock {
-public:
-    explicit HeldClockProxy(StoreClock& subject) : m_subject(subject) {}
-
-    void holdTheWait(usize number) { m_held = number; }
-    bool isHolding() { return m_holding.isReached(); }
-    usize waits() const { return m_waits; }
-    const std::stop_token& stop() const { return m_stop; }
-
-    u32 today() const override { return m_subject.today(); }
-    std::chrono::milliseconds now() const override { return m_subject.now(); }
-    StoreWait wait(std::chrono::milliseconds pause) override { return m_subject.wait(pause); }
-    StoreWait waitUnlessStopped(std::chrono::milliseconds pause,
-                                const std::stop_token& stop) override {
-        m_stop = stop;
-        ++m_waits;
-        if (m_waits != m_held) {
-            return m_subject.waitUnlessStopped(pause, stop);
-        }
-        m_holding.arrive();
-        waitForTheStop(stop);
-        return stop.stop_requested() ? StoreWait::Stopped : StoreWait::Passed;
-    }
-
-private:
-    StoreClock& m_subject;
-    MeetingPoint m_holding;
-    std::stop_token m_stop;
-    usize m_held = 0;
-    usize m_waits = 0;
-};
-
-class SessionStoreFixture : public OpenedStoreFixture {
-public:
-    SessionStoreFixture() : OpenedStoreFixture("store-session"), m_heldClock(clock()) {}
-
-    HeldClockProxy& heldClock() { return m_heldClock; }
-
-    AddonSessionRequest request() {
-        return {.means = means(), .installation = installationBeside(root()), .named = root()};
-    }
-
-    AddonSessionRequest requestWithTheHeldClock() {
-        return {.means = {.fileSystem = disk(),
-                          .clock = m_heldClock,
-                          .game = kGame,
-                          .judge = judge().judge,
-                          .patience = RefusalPatience::TriesAgain},
-                .installation = installationBeside(root()),
-                .named = root()};
-    }
-
-    void leaveAnEntryToFinish() { builder().switchedOn(walk()).tombstone(maze()).build(); }
-
-    void refuseTheListWhile(std::function<bool()> lasts) {
-        disk().refuseWhile({.kind = StoreCallKind::Create, .name = "index.json.new"}, kDenied,
-                           std::move(lasts));
-    }
-
-    void refuseTheListOnce() {
-        disk().refuse({.kind = StoreCallKind::Create, .name = "index.json.new"}, kFull);
-    }
-
-    std::string warning(std::string_view text) const {
-        return "add-ons: " + place() + std::string(text);
-    }
-    std::string place() const { return "the store at " + paths::utf8(root()) + " "; }
-
-private:
-    HeldClockProxy m_heldClock;
-};
-
-std::shared_ptr<const MountedAddonList> listInMode(const AddonSessionFacade& session,
-                                                   StoreMode mode) {
-    const auto deadline = std::chrono::steady_clock::now() + kLongestTestWait;
-    std::shared_ptr<const MountedAddonList> list = session.mounted();
-    while (list->mode != mode && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::yield();
-        list = session.mounted();
-    }
-    REQUIRE(list->mode == mode);
-    return list;
-}
-
-Names warningsOfTheSession(const std::function<void()>& run) {
-    Names told;
-    std::ranges::copy_if(
-        test::warningsWhile(run), std::back_inserter(told),
-        [](const std::string& warning) { return warning.starts_with("add-ons: "); });
-    return told;
-}
 
 void checkGivenUpWithoutACode(const AddonSessionFacade& session) {
     CHECK(*session.mounted() ==

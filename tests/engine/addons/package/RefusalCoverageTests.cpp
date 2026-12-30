@@ -150,6 +150,9 @@ std::vector<NamedTest> namedTests() {
         {{StoreNotAStore},
          kStoreRootTests,
          "a named folder with content and without the lock file is somebody else's"},
+        {{StorePublishDeferred},
+         "engine/addons/store/AddonSessionMountTests.cpp",
+         "what kept an add-on out waits when it cannot be saved, and goes out at the close"},
         {{StoreRebuilt},
          kRecoveryTests,
          "a lost or damaged list is built anew from the earlier list and from the files"},
@@ -210,7 +213,6 @@ std::vector<RefusalAnswer> waitingAnswers() {
     // clang-format off
     return {
         {StoreNowTrusted},
-        {StorePublishDeferred},
     };
     // clang-format on
 }

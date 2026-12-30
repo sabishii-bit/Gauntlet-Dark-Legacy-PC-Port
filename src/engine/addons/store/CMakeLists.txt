@@ -92,7 +92,9 @@ add_library(engine_addon_store STATIC
     StoredPackageSourceAdapter.h
     StoredPackageSourceAdapter.cpp
     StoredSettingsBuilder.h
-    StoredSettingsBuilder.cpp)
+    StoredSettingsBuilder.cpp
+    UseDayObserver.h
+    UseDayObserver.cpp)
 add_library(gdl::engine_addon_store ALIAS engine_addon_store)
 target_link_libraries(engine_addon_store
     PUBLIC gdl::engine_addons gdl::engine_base Threads::Threads

@@ -30,6 +30,7 @@ set(GDL_ADDON_STORE_FIXTURES
     engine/addons/store/PlannedCallsBuilder.cpp
     engine/addons/store/RecordingFileSystemProxy.cpp
     engine/addons/store/RecoveredStoreFixture.cpp
+    engine/addons/store/SessionStoreFixture.cpp
     engine/addons/store/StoreClockProxy.cpp
     engine/addons/store/StoreFolderBuilder.cpp
     engine/addons/store/StoreSoundnessRuleChain.cpp
@@ -41,6 +42,7 @@ set(GDL_ADDON_STORE_FIXTURES
     game/addons/StoreRecipeFactory.cpp)
 set(GDL_ADDON_STORE_TESTS
     engine/addons/store/AddonSessionFacadeTests.cpp
+    engine/addons/store/AddonSessionMountTests.cpp
     engine/addons/store/ArrivalCapacityRuleChainTests.cpp
     engine/addons/store/DurablePublishCommandTests.cpp
     engine/addons/store/EarlierGenerationProxyTests.cpp
@@ -73,6 +75,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/RefusalRetryStrategyTests.cpp
     engine/addons/store/RemovedFileCommandTests.cpp
     engine/addons/store/RunOutcomeBuilderTests.cpp
+    engine/addons/store/SessionStoreFixtureTests.cpp
     engine/addons/store/SettingInheritanceBuilderTests.cpp
     engine/addons/store/StagedArrivalAdapterTests.cpp
     engine/addons/store/StoreClockProxyTests.cpp
@@ -100,6 +103,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/StoredPackageRuleChainTests.cpp
     engine/addons/store/StoredPackageSourceAdapterTests.cpp
     engine/addons/store/StoredSettingsBuilderTests.cpp
+    engine/addons/store/UseDayObserverTests.cpp
     engine/platform/DurableFileAdapterTests.cpp
     engine/platform/FileLockAdapterTests.cpp
     engine/platform/FileMoveAdapterTests.cpp
