@@ -25,6 +25,7 @@ struct StageArrival {
     u8 place = 0;
     u16 source = 0;
     std::shared_ptr<const PlayableAddon> addon;
+    StagePaletteRow paletteRow;
     StageListEntry entry;
 };
 
@@ -33,6 +34,7 @@ struct StageSchedule {
 
     std::vector<ScheduledEntry> entries() const;
     const StageArrival* arrivalOf(const PlacementOrigin& turn) const noexcept;
+    void leaveOut(std::span<const StagePaletteRow> rows);
 };
 
 class StageScheduleBuilder {

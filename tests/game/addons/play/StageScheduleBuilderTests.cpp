@@ -120,6 +120,14 @@ Texts placesOf(const StageSchedule& schedule) {
     return texts;
 }
 
+Rows paletteRowsOf(const StageSchedule& schedule) {
+    Rows rows;
+    for (const StageArrival& arrival : schedule.arrivals) {
+        rows.push_back(arrival.paletteRow);
+    }
+    return rows;
+}
+
 } // namespace
 
 TEST_CASE("without add-ons, and in a stage that no list names, there is nothing to schedule",
@@ -252,6 +260,54 @@ TEST_CASE("an entry left out does not make room for one past the number 255", "[
     CHECK(warnings.size() == 1);
     REQUIRE(schedule.arrivals.size() == 255);
     CHECK(schedule.arrivals.back().source == 255);
+}
+
+TEST_CASE("an arrival names the palette entry it needs by its add-on's index in the set",
+          "[addons][play]") {
+    const AddonList addons{addonElsewhere(1), addonOf(2, {entryNamed("a", 3), entryNamed("b", 1)}),
+                           addonElsewhere(3), addonOf(4, {entryNamed("c", 3)})};
+    CHECK(paletteRowsOf(scheduleOf(addons)) == Rows{{.addon = 1, .paletteEntry = 3},
+                                                    {.addon = 1, .paletteEntry = 1},
+                                                    {.addon = 3, .paletteEntry = 3}});
+}
+
+TEST_CASE("neither the ninth add-on nor an entry past the number 255 asks for its palette entry",
+          "[addons][play]") {
+    Entries greedy = entriesNamed("a", 257);
+    greedy.back().paletteEntry = 9;
+    AddonList addons{addonOf(1, greedy)};
+    Rows expected(256, StagePaletteRow{.addon = 0, .paletteEntry = 0});
+    for (u8 number = 2; number <= 8; ++number) {
+        addons.push_back(addonOf(number, {entryNamed("b", number)}));
+        expected.push_back({.addon = addons.size() - 1, .paletteEntry = number});
+    }
+    addons.push_back(addonOf(9, {entryNamed("c", 9)}));
+    StageSchedule schedule;
+    const Texts warnings = test::warningsWhile([&] { schedule = scheduleOf(addons); });
+    CHECK(warnings.size() == 2);
+    CHECK(paletteRowsOf(schedule) == expected);
+}
+
+TEST_CASE("what lacks its palette entry leaves a finished schedule without a further word",
+          "[addons][play]") {
+    AddonList addons{
+        addonOf(1, {entryNamed("a", 3), entryNamed("b", 4), entryNamed("c", 3), entryNamed("d")})};
+    for (u8 number = 2; number <= 9; ++number) {
+        addons.push_back(addonOf(number, {entryNamed("e", 3)}));
+    }
+    const Rows leftOut{{.addon = 0, .paletteEntry = 3}, {.addon = 1, .paletteEntry = 3}};
+    StageSchedule schedule;
+    const Texts warnings = test::warningsWhile([&] {
+        schedule = scheduleOf(addons);
+        schedule.leaveOut(leftOut);
+    });
+    CHECK(warnings.size() == 1);
+    const Texts places = placesOf(schedule);
+    REQUIRE(places.size() == 8);
+    CHECK(places.at(0) == "0/1 add-on-1 b");
+    CHECK(places.at(1) == "0/3 add-on-1 d");
+    CHECK(places.at(2) == "2/0 add-on-3 e");
+    CHECK(places.back() == "7/0 add-on-8 e");
 }
 
 TEST_CASE("the schedule carries an entry's own times and players, and leads back to the entry",

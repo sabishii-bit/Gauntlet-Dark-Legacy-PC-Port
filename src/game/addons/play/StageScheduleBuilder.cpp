@@ -64,6 +64,12 @@ const StageArrival* StageSchedule::arrivalOf(const PlacementOrigin& turn) const 
     return found == arrivals.end() ? nullptr : &*found;
 }
 
+void StageSchedule::leaveOut(std::span<const StagePaletteRow> rows) {
+    std::erase_if(arrivals, [rows](const StageArrival& arrival) {
+        return std::ranges::contains(rows, arrival.paletteRow);
+    });
+}
+
 StageSchedule StageScheduleBuilder::build(const AddonPlaySet& set, std::string_view stage,
                                           std::span<const StagePaletteRow> leftOut) {
     StageSchedule schedule;
@@ -84,16 +90,16 @@ StageSchedule StageScheduleBuilder::build(const AddonPlaySet& set, std::string_v
         const usize numbered = std::min(listed.size(), ArrivalLimits::kMostEntriesOfAnAddon);
         for (usize source = 0; source < numbered; ++source) {
             const StageListEntry& entry = listed.at(source);
-            const StagePaletteRow needed{.addon = index, .paletteEntry = entry.paletteEntry};
-            if (!std::ranges::contains(leftOut, needed)) {
-                schedule.arrivals.push_back(StageArrival{.place = static_cast<u8>(place),
-                                                         .source = static_cast<u16>(source),
-                                                         .addon = addon,
-                                                         .entry = entry});
-            }
+            schedule.arrivals.push_back(
+                StageArrival{.place = static_cast<u8>(place),
+                             .source = static_cast<u16>(source),
+                             .addon = addon,
+                             .paletteRow = {.addon = index, .paletteEntry = entry.paletteEntry},
+                             .entry = entry});
         }
         ++place;
     }
+    schedule.leaveOut(leftOut);
     return schedule;
 }
 
