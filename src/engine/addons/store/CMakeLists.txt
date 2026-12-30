@@ -1,7 +1,13 @@
 add_library(engine_addon_store STATIC
+    PackageJudge.h
+    StoreIndexMemento.h
+    StoreIndexMemento.cpp
+    StoreIndexTextBuilder.h
+    StoreIndexTextBuilder.cpp
     StoreLimits.h
     StorePathRuleChain.h
     StorePathRuleChain.cpp
+    StoredLabels.h
     StoredNameAdapter.h
     StoredNameAdapter.cpp)
 add_library(gdl::engine_addon_store ALIAS engine_addon_store)

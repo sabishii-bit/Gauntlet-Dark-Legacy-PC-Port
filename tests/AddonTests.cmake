@@ -24,6 +24,9 @@ set(GDL_ADDON_STORE_FIXTURES
     game/addons/FolderRecipeFactory.cpp
     game/addons/SampleTextFlyweight.cpp)
 set(GDL_ADDON_STORE_TESTS
+    engine/addons/store/PackageJudgeTests.cpp
+    engine/addons/store/StoreIndexMementoTests.cpp
+    engine/addons/store/StoreIndexTextBuilderTests.cpp
     engine/addons/store/StoreLimitsTests.cpp
     engine/addons/store/StorePathRuleChainTests.cpp
     engine/addons/store/StoredNameAdapterTests.cpp
@@ -49,6 +52,8 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/VerbCodeListTests.cpp
     game/addons/VerbReportBuilderTests.cpp
     game/addons/VerbReportGoldenTests.cpp)
+set_source_files_properties(engine/addons/store/StoreIndexMementoTests.cpp PROPERTIES
+    COMPILE_DEFINITIONS GDL_VERSION="${GDL_VERSION}")
 set(GDL_ADDON_READER_TESTS
     engine/addons/AddonCodeFlyweightTests.cpp
     engine/addons/FileNameTextAdapterTests.cpp
