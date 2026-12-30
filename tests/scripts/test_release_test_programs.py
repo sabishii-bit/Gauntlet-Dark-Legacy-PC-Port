@@ -30,6 +30,7 @@ class ReleaseTestProgramTests(unittest.TestCase):
         self.assertIn("expansion_audio_smoke", commands)
         self.assertIn("tests", discovered)
         self.assertIn("addonreadertests", discovered)
+        self.assertIn("addonstoretests", discovered)
         self.assertEqual(unbuilt, set())
 
     def test_a_program_that_only_a_list_file_registers_must_be_built_too(self):

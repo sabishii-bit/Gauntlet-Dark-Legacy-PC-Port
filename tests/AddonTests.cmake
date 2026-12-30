@@ -1,25 +1,8 @@
 set(GDL_ADDON_TESTS
     engine/io/checked/CheckedLibraryTests.cpp
     engine/platform/BinaryOutputAdapterTests.cpp
-    game/addons/AddonCheckCommandTests.cpp
-    game/addons/AddonPackCommandTests.cpp
     game/addons/AddonProgramTests.cpp
-    game/addons/AddonRunCommandTests.cpp
-    game/addons/AddonVerbFacadeTests.cpp
-    game/addons/AddonVerbFlyweightTests.cpp
-    game/addons/AddonVerbRequestBuilderTests.cpp
     game/addons/CatalogAgreementTests.cpp
-    game/addons/FileRecipeFactory.cpp
-    game/addons/FileRecipeFactoryTests.cpp
-    game/addons/FindingLineBuilderTests.cpp
-    game/addons/FolderRecipeFactory.cpp
-    game/addons/FolderRecipeFactoryTests.cpp
-    game/addons/GameIntakeFacadeTests.cpp
-    game/addons/SampleTextFlyweight.cpp
-    game/addons/SourceOverwriteRuleChainTests.cpp
-    game/addons/VerbCodeListTests.cpp
-    game/addons/VerbReportBuilderTests.cpp
-    game/addons/VerbReportGoldenTests.cpp
     game/app/StartDispatchFacadeTests.cpp
     game/scenes/StepFixture.cpp
     game/scenes/StepFixtureTests.cpp
@@ -35,6 +18,25 @@ set(GDL_ADDON_FIXTURES
     engine/addons/package/HostilePackageBuilder.cpp
     engine/addons/package/ScriptedSourceProxy.cpp
     engine/addons/packing/HostileFolderBuilder.cpp)
+set(GDL_ADDON_STORE_FIXTURES
+    game/addons/FileRecipeFactory.cpp
+    game/addons/FolderRecipeFactory.cpp
+    game/addons/SampleTextFlyweight.cpp)
+set(GDL_ADDON_STORE_TESTS
+    game/addons/AddonCheckCommandTests.cpp
+    game/addons/AddonPackCommandTests.cpp
+    game/addons/AddonRunCommandTests.cpp
+    game/addons/AddonVerbFacadeTests.cpp
+    game/addons/AddonVerbFlyweightTests.cpp
+    game/addons/AddonVerbRequestBuilderTests.cpp
+    game/addons/FileRecipeFactoryTests.cpp
+    game/addons/FindingLineBuilderTests.cpp
+    game/addons/FolderRecipeFactoryTests.cpp
+    game/addons/GameIntakeFacadeTests.cpp
+    game/addons/SourceOverwriteRuleChainTests.cpp
+    game/addons/VerbCodeListTests.cpp
+    game/addons/VerbReportBuilderTests.cpp
+    game/addons/VerbReportGoldenTests.cpp)
 set(GDL_ADDON_READER_TESTS
     engine/addons/AddonCodeFlyweightTests.cpp
     engine/addons/FileNameTextAdapterTests.cpp

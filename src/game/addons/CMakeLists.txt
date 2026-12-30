@@ -1,0 +1,34 @@
+add_subdirectory(catalog)
+
+find_package(nlohmann_json CONFIG REQUIRED)
+
+add_library(game_addon_verbs STATIC
+    AddonCheckCommand.h
+    AddonCheckCommand.cpp
+    AddonPackCommand.h
+    AddonPackCommand.cpp
+    AddonRunCommand.h
+    AddonRunCommand.cpp
+    AddonVerbCommand.h
+    AddonVerbFacade.h
+    AddonVerbFacade.cpp
+    AddonVerbFlyweight.h
+    AddonVerbFlyweight.cpp
+    AddonVerbRequest.h
+    AddonVerbRequestBuilder.h
+    AddonVerbRequestBuilder.cpp
+    FindingLineBuilder.h
+    FindingLineBuilder.cpp
+    GameIntakeFacade.h
+    GameIntakeFacade.cpp
+    RunnableAddon.h
+    SourceOverwriteRuleChain.h
+    SourceOverwriteRuleChain.cpp
+    VerbReportBuilder.h
+    VerbReportBuilder.cpp)
+add_library(gdl::game_addon_verbs ALIAS game_addon_verbs)
+target_link_libraries(game_addon_verbs
+    PUBLIC gdl::engine_addons gdl::game_addon_catalog
+    PRIVATE nlohmann_json::nlohmann_json)
+gdl_apply_compiler_options(game_addon_verbs)
+set_target_properties(game_addon_verbs PROPERTIES FOLDER "game")

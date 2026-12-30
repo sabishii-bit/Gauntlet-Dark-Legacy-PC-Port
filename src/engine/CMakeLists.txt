@@ -10,10 +10,22 @@ find_package(Stb REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 
 add_library(engine_base STATIC
-    core/Log.cpp core/Assert.cpp core/Clock.cpp core/Strings.cpp platform/Paths.cpp
-    platform/Process.cpp platform/BinaryOutputAdapter.cpp platform/FileIdentity.cpp io/File.cpp
-    io/IniFile.cpp io/AssetLocator.cpp io/Sha256.cpp render/Image.cpp codec/DspAdpcm.cpp
-    math/PortableMath.cpp math/ApproximateLength.cpp)
+    codec/DspAdpcm.cpp
+    core/Assert.cpp
+    core/Clock.cpp
+    core/Log.cpp
+    core/Strings.cpp
+    io/AssetLocator.cpp
+    io/File.cpp
+    io/IniFile.cpp
+    io/Sha256.cpp
+    math/ApproximateLength.cpp
+    math/PortableMath.cpp
+    platform/BinaryOutputAdapter.cpp
+    platform/FileIdentity.cpp
+    platform/Paths.cpp
+    platform/Process.cpp
+    render/Image.cpp)
 add_library(gdl::engine_base ALIAS engine_base)
 target_include_directories(engine_base PUBLIC ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(engine_base PUBLIC glm::glm)

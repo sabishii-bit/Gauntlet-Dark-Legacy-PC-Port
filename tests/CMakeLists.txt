@@ -3,6 +3,7 @@ find_package(SDL3 CONFIG REQUIRED)
 find_package(VulkanHeaders CONFIG REQUIRED)
 find_package(volk CONFIG REQUIRED)
 find_package(VulkanMemoryAllocator CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
 include(Catch)
 # gdl_add_debug_reports(<target>): a Catch2 program reports Windows Debug runtime failures on
 # stderr and fails instead of opening a dialog. The source is the program's own: a library's
@@ -560,6 +561,14 @@ gdl_apply_compiler_options(addonfixtures)
 gdl_harden_target(addonfixtures)
 set_target_properties(addonfixtures PROPERTIES FOLDER "tests")
 target_link_libraries(tests PRIVATE addonfixtures)
+add_library(addonstorefixtures STATIC ${GDL_ADDON_STORE_FIXTURES})
+target_link_libraries(addonstorefixtures
+    PUBLIC addonfixtures gdl::game_addon_verbs
+    PRIVATE Catch2::Catch2)
+target_include_directories(addonstorefixtures PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gdl_apply_compiler_options(addonstorefixtures)
+set_target_properties(addonstorefixtures PROPERTIES FOLDER "tests")
+target_link_libraries(tests PRIVATE addonstorefixtures)
 add_executable(addonreadertests ${GDL_ADDON_READER_TESTS})
 target_link_libraries(addonreadertests PRIVATE
     addonfixtures gdl::game_addon_catalog gdl::engine_addons gdl::engine_checked_io gdl::engine_base
@@ -571,8 +580,24 @@ gdl_harden_target(addonreadertests)
 set_target_properties(addonreadertests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
     FOLDER "tests")
+add_executable(addonstoretests ${GDL_ADDON_STORE_TESTS})
+target_link_libraries(addonstoretests PRIVATE
+    addonstorefixtures gdl::game_addon_verbs gdl::engine_addons gdl::engine_base
+    nlohmann_json::nlohmann_json Catch2::Catch2WithMain)
+target_include_directories(addonstoretests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+gdl_add_debug_reports(addonstoretests)
+gdl_apply_compiler_options(addonstoretests)
+set_target_properties(addonstoretests PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY "$<1:${CMAKE_BINARY_DIR}/bin>"
+    FOLDER "tests")
 add_dependencies(tests
-    gauntlet gauntlet_shaders expansion_audio_tests processprobe hardeningprobe addonreadertests)
+    addonreadertests
+    addonstoretests
+    expansion_audio_tests
+    gauntlet
+    gauntlet_shaders
+    hardeningprobe
+    processprobe)
 
 # Unit tests are discovered individually; the GPU integration tests run as one
 # CTest entry labelled "gpu" so machines without a display can skip them
@@ -588,5 +613,6 @@ catch_discover_tests(tests TEST_SPEC "${gdl_parallel_tests}" TEST_PREFIX "unit."
 catch_discover_tests(tests TEST_SPEC "${gdl_serial_tests}" TEST_PREFIX "unit."
     PROPERTIES RUN_SERIAL TRUE)
 catch_discover_tests(addonreadertests TEST_SPEC "${gdl_parallel_tests}" TEST_PREFIX "reader.")
+catch_discover_tests(addonstoretests TEST_SPEC "${gdl_parallel_tests}" TEST_PREFIX "store.")
 add_test(NAME gpu.integration COMMAND tests "[gpu]")
 set_tests_properties(gpu.integration PROPERTIES LABELS gpu)

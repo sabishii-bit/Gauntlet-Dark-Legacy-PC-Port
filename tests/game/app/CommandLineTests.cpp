@@ -1,12 +1,16 @@
 #include <array>
 #include <filesystem>
+#include <sstream>
+#include <string>
 #include <string_view>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/app/Application.h"
+#include "engine/core/Types.h"
 
+#include "game/addons/AddonVerbFlyweight.h"
 #include "game/app/CommandLine.h"
 
 namespace {
@@ -21,6 +25,17 @@ ApplicationDesc defaults() {
     desc.vsync = true;
     desc.enableValidation = true;
     return desc;
+}
+
+std::vector<std::string> optionsOfTheUsageText() {
+    std::vector<std::string> names;
+    std::istringstream lines{usageText()};
+    for (std::string line; std::getline(lines, line);) {
+        if (line.starts_with("  --")) {
+            names.push_back(line.substr(2, line.find(' ', 2) - 2));
+        }
+    }
+    return names;
 }
 
 TEST_CASE("no arguments keeps the defaults", "[game][commandline]") {
@@ -201,6 +216,51 @@ TEST_CASE("bad input fails with a message", "[game][commandline]") {
         REQUIRE(result.action == CommandLineAction::Fail);
         REQUIRE(result.message.contains("many"));
     }
+}
+
+TEST_CASE("the game reads each option that a run hands on, with a value where the table wants one",
+          "[game][addons][verbs]") {
+    usize handedOn = 0;
+    for (const AddonOptionRow& row : AddonVerbFlyweight::options()) {
+        if (row.option != AddonOption::Game) {
+            continue;
+        }
+        ++handedOn;
+        CAPTURE(row.name);
+        CHECK(row.onlyVerb == AddonVerb::Run);
+        const std::vector<std::string_view> alone{row.name};
+        const std::vector<std::string_view> withValue{row.name, "3"};
+        const bool takesValue = row.value.has_value();
+        CHECK((parseCommandLine(alone, {}).action == CommandLineAction::Fail) == takesValue);
+        CHECK((parseCommandLine(withValue, {}).action == CommandLineAction::Run) == takesValue);
+    }
+    CHECK(handedOn == 11);
+}
+
+TEST_CASE("a run hands on every option of the usage text but those of online play and of help",
+          "[game][addons][verbs]") {
+    const auto names = optionsOfTheUsageText();
+    REQUIRE(names.size() > 11);
+    for (const std::string& name : names) {
+        CAPTURE(name);
+        const bool known = AddonVerbFlyweight::verbNamed(name) != nullptr ||
+                           AddonVerbFlyweight::optionNamed(name) != nullptr;
+        const bool leftOut =
+            name.starts_with("--netplay-") || name == "--help" || name == "--version";
+        CHECK(known != leftOut);
+    }
+}
+
+TEST_CASE("the usage text names the verbs that work and their options, each once",
+          "[game][addons][verbs]") {
+    auto names = optionsOfTheUsageText();
+    std::erase_if(names, [](const std::string& name) {
+        const AddonOptionRow* option = AddonVerbFlyweight::optionNamed(name);
+        return AddonVerbFlyweight::verbNamed(name) == nullptr &&
+               (option == nullptr || option->option == AddonOption::Game);
+    });
+    CHECK(names == std::vector<std::string>{"--addon-check", "--addon-pack", "--addon-run",
+                                            "--setting", "--depth", "--report"});
 }
 
 } // namespace
