@@ -188,6 +188,25 @@ TEST_CASE("without a disturbance every call reaches the disk and gives its answe
     CHECK(readFile(disturbed.at("index.json")) == bytesOf("new list"));
 }
 
+TEST_CASE("each call is told to an observer once it has ended", "[addons][store]") {
+    DisturbedFolder disturbed("proxy-observer");
+    disturbed.scratch().file("a", "new").file("b", "old");
+    std::vector<StoreCall> told;
+    std::vector<std::string> found;
+    RecordingFileSystemProxy& disk = disturbed.proxy();
+    disk.observeCalls([&](const StoreCall& ended) {
+        told.push_back(ended);
+        found.push_back(readTextFile(disturbed.at("b")));
+    });
+
+    CHECK(disk.look(disturbed.at("c")).presence == FilePresence::Absent);
+    CHECK(disk.replace(disturbed.at("a"), disturbed.at("b")) == kDone);
+    CHECK(found == std::vector<std::string>{"old", "new"});
+    disk.refuse({.kind = StoreCallKind::Remove}, kHeld);
+    CHECK(disk.remove(disturbed.at("b")) == refusedWith(kHeld));
+    CHECK(told == disk.calls());
+}
+
 TEST_CASE("a flush is noted and left out unless the test wants the device", "[addons][store]") {
     DisturbedFolder disturbed("proxy-flush");
     publish(disturbed.proxy(), disturbed.at(""));

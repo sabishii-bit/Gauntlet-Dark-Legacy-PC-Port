@@ -17,9 +17,11 @@ struct StoreLimits {
     static constexpr usize kMostEntries = 256;
     static constexpr usize kMostEntryKinds = 64;
     static constexpr usize kMostEntrySettings = 32;
+    static constexpr usize kShortestEntryName = 1;
     static constexpr usize kLongestEntryName = 32;
     static constexpr usize kMostPresetFields = 12;
     static constexpr usize kLongestPresetWord = 32;
+    static constexpr usize kLeastPackageBytes = 1;
     static constexpr usize kMostPackageBytes = 268'435'456;
     static constexpr u32 kLatestDay = 999'999;
     static constexpr usize kLongestStoredCode = 64;
@@ -55,8 +57,10 @@ struct StoreLimits {
 
 static_assert(StoreLimits::kMostEntryKinds >= PackageLimits::kMostProvidedEntries);
 static_assert(StoreLimits::kMostEntrySettings >= PackageLimits::kMostSettings);
+static_assert(StoreLimits::kShortestEntryName > 0);
 static_assert(StoreLimits::kLongestEntryName >= PackageLimits::kLongestName);
 static_assert(StoreLimits::kLongestPresetWord >= PackageLimits::kLongestName);
+static_assert(StoreLimits::kLeastPackageBytes <= PackageLimits::kLeastPackageBytes);
 static_assert(StoreLimits::kMostPackageBytes == PackageLimits::kMostImportedBytes);
 static_assert(StoreLimits::kDeepestIndexJson >= PackageLimits::kDeepestJson);
 static_assert(StoreLimits::kLongestRoot + StoreLimits::kLongestPathBelowRoot ==
@@ -71,9 +75,11 @@ inline constexpr std::array kNamedStoreLimits{
     NamedLimit{"most-entries", StoreLimits::kMostEntries},
     NamedLimit{"most-entry-kinds", StoreLimits::kMostEntryKinds},
     NamedLimit{"most-entry-settings", StoreLimits::kMostEntrySettings},
+    NamedLimit{"shortest-entry-name", StoreLimits::kShortestEntryName},
     NamedLimit{"longest-entry-name", StoreLimits::kLongestEntryName},
     NamedLimit{"most-preset-fields", StoreLimits::kMostPresetFields},
     NamedLimit{"longest-preset-word", StoreLimits::kLongestPresetWord},
+    NamedLimit{"least-package-bytes", StoreLimits::kLeastPackageBytes},
     NamedLimit{"most-package-bytes", StoreLimits::kMostPackageBytes},
     NamedLimit{"latest-day", StoreLimits::kLatestDay},
     NamedLimit{"longest-stored-code", StoreLimits::kLongestStoredCode},

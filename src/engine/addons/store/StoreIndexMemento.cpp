@@ -46,8 +46,8 @@ bool isPrintable(char character) {
 }
 
 bool isName(std::string_view text, usize longest) {
-    return !text.empty() && text.size() <= longest && isLetter(text.front()) &&
-           std::ranges::all_of(text, mayStandInAName);
+    return text.size() >= StoreLimits::kShortestEntryName && text.size() <= longest &&
+           isLetter(text.front()) && std::ranges::all_of(text, mayStandInAName);
 }
 
 bool isCode(std::string_view text) {
@@ -160,10 +160,11 @@ StoreEntry::StoreEntry(const PackageId& packageId, StoredAddonId addonId)
     : id(packageId), addon(std::move(addonId)) {}
 
 bool StoreEntry::keepsItsLimits() const {
-    return areSound(labels) && fileBytes > 0 && fileBytes <= StoreLimits::kMostPackageBytes &&
-           (!enabled || !removing) && (!adopted || state == StoredState::Received) &&
-           isDay(addedDay) && isDay(usedDay) && areSound(settings) && isCode(problem) &&
-           isCode(lastRun) && areSound(carried, StoreEntryKeys::kInOrder);
+    return areSound(labels) && fileBytes >= StoreLimits::kLeastPackageBytes &&
+           fileBytes <= StoreLimits::kMostPackageBytes && (!enabled || !removing) &&
+           (!adopted || state == StoredState::Received) && isDay(addedDay) && isDay(usedDay) &&
+           areSound(settings) && isCode(problem) && isCode(lastRun) &&
+           areSound(carried, StoreEntryKeys::kInOrder);
 }
 
 bool StoreIndexMemento::keepsItsLimits() const {

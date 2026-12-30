@@ -199,6 +199,7 @@ public:
     void plan(PlannedRefusal refusal) { m_refusals.push_back(std::move(refusal)); }
     void plan(PlannedStop stop) { m_stop = std::move(stop); }
     void flushForReal() { m_flushesForReal = true; }
+    void observe(StoreCallObserver observer) { m_observer = std::move(observer); }
 
     bool flushesForReal() const { return m_flushesForReal; }
     bool isStopped() const { return m_isStopped; }
@@ -236,6 +237,9 @@ public:
         call.bytes = end.bytes;
         if (course.endsAfter) {
             stop();
+        }
+        if (m_observer) {
+            m_observer(call);
         }
     }
 
@@ -292,6 +296,7 @@ private:
     std::vector<PlannedRefusal> m_refusals;
     std::optional<PlannedStop> m_stop;
     std::vector<StopObserver*> m_handles;
+    StoreCallObserver m_observer;
     bool m_flushesForReal = false;
     bool m_isStopped = false;
 };
@@ -487,6 +492,11 @@ RecordingFileSystemProxy& RecordingFileSystemProxy::answerFreeBytes(u64 bytes) {
 
 RecordingFileSystemProxy& RecordingFileSystemProxy::flushForReal() {
     m_mediator->flushForReal();
+    return *this;
+}
+
+RecordingFileSystemProxy& RecordingFileSystemProxy::observeCalls(StoreCallObserver observer) {
+    m_mediator->observe(std::move(observer));
     return *this;
 }
 

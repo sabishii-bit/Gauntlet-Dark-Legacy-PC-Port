@@ -58,6 +58,8 @@ struct ChosenCall {
     usize nth = 1;
 };
 
+using StoreCallObserver = std::function<void(const StoreCall& ended)>;
+
 inline constexpr SystemRefusal kStoppedRefusal{.number = 0xFFFF'FFFF};
 
 class StoreCallMediator;
@@ -80,6 +82,7 @@ public:
                                          usize times = 1);
     RecordingFileSystemProxy& answerFreeBytes(u64 bytes);
     RecordingFileSystemProxy& flushForReal();
+    RecordingFileSystemProxy& observeCalls(StoreCallObserver observer);
 
     const std::vector<StoreCall>& calls() const noexcept;
     bool isStopped() const noexcept;

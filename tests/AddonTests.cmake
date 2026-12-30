@@ -13,6 +13,7 @@ target_sources(tests PRIVATE ${GDL_ADDON_TESTS})
 set_source_files_properties(game/addons/AddonProgramTests.cpp PROPERTIES COMPILE_DEFINITIONS
     "GDL_GAME_PROGRAM=\"$<TARGET_FILE:gauntlet>\";GDL_TEST_ADDON_VECTOR_DIR=\"${PROJECT_SOURCE_DIR}/tests/scripts/data/addons\"")
 set_source_files_properties(
+    engine/addons/store/StoreLimitsTests.cpp
     game/addons/StoreRecipeFactoryTests.cpp
     game/addons/VerbCodeListTests.cpp
     game/addons/VerbReportGoldenTests.cpp
@@ -29,6 +30,7 @@ set(GDL_ADDON_STORE_FIXTURES
     engine/addons/store/FolderSnapshotBuilder.cpp
     engine/addons/store/OpenedStoreFixture.cpp
     engine/addons/store/PlannedCallsBuilder.cpp
+    engine/addons/store/ReachableIndexIterator.cpp
     engine/addons/store/RecordingFileSystemProxy.cpp
     engine/addons/store/RecoveredStoreFixture.cpp
     engine/addons/store/SessionStoreFixture.cpp
@@ -73,6 +75,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/PackageSwitchStepTests.cpp
     engine/addons/store/PlannedCallsBuilderTests.cpp
     engine/addons/store/PlatformStoreFileSystemAdapterTests.cpp
+    engine/addons/store/ReachableIndexIteratorTests.cpp
     engine/addons/store/RecordingFileSystemProxyTests.cpp
     engine/addons/store/RecoveredStoreFixtureTests.cpp
     engine/addons/store/RefusalRetryStrategyTests.cpp

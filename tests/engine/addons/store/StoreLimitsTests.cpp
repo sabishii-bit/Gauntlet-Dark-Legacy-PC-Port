@@ -1,7 +1,12 @@
 #include <algorithm>
 #include <array>
+#include <filesystem>
+#include <format>
+#include <iterator>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -9,6 +14,7 @@
 #include "engine/addons/package/PackageLimits.h"
 #include "engine/addons/store/StoreLimits.h"
 #include "engine/core/Types.h"
+#include "engine/io/File.h"
 
 using namespace gdl;
 
@@ -24,9 +30,11 @@ constexpr std::array kExpected{
     Limit{"most-entries", 256},
     Limit{"most-entry-kinds", 64},
     Limit{"most-entry-settings", 32},
+    Limit{"shortest-entry-name", 1},
     Limit{"longest-entry-name", 32},
     Limit{"most-preset-fields", 12},
     Limit{"longest-preset-word", 32},
+    Limit{"least-package-bytes", 1},
     Limit{"most-package-bytes", 268'435'456},
     Limit{"latest-day", 999'999},
     Limit{"longest-stored-code", 64},
@@ -56,6 +64,27 @@ constexpr std::array kExpected{
     Limit{"most-listed-conflicts", 8},
 };
 
+constexpr std::array<std::string_view, 4> kTextsOfAnEntry{"longest-title", "longest-author",
+                                                          "longest-summary", "longest-license"};
+
+std::vector<NamedLimit> boundsOfTheStore() {
+    std::vector<NamedLimit> bounds(kNamedStoreLimits.begin(), kNamedStoreLimits.end());
+    std::ranges::copy_if(kNamedLimits, std::back_inserter(bounds), [](const NamedLimit& limit) {
+        return std::ranges::contains(kTextsOfAnEntry, limit.name);
+    });
+    return bounds;
+}
+
+std::string listOf(std::vector<NamedLimit> bounds) {
+    std::ranges::sort(bounds, {}, &NamedLimit::name);
+    std::string lines;
+    for (const NamedLimit& bound : bounds) {
+        lines += std::format(R"({}{{"name":"{}","value":{}}})", lines.empty() ? "" : ",\n",
+                             bound.name, bound.value);
+    }
+    return "{\"format\":1,\n\"bounds\":[\n" + lines + "\n]}\n";
+}
+
 } // namespace
 
 TEST_CASE("each limit of the add-on store has the value that the store was given",
@@ -80,4 +109,20 @@ TEST_CASE("every code can be stored with an entry", "[addons][store]") {
         CAPTURE(row.spelling);
         CHECK(row.spelling.size() <= StoreLimits::kLongestStoredCode);
     }
+}
+
+TEST_CASE("the launcher's list of the store's bounds is the game's table", "[addons][store]") {
+    const std::vector<NamedLimit> bounds = boundsOfTheStore();
+    CHECK(bounds.size() == kNamedStoreLimits.size() + kTextsOfAnEntry.size());
+    CHECK(readTextFile(std::filesystem::path(GDL_TEST_ADDON_VECTOR_DIR) / "store-bounds.json") ==
+          listOf(bounds));
+}
+
+TEST_CASE("the list of bounds has one line a bound, sorted, with its value", "[addons][store]") {
+    CHECK(listOf({{.name = "most", .value = 268'435'456}, {.name = "least", .value = 1}}) ==
+          "{\"format\":1,\n"
+          "\"bounds\":[\n"
+          "{\"name\":\"least\",\"value\":1},\n"
+          "{\"name\":\"most\",\"value\":268435456}\n"
+          "]}\n");
 }
