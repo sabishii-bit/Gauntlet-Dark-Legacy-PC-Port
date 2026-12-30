@@ -175,6 +175,7 @@ private:
 struct AddonSessionFacade::SessionNote {
     std::optional<PackageId> stopped = std::nullopt;
     AddonCode code = AddonCode::End;
+    std::shared_ptr<const MountedAddonList> listAtTheLevelStart = nullptr;
 };
 
 class AddonSessionFacade::SessionNoteMediator {
@@ -252,7 +253,7 @@ void AddonSessionFacade::noteStopped(const PackageId& id, AddonCode code) noexce
 }
 
 void AddonSessionFacade::noteLevelStarted() noexcept {
-    m_notes->tell({});
+    endsWithoutFailure([this] { m_notes->tell({.listAtTheLevelStart = mounted()}); });
 }
 
 void AddonSessionFacade::close() noexcept {
@@ -350,7 +351,7 @@ void AddonSessionFacade::takeNotes(const std::vector<SessionNote>& notes) {
             isDue = outcome == StopOutcome::ListedAndNoted || isDue;
         } else {
             const UseOutcome outcome =
-                m_useDay->takeUse(PackageClass::Shared, *m_outcome.list(), entries());
+                m_useDay->takeUse(PackageClass::Shared, *note.listAtTheLevelStart, entries());
             isDue = outcome == UseOutcome::NotedToSave || isDue;
         }
     }

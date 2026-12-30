@@ -589,6 +589,53 @@ TEST_CASE("a level sets the day of the mounted shared add-ons and is saved once 
     CHECK(store.publishes() == 3);
 }
 
+TEST_CASE("a level that starts while add-ons are read counts those that are in use by then",
+          "[addons][store]") {
+    SessionStoreFixture store;
+    store.builder().switchedOn(walk()).switchedOn(cave()).switchedOn(lamp()).switchedOn(maze());
+    store.buildAfterAnEarlierOpening();
+    MeetingPoint thirdIsRead;
+    MeetingPoint mayGoOn;
+    pauseAt(store, {.kind = StoreCallKind::Read, .name = in("packages", lamp())}, thirdIsRead,
+            mayGoOn);
+    AddonSessionFacade session;
+    session.open(store.request());
+    REQUIRE(thirdIsRead.isReached());
+    session.noteStopped(idOf(walk()), AddonCode::DefinitionField);
+    session.noteLevelStarted();
+    CHECK(wordsOf(*session.mounted()) ==
+          Names{"walk mounted", "cave mounted", "lamp waits", "maze waits"});
+    mayGoOn.arrive();
+    CHECK(wordsOf(*listInMode(session, StoreMode::Writer)) ==
+          Names{"walk stopped definition.field", "cave mounted", "lamp mounted", "maze mounted"});
+    session.close();
+    CHECK(store.listedEntry(walk())->usedDay == kSampleDay);
+    CHECK(store.listedEntry(cave())->usedDay == kToday);
+    CHECK(store.listedEntry(lamp())->usedDay == kSampleDay);
+    CHECK(store.listedEntry(maze())->usedDay == kSampleDay);
+}
+
+TEST_CASE("a level that starts while the store is opened counts no add-on", "[addons][store]") {
+    SessionStoreFixture store;
+    store.builder().switchedOn(walk()).switchedOn(lamp());
+    store.buildAfterAnEarlierOpening();
+    const FolderSnapshot before = store.picture();
+    MeetingPoint isOpening;
+    MeetingPoint mayGoOn;
+    pauseAt(store, {.kind = StoreCallKind::List, .name = "packages"}, isOpening, mayGoOn);
+    AddonSessionFacade session;
+    session.open(store.request());
+    REQUIRE(isOpening.isReached());
+    CHECK(session.mounted()->rows.empty());
+    session.noteLevelStarted();
+    mayGoOn.arrive();
+    CHECK(wordsOf(*listInMode(session, StoreMode::Writer)) ==
+          Names{"walk mounted", "lamp mounted"});
+    session.close();
+    CHECK(store.publishes() == 0);
+    CHECK(store.picture() == before);
+}
+
 TEST_CASE("the start itself sets the day of the local add-ons that it mounts", "[addons][store]") {
     SessionStoreFixture store;
     store.builder().switchedOn(walk()).switchedOn(lamp());

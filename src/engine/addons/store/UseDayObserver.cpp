@@ -27,7 +27,11 @@ UseOutcome UseDayObserver::takeUse(PackageClass used, const MountedAddonList& li
             continue;
         }
         const auto entry = std::ranges::find(entries, row.id, &StoreEntry::id);
-        if (entry != entries.end() && entry->usedDay != today) {
+        if (entry == entries.end()) {
+            continue;
+        }
+        const bool hasStoppedSince = !entry->lastRun.empty();
+        if (!hasStoppedSince && entry->usedDay != today) {
             entry->usedDay = today;
             isAnyNew = true;
         }

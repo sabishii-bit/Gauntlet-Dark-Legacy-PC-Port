@@ -91,6 +91,15 @@ TEST_CASE("the entry of the package that is played from a folder keeps its day",
     CHECK(addons.days() == std::vector<u32>{kEarlier});
 }
 
+TEST_CASE("an add-on that stopped after the list was handed out keeps its day", "[addons][store]") {
+    UsedAddons addons;
+    addons.add(1, PackageClass::Shared);
+    addons.add(2, PackageClass::Shared);
+    addons.entries.front().lastRun = "definition.field";
+    CHECK(addons.use(PackageClass::Shared) == UseOutcome::NotedToSave);
+    CHECK(addons.days() == std::vector<u32>{kEarlier, kToday});
+}
+
 TEST_CASE("a mounted add-on without an entry has no day", "[addons][store]") {
     UsedAddons addons;
     addons.add(1, PackageClass::Shared);
