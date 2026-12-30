@@ -29,6 +29,7 @@ using Faults = std::vector<std::string>;
 constexpr std::string_view kFileAdapterTests = "engine/addons/PackageFileAdapterTests.cpp";
 constexpr std::string_view kFacadeTests = "engine/addons/package/PackageIntakeFacadeTests.cpp";
 constexpr std::string_view kStoreRootTests = "engine/addons/store/StoreRootRuleChainTests.cpp";
+constexpr std::string_view kIndexLoadTests = "engine/addons/store/IndexLoadChainTests.cpp";
 constexpr std::string_view kIndexPublishTests = "engine/addons/store/IndexPublishCommandTests.cpp";
 constexpr std::string_view kEntryWordTests = "engine/addons/store/StoreEntryWordAdapterTests.cpp";
 constexpr std::string_view kVerbTests = "game/addons/AddonVerbFacadeTests.cpp";
@@ -94,7 +95,16 @@ std::vector<NamedTest> namedTests() {
         {{StoreBusy},
          kLockTests,
          "a lock that another process holds is asked for five times and is then busy"},
+        {{StoreIndexNotLocal},
+         kIndexLoadTests,
+         "a list that is not on this device is never opened"},
+        {{StoreIndexUnreadable},
+         kIndexLoadTests,
+         "a list that the system refuses is tried for eight seconds and is then unreadable"},
         {{StoreLockMoved}, kLockTests, kLockAnswers},
+        {{StoreNewer},
+         kIndexLoadTests,
+         "a list of a later game is told with the game it needs and left alone"},
         {{StoreNoLock}, kLockTests, kLockAnswers},
         {{StorePathTooLong},
          "engine/addons/store/StorePathRuleChainTests.cpp",
@@ -159,11 +169,8 @@ std::vector<RefusalAnswer> waitingAnswers() {
         {PackageUnreadable},
         {StoreDamaged},
         {StoreIncomplete},
-        {StoreIndexNotLocal},
-        {StoreIndexUnreadable},
         {StoreLeftover},
         {StoreNameTaken},
-        {StoreNewer},
         {StoreNoSpace},
         {StoreNowTrusted},
         {StorePublishDeferred},

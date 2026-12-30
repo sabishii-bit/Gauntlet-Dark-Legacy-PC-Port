@@ -4,6 +4,8 @@ add_library(engine_addon_store STATIC
     EnableConflictStrategy.h
     FolderRuleChain.h
     FolderRuleChain.cpp
+    IndexLoadChain.h
+    IndexLoadChain.cpp
     IndexPublishCommand.h
     IndexPublishCommand.cpp
     IndexShapeVisitor.h

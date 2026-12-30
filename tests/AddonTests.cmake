@@ -36,6 +36,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/DurablePublishCommandTests.cpp
     engine/addons/store/FolderRuleChainTests.cpp
     engine/addons/store/FolderSnapshotBuilderTests.cpp
+    engine/addons/store/IndexLoadChainTests.cpp
     engine/addons/store/IndexPublishCommandTests.cpp
     engine/addons/store/IndexShapeVisitorTests.cpp
     engine/addons/store/MountPlanBuilderTests.cpp
