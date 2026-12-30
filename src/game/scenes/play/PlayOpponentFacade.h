@@ -31,6 +31,9 @@ public:
                                      char realm) {
         return m_opponents.critters().spawnGargoyle(position, yaw, form, realm);
     }
+    bool warmGreatOne(CombatantKind kind, std::string_view form, char realm) {
+        return m_opponents.critters().warm(kind, form, realm);
+    }
 
 private:
     LevelOpponents& m_opponents;

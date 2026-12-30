@@ -42,6 +42,7 @@ class SpawnedObjects {
 
 public:
     static constexpr usize kMaxObjects = 256;
+    enum class WarmOutcome : u8 { Ready, NoName, LoadFailed };
     /** Only the active roster rewinds. Loaded geometry stays bound for the stage. */
     class LocalSnapshot {
         friend class SpawnedObjects;
@@ -58,6 +59,8 @@ public:
      * no object of that name (matched ignoring case). */
     bool spawn(RenderDevice& device, const std::filesystem::path& unpackedRoot,
                const LevelRef& level, std::string_view name, const Mat4& transform);
+    WarmOutcome warm(RenderDevice& device, const std::filesystem::path& unpackedRoot,
+                     const LevelRef& level, std::string_view name);
     void draw(RenderDevice& device, const Mat4& clip, const WorldLighting& lighting,
               TreeModel::Pass pass = TreeModel::Pass::All) const;
     void clear();
@@ -104,8 +107,14 @@ private:
         TreeInfo tree;
         mutable TreeModel model; ///< highlight and mesh draw caches, never continuation state
     };
+    struct WarmedFigure {
+        WarmOutcome outcome = WarmOutcome::LoadFailed;
+        const Figure* figure = nullptr;
+    };
     Source* sourceOf(const std::filesystem::path& unpackedRoot, const LevelRef& level);
-    const Figure* figureOf(const Spawn& spawned) const;
+    WarmedFigure warmedFigure(RenderDevice& device, const std::filesystem::path& unpackedRoot,
+                              const LevelRef& level, std::string_view name);
+    const Figure* figureOf(std::string_view level, std::string_view name) const;
 
     std::vector<std::unique_ptr<Source>> m_sources;
     std::vector<std::unique_ptr<Figure>> m_figures;

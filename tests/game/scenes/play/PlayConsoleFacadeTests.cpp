@@ -7,11 +7,14 @@
 
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
+#include "engine/world/SampleLevel.h"
 
+#include "FakeRenderDevice.h"
 #include "TestSupport.h"
 #include "game/console/NoclipMotion.h"
 #include "game/context/GameServices.h"
 #include "game/level/LevelCatalog.h"
+#include "game/level/SpawnedObjects.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayFixture.h"
 
@@ -85,5 +88,30 @@ TEST_CASE("The console keeps another level's data and layout until its archives 
     stage.console.releaseArchives();
     CHECK(stage.console.borrowData(lent) == nullptr);
     CHECK(stage.console.borrowLayout(lent) == nullptr);
+}
+
+TEST_CASE("An object that is loaded ahead waits unplaced until the console stands it",
+          "[play-parts][spawned-objects-warm]") {
+    const GameServices services{.unpackedRoot = test::sampleLevel("console-facade-warm")};
+    LevelRef lent;
+    lent.name = "TEST";
+    test::PlayFixture stage;
+    stage.session.bindServices(services);
+    using WarmOutcome = SpawnedObjects::WarmOutcome;
+    CHECK(stage.console.warmObject(lent, "WALL") == WarmOutcome::LoadFailed);
+    CHECK(stage.console.objects().sourceCount() == 0);
+
+    test::FakeRenderDevice device;
+    stage.console.connectLevel(&stage.world, &device);
+    CHECK(stage.console.warmObject(lent, "NOTHING_OF_THE_KIND") == WarmOutcome::NoName);
+    REQUIRE(stage.console.warmObject(lent, "WALL") == WarmOutcome::Ready);
+    CHECK(stage.console.objects().count() == 0);
+    CHECK(stage.console.objects().bindingCount() == 1);
+    CHECK(stage.console.consoleSpawns() == 0);
+    const auto textures = device.texturesCreated;
+    REQUIRE(stage.console.spawnObject(lent, "WALL", {1, 2, 3}, 0));
+    CHECK(stage.console.objects().count() == 1);
+    CHECK(device.texturesCreated == textures);
+    stage.console.clearObjects();
 }
 }

@@ -62,6 +62,7 @@ public:
                              std::string_view form = "", f32 sight = 0.0f);
     /** The archive one of `kind` comes from (loaded if need be), or null without it. */
     ItemArchive* archiveFor(CombatantKind kind, std::string_view form = "");
+    bool warm(CombatantKind kind, std::string_view form = {}, char realm = 0);
 
     /** `items` are what of the level's stands where they walk. */
     void update(s32 ticks, f32 seconds, std::span<const EnemyView> players,
@@ -176,7 +177,10 @@ private:
     std::optional<s32> spawn(const CombatantDefinition& definition, const Vec3& position, f32 yaw,
                              f32 sight = 0.0f, char realm = 0);
     CombatantAssets* stockFor(const CombatantDefinition& definition, char realm = 0);
-    CombatantDefinition definitionOf(CombatantKind kind, std::string_view form) const;
+    CombatantAssets* cachedStock(const CombatantDefinition& definition, char costume);
+    char costumeOf(char realm) const { return realm != 0 ? realm : m_realm; }
+    CombatantDefinition definitionOf(CombatantKind kind, std::string_view form,
+                                     char realm = 0) const;
     void collect(Combatant& actor);
     RenderDevice* m_device = nullptr;
     std::filesystem::path m_root;

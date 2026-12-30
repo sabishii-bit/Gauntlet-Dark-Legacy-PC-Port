@@ -427,6 +427,7 @@ add_executable(tests
     game/level/CodePlacedSpecialsTests.cpp
     game/level/PlacedItemsTests.cpp
     game/level/SpawnedObjectsTests.cpp
+    game/level/SpawnedObjectsWarmTests.cpp
     game/level/LentLevelFlyweightTests.cpp
     game/audio/AmbientSoundsTests.cpp
     game/audio/MusicAreasTests.cpp
@@ -716,6 +717,7 @@ add_executable(tests
     game/critters/CombatantTests.cpp
     game/critters/CombatantLocalRewindTests.cpp
     game/critters/CrittersLocalRewindTests.cpp
+    game/critters/CrittersWarmTests.cpp
     game/bosses/BossLocalRewindTests.cpp
     game/bosses/ChimeraTests.cpp
     game/critters/CombatantGazeTests.cpp

@@ -21,6 +21,13 @@ bool PlayConsoleFacade::spawnObject(const LevelRef& level, std::string_view name
     return m_spawned.spawn(*m_device, m_level.services().unpackedRoot, level, name, transform);
 }
 
+SpawnedObjects::WarmOutcome PlayConsoleFacade::warmObject(const LevelRef& level,
+                                                          std::string_view name) {
+    return m_device == nullptr
+               ? SpawnedObjects::WarmOutcome::LoadFailed
+               : m_spawned.warm(*m_device, m_level.services().unpackedRoot, level, name);
+}
+
 std::optional<s32> PlayConsoleFacade::spawnGenerator(s32 kind, s32 tier, const Vec3& position,
                                                      f32 yaw, const LevelRef* source,
                                                      const ItemInfo* record) {

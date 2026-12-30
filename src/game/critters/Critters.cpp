@@ -2,10 +2,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <exception>
 #include <format>
 #include <tuple>
 #include <type_traits>
 #include <utility>
+
+#include "engine/core/Log.h"
 
 #include "game/critters/Gargoyle.h"
 #include "game/critters/General.h"
@@ -218,43 +221,48 @@ void Critters::close() {
     m_collision = nullptr;
     m_hazards = nullptr;
 }
-CombatantAssets* Critters::stockFor(const CombatantDefinition& definition, char realm) {
-    const char costume = realm != 0 ? realm : m_realm;
-    for (auto& stock : m_sim.stocks) {
-        if (stock->definition.name == definition.name &&
-            stock->definition.kind == definition.kind && stock->realm == costume) {
-            return stock;
-        }
+bool Critters::warm(CombatantKind kind, std::string_view form, char realm) {
+    const CombatantDefinition definition = definitionOf(kind, form, realm);
+    if (definition.kind == CombatantKind::Unknown) {
+        return false;
     }
-    CombatantAssets* active = nullptr;
-    for (const auto& stock : m_stockCache) {
-        if (stock->definition.name == definition.name &&
-            stock->definition.kind == definition.kind && stock->realm == costume) {
-            active = stock.get();
-            break;
-        }
+    try {
+        return cachedStock(definition, costumeOf(realm)) != nullptr;
+    } catch (const std::exception& damage) {
+        log::warn("Great one {} could not be loaded ahead: {}", definition.name, damage.what());
+        return false;
     }
-    if (active == nullptr) {
-        if (m_device == nullptr) {
-            return nullptr;
-        }
-        auto stock = std::make_unique<CombatantAssets>();
-        if (!stock->load(*m_device, m_root, definition, costume, m_textureLenders)) {
-            return nullptr;
-        }
-        active = stock.get();
-        m_stockCache.push_back(std::move(stock));
-    }
-    // A speculative first use may have already loaded this archive. Re-entry
-    // begins at the same native clock without reloading/rebinding the artwork.
-    active->textures.restoreClock({});
-    m_sim.stocks.push_back(active);
-    m_checkpointBinding = std::make_shared<const u8>(0);
-    return active;
 }
-CombatantDefinition Critters::definitionOf(CombatantKind kind, std::string_view form) const {
+CombatantAssets* Critters::stockFor(const CombatantDefinition& definition, char realm) {
+    CombatantAssets* const stock = cachedStock(definition, costumeOf(realm));
+    if (stock == nullptr || std::ranges::contains(m_sim.stocks, stock)) {
+        return stock;
+    }
+    stock->textures.restoreClock({});
+    m_sim.stocks.push_back(stock);
+    m_checkpointBinding = std::make_shared<const u8>(0);
+    return stock;
+}
+CombatantAssets* Critters::cachedStock(const CombatantDefinition& definition, char costume) {
+    if (m_device == nullptr) {
+        return nullptr;
+    }
+    for (const auto& cached : m_stockCache) {
+        if (cached->definition.name == definition.name &&
+            cached->definition.kind == definition.kind && cached->realm == costume) {
+            return cached.get();
+        }
+    }
+    auto stock = std::make_unique<CombatantAssets>();
+    if (!stock->load(*m_device, m_root, definition, costume, m_textureLenders)) {
+        return nullptr;
+    }
+    return m_stockCache.emplace_back(std::move(stock)).get();
+}
+CombatantDefinition Critters::definitionOf(CombatantKind kind, std::string_view form,
+                                           char realm) const {
     switch (kind) {
-    case CombatantKind::Golem: return Golem::definition(m_realm);
+    case CombatantKind::Golem: return Golem::definition(costumeOf(realm));
     case CombatantKind::General: return General::definition();
     case CombatantKind::Gargoyle:
         return Gargoyle::definition(form.empty() ? std::string_view(m_gargoyleForm) : form);
@@ -262,7 +270,7 @@ CombatantDefinition Critters::definitionOf(CombatantKind kind, std::string_view 
     }
 }
 std::optional<s32> Critters::spawnGolem(const Vec3& position, f32 yaw, char realm) {
-    return spawn(Golem::definition(realm != 0 ? realm : m_realm), position, yaw, 0.0f, realm);
+    return spawn(definitionOf(CombatantKind::Golem, {}, realm), position, yaw, 0.0f, realm);
 }
 std::optional<s32> Critters::spawnGeneral(const Vec3& position, f32 yaw, f32 sight, char realm) {
     return spawn(General::definition(), position, yaw, sight, realm);
@@ -296,8 +304,7 @@ std::optional<s32> Critters::spawn(const CombatantDefinition& definition, const 
     for (s32 id = 0; id < kMost; ++id) {
         auto& actor = m_critters[static_cast<usize>(id)];
         if (!actor.present()) {
-            if (actor.spawn(*stock, id, position, yaw, m_collision, m_scales,
-                            realm != 0 ? realm : m_realm)) {
+            if (actor.spawn(*stock, id, position, yaw, m_collision, m_scales, costumeOf(realm))) {
                 actor.setHazards(m_hazards);
                 // A general takes up its round of the lookouts where it is placed, seeing
                 // only as far as its placement allows meanwhile (visrad at the level's scale).

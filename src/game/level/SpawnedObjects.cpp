@@ -99,35 +99,54 @@ bool SpawnedObjects::spawn(RenderDevice& device, const std::filesystem::path& un
             }
         }
     }
-    Source* source = sourceOf(unpackedRoot, level);
-    if (source == nullptr) {
+    const Figure* const figure = warmedFigure(device, unpackedRoot, level, name).figure;
+    if (figure == nullptr) {
         return false;
     }
-    const auto index = objectNamed(source->layout, name);
-    if (!index.has_value()) {
-        return false;
-    }
-    Spawn spawned{level.name, source->layout.objects()[*index].name, transform};
-    if (!figureOf(spawned)) {
-        auto figure = std::make_unique<Figure>();
-        figure->level = spawned.level;
-        figure->name = spawned.name;
-        figure->tree = treeOf(source->layout, *index);
-        const auto lenders = source->items.textureLenders();
-        if (!figure->model.bind(figure->tree, source->models, source->textures, device,
-                                std::span<TextureSet* const>{lenders})) {
-            log::warn("Spawned objects: {} of {} has no drawable body", spawned.name, level.name);
-            return false;
-        }
-        m_figures.push_back(std::move(figure));
-    }
-    m_spawned.push_back(std::move(spawned));
+    m_spawned.push_back({figure->level, figure->name, transform});
     return true;
 }
 
-const SpawnedObjects::Figure* SpawnedObjects::figureOf(const Spawn& spawned) const {
+SpawnedObjects::WarmOutcome SpawnedObjects::warm(RenderDevice& device,
+                                                 const std::filesystem::path& unpackedRoot,
+                                                 const LevelRef& level, std::string_view name) {
+    return warmedFigure(device, unpackedRoot, level, name).outcome;
+}
+
+SpawnedObjects::WarmedFigure SpawnedObjects::warmedFigure(RenderDevice& device,
+                                                          const std::filesystem::path& unpackedRoot,
+                                                          const LevelRef& level,
+                                                          std::string_view name) {
+    Source* const source = sourceOf(unpackedRoot, level);
+    if (source == nullptr) {
+        return {.outcome = WarmOutcome::LoadFailed};
+    }
+    const auto index = objectNamed(source->layout, name);
+    if (!index.has_value()) {
+        return {.outcome = WarmOutcome::NoName};
+    }
+    const std::string& object = source->layout.objects()[*index].name;
+    if (const Figure* const bound = figureOf(level.name, object)) {
+        return {.outcome = WarmOutcome::Ready, .figure = bound};
+    }
+    auto figure = std::make_unique<Figure>();
+    figure->level = level.name;
+    figure->name = object;
+    figure->tree = treeOf(source->layout, *index);
+    const auto lenders = source->items.textureLenders();
+    if (!figure->model.bind(figure->tree, source->models, source->textures, device,
+                            std::span<TextureSet* const>{lenders})) {
+        log::warn("Spawned objects: {} of {} has no drawable body", object, level.name);
+        return {.outcome = WarmOutcome::LoadFailed};
+    }
+    return {.outcome = WarmOutcome::Ready,
+            .figure = m_figures.emplace_back(std::move(figure)).get()};
+}
+
+const SpawnedObjects::Figure* SpawnedObjects::figureOf(std::string_view level,
+                                                       std::string_view name) const {
     const auto found = std::ranges::find_if(m_figures, [&](const auto& figure) {
-        return figure->level == spawned.level && figure->name == spawned.name;
+        return figure->level == level && figure->name == name;
     });
     return found == m_figures.end() ? nullptr : found->get();
 }
@@ -136,7 +155,7 @@ void SpawnedObjects::draw(RenderDevice& device, const Mat4& clip, const WorldLig
                           TreeModel::Pass pass) const {
     for (usize index = 0; index < m_spawned.size(); ++index) {
         const auto& spawned = m_spawned[index];
-        const Figure* figure = figureOf(spawned);
+        const Figure* figure = figureOf(spawned.level, spawned.name);
         if (!figure) {
             continue;
         }
@@ -152,7 +171,7 @@ SpawnedObjects::View SpawnedObjects::view(usize index) const {
         return {};
     }
     const Spawn& spawned = m_spawned[index];
-    const Figure* figure = figureOf(spawned);
+    const Figure* figure = figureOf(spawned.level, spawned.name);
     if (!figure) {
         return {};
     }
@@ -181,8 +200,9 @@ bool SpawnedObjects::canRestoreLocal(const LocalSnapshot& saved) const {
     const auto binding = saved.m_binding.lock();
     return saved.m_owner == this && binding && binding == m_binding &&
            saved.m_spawned.size() <= kMaxObjects &&
-           std::ranges::all_of(saved.m_spawned,
-                               [this](const Spawn& spawn) { return figureOf(spawn) != nullptr; });
+           std::ranges::all_of(saved.m_spawned, [this](const Spawn& spawn) {
+               return figureOf(spawn.level, spawn.name) != nullptr;
+           });
 }
 
 bool SpawnedObjects::equalLocal(const LocalSnapshot& left, const LocalSnapshot& right) const {

@@ -34,6 +34,7 @@ public:
                m_world->placeItem(*m_device, name, position);
     }
     bool spawnObject(const LevelRef& level, std::string_view name, const Vec3& position, f32 yaw);
+    SpawnedObjects::WarmOutcome warmObject(const LevelRef& level, std::string_view name);
     const ItemArchive* borrowItems(const LevelRef& level) { return loadItems(level); }
     std::optional<s32> spawnGenerator(s32 kind, s32 tier, const Vec3& position, f32 yaw,
                                       const LevelRef* source, const ItemInfo* record = nullptr);
