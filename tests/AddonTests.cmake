@@ -28,11 +28,13 @@ set(GDL_ADDON_STORE_FIXTURES
     game/addons/SampleTextFlyweight.cpp)
 set(GDL_ADDON_STORE_TESTS
     engine/addons/store/FolderSnapshotBuilderTests.cpp
+    engine/addons/store/IndexShapeVisitorTests.cpp
     engine/addons/store/PackageJudgeTests.cpp
     engine/addons/store/RefusalRetryStrategyTests.cpp
     engine/addons/store/StoreClockProxyTests.cpp
     engine/addons/store/StoreClockTests.cpp
     engine/addons/store/StoreIndexMementoTests.cpp
+    engine/addons/store/StoreIndexReadBuilderTests.cpp
     engine/addons/store/StoreIndexTextBuilderTests.cpp
     engine/addons/store/StoreLimitsTests.cpp
     engine/addons/store/StorePathRuleChainTests.cpp

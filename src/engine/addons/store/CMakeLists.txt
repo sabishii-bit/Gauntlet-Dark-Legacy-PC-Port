@@ -1,10 +1,14 @@
 add_library(engine_addon_store STATIC
+    IndexShapeVisitor.h
+    IndexShapeVisitor.cpp
     PackageJudge.h
     RefusalRetryStrategy.h
     RefusalRetryStrategy.cpp
     StoreClock.h
     StoreIndexMemento.h
     StoreIndexMemento.cpp
+    StoreIndexReadBuilder.h
+    StoreIndexReadBuilder.cpp
     StoreIndexTextBuilder.h
     StoreIndexTextBuilder.cpp
     StoreLimits.h
