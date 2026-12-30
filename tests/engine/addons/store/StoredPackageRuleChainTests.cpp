@@ -384,7 +384,8 @@ TEST_CASE("a package that is not on this device is told so and never opened", "[
 TEST_CASE("a package that another program holds is tried again and is then unreadable",
           "[addons][store]") {
     const PackageRefusal unreadable = withNumber(AddonCode::PackageUnreadable, kHeld);
-    for (const StoreCallKind kind : {StoreCallKind::Open, StoreCallKind::Read}) {
+    for (const StoreCallKind kind :
+         {StoreCallKind::List, StoreCallKind::Open, StoreCallKind::Read}) {
         StoredSample held;
         held.lay().disk().refuse({.kind = kind}, kHeld, kEndless);
         CHECK((held.refusal() == unreadable));

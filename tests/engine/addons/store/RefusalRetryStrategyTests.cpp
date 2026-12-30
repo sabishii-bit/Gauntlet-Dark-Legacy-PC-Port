@@ -222,3 +222,22 @@ TEST_CASE("the refusal of an opening and of a creation is found where they keep 
     CHECK(creation.change.isDone());
     CHECK(creation.file.has_value());
 }
+
+TEST_CASE("the refusal of a listing is found where it keeps it", "[addons][store]") {
+    test::HostileFolderBuilder scratch("retry-listing");
+    scratch.file("there.bin", "there");
+    test::StoreClockProxy clock;
+    u32 listings = 0;
+    const FolderLook listing = RefusalRetryStrategy(clock, RefusalPatience::TriesAgain).run([&] {
+        ++listings;
+        return listings == 1
+                   ? FolderLook{.folder = {.presence = FilePresence::Unreadable,
+                                           .length = 0,
+                                           .refusal = SystemRefusal{.number = kPassing[0]}},
+                                .names = {}}
+                   : FilePresenceAdapter::list(scratch.path());
+    });
+    CHECK(listings == 2);
+    REQUIRE(listing.isComplete());
+    CHECK(listing.names.size() == 1);
+}

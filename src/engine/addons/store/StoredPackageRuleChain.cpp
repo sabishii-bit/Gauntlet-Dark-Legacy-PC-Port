@@ -142,7 +142,7 @@ StoredPackageProof StoredPackageRuleChain::judgeInOrder(const StoreEntry& entry,
 
 std::optional<PackageRefusal> StoredPackageRuleChain::judgePlace(StoreFolder folder,
                                                                  const PackagePlace& place) const {
-    const FolderLook listing = m_folder.list(folder);
+    const FolderLook listing = m_retries.run([&] { return m_folder.list(folder); });
     if (std::optional<PackageRefusal> refusal = judgeFolder(listing.folder)) {
         return refusal;
     }

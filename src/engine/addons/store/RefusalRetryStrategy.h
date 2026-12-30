@@ -40,6 +40,8 @@ private:
             return answer.change.refusal;
         } else if constexpr (requires { answer.found; }) {
             return answer.found.refusal;
+        } else if constexpr (requires { answer.folder; }) {
+            return answer.folder.refusal;
         } else {
             return answer.refusal;
         }
