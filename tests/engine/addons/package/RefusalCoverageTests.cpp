@@ -84,6 +84,9 @@ std::vector<NamedTest> namedTests() {
         {{PackageChanged},
          "engine/addons/store/PackagePartProxyTests.cpp",
          "after a change no further part is read, and it is told once"},
+        {{PackageMissing},
+         "engine/addons/store/FolderRuleChainTests.cpp",
+         "an entry whose folder is lost stays in its place and is marked as missing"},
         {{StoreAmbiguousId},
          kEntryWordTests,
          "an add-on id that several live entries have is ambiguous, whichever is switched on"},
@@ -144,7 +147,6 @@ std::vector<RefusalAnswer> waitingAnswers() {
     return {
         {PackageAdopted},
         {PackageCorrupt},
-        {PackageMissing},
         {PackageNotLocal},
         {PackageNotRegular},
         {PackageUnreadable},

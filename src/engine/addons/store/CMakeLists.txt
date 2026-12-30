@@ -1,5 +1,7 @@
 add_library(engine_addon_store STATIC
     EnableConflictStrategy.h
+    FolderRuleChain.h
+    FolderRuleChain.cpp
     IndexShapeVisitor.h
     IndexShapeVisitor.cpp
     MountPlanBuilder.h
@@ -21,6 +23,8 @@ add_library(engine_addon_store STATIC
     StoreFileSystem.h
     StoreFolderFacade.h
     StoreFolderFacade.cpp
+    StoreFolderIterator.h
+    StoreFolderIterator.cpp
     StoreIndexMemento.h
     StoreIndexMemento.cpp
     StoreIndexReadBuilder.h

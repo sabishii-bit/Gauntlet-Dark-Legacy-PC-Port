@@ -33,6 +33,7 @@ set(GDL_ADDON_STORE_FIXTURES
     game/addons/FolderRecipeFactory.cpp
     game/addons/SampleTextFlyweight.cpp)
 set(GDL_ADDON_STORE_TESTS
+    engine/addons/store/FolderRuleChainTests.cpp
     engine/addons/store/FolderSnapshotBuilderTests.cpp
     engine/addons/store/IndexShapeVisitorTests.cpp
     engine/addons/store/MountPlanBuilderTests.cpp
@@ -48,6 +49,7 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/StoreEntryWordAdapterTests.cpp
     engine/addons/store/StoreFolderBuilderTests.cpp
     engine/addons/store/StoreFolderFacadeTests.cpp
+    engine/addons/store/StoreFolderIteratorTests.cpp
     engine/addons/store/StoreIndexMementoTests.cpp
     engine/addons/store/StoreIndexReadBuilderTests.cpp
     engine/addons/store/StoreIndexTextBuilderTests.cpp
