@@ -177,8 +177,7 @@ TEST_CASE("a file goes on in another owner, and an owner lets go of what it had"
 #ifndef _WIN32
 class FileLengthLimit {
 public:
-    explicit FileLengthLimit(rlim_t mostBytes) {
-        m_signalBefore = std::signal(SIGXFSZ, SIG_IGN);
+    explicit FileLengthLimit(rlim_t mostBytes) : m_signalBefore(std::signal(SIGXFSZ, SIG_IGN)) {
         getrlimit(RLIMIT_FSIZE, &m_before);
         const rlimit limited{.rlim_cur = mostBytes, .rlim_max = m_before.rlim_max};
         setrlimit(RLIMIT_FSIZE, &limited);
@@ -192,7 +191,7 @@ public:
 private:
     using SignalHandler = void (*)(int);
 
-    SignalHandler m_signalBefore = SIG_DFL;
+    SignalHandler m_signalBefore;
     rlimit m_before{};
 };
 
