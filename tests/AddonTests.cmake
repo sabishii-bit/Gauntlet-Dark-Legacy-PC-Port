@@ -145,11 +145,13 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/play/ActingStageRuleChainTests.cpp
     game/addons/play/AddonPlaySetBuilderTests.cpp
     game/addons/play/ArrivalScheduleIteratorTests.cpp
+    game/addons/play/PaletteWarmCommandTests.cpp
     game/addons/play/PlacementLineTextBuilderTests.cpp
     game/addons/play/PlacementPoseAdapterTests.cpp
     game/addons/play/PlayTicksAdapterTests.cpp
     game/addons/play/RoomPresetBuilderTests.cpp
     game/addons/play/RoomPresetSetBuilderTests.cpp
+    game/addons/play/StagePaletteBuilderTests.cpp
     game/addons/play/StageScheduleBuilderTests.cpp
     game/addons/play/StageSetRuleChainTests.cpp
     game/menu/addons/AddonPageEntryStrategyTests.cpp

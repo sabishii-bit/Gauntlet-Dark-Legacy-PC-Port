@@ -8,6 +8,9 @@ add_library(game_addon_play STATIC
     ArrivalLimits.h
     ArrivalScheduleIterator.h
     ArrivalScheduleIterator.cpp
+    PaletteWarmCommand.h
+    PaletteWarmCommand.cpp
+    PaletteWarmStrategy.h
     PlacementLine.h
     PlacementLineTextBuilder.h
     PlacementLineTextBuilder.cpp
@@ -23,6 +26,8 @@ add_library(game_addon_play STATIC
     RoomPresetSetBuilder.h
     RoomPresetSetBuilder.cpp
     RoomPresetValues.h
+    StagePaletteBuilder.h
+    StagePaletteBuilder.cpp
     StageScheduleBuilder.h
     StageScheduleBuilder.cpp
     StageSetRuleChain.h

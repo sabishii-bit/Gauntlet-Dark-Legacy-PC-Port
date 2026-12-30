@@ -37,6 +37,7 @@ constexpr std::string_view kRecoveryTests = "engine/addons/store/StoreRecoveryBu
 constexpr std::string_view kVerbTests = "game/addons/AddonVerbFacadeTests.cpp";
 constexpr std::string_view kRunTests = "game/addons/AddonRunCommandTests.cpp";
 constexpr std::string_view kLockTests = "engine/addons/store/StoreLockProxyTests.cpp";
+constexpr std::string_view kWarmTests = "game/addons/play/PaletteWarmCommandTests.cpp";
 constexpr std::string_view kLockAnswers =
     "each answer about the lock has its number of tries and its code";
 constexpr std::string_view kFaultOfACheck =
@@ -189,6 +190,12 @@ std::vector<NamedTest> namedTests() {
         {{StoreDone},
          kVerbTests,
          "a verb of the store that did its work ends with one line that belongs to no file"},
+        {{OpenName},
+         kWarmTests,
+         "an entry whose name does not exist is dropped and told by the palette's own name"},
+        {{OpenLoad},
+         kWarmTests,
+         "an entry whose art does not load is dropped and told, and the others stay"},
         {{CheckAccepted},
          kVerbTests,
          "an accepted input gives its facts on the last line and in the report"},
@@ -217,8 +224,6 @@ std::vector<NamedTest> namedTests() {
 std::vector<RefusalAnswer> waitingAnswers() {
     using enum AddonCode;
     return {
-        {.code = OpenLoad, .word = AddonWord::End},
-        {.code = OpenName, .word = AddonWord::End},
         {.code = RefusedLimit, .word = AddonWord::End},
         {.code = RefusedPool, .word = AddonWord::End},
         {.code = RefusedTravel, .word = AddonWord::End},
