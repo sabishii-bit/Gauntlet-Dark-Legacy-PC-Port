@@ -338,6 +338,29 @@ TEST_CASE("a refused lock is held or cannot be opened, by the number", "[addons]
     CHECK(disk.tryLock(disturbed.at("lock")).outcome == FileLockOutcome::Taken);
 }
 
+TEST_CASE("a try at the lock is answered as the test says, as often as it says",
+          "[addons][store]") {
+    DisturbedFolder disturbed("proxy-lock-answers");
+    RecordingFileSystemProxy& disk = disturbed.proxy();
+    disk.answerLock(FileLockOutcome::Moved, std::nullopt, 2)
+        .answerLock(FileLockOutcome::CannotLock, kFull);
+
+    for (usize answered = 0; answered < 2; ++answered) {
+        const StoreLockAttempt moved = disk.tryLock(disturbed.at("lock"));
+        CHECK(moved.outcome == FileLockOutcome::Moved);
+        CHECK(moved.refusal == std::nullopt);
+        CHECK(moved.lock == nullptr);
+    }
+    const StoreLockAttempt refused = disk.tryLock(disturbed.at("lock"));
+    CHECK(refused.outcome == FileLockOutcome::CannotLock);
+    CHECK(refused.refusal == kFull);
+    CHECK(refused.lock == nullptr);
+    CHECK(disturbed.reached().empty());
+    CHECK(disk.tryLock(disturbed.at("lock")).outcome == FileLockOutcome::Taken);
+    CHECK(disturbed.results() == std::vector{StoreCallResult::Otherwise, StoreCallResult::Otherwise,
+                                             StoreCallResult::Refused, StoreCallResult::Done});
+}
+
 TEST_CASE("a number that says that a name is taken is answered so", "[addons][store]") {
 #ifdef _WIN32
     constexpr SystemRefusal kTaken{.number = 183};

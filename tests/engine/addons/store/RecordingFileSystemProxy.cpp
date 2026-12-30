@@ -467,6 +467,13 @@ RecordingFileSystemProxy& RecordingFileSystemProxy::answerLook(const std::filesy
     return *this;
 }
 
+RecordingFileSystemProxy& RecordingFileSystemProxy::answerLock(FileLockOutcome outcome,
+                                                               std::optional<SystemRefusal> refusal,
+                                                               usize times) {
+    m_answeredLocks.insert(m_answeredLocks.end(), times, {outcome, refusal});
+    return *this;
+}
+
 RecordingFileSystemProxy& RecordingFileSystemProxy::flushForReal() {
     m_mediator->flushForReal();
     return *this;
@@ -580,6 +587,11 @@ std::optional<u64> RecordingFileSystemProxy::freeBytes(const std::filesystem::pa
 
 StoreLockAttempt RecordingFileSystemProxy::tryLock(const std::filesystem::path& path) {
     const auto act = [&] {
+        if (!m_answeredLocks.empty()) {
+            const auto [outcome, refusal] = m_answeredLocks.front();
+            m_answeredLocks.pop_front();
+            return StoreLockAttempt{.outcome = outcome, .refusal = refusal};
+        }
         StoreLockAttempt attempt = m_subject.tryLock(path);
         if (attempt.lock) {
             attempt.lock =

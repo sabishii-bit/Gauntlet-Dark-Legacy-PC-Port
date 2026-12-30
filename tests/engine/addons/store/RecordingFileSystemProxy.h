@@ -1,5 +1,6 @@
 #pragma once
 
+#include <deque>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -74,6 +75,9 @@ public:
     RecordingFileSystemProxy& stopWithin(ChosenCall chosen);
     RecordingFileSystemProxy& stopAfter(ChosenCall chosen);
     RecordingFileSystemProxy& answerLook(const std::filesystem::path& name, FileLook answer);
+    RecordingFileSystemProxy& answerLock(FileLockOutcome outcome,
+                                         std::optional<SystemRefusal> refusal = std::nullopt,
+                                         usize times = 1);
     RecordingFileSystemProxy& flushForReal();
 
     const std::vector<StoreCall>& calls() const noexcept;
@@ -100,6 +104,7 @@ private:
     StoreFileSystem& m_subject;
     std::shared_ptr<StoreCallMediator> m_mediator;
     std::vector<std::pair<std::filesystem::path, FileLook>> m_answeredLooks;
+    std::deque<std::pair<FileLockOutcome, std::optional<SystemRefusal>>> m_answeredLocks;
 };
 
 } // namespace gdl::test

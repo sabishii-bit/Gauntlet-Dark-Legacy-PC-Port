@@ -19,6 +19,8 @@ add_library(engine_addon_store STATIC
     StoreIndexTextBuilder.h
     StoreIndexTextBuilder.cpp
     StoreLimits.h
+    StoreLockProxy.h
+    StoreLockProxy.cpp
     StorePathRuleChain.h
     StorePathRuleChain.cpp
     StoreRootRuleChain.h

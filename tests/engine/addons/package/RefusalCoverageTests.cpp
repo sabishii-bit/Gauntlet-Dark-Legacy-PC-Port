@@ -31,6 +31,9 @@ constexpr std::string_view kFacadeTests = "engine/addons/package/PackageIntakeFa
 constexpr std::string_view kStoreRootTests = "engine/addons/store/StoreRootRuleChainTests.cpp";
 constexpr std::string_view kVerbTests = "game/addons/AddonVerbFacadeTests.cpp";
 constexpr std::string_view kRunTests = "game/addons/AddonRunCommandTests.cpp";
+constexpr std::string_view kLockTests = "engine/addons/store/StoreLockProxyTests.cpp";
+constexpr std::string_view kLockAnswers =
+    "each answer about the lock has its number of tries and its code";
 constexpr std::string_view kFaultOfACheck =
     "a fault of a kind's check becomes a refusal and ends the read at once";
 constexpr std::string_view kUnfitValue =
@@ -74,6 +77,11 @@ std::vector<NamedTest> namedTests() {
         {{PackOutput},
          "game/addons/AddonPackCommandTests.cpp",
          "a package that cannot be written gives the system's number and leaves nothing behind"},
+        {{StoreBusy},
+         kLockTests,
+         "a lock that another process holds is asked for five times and is then busy"},
+        {{StoreLockMoved}, kLockTests, kLockAnswers},
+        {{StoreNoLock}, kLockTests, kLockAnswers},
         {{StorePathTooLong},
          "engine/addons/store/StorePathRuleChainTests.cpp",
          "a root is as long as the longest path below it allows and no longer"},
@@ -124,7 +132,6 @@ std::vector<RefusalAnswer> waitingAnswers() {
         {PackageNotRegular},
         {PackageUnreadable},
         {StoreAmbiguousId},
-        {StoreBusy},
         {StoreDamaged},
         {StoreDone},
         {StoreFull},
@@ -132,10 +139,8 @@ std::vector<RefusalAnswer> waitingAnswers() {
         {StoreIndexNotLocal},
         {StoreIndexUnreadable},
         {StoreLeftover},
-        {StoreLockMoved},
         {StoreNameTaken},
         {StoreNewer},
-        {StoreNoLock},
         {StoreNoSpace},
         {StoreNowTrusted},
         {StorePublishDeferred},
