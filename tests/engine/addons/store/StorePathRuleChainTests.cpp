@@ -1,10 +1,15 @@
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <system_error>
 
 #include <catch2/catch_test_macros.hpp>
 
 #include "engine/addons/package/AddonCode.h"
+#include "engine/addons/packing/HostileFolderBuilder.h"
+#include "engine/addons/store/StoreLimits.h"
 #include "engine/addons/store/StorePathRuleChain.h"
 #include "engine/core/Types.h"
 
@@ -27,6 +32,11 @@ std::filesystem::path rootOfTheVolume() {
 std::filesystem::path pathOf(usize units) {
     const std::filesystem::path volume = rootOfTheVolume();
     return volume / std::string(units - unitsOf(volume), 'a');
+}
+
+std::filesystem::path withEnding(std::filesystem::path path, std::string_view ending) {
+    path += ending;
+    return path;
 }
 
 Fault rootFault(const std::filesystem::path& root) {
@@ -74,6 +84,40 @@ TEST_CASE("a root is measured in the units of UTF-16", "[addons][store]") {
     CHECK(rootFault(ending(194, pair)) == kTooLong);
 }
 
+TEST_CASE("a whole root stays as it is when it is made whole again, and has the measured length",
+          "[addons][store]") {
+    for (const std::string_view ending :
+         {"", " ", ".", "..", " . .", "/", " /", "./", "/. ", " /. ", " /. /. "}) {
+        CAPTURE(ending);
+        for (const usize units : {usize{195}, usize{196}}) {
+            const std::filesystem::path written = withEnding(pathOf(units), ending);
+            const std::filesystem::path whole = StorePathRuleChain::wholeRoot(written);
+            CHECK(StorePathRuleChain::wholeRoot(whole).native() == whole.native());
+            CHECK(whole.has_filename());
+            CHECK((rootFault(written) == std::nullopt) == (unitsOf(whole) <= 195));
+#ifdef _WIN32
+            CHECK(whole.native() == pathOf(units).native());
+#endif
+        }
+    }
+    CHECK(StorePathRuleChain::wholeRoot("a") == std::filesystem::current_path() / "a");
+    CHECK(StorePathRuleChain::wholeRoot(rootOfTheVolume()) == rootOfTheVolume());
+}
+
+TEST_CASE("below a whole root that was written with a space at its end the longest name can stand",
+          "[addons][store]") {
+    const test::HostileFolderBuilder scratch("path-rule-whole-root");
+    const usize outer = unitsOf(scratch.path() / "");
+    REQUIRE(outer < 195);
+    const std::filesystem::path written = scratch.path() / (std::string(195 - outer, 'a') + " ");
+    const std::filesystem::path root = StorePathRuleChain::wholeRoot(written);
+    const std::filesystem::path folder = root / "packages";
+    std::error_code refused;
+    CHECK(std::filesystem::create_directory(root, refused));
+    CHECK(std::filesystem::create_directory(folder, refused));
+    CHECK(std::ofstream(folder / std::string(StoreLimits::kLongestStoredName, 'b')).is_open());
+}
+
 TEST_CASE("the target of an export leaves room for its part file", "[addons][store]") {
     CHECK(targetFault(pathOf(254)) == std::nullopt);
     CHECK(targetFault(pathOf(255)) == kTooLong);
@@ -81,6 +125,17 @@ TEST_CASE("the target of an export leaves room for its part file", "[addons][sto
     REQUIRE(outer < 254);
     CHECK(targetFault(std::string(254 - outer, 'a')) == std::nullopt);
     CHECK(targetFault(std::string(255 - outer, 'a')) == kTooLong);
+}
+
+TEST_CASE("a dot or a space at the end of a target counts, because the part file's name goes on",
+          "[addons][store]") {
+    for (const std::string_view ending : {".", " "}) {
+        CAPTURE(ending);
+        CHECK(targetFault(withEnding(pathOf(253), ending)) == std::nullopt);
+        CHECK(targetFault(withEnding(pathOf(254), ending)) == kTooLong);
+    }
+    CHECK(targetFault(withEnding(pathOf(10), std::string(300, '.'))) == kTooLong);
+    CHECK(targetFault(withEnding(pathOf(10), std::string(300, ' '))) == kTooLong);
 }
 
 TEST_CASE("where only a file's name has a bound, a root has none and a target its name's bytes",

@@ -18,6 +18,7 @@ inline constexpr PathMeasure kSystemPathMeasure = PathMeasure::FileName;
 
 class StorePathRuleChain {
 public:
+    static std::filesystem::path wholeRoot(const std::filesystem::path& root);
     static std::optional<AddonCode> rootFault(const std::filesystem::path& root,
                                               PathMeasure measure = kSystemPathMeasure);
     static std::optional<AddonCode> exportTargetFault(const std::filesystem::path& target,
