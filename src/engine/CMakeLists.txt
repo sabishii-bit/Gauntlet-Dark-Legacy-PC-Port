@@ -25,6 +25,8 @@ add_library(engine_base STATIC
     platform/FileIdentity.cpp
     platform/FilePresenceAdapter.h
     platform/FilePresenceAdapter.cpp
+    platform/FolderAncestryVisitor.h
+    platform/FolderAncestryVisitor.cpp
     platform/Paths.cpp
     platform/Process.cpp
     platform/SystemRefusal.h
