@@ -69,6 +69,19 @@ PlannedCallsBuilder& PlannedCallsBuilder::readsTheIndex(usize times) {
     return *this;
 }
 
+PlannedCallsBuilder& PlannedCallsBuilder::opensASettledStore() {
+    return judgesTheRoot()
+        .takesTheLock()
+        .judgesTheRoot()
+        .readsTheIndex(1)
+        .endsWith("store.lock-moved", {kCompareLock})
+        .goesOnAfter({kListRoot,
+                      {.kind = StoreCallKind::List, .names = "incoming"},
+                      kListPackages,
+                      kListReceived})
+        .keepsTheEarlierList();
+}
+
 PlannedCallsBuilder& PlannedCallsBuilder::publishes() {
     return endsWith("store.lock-moved", {kCompareLock})
         .endsWith("store.unwritable", {kListRoot})

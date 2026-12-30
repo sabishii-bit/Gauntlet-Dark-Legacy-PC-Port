@@ -18,6 +18,7 @@ public:
     PlannedCallsBuilder& judgesTheRoot();
     PlannedCallsBuilder& takesTheLock();
     PlannedCallsBuilder& readsTheIndex(usize times);
+    PlannedCallsBuilder& opensASettledStore();
     PlannedCallsBuilder& publishes();
     PlannedCallsBuilder& keepsTheDamagedList();
     PlannedCallsBuilder& keepsTheEarlierList();

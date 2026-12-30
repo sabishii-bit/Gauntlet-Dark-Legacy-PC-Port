@@ -30,12 +30,16 @@ add_library(engine_addon_store STATIC
     PackageJudge.h
     PackageMountBuilder.h
     PackageMountBuilder.cpp
+    PackageOrderCommand.h
+    PackageOrderCommand.cpp
     PackagePartImageAdapter.h
     PackagePartImageAdapter.cpp
     PackagePartProxy.h
     PackagePartProxy.cpp
     PackageRemovalCommand.h
     PackageRemovalCommand.cpp
+    PackageSettingCommand.h
+    PackageSettingCommand.cpp
     PackageSwitchCommand.h
     PackageSwitchCommand.cpp
     PlatformStoreFileSystemAdapter.h

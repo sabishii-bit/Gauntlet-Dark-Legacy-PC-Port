@@ -1,8 +1,10 @@
 #pragma once
 
 #include <filesystem>
+#include <functional>
 #include <stop_token>
 #include <string_view>
+#include <vector>
 
 #include "engine/addons/store/OpenStore.h"
 #include "engine/addons/store/RecoveredStoreFixture.h"
@@ -13,6 +15,11 @@ namespace gdl::test::opened {
 
 std::filesystem::path installationBeside(const std::filesystem::path& root);
 StoreActEnd openTheStore(const StoreStage& stage);
+
+using ActInTheStore = std::function<StoreActEnd(OpenStore&)>;
+
+StoreAct inTheOpenStore(ActInTheStore act);
+StoreActPlan planOfOnePublish(StoreLayout lay, ActInTheStore act, std::vector<PlannedCall> calls);
 
 class OpenedStoreFixture : public recovered::RecoveredStoreFixture {
 public:

@@ -96,3 +96,16 @@ TEST_CASE("a planned move names both folders", "[addons][store]") {
                                                            "packages/a.gwad > received/a.gwad",
                                                            "received", "packages"});
 }
+
+TEST_CASE(
+    "a planned opening of a settled store reads the list once and keeps it as the earlier one",
+    "[addons][store]") {
+    PlannedCallsBuilder calls;
+    calls.opensASettledStore();
+    CHECK(std::ranges::count(calls.all(), StoreCallKind::TakeLock, &PlannedCall::kind) == 1);
+    CHECK(std::ranges::count(calls.all(), StoreCallKind::Read, &PlannedCall::kind) == 1);
+    CHECK(std::ranges::count(calls.all(), StoreCallKind::Replace, &PlannedCall::kind) == 1);
+    CHECK(calls.all().front().names.ends_with("/home/.gdl-launcher"));
+    CHECK(calls.all().at(calls.all().size() - 2).names ==
+          "index.json.previous.new > index.json.previous");
+}
