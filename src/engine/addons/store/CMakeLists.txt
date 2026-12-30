@@ -1,5 +1,8 @@
 add_library(engine_addon_store STATIC
     PackageJudge.h
+    RefusalRetryStrategy.h
+    RefusalRetryStrategy.cpp
+    StoreClock.h
     StoreIndexMemento.h
     StoreIndexMemento.cpp
     StoreIndexTextBuilder.h
