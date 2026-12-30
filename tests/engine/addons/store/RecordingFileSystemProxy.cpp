@@ -474,6 +474,11 @@ RecordingFileSystemProxy& RecordingFileSystemProxy::answerLock(FileLockOutcome o
     return *this;
 }
 
+RecordingFileSystemProxy& RecordingFileSystemProxy::answerFreeBytes(u64 bytes) {
+    m_answeredFreeBytes = bytes;
+    return *this;
+}
+
 RecordingFileSystemProxy& RecordingFileSystemProxy::flushForReal() {
     m_mediator->flushForReal();
     return *this;
@@ -580,9 +585,10 @@ FileChange RecordingFileSystemProxy::flushFolder(const std::filesystem::path& fo
 }
 
 std::optional<u64> RecordingFileSystemProxy::freeBytes(const std::filesystem::path& folder) {
-    return m_mediator->pass(
-        StoreCallKind::AskFreeBytes, folder, {}, [&] { return m_subject.freeBytes(folder); },
-        noAnswer);
+    const auto act = [&] {
+        return m_answeredFreeBytes ? m_answeredFreeBytes : m_subject.freeBytes(folder);
+    };
+    return m_mediator->pass(StoreCallKind::AskFreeBytes, folder, {}, act, noAnswer);
 }
 
 StoreLockAttempt RecordingFileSystemProxy::tryLock(const std::filesystem::path& path) {

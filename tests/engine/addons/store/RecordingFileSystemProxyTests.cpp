@@ -361,6 +361,19 @@ TEST_CASE("a try at the lock is answered as the test says, as often as it says",
                                              StoreCallResult::Refused, StoreCallResult::Done});
 }
 
+TEST_CASE("the free space is the one that the test states, unless the question is refused",
+          "[addons][store]") {
+    DisturbedFolder disturbed("proxy-free-bytes");
+    RecordingFileSystemProxy& disk = disturbed.proxy();
+    CHECK(disk.freeBytes(disturbed.at("")) != std::nullopt);
+    disk.answerFreeBytes(12).refuse({.kind = StoreCallKind::AskFreeBytes, .nth = 3}, kFull);
+
+    CHECK(disk.freeBytes(disturbed.at("")) == 12);
+    CHECK(disk.freeBytes(disturbed.at("nowhere")) == 12);
+    CHECK(disk.freeBytes(disturbed.at("")) == std::nullopt);
+    CHECK(disturbed.kinds() == std::vector(4, StoreCallKind::AskFreeBytes));
+}
+
 TEST_CASE("a number that says that a name is taken is answered so", "[addons][store]") {
 #ifdef _WIN32
     constexpr SystemRefusal kTaken{.number = 183};

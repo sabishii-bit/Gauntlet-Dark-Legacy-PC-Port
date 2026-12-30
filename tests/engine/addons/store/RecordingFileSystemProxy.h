@@ -78,6 +78,7 @@ public:
     RecordingFileSystemProxy& answerLock(FileLockOutcome outcome,
                                          std::optional<SystemRefusal> refusal = std::nullopt,
                                          usize times = 1);
+    RecordingFileSystemProxy& answerFreeBytes(u64 bytes);
     RecordingFileSystemProxy& flushForReal();
 
     const std::vector<StoreCall>& calls() const noexcept;
@@ -105,6 +106,7 @@ private:
     std::shared_ptr<StoreCallMediator> m_mediator;
     std::vector<std::pair<std::filesystem::path, FileLook>> m_answeredLooks;
     std::deque<std::pair<FileLockOutcome, std::optional<SystemRefusal>>> m_answeredLocks;
+    std::optional<u64> m_answeredFreeBytes;
 };
 
 } // namespace gdl::test

@@ -1,4 +1,6 @@
 add_library(engine_addon_store STATIC
+    ArrivalCapacityRuleChain.h
+    ArrivalCapacityRuleChain.cpp
     DurablePublishCommand.h
     DurablePublishCommand.cpp
     EarlierGenerationProxy.h
@@ -6,6 +8,8 @@ add_library(engine_addon_store STATIC
     EnableConflictStrategy.h
     FolderRuleChain.h
     FolderRuleChain.cpp
+    IncomingFolderAdapter.h
+    IncomingFolderAdapter.cpp
     IndexLoadChain.h
     IndexLoadChain.cpp
     IndexPublishCommand.h
@@ -25,6 +29,8 @@ add_library(engine_addon_store STATIC
     RefusalRetryStrategy.cpp
     SettingInheritanceBuilder.h
     SettingInheritanceBuilder.cpp
+    StagedArrivalAdapter.h
+    StagedArrivalAdapter.cpp
     StoreClock.h
     StoreConditionFacade.h
     StoreConditionFacade.cpp
