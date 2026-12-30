@@ -36,6 +36,7 @@ namespace {
 using namespace gdl;
 using namespace gdl::game;
 using Json = nlohmann::json;
+using test::recordRefusedWord;
 using test::recordVerbRun;
 using Words = std::vector<std::string>;
 
@@ -370,6 +371,20 @@ TEST_CASE("a faulty command line names its word, escaped, and performs nothing",
     CHECK_FALSE(recorded.answer->continuesAsGame);
     CHECK(recorded.output == "-:0:0 note check.usage argument=a%20second%0Aword\n");
     CHECK(check.requests().empty());
+}
+
+TEST_CASE("a word that is no sound text is a fault of the usage and is named, escaped",
+          "[game][addons][verbs]") {
+    const auto refused = recordRefusedWord("d\xEF\xBF\xBD.json", ProgramStart::Sound);
+    REQUIRE(refused.answer.has_value());
+    CHECK(refused.answer->exitCode == 2);
+    CHECK_FALSE(refused.answer->continuesAsGame);
+    CHECK(refused.output == "-:0:0 note check.usage argument=d%EF%BF%BD.json\n");
+
+    const auto failed = recordRefusedWord("d\xEF\xBF\xBD.json", ProgramStart::Failed);
+    REQUIRE(failed.answer.has_value());
+    CHECK(failed.answer->exitCode == 3);
+    CHECK(failed.output == "-:0:0 note check.failed reason=internal\n");
 }
 
 TEST_CASE("a command line that the verb itself refuses is a fault of the usage, in the report too",

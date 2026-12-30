@@ -40,6 +40,7 @@ public:
 
     std::optional<AddonVerbAnswer> run(std::span<const std::string_view> words,
                                        ProgramStart start) const;
+    AddonVerbAnswer refuseWord(std::string_view unsoundWord, ProgramStart start) const;
 
 private:
     AddonVerbAnswer answer(const AddonVerbRequest& request, ProgramStart start) const;

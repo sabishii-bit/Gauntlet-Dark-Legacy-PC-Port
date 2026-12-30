@@ -3,30 +3,11 @@
 #include <exception>
 #include <filesystem>
 #include <optional>
-#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
-
-#ifdef _WIN32
-#include <bit>
-#include <cwchar>
-
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#ifndef WIN32_LEAN_AND_MEAN
-#define WIN32_LEAN_AND_MEAN
-#endif
-// clang-format off
-// shellapi.h takes its types from windows.h, so the order stands.
-#include <windows.h> // IWYU pragma: keep
-
-#include <shellapi.h>
-// clang-format on
-#endif
 
 #include "engine/app/Application.h"
 #include "engine/core/Log.h"
@@ -38,6 +19,7 @@
 #include "game/addons/AddonVerbFlyweight.h"
 #include "game/app/AssetRoots.h"
 #include "game/app/CommandLine.h"
+#include "game/app/CommandWordAdapter.h"
 #include "game/app/Gauntlet.h"
 #include "game/app/LauncherHandOff.h"
 #include "game/app/NativeOnlineIdentity.h"
@@ -58,58 +40,18 @@ constexpr int kGameFailure = 1;
 constexpr int kNoAddonVerdict = 3;
 constexpr int kAddonUsageFault = 2;
 
-bool asksForAddonVerb(std::span<char*> raw) {
-    return std::ranges::any_of(raw | std::views::drop(1), [](const char* word) {
+bool asksForAddonVerb(std::span<const std::string_view> words) {
+    return std::ranges::any_of(words, [](std::string_view word) {
         return gdl::game::AddonVerbFlyweight::verbNamed(word) != nullptr;
     });
-}
-
-#ifdef _WIN32
-/** The command line as UTF-8, whatever the system code page: a path beyond that page
- * reaches the game whole. */
-std::vector<std::string> utf8Arguments(std::span<char*> fallback) {
-    int count = 0;
-    wchar_t** wide = CommandLineToArgvW(GetCommandLineW(), &count);
-    if (wide == nullptr) {
-        return {fallback.begin(), fallback.end()};
-    }
-    const std::span<wchar_t*> arguments(wide, static_cast<gdl::usize>(std::max(count, 0)));
-    std::vector<std::string> args;
-    args.reserve(arguments.size());
-    for (const wchar_t* argument : arguments) {
-        const auto wideLength = static_cast<int>(std::wcslen(argument));
-        const int length =
-            WideCharToMultiByte(CP_UTF8, 0, argument, wideLength, nullptr, 0, nullptr, nullptr);
-        std::string arg(static_cast<gdl::usize>(std::max(length, 0)), '\0');
-        if (length > 0) {
-            WideCharToMultiByte(CP_UTF8, 0, argument, wideLength, arg.data(), length, nullptr,
-                                nullptr);
-        }
-        args.push_back(std::move(arg));
-    }
-    LocalFree(std::bit_cast<HLOCAL>(wide)); // the same handle, without a pointer conversion
-    return args;
-}
-#endif
-
-std::vector<std::string> programWords(std::span<char*> raw) {
-#ifdef _WIN32
-    return utf8Arguments(raw);
-#else
-    return {raw.begin(), raw.end()};
-#endif
-}
-
-std::vector<std::string_view> wordsAfterTheName(std::span<const std::string> rawArgs) {
-    const auto words = rawArgs.subspan(rawArgs.empty() ? 0 : 1);
-    return {words.begin(), words.end()};
 }
 
 std::string faultOfTheGameWords(std::span<const std::string_view> words) {
     return gdl::game::parseCommandLine(words, {}).message;
 }
 
-gdl::game::AddonVerbAnswer performAddonVerb(std::span<const std::string_view> words) {
+gdl::game::AddonVerbAnswer performAddonVerb(std::span<const std::string_view> words,
+                                            const std::optional<std::string>& unsoundWord) {
     using namespace gdl::game;
     std::string numericError;
     const bool sound = NativeOnlineIdentity::prepareProcessNumeric(&numericError);
@@ -118,9 +60,11 @@ gdl::game::AddonVerbAnswer performAddonVerb(std::span<const std::string_view> wo
     }
     const AddonVerbFactory factory(GDL_VERSION, &faultOfTheGameWords);
     const AddonVerbFacade verbs(stdout, GDL_VERSION, factory.bindings());
+    const ProgramStart start = sound ? ProgramStart::Sound : ProgramStart::Failed;
     AddonVerbAnswer answer =
-        verbs.run(words, sound ? ProgramStart::Sound : ProgramStart::Failed)
-            .value_or(AddonVerbAnswer{.exitCode = kNoAddonVerdict, .gameWords = {}});
+        unsoundWord ? verbs.refuseWord(*unsoundWord, start)
+                    : verbs.run(words, start)
+                          .value_or(AddonVerbAnswer{.exitCode = kNoAddonVerdict, .gameWords = {}});
     if (answer.exitCode == kAddonUsageFault) {
         std::fputs(usageText(), stderr);
         std::fputs("\n", stderr);
@@ -194,9 +138,12 @@ int runGauntlet(gdl::game::StartDispatch start) {
 
 int main(int argc, char* argv[]) {
     const std::span<char*> raw(argv, static_cast<gdl::usize>(argc));
-    const bool addonVerb = asksForAddonVerb(raw);
-    int failureCode = addonVerb ? kNoAddonVerdict : kGameFailure;
+    int failureCode = kNoAddonVerdict;
     try {
+        const gdl::game::CommandWords line = gdl::game::CommandWordAdapter::fromProcess(raw);
+        const std::vector<std::string_view> words(line.words.begin(), line.words.end());
+        const bool addonVerb = asksForAddonVerb(words);
+        failureCode = addonVerb ? kNoAddonVerdict : kGameFailure;
         if (addonVerb) {
             gdl::log::setRoute(gdl::log::Route::ErrorStream);
         } else if (std::string numericError;
@@ -205,11 +152,9 @@ int main(int argc, char* argv[]) {
             std::fputs("\n", stderr);
             return kGameFailure;
         }
-        const std::vector<std::string> rawArgs = programWords(raw);
-        const std::vector<std::string_view> words = wordsAfterTheName(rawArgs);
         gdl::game::StartDispatch start = gdl::game::StartDispatchFacade::dispatch(
-            addonVerb ? std::optional(performAddonVerb(words)) : std::nullopt, words,
-            *gdl::game::nativeHandOffSystem());
+            addonVerb ? std::optional(performAddonVerb(words, line.unsoundWord)) : std::nullopt,
+            words, *gdl::game::nativeHandOffSystem());
         if (start.action != gdl::game::StartAction::Play) {
             return start.exitCode;
         }

@@ -214,6 +214,17 @@ std::optional<AddonVerbAnswer> AddonVerbFacade::run(std::span<const std::string_
     }
 }
 
+AddonVerbAnswer AddonVerbFacade::refuseWord(std::string_view unsoundWord,
+                                            ProgramStart start) const {
+    try {
+        AddonVerbRequest refused;
+        refused.fault = AddonUsageFault{.argument = std::string(unsoundWord)};
+        return answer(refused, start);
+    } catch (...) {
+        return answerWithoutJudging(reasonOfCurrentException());
+    }
+}
+
 AddonVerbAnswer AddonVerbFacade::answer(const AddonVerbRequest& request, ProgramStart start) const {
     const BinaryOutputAdapter binaryOutput(m_output);
     const std::optional<std::string> judgedPath = judgedPathOf(request);

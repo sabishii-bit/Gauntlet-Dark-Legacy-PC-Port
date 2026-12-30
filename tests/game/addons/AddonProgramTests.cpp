@@ -1,5 +1,6 @@
 #include <cstdlib>
 #include <filesystem>
+#include <iterator>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -70,6 +71,12 @@ Json goldenOf(std::string_view name) {
     FAIL("no golden case has this name");
 }
 
+ProgramRun recordedRun(int exitCode, const std::filesystem::path& folder) {
+    return {.exitCode = exitCode,
+            .output = readTextFile(folder / "output.txt"),
+            .errors = readTextFile(folder / "errors.txt")};
+}
+
 ProgramRun runProgram(const Words& words, const std::filesystem::path& folder) {
     std::string command = inQuotes(paths::fromUtf8(GDL_GAME_PROGRAM).make_preferred().string());
     for (const std::string& word : words) {
@@ -77,12 +84,18 @@ ProgramRun runProgram(const Words& words, const std::filesystem::path& folder) {
     }
     command += " > " + inQuotes((folder / "output.txt").string());
     command += " 2> " + inQuotes((folder / "errors.txt").string());
-    ProgramRun run;
-    run.exitCode = exitCodeOf(command);
-    run.output = readTextFile(folder / "output.txt");
-    run.errors = readTextFile(folder / "errors.txt");
-    return run;
+    return recordedRun(exitCodeOf(command), folder);
 }
+
+#ifdef _WIN32
+ProgramRun runProgramWithLine(const std::wstring& line, const std::filesystem::path& folder) {
+    const std::wstring program = paths::fromUtf8(GDL_GAME_PROGRAM).make_preferred().native();
+    const std::wstring command = L"\"\"" + program + L"\" " + line + L" > \"" +
+                                 (folder / "output.txt").native() + L"\" 2> \"" +
+                                 (folder / "errors.txt").native() + L"\"\"";
+    return recordedRun(_wsystem(command.c_str()), folder);
+}
+#endif
 
 ProgramRun runProgram(const Json& golden, const std::filesystem::path& folder) {
     const std::string root = paths::genericUtf8(folder);
@@ -190,3 +203,40 @@ TEST_CASE("a run whose other words the game does not take is a fault of the usag
     CHECK(run.errors.contains("gauntlet [options]"));
     CHECK_FALSE(run.errors.contains(kStartOfTheGame));
 }
+
+#ifdef _WIN32
+TEST_CASE("the game refuses a verb line with a word that is no sound text and writes no report",
+          "[game][addons][verbs]") {
+    const auto folder = test::scratchDirectory("addon-program") / "unsound";
+    std::filesystem::create_directories(folder);
+    const auto recipe =
+        test::FileRecipeFactory::create(goldenOf("check-accepted").at("input").get<std::string>());
+    REQUIRE(recipe.bytes.has_value());
+    writeFile(folder / "walk.gwad", *recipe.bytes);
+    const std::wstring check =
+        L"--addon-check \"" + (folder / "walk.gwad").native() + L"\" --report ";
+
+    CHECK(runProgramWithLine(check + L"\"" + (folder / "sound.json").native() + L"\"", folder)
+              .exitCode == 0);
+    CHECK(std::filesystem::exists(folder / "sound.json"));
+    std::filesystem::remove(folder / "sound.json");
+
+    const std::filesystem::path report = folder / L"d\xD800.json";
+    const ProgramRun run = runProgramWithLine(check + L"\"" + report.native() + L"\"", folder);
+    CHECK(run.exitCode == 2);
+    CHECK(run.output ==
+          "-:0:0 note check.usage argument=" + FileNameTextAdapter::fromPath(report) + "\n");
+    CHECK(run.errors.contains("gauntlet [options]"));
+    CHECK(std::distance(std::filesystem::directory_iterator(folder), {}) == 3);
+}
+
+TEST_CASE("the game looks for a verb among the words that the verb is then given",
+          "[game][addons][verbs]") {
+    const auto folder = test::scratchDirectory("addon-program") / "quotes";
+    std::filesystem::create_directories(folder);
+    const ProgramRun run = runProgramWithLine(L"\"x\"\" --addon-check y\"", folder);
+    CHECK(run.exitCode == 2);
+    CHECK(run.output == "-:0:0 note check.usage argument=x\"\n");
+    CHECK(run.errors.contains("gauntlet [options]"));
+}
+#endif
