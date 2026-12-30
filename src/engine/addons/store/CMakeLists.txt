@@ -1,6 +1,8 @@
 add_library(engine_addon_store STATIC
     DurablePublishCommand.h
     DurablePublishCommand.cpp
+    EarlierGenerationProxy.h
+    EarlierGenerationProxy.cpp
     EnableConflictStrategy.h
     FolderRuleChain.h
     FolderRuleChain.cpp

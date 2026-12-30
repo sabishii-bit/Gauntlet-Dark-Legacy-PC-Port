@@ -34,6 +34,7 @@ set(GDL_ADDON_STORE_FIXTURES
     game/addons/SampleTextFlyweight.cpp)
 set(GDL_ADDON_STORE_TESTS
     engine/addons/store/DurablePublishCommandTests.cpp
+    engine/addons/store/EarlierGenerationProxyTests.cpp
     engine/addons/store/FolderRuleChainTests.cpp
     engine/addons/store/FolderSnapshotBuilderTests.cpp
     engine/addons/store/IndexLoadChainTests.cpp
