@@ -149,6 +149,22 @@ TEST_CASE("a link that leads into the installation does not hide it", "[addons][
     CHECK(folders.faultOf("way/new") == refusalOf(AddonCode::StoreRootRefused));
 }
 
+TEST_CASE("a link in the place of the add-ons' folder does not open the folder behind it",
+          "[addons][store]") {
+    JudgedFolders folders("root-link-behind");
+    const std::string_view target = GENERATE("home/data", "home");
+    const bool hasLock = GENERATE(false, true);
+    CAPTURE(target, hasLock);
+    if (hasLock) {
+        folders.scratch().file(std::string(target) + "/lock");
+    }
+    REQUIRE(folders.scratch().linkedFolder("home/addons", folders.place(target)));
+
+    CHECK(folders.faultOf(target) == refusalOf(AddonCode::StoreRootRefused));
+    CHECK(folders.faultOf("home/addons") == refusalOf(AddonCode::StoreLink));
+    CHECK(folders.faultOfDefault() == refusalOf(AddonCode::StoreLink));
+}
+
 TEST_CASE("the launcher's state folder is refused where a link has put it", "[addons][store]") {
     JudgedFolders folders("root-linked-state");
     folders.scratch().file("state/lock").file("state/journal/lock").file("outside/lock");
@@ -251,6 +267,11 @@ TEST_CASE("a link in the place of the store or of one of its three folders is re
         CHECK(folders.faultOf("to-store") == refusalOf(AddonCode::StoreLink));
         CHECK(folders.faultOf("to-letters") == refusalOf(AddonCode::StoreLink));
         CHECK(folders.faultOf("to-nothing") == refusalOf(AddonCode::StoreLink));
+    }
+    SECTION("a named root that leads to the installation's add-ons") {
+        folders.scratch().file("home/addons/lock");
+        REQUIRE(folders.scratch().linkedFolder("to-own", folders.place("home/addons")));
+        CHECK(folders.faultOf("to-own") == refusalOf(AddonCode::StoreLink));
     }
     SECTION("one of the three folders") {
         const std::string inner = GENERATE("packages", "received", "incoming");

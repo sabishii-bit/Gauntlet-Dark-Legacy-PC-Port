@@ -151,7 +151,9 @@ FolderAncestry StoreRootRuleChain::visitLauncherState(const std::filesystem::pat
 }
 
 bool StoreRootRuleChain::isDefaultRoot(const std::filesystem::path& root) const {
-    return isSameFolder(root, m_installation / kStoreRootName) ||
+    const std::filesystem::path defaultRoot = m_installation / kStoreRootName;
+    const bool isPlainFolder = m_fileSystem.look(defaultRoot).presence == FilePresence::Folder;
+    return (isPlainFolder && isSameFolder(root, defaultRoot)) ||
            (isDefaultRootName(root.filename()) && isSameFolder(root.parent_path(), m_installation));
 }
 
