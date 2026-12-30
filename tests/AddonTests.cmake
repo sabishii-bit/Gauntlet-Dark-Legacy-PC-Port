@@ -32,6 +32,8 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/FolderSnapshotBuilderTests.cpp
     engine/addons/store/IndexShapeVisitorTests.cpp
     engine/addons/store/PackageJudgeTests.cpp
+    engine/addons/store/PackagePartImageAdapterTests.cpp
+    engine/addons/store/PackagePartProxyTests.cpp
     engine/addons/store/PlatformStoreFileSystemAdapterTests.cpp
     engine/addons/store/RecordingFileSystemProxyTests.cpp
     engine/addons/store/RefusalRetryStrategyTests.cpp

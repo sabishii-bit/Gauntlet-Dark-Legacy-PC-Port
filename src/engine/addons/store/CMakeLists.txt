@@ -2,6 +2,10 @@ add_library(engine_addon_store STATIC
     IndexShapeVisitor.h
     IndexShapeVisitor.cpp
     PackageJudge.h
+    PackagePartImageAdapter.h
+    PackagePartImageAdapter.cpp
+    PackagePartProxy.h
+    PackagePartProxy.cpp
     PlatformStoreFileSystemAdapter.h
     PlatformStoreFileSystemAdapter.cpp
     RefusalRetryStrategy.h
