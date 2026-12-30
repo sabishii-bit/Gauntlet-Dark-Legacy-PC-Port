@@ -21,16 +21,33 @@ namespace gdl {
 
 namespace {
 
+class HeldLockAdapter final : public HeldStoreLock {
+public:
+    HeldLockAdapter(HeldFileLock lock, std::filesystem::path path)
+        : m_lock(std::move(lock)), m_path(std::move(path)) {}
+
+    bool isStillAtItsName() const override { return m_lock.stillAt(m_path); }
+
+private:
+    HeldFileLock m_lock;
+    std::filesystem::path m_path;
+};
+
 class WritableFileAdapter final : public WritableStoreFile {
 public:
-    explicit WritableFileAdapter(DurableFileAdapter file) noexcept : m_file(std::move(file)) {}
+    WritableFileAdapter(DurableFileAdapter file, std::filesystem::path path)
+        : m_file(std::move(file)), m_path(std::move(path)) {}
 
     FileChange write(std::span<const u8> bytes) override { return m_file.write(bytes); }
     FileChange flush() override { return m_file.flush(); }
     FileChange close() override { return m_file.close(); }
+    std::unique_ptr<const HeldStoreLock> hold() const override {
+        return std::make_unique<HeldLockAdapter>(m_file.holdAt(m_path), m_path);
+    }
 
 private:
     DurableFileAdapter m_file;
+    std::filesystem::path m_path;
 };
 
 class ReadableFileAdapter final : public ReadableStoreFile {
@@ -44,18 +61,6 @@ public:
 
 private:
     SharedFileReadAdapter m_file;
-};
-
-class HeldLockAdapter final : public HeldStoreLock {
-public:
-    HeldLockAdapter(HeldFileLock lock, std::filesystem::path path)
-        : m_lock(std::move(lock)), m_path(std::move(path)) {}
-
-    bool isStillAtItsName() const override { return m_lock.stillAt(m_path); }
-
-private:
-    HeldFileLock m_lock;
-    std::filesystem::path m_path;
 };
 
 } // namespace
@@ -78,7 +83,7 @@ StoreFileCreation PlatformStoreFileSystemAdapter::create(const std::filesystem::
         return {.change = created.change};
     }
     return {.change = created.change,
-            .file = std::make_unique<WritableFileAdapter>(*std::move(created.file))};
+            .file = std::make_unique<WritableFileAdapter>(*std::move(created.file), path)};
 }
 
 StoreFileOpening PlatformStoreFileSystemAdapter::open(const std::filesystem::path& path) {

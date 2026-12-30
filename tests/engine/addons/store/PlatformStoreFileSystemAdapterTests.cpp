@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <array>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <set>
 #include <span>
@@ -91,6 +92,24 @@ TEST_CASE("a new file is written to its end through the store's seam", "[addons]
     const StoreFileCreation nowhere = disk.create(scratch.path() / "nowhere" / "a");
     CHECK(isGone(nowhere.change.refusal));
     CHECK(nowhere.file == nullptr);
+}
+
+TEST_CASE("a new file is held through the store's seam", "[addons][store]") {
+    const test::HostileFolderBuilder scratch("seam-hold");
+    const std::filesystem::path path = scratch.path() / "a.part";
+    PlatformStoreFileSystemAdapter disk;
+    const StoreFileCreation created = disk.create(path);
+    REQUIRE(created.file != nullptr);
+
+    std::unique_ptr<const HeldStoreLock> held = created.file->hold();
+    CHECK(held->isStillAtItsName());
+    CHECK(disk.probeLock(path).held);
+    CHECK(created.file->close() == kDone);
+    CHECK(held->isStillAtItsName());
+    CHECK(disk.moveToFreeName(path, scratch.path() / "a") == kDone);
+    CHECK_FALSE(held->isStillAtItsName());
+    held.reset();
+    CHECK_FALSE(disk.probeLock(scratch.path() / "a").held);
 }
 
 TEST_CASE("a file is read at any place through the store's seam", "[addons][store]") {

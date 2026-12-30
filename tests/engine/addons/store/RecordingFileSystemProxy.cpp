@@ -312,6 +312,7 @@ public:
 
 protected:
     StoreCallMediator& mediator() const { return *m_mediator; }
+    const std::shared_ptr<StoreCallMediator>& sharedMediator() const { return m_mediator; }
     Handle& subject() const { return *m_subject; }
     const std::filesystem::path& path() const { return m_path; }
 
@@ -319,6 +320,17 @@ private:
     std::shared_ptr<StoreCallMediator> m_mediator;
     std::unique_ptr<Handle> m_subject;
     std::filesystem::path m_path;
+};
+
+class HeldLockProxy final : public HeldStoreLock, private HandleProxy<const HeldStoreLock> {
+public:
+    using HandleProxy::HandleProxy;
+
+    bool isStillAtItsName() const override {
+        return mediator().pass(
+            StoreCallKind::CompareLock, path(), {}, [&] { return subject().isStillAtItsName(); },
+            noLongerThere);
+    }
 };
 
 class WritableFileProxy final : public WritableStoreFile, private HandleProxy<WritableStoreFile> {
@@ -350,6 +362,11 @@ public:
         }
         m_isClosed = true;
         return change(course, 0, [this] { return subject().close(); });
+    }
+
+    std::unique_ptr<const HeldStoreLock> hold() const override {
+        return std::make_unique<HeldLockProxy>(
+            sharedMediator(), mediator().isStopped() ? nullptr : subject().hold(), path());
     }
 
 private:
@@ -405,17 +422,6 @@ public:
 
 private:
     u64 m_length;
-};
-
-class HeldLockProxy final : public HeldStoreLock, private HandleProxy<const HeldStoreLock> {
-public:
-    using HandleProxy::HandleProxy;
-
-    bool isStillAtItsName() const override {
-        return mediator().pass(
-            StoreCallKind::CompareLock, path(), {}, [&] { return subject().isStillAtItsName(); },
-            noLongerThere);
-    }
 };
 
 } // namespace

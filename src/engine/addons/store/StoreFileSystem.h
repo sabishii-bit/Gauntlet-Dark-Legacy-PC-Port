@@ -18,6 +18,15 @@ namespace gdl {
 
 using StoreRandomBytes = std::array<u8, 8>;
 
+class HeldStoreLock {
+public:
+    HeldStoreLock() = default;
+    virtual ~HeldStoreLock() = default;
+    GDL_NON_COPYABLE_NON_MOVABLE(HeldStoreLock);
+
+    virtual bool isStillAtItsName() const = 0;
+};
+
 class WritableStoreFile {
 public:
     WritableStoreFile() = default;
@@ -27,6 +36,7 @@ public:
     virtual FileChange write(std::span<const u8> bytes) = 0;
     virtual FileChange flush() = 0;
     virtual FileChange close() = 0;
+    virtual std::unique_ptr<const HeldStoreLock> hold() const = 0;
 };
 
 class ReadableStoreFile {
@@ -37,15 +47,6 @@ public:
 
     virtual u64 length() const = 0;
     virtual FileReading readAt(u64 offset, std::span<u8> window) const = 0;
-};
-
-class HeldStoreLock {
-public:
-    HeldStoreLock() = default;
-    virtual ~HeldStoreLock() = default;
-    GDL_NON_COPYABLE_NON_MOVABLE(HeldStoreLock);
-
-    virtual bool isStillAtItsName() const = 0;
 };
 
 struct StoreFileCreation {

@@ -20,6 +20,7 @@
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/platform/DurableFileAdapter.h"
+#include "engine/platform/FileLockAdapter.h"
 #include "engine/platform/FilePresenceAdapter.h"
 
 #ifndef _WIN32
@@ -172,6 +173,49 @@ TEST_CASE("a file goes on in another owner, and an owner lets go of what it had"
     CHECK(owner.write(kByte) == kDone);
     CHECK(owner.close() == kDone);
     CHECK(readFile(scratch.path() / "second.bin") == std::vector<u8>{0x41});
+}
+
+TEST_CASE("a file that is held is known at its name after it is closed and moved",
+          "[platform][durable-file]") {
+    constexpr std::array<u8, 1> kByte{0x41};
+    test::HostileFolderBuilder scratch("durable-held");
+    const std::filesystem::path path = scratch.path() / "new.bin";
+    const std::filesystem::path moved = scratch.path() / "moved.bin";
+    DurableFileCreation creation = DurableFileAdapter::create(path);
+    REQUIRE(creation.file.has_value());
+
+    const HeldFileLock held = creation.file->holdAt(path);
+    CHECK(held.stillAt(path));
+    CHECK(FileLockAdapter::probe(path).held);
+    CHECK(creation.file->write(kByte) == kDone);
+    CHECK(creation.file->close() == kDone);
+    CHECK(held.stillAt(path));
+
+    std::filesystem::rename(path, moved);
+    CHECK_FALSE(held.stillAt(path));
+    CHECK(held.stillAt(moved));
+    std::filesystem::remove(moved);
+    scratch.file("moved.bin", "A");
+    CHECK_FALSE(held.stillAt(moved));
+    CHECK_FALSE(creation.file->holdAt(moved).stillAt(moved));
+}
+
+TEST_CASE("a file is in use for others until its last holder lets it go",
+          "[platform][durable-file]") {
+    const test::HostileFolderBuilder scratch("durable-in-use");
+    const std::filesystem::path path = scratch.path() / "new.bin";
+    {
+        DurableFileCreation creation = DurableFileAdapter::create(path);
+        REQUIRE(creation.file.has_value());
+        const HeldFileLock held = creation.file->holdAt(path);
+        CHECK(FileLockAdapter::probe(path).held);
+#ifndef _WIN32
+        CHECK(creation.file->close() == kDone);
+        CHECK(FileLockAdapter::probe(path).held);
+#endif
+    }
+    CHECK(FileLockAdapter::probe(path) ==
+          FileLockProbe{.present = true, .held = false, .writable = true});
 }
 
 #ifndef _WIN32

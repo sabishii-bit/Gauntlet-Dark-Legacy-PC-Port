@@ -6,6 +6,7 @@
 
 #include "engine/core/SpecialMembers.h"
 #include "engine/core/Types.h"
+#include "engine/platform/FileLockAdapter.h"
 #include "engine/platform/FileMoveAdapter.h"
 #include "engine/platform/SystemRefusal.h"
 
@@ -25,6 +26,7 @@ public:
     FileChange write(std::span<const u8> bytes);
     FileChange flush();
     FileChange close();
+    HeldFileLock holdAt(const std::filesystem::path& path) const;
 
 private:
 #ifdef _WIN32

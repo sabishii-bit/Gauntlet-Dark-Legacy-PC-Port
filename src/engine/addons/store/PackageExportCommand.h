@@ -14,6 +14,7 @@
 #include "engine/addons/store/StoreIndexMemento.h"
 #include "engine/core/Expected.h"
 #include "engine/core/Types.h"
+#include "engine/platform/FolderAncestryVisitor.h"
 
 namespace gdl {
 
@@ -52,6 +53,8 @@ private:
 
     Expected<StoreEntry, PackageExportRefusal> findEntry(const PackageExportRequest& request) const;
     Fault judgeTarget(const std::filesystem::path& root, const std::filesystem::path& target) const;
+    FolderAncestry visitKeptFolders(const std::filesystem::path& root,
+                                    const std::filesystem::path& target) const;
     Fault clearPartName(const ReadableStoreFile& stored, const std::filesystem::path& part) const;
     Fault judgeLeftover(const ReadableStoreFile& stored, const std::filesystem::path& part) const;
     Fault copyOut(const StoreFolderFacade& folder, const StoreEntry& entry,

@@ -178,6 +178,19 @@ void checkWritten(const ExportStore& store) {
     CHECK(store.outside().entries.size() == 1);
 }
 
+#ifdef _WIN32
+std::filesystem::path folderOfAnAbsentDrive() {
+    std::error_code absent;
+    for (char letter = 'Z'; letter > 'C'; --letter) {
+        const std::filesystem::path drive(std::string(1, letter) + ":/");
+        if (!std::filesystem::exists(drive, absent)) {
+            return drive;
+        }
+    }
+    SKIP("every drive letter is taken");
+}
+#endif
+
 class CurrentFolder {
 public:
     explicit CurrentFolder(const std::filesystem::path& folder)
@@ -318,6 +331,58 @@ TEST_CASE("a target is refused when nobody can tell whether the launcher's state
     CHECK(store.refusal() == ofTheTarget(AddonCode::StoreTargetInside));
 }
 
+TEST_CASE("a target that cannot be reached is one that cannot be written to", "[addons][store]") {
+    ExportStore store;
+    ExportStore::laid(store);
+    REQUIRE(store.scratch().linkedFolder("out/lost", store.at("nowhere")));
+    REQUIRE(store.scratch().linkedFolder("out/way-in", store.root() / "nowhere"));
+    const FolderSnapshot before = store.outside();
+    std::vector<std::filesystem::path> targets{store.at("out/lost/noise.gwad"),
+                                               store.at("out/lost/deeper/noise.gwad"),
+                                               store.at("out/way-in/noise.gwad")};
+#ifdef _WIN32
+    targets.push_back(folderOfAnAbsentDrive() / "noise.gwad");
+    targets.push_back(folderOfAnAbsentDrive() / "deeper/noise.gwad");
+#endif
+    for (const std::filesystem::path& target : targets) {
+        CAPTURE(target);
+        const PackageExportRefusal refusal = store.refusalAt(target);
+        CHECK(refusal.reason.code == AddonCode::PackOutput);
+        CHECK(refusal.isAboutTheTarget);
+        const SystemRefusal number{.number =
+                                       static_cast<u32>(refusal.reason.values.front().integer)};
+        CHECK(number.meaning() == RefusalMeaning::Gone);
+    }
+    CHECK(store.outside() == before);
+    CHECK(store.count(StoreCallKind::Create) == 0);
+}
+
+TEST_CASE("a link that leads nowhere is something that stands at the target", "[addons][store]") {
+    ExportStore store;
+    ExportStore::laid(store);
+    REQUIRE(store.scratch().linkedFolder("out/noise.gwad", store.at("nowhere")));
+    CHECK(store.refusal() == ofTheTarget(AddonCode::StoreTargetExists));
+    CHECK(store.count(StoreCallKind::Create) == 0);
+}
+
+#ifndef _WIN32
+TEST_CASE("a target in a folder that is closed to this user cannot be written to",
+          "[addons][store]") {
+    ExportStore store;
+    ExportStore::laid(store).scratch().folder("closed/inner");
+    const std::filesystem::path closed = store.at("closed");
+    std::filesystem::permissions(closed, std::filesystem::perms::none);
+    std::error_code refused;
+    const bool isOpenToThisUser = std::filesystem::exists(closed / "inner", refused);
+    const PackageExportRefusal refusal = store.refusalAt(closed / "inner/noise.gwad");
+    std::filesystem::permissions(closed, std::filesystem::perms::owner_all);
+    if (isOpenToThisUser) {
+        SKIP("this user looks into folders without permission");
+    }
+    CHECK(refusal == ofTheTarget(AddonCode::PackOutput, SystemRefusal{.number = EACCES}));
+}
+#endif
+
 TEST_CASE("the part file of a stopped export is replaced", "[addons][store]") {
     const SamplePackage package = packageOf(kTwoChunks);
     const std::string whole = textOf(package);
@@ -401,6 +466,57 @@ TEST_CASE("a part file that another program makes first stays", "[addons][store]
     CHECK(store.refusal() == ofTheTarget(AddonCode::StoreTargetExists));
     CHECK(readTextFile(store.part()) == "mine");
     CHECK(store.outside().entries.size() == 1);
+}
+
+TEST_CASE("a second export to one target leaves the part file of the first alone",
+          "[addons][store]") {
+    const test::ChosenCall moment =
+        GENERATE(test::ChosenCall{.kind = StoreCallKind::Write, .name = {}, .nth = 1},
+                 test::ChosenCall{.kind = StoreCallKind::Write, .name = {}, .nth = 2},
+                 test::ChosenCall{.kind = StoreCallKind::Flush, .name = {}, .nth = 1});
+    CAPTURE(moment.kind, moment.nth);
+    ExportStore store(packageOf(200'000));
+    ExportStore::laid(store);
+    PlatformStoreFileSystemAdapter platform;
+    RecordingFileSystemProxy other(platform, store.root());
+    std::optional<Answer> second;
+    store.disk().refuseWhile(moment, kFull, [&] {
+        second = store.exportWith(other, {.package = store.package().id, .target = store.target()});
+        return false;
+    });
+    CHECK(store.exportTo(store.target()).has_value());
+    REQUIRE(second.has_value());
+    REQUIRE_FALSE(second->has_value());
+    CHECK(second->error() == ofTheTarget(AddonCode::StoreTargetExists));
+    CHECK(std::ranges::none_of(other.calls(), [](const StoreCall& call) {
+        return call.kind == StoreCallKind::Remove || call.kind == StoreCallKind::Create;
+    }));
+    checkWritten(store);
+}
+
+TEST_CASE("a file that took the name of the part file is neither published nor deleted",
+          "[addons][store]") {
+    const SystemRefusal refusal = GENERATE(kDenied, kFull);
+    const bool isReplaced = GENERATE(false, true);
+    CAPTURE(refusal.number, isReplaced);
+    ExportStore store;
+    ExportStore::laid(store).disk().refuseWhile({.kind = StoreCallKind::MoveToFreeName}, refusal,
+                                                [&] {
+                                                    std::filesystem::remove(store.part());
+                                                    if (isReplaced) {
+                                                        store.leftover("other");
+                                                    }
+                                                    return true;
+                                                });
+    CHECK(store.refusal() ==
+          ofTheTarget(AddonCode::PackOutput, refusal == kDenied ? SystemRefusal{} : refusal));
+    CHECK(store.count(StoreCallKind::MoveToFreeName) == 1);
+    CHECK(store.count(StoreCallKind::Remove) == 0);
+    CHECK_FALSE(std::filesystem::exists(store.target()));
+    REQUIRE(std::filesystem::exists(store.part()) == isReplaced);
+    if (isReplaced) {
+        CHECK(readTextFile(store.part()) == "other");
+    }
 }
 
 TEST_CASE("a stored package that changed is corrupt and nothing of it is left at the target",
@@ -634,7 +750,8 @@ TEST_CASE("a refusal at any step leaves the store alone and no half target", "[a
         if (answer) {
             checkWritten(store);
         } else if (std::filesystem::exists(store.part())) {
-            CHECK(readTextFile(store.part()) == half);
+            CHECK(readTextFile(store.part()) ==
+                  (call.kind == StoreCallKind::CompareLock ? textOf(package) : half));
         }
     }
 }

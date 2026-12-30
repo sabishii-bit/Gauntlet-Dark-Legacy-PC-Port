@@ -11,6 +11,7 @@
 #include <cerrno>
 
 #include <fcntl.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -53,6 +54,15 @@ bool flushToDevice(HANDLE file) {
 bool closeFile(HANDLE file) {
     return CloseHandle(file) != FALSE;
 }
+
+HANDLE holdOpened(HANDLE file, const std::filesystem::path& path) {
+    HANDLE held =
+        file == kNoFile
+            ? INVALID_HANDLE_VALUE
+            : CreateFileW(path.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                          nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    return held == INVALID_HANDLE_VALUE ? kNoFile : held;
+}
 #else
 constexpr int kNoFile = -1;
 constexpr mode_t kFileMode = 0666;
@@ -83,6 +93,13 @@ bool flushToDevice(int file) {
 
 bool closeFile(int file) {
     return ::close(file) == 0;
+}
+
+int holdOpened(int file, const std::filesystem::path& /*path*/) {
+    // NOLINTNEXTLINE(cppcoreguidelines-pro-type-vararg)
+    const int held = ::fcntl(file, F_DUPFD_CLOEXEC, 0);
+    ::flock(held, LOCK_EX | LOCK_NB);
+    return held;
 }
 #endif
 
@@ -146,6 +163,10 @@ FileChange DurableFileAdapter::close() {
         m_refusal = lastRefusal();
     }
     return answer();
+}
+
+HeldFileLock DurableFileAdapter::holdAt(const std::filesystem::path& path) const {
+    return HeldFileLock(holdOpened(m_file, path));
 }
 
 FileChange DurableFileAdapter::answer() const {

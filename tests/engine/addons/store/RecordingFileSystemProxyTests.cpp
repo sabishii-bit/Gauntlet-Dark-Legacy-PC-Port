@@ -553,6 +553,24 @@ TEST_CASE("a stop lets the lock go and closes the files, as the end of a program
     CHECK(FileMoveAdapter::replace(disturbed.at("a"), disturbed.at("b")).isDone());
 }
 
+TEST_CASE("a new file is held through the double until the run is stopped", "[addons][store]") {
+    DisturbedFolder disturbed("proxy-hold");
+    RecordingFileSystemProxy& disk = disturbed.proxy();
+    const StoreFileCreation created = disk.create(disturbed.at("a.part"));
+    REQUIRE(created.file != nullptr);
+    const std::unique_ptr<const HeldStoreLock> held = created.file->hold();
+    CHECK(held->isStillAtItsName());
+    CHECK(disk.calls().back().kind == StoreCallKind::CompareLock);
+    CHECK(disk.calls().back().name == "a.part");
+    CHECK(FileLockAdapter::probe(disturbed.at("a.part")).held);
+
+    disk.stopBefore({.kind = StoreCallKind::Look});
+    disk.look(disturbed.at("a.part"));
+    CHECK_FALSE(held->isStillAtItsName());
+    CHECK_FALSE(created.file->hold()->isStillAtItsName());
+    CHECK_FALSE(FileLockAdapter::probe(disturbed.at("a.part")).held);
+}
+
 TEST_CASE("a lock that was taken by the last call of a run is let go too", "[addons][store]") {
     DisturbedFolder disturbed("proxy-stop-after-lock");
     RecordingFileSystemProxy& disk = disturbed.proxy();

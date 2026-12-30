@@ -1,6 +1,7 @@
 #include "engine/addons/store/PackageExportCommand.h"
 
 #include <algorithm>
+#include <array>
 #include <exception>
 #include <filesystem>
 #include <memory>
@@ -34,6 +35,7 @@
 #include "engine/core/Log.h"
 #include "engine/core/SpecialMembers.h"
 #include "engine/core/Types.h"
+#include "engine/platform/FileLockAdapter.h"
 #include "engine/platform/FileMoveAdapter.h"
 #include "engine/platform/FilePresenceAdapter.h"
 #include "engine/platform/FolderAncestryVisitor.h"
@@ -43,6 +45,10 @@
 namespace gdl {
 
 namespace {
+
+constexpr SystemRefusal kHeldRefusal{
+    .number =
+        std::ranges::find(kRefusalNumbers, RefusalMeaning::Held, &RefusalNumber::meaning)->number};
 
 PackageRefusal withNumber(AddonCode code, const std::optional<SystemRefusal>& refusal) {
     PackageRefusal reason{.code = code};
@@ -92,6 +98,17 @@ PackageExportRefusal ofTheCondition(const StoreView& view) {
     return refusal;
 }
 
+FileChange changeOfUse(const FileLockProbe& probe) {
+    return probe.held ? FileChange{.outcome = FileChangeOutcome::Refused, .refusal = kHeldRefusal}
+                      : FileChange{};
+}
+
+SystemRefusal refusalOfWay(const std::filesystem::path& folder) {
+    std::error_code refused;
+    static_cast<void>(std::filesystem::canonical(folder, refused));
+    return {.number = static_cast<u32>(refused.value())};
+}
+
 bool hasReadableEntries(StoreCondition condition) {
     return condition == StoreCondition::None || condition == StoreCondition::Sound ||
            condition == StoreCondition::Damaged;
@@ -135,9 +152,9 @@ private:
 class PartFileProxy {
 public:
     PartFileProxy(StoreFileSystem& fileSystem, RefusalRetryStrategy retries,
-                  std::filesystem::path name, std::unique_ptr<WritableStoreFile> file) noexcept
+                  std::filesystem::path name, std::unique_ptr<WritableStoreFile> file)
         : m_fileSystem(fileSystem), m_retries(retries), m_name(std::move(name)),
-          m_file(std::move(file)) {}
+          m_file(std::move(file)), m_hold(m_file->hold()) {}
 
     ~PartFileProxy() {
         try {
@@ -156,8 +173,11 @@ public:
         if (!flushed.isDone() || !closed.isDone()) {
             return unwritable(flushed.isDone() ? closed.refusal : flushed.refusal);
         }
-        const FileChange moved =
-            m_retries.run([&] { return m_fileSystem.moveToFreeName(m_name, target); });
+        const FileChange moved = m_retries.run([&] {
+            return m_hold->isStillAtItsName() ? m_fileSystem.moveToFreeName(m_name, target)
+                                              : FileChange{.outcome = FileChangeOutcome::Refused,
+                                                           .refusal = SystemRefusal{}};
+        });
         if (!moved.isDone()) {
             return notMade(moved);
         }
@@ -169,7 +189,9 @@ private:
     void discard() {
         m_file.reset();
         if (!m_isPublished) {
-            m_retries.run([&] { return m_fileSystem.remove(m_name); });
+            m_retries.run([&] {
+                return m_hold->isStillAtItsName() ? m_fileSystem.remove(m_name) : FileChange{};
+            });
         }
     }
 
@@ -177,6 +199,7 @@ private:
     RefusalRetryStrategy m_retries;
     std::filesystem::path m_name;
     std::unique_ptr<WritableStoreFile> m_file;
+    std::unique_ptr<const HeldStoreLock> m_hold;
     bool m_isPublished = false;
 };
 
@@ -237,21 +260,41 @@ PackageExportCommand::judgeTarget(const std::filesystem::path& root,
     if (const std::optional<AddonCode> tooLong = StorePathRuleChain::exportTargetFault(target)) {
         return ofTheTarget({.code = *tooLong});
     }
-    const FolderAncestryVisitor store(root);
-    const StoreRootRuleChain installation(m_fileSystem, m_installation);
-    for (const std::filesystem::path& place : {target, target.parent_path()}) {
-        if (store.visit(place) != FolderAncestry::Outside ||
-            installation.visitLauncherState(place) != FolderAncestry::Outside) {
-            return ofTheTarget({.code = AddonCode::StoreTargetInside});
-        }
+    const FolderAncestry place = visitKeptFolders(root, target);
+    if (place == FolderAncestry::Inside) {
+        return ofTheTarget({.code = AddonCode::StoreTargetInside});
     }
     const FileLook found = m_fileSystem.look(target);
     switch (found.presence) {
     case FilePresence::Absent:
-    case FilePresence::FolderAbsent: return std::nullopt;
+    case FilePresence::FolderAbsent:
+        return place == FolderAncestry::Outside
+                   ? std::nullopt
+                   : Fault(unwritable(refusalOfWay(target.parent_path())));
     case FilePresence::Unreadable: return unwritable(found.refusal);
     default: return nameIsTaken();
     }
+}
+
+FolderAncestry PackageExportCommand::visitKeptFolders(const std::filesystem::path& root,
+                                                      const std::filesystem::path& target) const {
+    const FolderAncestryVisitor store(root);
+    const StoreRootRuleChain installation(m_fileSystem, m_installation);
+    const std::filesystem::path folder = target.parent_path();
+    const std::array found{store.visit(target), store.visit(folder),
+                           installation.visitLauncherState(target),
+                           installation.visitLauncherState(folder)};
+    if (std::ranges::contains(found, FolderAncestry::Inside)) {
+        return FolderAncestry::Inside;
+    }
+    if (!std::ranges::contains(found, FolderAncestry::CannotTell)) {
+        return FolderAncestry::Outside;
+    }
+    const bool areKeptFoldersKnown =
+        store.visit(root) == FolderAncestry::Inside &&
+        installation.visitLauncherState(m_installation / kLauncherStateName) !=
+            FolderAncestry::CannotTell;
+    return areKeptFoldersKnown ? FolderAncestry::CannotTell : FolderAncestry::Inside;
 }
 
 PackageExportCommand::Fault
@@ -276,6 +319,9 @@ PackageExportCommand::clearPartName(const ReadableStoreFile& stored,
 PackageExportCommand::Fault
 PackageExportCommand::judgeLeftover(const ReadableStoreFile& stored,
                                     const std::filesystem::path& part) const {
+    if (!m_retries.run([&] { return changeOfUse(m_fileSystem.probeLock(part)); }).isDone()) {
+        return nameIsTaken();
+    }
     const StoreFileOpening opening = m_retries.run([&] { return m_fileSystem.open(part); });
     if (opening.file == nullptr) {
         return opening.found.refusal ? unwritable(opening.found.refusal) : nameIsTaken();
