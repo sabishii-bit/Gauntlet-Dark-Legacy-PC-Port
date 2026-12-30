@@ -18,6 +18,7 @@
 #include "engine/addons/store/FolderSnapshotBuilder.h"
 #include "engine/addons/store/IndexLoadChain.h"
 #include "engine/addons/store/PackageJudge.h"
+#include "engine/addons/store/PlannedCallsBuilder.h"
 #include "engine/addons/store/RecordingFileSystemProxy.h"
 #include "engine/addons/store/RecoveredStoreFixture.h"
 #include "engine/addons/store/RefusalRetryStrategy.h"
@@ -41,7 +42,7 @@ using namespace gdl::test::recovered;
 using test::FolderSnapshot;
 using test::OpeningStops;
 using test::PlannedCall;
-using test::PlannedRefusalEnd;
+using test::PlannedCallsBuilder;
 using test::SampleEntry;
 using test::StoreActEnd;
 using test::StoreActPlan;
@@ -94,112 +95,25 @@ usize listingsOfAProof() {
     return store.calls(StoreCallKind::List).size();
 }
 
-class PlannedCalls {
-public:
-    PlannedCalls& endsWith(std::string_view code, const std::vector<PlannedCall>& calls) {
-        return add(calls, {.code = std::string(code)});
-    }
-    PlannedCalls& goesOnAfter(const std::vector<PlannedCall>& calls) {
-        return add(calls, {.code = "", .succeeds = true, .endsTheAct = false});
-    }
-    PlannedCalls& publishes() {
-        return endsWith("store.lock-moved", {kCompareLock})
-            .endsWith("store.unwritable", {kListRoot})
-            .writes("index.json");
-    }
-    PlannedCalls& keepsTheDamagedList() {
-        return endsWith("store.lock-moved", {kCompareLock})
-            .goesOnAfter({kListRoot, {.kind = StoreCallKind::Look, .names = "index.json.damaged"}})
-            .goesOnAfter(writingOf("index.json.damaged"))
-            .goesOnAfter({{.kind = StoreCallKind::FlushFolder, .names = "."}});
-    }
-    PlannedCalls& moves(std::string_view name, const std::vector<PlannedCall>& madeFirst) {
-        goesOnAfter({kCompareLock, {.kind = StoreCallKind::Look, .names = "received"}});
-        goesOnAfter(madeFirst);
-        return goesOnAfter({{.kind = StoreCallKind::MoveToFreeName,
-                             .names = std::format("packages/{0} > received/{0}", name)},
-                            {.kind = StoreCallKind::FlushFolder, .names = "received"},
-                            {.kind = StoreCallKind::FlushFolder, .names = "packages"}});
-    }
-    const std::vector<PlannedCall>& all() const { return m_calls; }
-
-    static std::vector<PlannedCall> writingOf(std::string_view name) {
-        return {
-            {.kind = StoreCallKind::Create, .names = "index.json.new"},
-            {.kind = StoreCallKind::Write, .names = "index.json.new"},
-            {.kind = StoreCallKind::Flush, .names = "index.json.new"},
-            {.kind = StoreCallKind::Close, .names = "index.json.new"},
-            {.kind = StoreCallKind::Replace, .names = std::format("index.json.new > {}", name)}};
-    }
-    static std::vector<PlannedCall> hashOf(const std::string& name) {
-        return {{.kind = StoreCallKind::Open, .names = name},
-                {.kind = StoreCallKind::Read, .names = name, .tries = kTriesToTheEnd},
-                {.kind = StoreCallKind::Read, .names = name, .tries = kTriesToTheEnd}};
-    }
-
-    static const PlannedCall kCompareLock;
-    static const PlannedCall kListRoot;
-    static const PlannedCall kListPackages;
-    static const PlannedCall kListReceived;
-
-private:
-    PlannedCalls& writes(std::string_view name) {
-        return endsWith("store.unwritable", writingOf(name))
-            .goesOnAfter({{.kind = StoreCallKind::FlushFolder, .names = "."}});
-    }
-    PlannedCalls& add(const std::vector<PlannedCall>& calls, const PlannedRefusalEnd& refused) {
-        for (const PlannedCall& call : calls) {
-            m_calls.push_back(call);
-            m_calls.back().refused = refused;
-        }
-        return *this;
-    }
-
-    std::vector<PlannedCall> m_calls;
-};
-
-const PlannedCall PlannedCalls::kCompareLock{.kind = StoreCallKind::CompareLock, .names = "lock"};
-const PlannedCall PlannedCalls::kListRoot{.kind = StoreCallKind::List, .names = "."};
-const PlannedCall PlannedCalls::kListPackages{.kind = StoreCallKind::List, .names = "packages"};
-const PlannedCall PlannedCalls::kListReceived{.kind = StoreCallKind::List, .names = "received"};
-
-std::vector<PlannedCall> readingsOfTheIndex(usize times) {
-    std::vector<PlannedCall> calls;
-    for (usize time = 0; time < times; ++time) {
-        calls.push_back(PlannedCalls::kListRoot);
-        calls.push_back({.kind = StoreCallKind::Open, .names = "index.json"});
-        calls.push_back(
-            {.kind = StoreCallKind::Read, .names = "index.json", .tries = kTriesToTheEnd});
-    }
+PlannedCallsBuilder callsBeforeARebuild() {
+    PlannedCallsBuilder calls;
+    calls.takesTheLock().readsTheIndex(6).endsWith(
+        "store.incomplete",
+        {PlannedCallsBuilder::kListPackages,
+         PlannedCallsBuilder::kListReceived,
+         PlannedCallsBuilder::kListRoot,
+         {.kind = StoreCallKind::Open, .names = "index.json.previous"},
+         {.kind = StoreCallKind::Read, .names = "index.json.previous", .tries = kTriesToTheEnd}});
     return calls;
 }
 
-PlannedCalls callsOfTheLock() {
-    return PlannedCalls().endsWith(
-        "store.busy",
-        {{.kind = StoreCallKind::TakeLock, .names = "lock", .tries = StoreLimits::kLockTries}});
-}
-
-PlannedCalls callsBeforeARebuild() {
-    return callsOfTheLock()
-        .endsWith("store.index-unreadable", readingsOfTheIndex(6))
-        .endsWith("store.incomplete",
-                  {PlannedCalls::kListPackages,
-                   PlannedCalls::kListReceived,
-                   PlannedCalls::kListRoot,
-                   {.kind = StoreCallKind::Open, .names = "index.json.previous"},
-                   {.kind = StoreCallKind::Read,
-                    .names = "index.json.previous",
-                    .tries = kTriesToTheEnd}});
-}
-
 PlannedCall listingOfTheProof() {
-    PlannedCall listing = PlannedCalls::kListPackages;
+    PlannedCall listing = PlannedCallsBuilder::kListPackages;
     listing.tries = listingsOfAProof();
     return listing;
 }
 
-StoreActPlan openingPlan(StoreLayout layout, const PlannedCalls& calls) {
+StoreActPlan openingPlan(StoreLayout layout, const PlannedCallsBuilder& calls) {
     StoreActPlan plan;
     plan.lay = std::move(layout);
     plan.act = openTheStore;
@@ -490,10 +404,10 @@ TEST_CASE("the log names each file that is taken in or left alone", "[addons][st
 TEST_CASE("a rebuild that is stopped or refused at any step is finished by the next opening",
           "[addons][store]") {
     const std::string cavesFile = in("packages", cave());
-    PlannedCalls calls = callsBeforeARebuild();
-    calls.endsWith("store.incomplete", PlannedCalls::hashOf(cavesFile))
+    PlannedCallsBuilder calls = callsBeforeARebuild();
+    calls.endsWith("store.incomplete", PlannedCallsBuilder::hashOf(cavesFile))
         .endsWith("store.incomplete", {listingOfTheProof()})
-        .endsWith("store.incomplete", PlannedCalls::hashOf(cavesFile))
+        .endsWith("store.incomplete", PlannedCallsBuilder::hashOf(cavesFile))
         .keepsTheDamagedList()
         .publishes()
         .moves(cave().fileName(), {{.kind = StoreCallKind::MakeFolder, .names = "received"},
@@ -508,7 +422,7 @@ TEST_CASE("a rebuild that is stopped or refused at any step is finished by the n
 
 TEST_CASE("a rebuild for a lost folder keeps its entries when it is stopped or refused at any step",
           "[addons][store]") {
-    PlannedCalls calls = callsBeforeARebuild();
+    PlannedCallsBuilder calls = callsBeforeARebuild();
     calls.keepsTheDamagedList().publishes();
     const test::StepReport report = test::StoreStepIterator::iterate(
         openingPlan(layOf(layADamagedStoreWithALostFolder), calls));
@@ -522,19 +436,20 @@ TEST_CASE("a repair that is stopped or refused at any step is finished by the ne
           "[addons][store]") {
     const std::string cavesFile = in("packages", cave());
     const std::string walksFile = in("packages", walk());
-    PlannedCalls calls = callsOfTheLock();
-    calls.endsWith("store.index-unreadable", readingsOfTheIndex(1))
-        .goesOnAfter(
-            {PlannedCalls::kListPackages, PlannedCalls::kListReceived, PlannedCalls::kListRoot})
-        .goesOnAfter(PlannedCalls::hashOf(walksFile))
+    PlannedCallsBuilder calls;
+    calls.takesTheLock()
+        .readsTheIndex(1)
+        .goesOnAfter({PlannedCallsBuilder::kListPackages, PlannedCallsBuilder::kListReceived,
+                      PlannedCallsBuilder::kListRoot})
+        .goesOnAfter(PlannedCallsBuilder::hashOf(walksFile))
         .keepsTheDamagedList()
         .publishes()
-        .goesOnAfter({PlannedCalls::kListPackages, PlannedCalls::kListReceived})
-        .endsWith("store.lock-moved", {PlannedCalls::kCompareLock})
+        .goesOnAfter({PlannedCallsBuilder::kListPackages, PlannedCallsBuilder::kListReceived})
+        .endsWith("store.lock-moved", {PlannedCallsBuilder::kCompareLock})
         .goesOnAfter({{.kind = StoreCallKind::Remove, .names = in("received", walk())}})
-        .goesOnAfter(PlannedCalls::hashOf(cavesFile))
+        .goesOnAfter(PlannedCallsBuilder::hashOf(cavesFile))
         .goesOnAfter({listingOfTheProof()})
-        .goesOnAfter(PlannedCalls::hashOf(cavesFile))
+        .goesOnAfter(PlannedCallsBuilder::hashOf(cavesFile))
         .publishes()
         .moves(cave().fileName(), {});
     const test::StepReport report =

@@ -23,6 +23,8 @@ set(GDL_ADDON_FIXTURES
     engine/addons/packing/HostileFolderBuilder.cpp)
 set(GDL_ADDON_STORE_FIXTURES
     engine/addons/store/FolderSnapshotBuilder.cpp
+    engine/addons/store/OpenedStoreFixture.cpp
+    engine/addons/store/PlannedCallsBuilder.cpp
     engine/addons/store/RecordingFileSystemProxy.cpp
     engine/addons/store/RecoveredStoreFixture.cpp
     engine/addons/store/StoreClockProxy.cpp
@@ -44,11 +46,14 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/IndexPublishCommandTests.cpp
     engine/addons/store/IndexShapeVisitorTests.cpp
     engine/addons/store/MountPlanBuilderTests.cpp
+    engine/addons/store/OpenStoreTests.cpp
+    engine/addons/store/OpenedStoreFixtureTests.cpp
     engine/addons/store/PackageExportCommandTests.cpp
     engine/addons/store/PackageJudgeTests.cpp
     engine/addons/store/PackageMountBuilderTests.cpp
     engine/addons/store/PackagePartImageAdapterTests.cpp
     engine/addons/store/PackagePartProxyTests.cpp
+    engine/addons/store/PlannedCallsBuilderTests.cpp
     engine/addons/store/PlatformStoreFileSystemAdapterTests.cpp
     engine/addons/store/RecordingFileSystemProxyTests.cpp
     engine/addons/store/RecoveredStoreFixtureTests.cpp
@@ -69,6 +74,8 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/StoreIndexTextBuilderTests.cpp
     engine/addons/store/StoreLimitsTests.cpp
     engine/addons/store/StoreLockProxyTests.cpp
+    engine/addons/store/StoreOpenFacadeTests.cpp
+    engine/addons/store/StoreOpenStepTests.cpp
     engine/addons/store/StorePathRuleChainTests.cpp
     engine/addons/store/StoreRecoveryBuilderFaultTests.cpp
     engine/addons/store/StoreRecoveryBuilderTests.cpp

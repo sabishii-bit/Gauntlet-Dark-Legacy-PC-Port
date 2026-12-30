@@ -233,6 +233,18 @@ bool isSetAside(const StorePicture& before, const StorePicture& now) {
            digestOf(before, "index.json") == digestOf(now, "index.json.damaged");
 }
 
+bool hasOnlyRenewedTheEarlierList(const StorePicture& first, const StorePicture& second) {
+    const auto withoutTheEarlierList = [](FolderSnapshot folder) {
+        std::erase_if(folder.entries, [](const SnapshotEntry& entry) {
+            return entry.name == std::filesystem::path("index.json.previous");
+        });
+        return folder;
+    };
+    return first.index &&
+           digestOf(second, "index.json.previous") == digestOf(first, "index.json") &&
+           withoutTheEarlierList(first.folder) == withoutTheEarlierList(second.folder);
+}
+
 void askForTheIndex(Complaints& complaints, const StorePicture& before,
                     std::span<const std::string> publishedIndexes, const StorePicture& now) {
     const bool isPublished = now.index && std::ranges::contains(publishedIndexes, *now.index);
@@ -469,7 +481,7 @@ Complaints StoreSoundnessRuleChain::ofTheList(const std::optional<ListedAddons>&
 
 Complaints StoreSoundnessRuleChain::afterNextOpening(const StorePicture& first,
                                                      const StorePicture& second) {
-    if (first.folder == second.folder) {
+    if (first.folder == second.folder || hasOnlyRenewedTheEarlierList(first, second)) {
         return {};
     }
     return {{.question = StoreQuestion::NextOpeningChangesNothing,

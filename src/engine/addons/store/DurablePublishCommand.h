@@ -27,7 +27,8 @@ enum class PublishStep : u8 {
     Write,
     Flush,
     Close,
-    Replace
+    Replace,
+    MakeFolder
 };
 
 struct PublishRefusal {

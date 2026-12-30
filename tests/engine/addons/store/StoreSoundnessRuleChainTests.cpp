@@ -464,6 +464,24 @@ TEST_CASE("an opening that changes the folder once more is found out", "[addons]
           Questions{StoreQuestion::NextOpeningChangesNothing});
 }
 
+TEST_CASE(
+    "an opening may take the list that stands over as the earlier one and change nothing else",
+    "[addons][store]") {
+    const StorePicture first = pictureOf(laySoundStore);
+    const auto questionsAfter = [&](std::string_view earlier, std::string_view beside) {
+        return questionsOf(StoreSoundnessRuleChain::afterNextOpening(
+            first, pictureOf([&](StoreFolderBuilder& store) {
+                laySoundStore(store);
+                store.file("index.json.previous", earlier).file(beside, "");
+            })));
+    };
+    const Questions changed{StoreQuestion::NextOpeningChangesNothing};
+    REQUIRE(first.index.has_value());
+    CHECK(questionsAfter(*first.index, "lock").empty());
+    CHECK(questionsAfter("another list", "lock") == changed);
+    CHECK(questionsAfter(*first.index, "index.json.damaged") == changed);
+}
+
 TEST_CASE("an act that fails when it is done again is found out", "[addons][store]") {
     const StorePicture now = pictureOf(laySoundStore);
     const Questions expected{StoreQuestion::ActAgainEndsAsPlanned};

@@ -20,6 +20,7 @@ add_library(engine_addon_store STATIC
     MountPlanBuilder.cpp
     MountedAddon.h
     MountedAddonList.h
+    OpenStore.h
     PackageExportCommand.h
     PackageExportCommand.cpp
     PackageJudge.h
@@ -61,6 +62,8 @@ add_library(engine_addon_store STATIC
     StoreLockProxy.h
     StoreLockProxy.cpp
     StoreMode.h
+    StoreOpenFacade.h
+    StoreOpenFacade.cpp
     StorePathRuleChain.h
     StorePathRuleChain.cpp
     StoreRecoveryBuilder.h
