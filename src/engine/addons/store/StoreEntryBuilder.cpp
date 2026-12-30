@@ -1,11 +1,17 @@
 #include "engine/addons/store/StoreEntryBuilder.h"
 
+#include <algorithm>
 #include <optional>
 #include <utility>
+#include <vector>
 
 #include "engine/addons/package/AcceptedPackage.h"
+#include "engine/addons/package/IntakeRequest.h"
+#include "engine/addons/package/PackageLimits.h"
 #include "engine/addons/package/PackageManifest.h"
 #include "engine/addons/store/StoreIndexMemento.h"
+#include "engine/addons/store/StoreLimits.h"
+#include "engine/addons/store/StoredLabels.h"
 #include "engine/addons/store/StoredNameAdapter.h"
 #include "engine/core/Types.h"
 
@@ -35,6 +41,24 @@ std::optional<StoreEntry> build(const ArrivedPackage& arrived, StoredState state
     return entry;
 }
 
+void keepUnknownFields(std::vector<StoredPresetField>& preset,
+                       const std::vector<StoredPresetField>& stored) {
+    for (const StoredPresetField& field : stored) {
+        if (preset.size() < StoreLimits::kMostPresetFields &&
+            !std::ranges::contains(preset, field.name, &StoredPresetField::name)) {
+            preset.push_back(field);
+        }
+    }
+}
+
+StoredLabels correctedLabels(const StoredLabels& stored, StoredLabels judged, IntakeDepth depth) {
+    if (depth != IntakeDepth::Full) {
+        judged.saveEffect = stored.saveEffect;
+    }
+    keepUnknownFields(judged.preset, stored.preset);
+    return judged;
+}
+
 } // namespace
 
 std::optional<StoreEntry> StoreEntryBuilder::buildInstalled(const ArrivedPackage& arrived) {
@@ -43,6 +67,14 @@ std::optional<StoreEntry> StoreEntryBuilder::buildInstalled(const ArrivedPackage
 
 std::optional<StoreEntry> StoreEntryBuilder::buildAdopted(const ArrivedPackage& arrived) {
     return build(arrived, StoredState::Received, true);
+}
+
+StoreEntry StoreEntryBuilder::buildProven(StoreEntry stored, StoredLabels judged,
+                                          IntakeDepth depth) {
+    stored.labels = correctedLabels(stored.labels, std::move(judged), depth);
+    stored.intakeRevision = u16{PackageLimits::kIntakeRevision};
+    stored.problem.clear();
+    return stored;
 }
 
 } // namespace gdl

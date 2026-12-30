@@ -60,6 +60,8 @@ set(GDL_ADDON_STORE_TESTS
     engine/addons/store/PackageMountBuilderTests.cpp
     engine/addons/store/PackagePartImageAdapterTests.cpp
     engine/addons/store/PackagePartProxyTests.cpp
+    engine/addons/store/PackageSwitchCommandTests.cpp
+    engine/addons/store/PackageSwitchStepTests.cpp
     engine/addons/store/PlannedCallsBuilderTests.cpp
     engine/addons/store/PlatformStoreFileSystemAdapterTests.cpp
     engine/addons/store/RecordingFileSystemProxyTests.cpp

@@ -34,6 +34,8 @@ add_library(engine_addon_store STATIC
     PackagePartImageAdapter.cpp
     PackagePartProxy.h
     PackagePartProxy.cpp
+    PackageSwitchCommand.h
+    PackageSwitchCommand.cpp
     PlatformStoreFileSystemAdapter.h
     PlatformStoreFileSystemAdapter.cpp
     RefusalRetryStrategy.h

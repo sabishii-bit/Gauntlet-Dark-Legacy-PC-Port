@@ -184,3 +184,28 @@ TEST_CASE("facts past the bounds of the list give no entry", "[addons][store]") 
             {.package = nameless, .labels = sample.labels(), .fileBytes = 1, .today = kToday})
             .has_value());
 }
+
+TEST_CASE("a proven package renews what its entry says of it and nothing that is the player's",
+          "[addons][store]") {
+    ArrivedSample sample = withEveryFact();
+    StoreEntry stored = StoreEntryBuilder::buildAdopted(sample.arrived()).value();
+    stored.enabled = true;
+    stored.settings = {{.name = "crowd", .value = 4}};
+    stored.lastRun = "ok";
+    stored.usedDay = kToday - 1;
+    stored.carried = {{.key = "later", .json = "7"}};
+    StoreEntry expected = stored;
+
+    stored.labels.title = "Other";
+    stored.labels.saveEffect = SaveEffect::None;
+    stored.labels.preset = {{.name = "tide", .value = "high"}, {.name = "auto-aim", .value = true}};
+    stored.intakeRevision = 0;
+    stored.problem = "package.corrupt";
+    expected.labels.preset.push_back({.name = "tide", .value = "high"});
+    CHECK(sample.labels().saveEffect == SaveEffect::Play);
+    CHECK((StoreEntryBuilder::buildProven(stored, sample.labels(), IntakeDepth::Full) == expected));
+
+    expected.labels.saveEffect = SaveEffect::None;
+    CHECK((StoreEntryBuilder::buildProven(stored, sample.labels(), IntakeDepth::Manifest) ==
+           expected));
+}

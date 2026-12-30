@@ -1,11 +1,9 @@
 #include "engine/addons/store/PackageMountBuilder.h"
 
-#include <algorithm>
 #include <memory>
 #include <new>
 #include <stop_token>
 #include <utility>
-#include <vector>
 
 #include "engine/addons/AddonCodeFlyweight.h"
 #include "engine/addons/package/AcceptedPackage.h"
@@ -15,9 +13,8 @@
 #include "engine/addons/store/MountedAddon.h"
 #include "engine/addons/store/PackagePartProxy.h"
 #include "engine/addons/store/RefusalRetryStrategy.h"
+#include "engine/addons/store/StoreEntryBuilder.h"
 #include "engine/addons/store/StoreIndexMemento.h"
-#include "engine/addons/store/StoreLimits.h"
-#include "engine/addons/store/StoredLabels.h"
 #include "engine/addons/store/StoredPackageRuleChain.h"
 #include "engine/addons/store/StoredSettingsBuilder.h"
 #include "engine/core/Types.h"
@@ -30,24 +27,6 @@ constexpr u16 kRevisionOfThisGame{PackageLimits::kIntakeRevision};
 
 AddonOrigin originOf(StoredState state) {
     return state == StoredState::Installed ? AddonOrigin::File : AddonOrigin::Room;
-}
-
-void keepUnknownFields(std::vector<StoredPresetField>& preset,
-                       const std::vector<StoredPresetField>& stored) {
-    for (const StoredPresetField& field : stored) {
-        if (preset.size() < StoreLimits::kMostPresetFields &&
-            !std::ranges::contains(preset, field.name, &StoredPresetField::name)) {
-            preset.push_back(field);
-        }
-    }
-}
-
-StoredLabels correctedLabels(const StoredLabels& stored, StoredLabels judged, IntakeDepth depth) {
-    if (depth != IntakeDepth::Full) {
-        judged.saveEffect = stored.saveEffect;
-    }
-    keepUnknownFields(judged.preset, stored.preset);
-    return judged;
 }
 
 PackageMount keptOut(const StoreEntry& entry, AddonCode code) {
@@ -88,9 +67,7 @@ PackageMount PackageMountBuilder::buildFromProof(const StoreEntry& entry,
     if (!proof.proven.has_value()) {
         return answer;
     }
-    answer.entry.labels = correctedLabels(entry.labels, std::move(proof.proven->labels), depth);
-    answer.entry.intakeRevision = kRevisionOfThisGame;
-    answer.entry.problem.clear();
+    answer.entry = StoreEntryBuilder::buildProven(entry, std::move(proof.proven->labels), depth);
 
     const std::shared_ptr<const AcceptedPackage> package = std::move(proof.proven->package);
     answer.mounted = std::make_shared<const MountedAddon>(MountedAddon{
