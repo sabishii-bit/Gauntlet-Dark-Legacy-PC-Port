@@ -64,6 +64,7 @@ constexpr std::array<NumberRule, kNumbers> kNumberRules{
 
 static_assert(std::numeric_limits<u32>::digits10 == 9);
 static_assert(std::in_range<s32>(LaneTailBounds::kGreatestCoordinate));
+static_assert(LaneTailBounds::kGreatestSerial == std::numeric_limits<u16>::max());
 
 LaneTailReading refusal(LaneTailFault fault) {
     return {.fault = fault, .tail = {}};
@@ -163,6 +164,9 @@ LaneTailReading readNumbers(const CheckedBytesProxy& line, const WordTable& word
         ++index;
     }
     const auto& [x, y, z, yaw, addon, source, serial] = numbers;
+    if (!std::in_range<u8>(addon) || !std::in_range<u16>(source) || !std::in_range<u16>(serial)) {
+        return refusal(LaneTailFault::Internal);
+    }
     return LaneTailReading{
         .fault = LaneTailFault::None,
         .tail = LaneTail{.point = {x, y, z},
@@ -188,14 +192,31 @@ LaneTailReading readInOrder(const CheckedBytesProxy& line) {
     return readNumbers(line, *words);
 }
 
+bool isCoordinate(s32 value) {
+    constexpr auto kGreatest = static_cast<s32>(LaneTailBounds::kGreatestCoordinate);
+    return value >= -kGreatest && value <= kGreatest;
+}
+
 } // namespace
 
 LaneTailReading LaneTailBuilder::read(std::span<const u8> line) noexcept {
     try {
-        return readInOrder(CheckedBytesProxy(line));
+        const LaneTailReading reading = readInOrder(CheckedBytesProxy(line));
+        const bool kept =
+            reading.fault != LaneTailFault::None || keepsItsPromises(reading.tail, line.size());
+        return kept ? reading : refusal(LaneTailFault::Internal);
     } catch (...) {
         return refusal(LaneTailFault::Internal);
     }
+}
+
+bool LaneTailBuilder::keepsItsPromises(const LaneTail& tail, usize lineBytes) noexcept {
+    const auto& [x, y, z] = tail.point;
+    return isCoordinate(x) && isCoordinate(y) && isCoordinate(z) && tail.yaw >= 0 &&
+           std::cmp_less_equal(tail.yaw, LaneTailBounds::kGreatestYaw) &&
+           tail.addon <= LaneTailBounds::kGreatestAddon &&
+           tail.source <= LaneTailBounds::kGreatestSource && tail.bodyLength > kHead.size() &&
+           tail.bodyLength < lineBytes;
 }
 
 } // namespace gdl

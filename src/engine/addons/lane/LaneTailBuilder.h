@@ -10,6 +10,7 @@ namespace gdl {
 class LaneTailBuilder {
 public:
     static LaneTailReading read(std::span<const u8> line) noexcept;
+    static bool keepsItsPromises(const LaneTail& tail, usize lineBytes) noexcept;
 };
 
 } // namespace gdl

@@ -1,6 +1,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
@@ -22,6 +23,25 @@ LaneTailReading readingOf(std::string_view line) {
 
 LaneTailFault faultOf(std::string_view line) {
     return readingOf(line).fault;
+}
+
+struct BrokenPromise {
+    std::string_view name;
+    void (*apply)(LaneTail&) = nullptr;
+};
+
+std::vector<BrokenPromise> brokenPromises() {
+    return {
+        {"x too great", [](LaneTail& it) { it.point[0] = 655'360'001; }},
+        {"y too small", [](LaneTail& it) { it.point[1] = -655'360'001; }},
+        {"z too great", [](LaneTail& it) { it.point[2] = 655'360'001; }},
+        {"a yaw below 0", [](LaneTail& it) { it.yaw = -1; }},
+        {"a whole turn", [](LaneTail& it) { it.yaw = 3'600'000; }},
+        {"a ninth add-on", [](LaneTail& it) { it.addon = 8; }},
+        {"a source too great", [](LaneTail& it) { it.source = 257; }},
+        {"no words", [](LaneTail& it) { it.bodyLength = 6; }},
+        {"words up to the end of the line", [](LaneTail& it) { it.bodyLength = 40; }},
+    };
 }
 
 } // namespace
@@ -86,6 +106,26 @@ TEST_CASE("a line that is full of short words is refused", "[addons][lane]") {
     CHECK(faultOf(line) == LaneTailFault::Words);
     CHECK(faultOf("spawn ") == LaneTailFault::Words);
     CHECK(faultOf(std::string(kLongestLine, ' ')) == LaneTailFault::Head);
+}
+
+TEST_CASE("a finished tail keeps every promise, and each one can be broken alone",
+          "[addons][lane]") {
+    constexpr usize kLineBytes = 40;
+    const LaneTail greatest{.point = {655'360'000, -655'360'000, 655'360'000},
+                            .yaw = 3'599'999,
+                            .addon = 7,
+                            .source = 256,
+                            .serial = 65'535,
+                            .bodyLength = kLineBytes - 1};
+    CHECK(LaneTailBuilder::keepsItsPromises(greatest, kLineBytes));
+    CHECK(LaneTailBuilder::keepsItsPromises({.bodyLength = 7}, kLineBytes));
+    CHECK_FALSE(LaneTailBuilder::keepsItsPromises({}, kLineBytes));
+    for (const BrokenPromise& promise : brokenPromises()) {
+        CAPTURE(promise.name);
+        LaneTail broken = greatest;
+        promise.apply(broken);
+        CHECK_FALSE(LaneTailBuilder::keepsItsPromises(broken, kLineBytes));
+    }
 }
 
 TEST_CASE("a reading that nobody made is no sound one", "[addons][lane]") {
