@@ -117,6 +117,7 @@ std::vector<ExpectedCode> expectedCodes() {
         {DefinitionCount, "definition.count error intake found:count limit:count"},
         {DefinitionPalette, "definition.palette error intake name:text"},
         {DefinitionClash, "definition.clash error store kind:text thing:text first:id second:id"},
+        {DefinitionSum, "definition.sum error store level:text found:count limit:count"},
         {IntakeBounds, "intake.bounds error:bounds intake stage:text=S0|S1|S2|S3|S4|S5|S6|S7"},
         {IntakeMemory,
          "intake.memory error:memory intake stage:text=S0|S1|S2|S3|S4|S5|S6|S7 bytes:bytes?"},
@@ -167,6 +168,11 @@ std::vector<ExpectedCode> expectedCodes() {
         {StoreNowTrusted, "store.now-trusted note store"},
         {StorePublishDeferred, "store.publish-deferred note store"},
         {StoreDone, "store.done note store package:id?"},
+        {OpenName, "open.name warning play name:text"},
+        {OpenLoad, "open.load warning play name:text"},
+        {RefusedTravel, "refused.travel note play entry:text level:text"},
+        {RefusedPool, "refused.pool note play entry:text level:text"},
+        {RefusedLimit, "refused.limit note play entry:text level:text"},
         {CheckAccepted, "check.accepted note verb id:id class:text=local|shared kinds:text "
                         "save:text=none|play api:count draft:count parts:count size:bytes "
                         "intake:count pack:count?"},
@@ -271,6 +277,7 @@ std::string_view classText(AddonCodeClass codeClass) {
     case AddonCodeClass::Intake: return "intake";
     case AddonCodeClass::Verb: return "verb";
     case AddonCodeClass::Store: return "store";
+    case AddonCodeClass::Play: return "play";
     }
     return "";
 }
@@ -321,7 +328,7 @@ TEST_CASE(
     "[addons][codes]") {
     const auto expected = expectedCodes();
     const auto rows = AddonCodeFlyweight::rows();
-    CHECK(expected.size() == 134);
+    CHECK(expected.size() == 140);
     REQUIRE(rows.size() == expected.size());
     for (usize place = 0; place < rows.size(); ++place) {
         CAPTURE(place);

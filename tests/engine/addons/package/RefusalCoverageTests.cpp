@@ -212,7 +212,15 @@ std::vector<NamedTest> namedTests() {
 }
 
 std::vector<RefusalAnswer> waitingAnswers() {
-    return {};
+    using enum AddonCode;
+    return {
+        {.code = DefinitionSum, .word = AddonWord::End},
+        {.code = OpenLoad, .word = AddonWord::End},
+        {.code = OpenName, .word = AddonWord::End},
+        {.code = RefusedLimit, .word = AddonWord::End},
+        {.code = RefusedPool, .word = AddonWord::End},
+        {.code = RefusedTravel, .word = AddonWord::End},
+    };
 }
 
 std::filesystem::path testFile(std::string_view name) {

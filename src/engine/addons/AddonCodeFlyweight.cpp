@@ -212,6 +212,16 @@ consteval AddonCodeRow storeNote(AddonCode code, std::string_view spelling,
     return codeRow(code, spelling, AddonCodeSeverity::Note, AddonCodeClass::Store, values);
 }
 
+consteval AddonCodeRow playWarning(AddonCode code, std::string_view spelling,
+                                   std::initializer_list<AddonValueRow> values) {
+    return codeRow(code, spelling, AddonCodeSeverity::Warning, AddonCodeClass::Play, values);
+}
+
+consteval AddonCodeRow playNote(AddonCode code, std::string_view spelling,
+                                std::initializer_list<AddonValueRow> values) {
+    return codeRow(code, spelling, AddonCodeSeverity::Note, AddonCodeClass::Play, values);
+}
+
 consteval AddonCodeRow failing(AddonWord reason, AddonCodeRow error) {
     error.failureReason = reason;
     return error;
@@ -323,6 +333,7 @@ constexpr std::array kCodes{
     intakeError(DefinitionPalette, "definition.palette", {text("name")}),
     storeError(DefinitionClash, "definition.clash",
                {text("kind"), text("thing"), id("first"), id("second")}),
+    storeError(DefinitionSum, "definition.sum", {text("level"), count("found"), count("limit")}),
     failing(AddonWord::Bounds,
             intakeError(IntakeBounds, "intake.bounds", {word("stage", kStages)})),
     failing(AddonWord::Memory, intakeError(IntakeMemory, "intake.memory",
@@ -377,6 +388,11 @@ constexpr std::array kCodes{
     storeNote(StoreNowTrusted, "store.now-trusted"),
     storeNote(StorePublishDeferred, "store.publish-deferred"),
     storeNote(StoreDone, "store.done", {optional(id("package"))}),
+    playWarning(OpenName, "open.name", {text("name")}),
+    playWarning(OpenLoad, "open.load", {text("name")}),
+    playNote(RefusedTravel, "refused.travel", {text("entry"), text("level")}),
+    playNote(RefusedPool, "refused.pool", {text("entry"), text("level")}),
+    playNote(RefusedLimit, "refused.limit", {text("entry"), text("level")}),
     verbNote(CheckAccepted, "check.accepted",
              {id("id"), word("class", kPackageClasses), text("kinds"), word("save", kSaveEffects),
               count("api"), count("draft"), count("parts"), bytes("size"), count("intake"),

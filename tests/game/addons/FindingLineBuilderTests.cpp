@@ -112,3 +112,30 @@ TEST_CASE("a finding that weighs less than its code is printed with its own seve
               Finding{.code = AddonCode::StoreDamaged, .lowered = LoweredSeverity::Warning}) ==
           "-:0:0 warning store.damaged\n");
 }
+
+TEST_CASE("what a running stage list meets is a warning or a note that names what its author wrote",
+          "[addons][findings]") {
+    CHECK(FindingLineBuilder::build(Finding{.path = escaped("evening-walk"),
+                                            .code = AddonCode::OpenName,
+                                            .values = {text("walker")}}) ==
+          "evening-walk:0:0 warning open.name name=walker\n");
+    CHECK(FindingLineBuilder::build(Finding{.path = escaped("evening-walk"),
+                                            .code = AddonCode::OpenLoad,
+                                            .values = {text("walker")}}) ==
+          "evening-walk:0:0 warning open.load name=walker\n");
+    CHECK(FindingLineBuilder::build(Finding{.path = escaped("evening-walk"),
+                                            .code = AddonCode::RefusedTravel,
+                                            .values = {text("dusk"), text("base:G1")}}) ==
+          "evening-walk:0:0 note refused.travel entry=dusk level=base:G1\n");
+}
+
+TEST_CASE("a set that asks for too much is told as an error, and lowered in play as a warning",
+          "[addons][findings]") {
+    Finding sum{.code = AddonCode::DefinitionSum,
+                .values = {text("base:G1"), integer(257), integer(256)}};
+    CHECK(FindingLineBuilder::build(sum) ==
+          "-:0:0 error definition.sum level=base:G1 found=257 limit=256\n");
+    sum.lowered = LoweredSeverity::Warning;
+    CHECK(FindingLineBuilder::build(sum) ==
+          "-:0:0 warning definition.sum level=base:G1 found=257 limit=256\n");
+}

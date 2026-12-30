@@ -43,6 +43,7 @@ std::string_view classText(AddonCodeClass codeClass) {
     case AddonCodeClass::Intake: return "intake";
     case AddonCodeClass::Verb: return "verb";
     case AddonCodeClass::Store: return "store";
+    case AddonCodeClass::Play: return "play";
     }
     throw std::out_of_range("a class of codes has no word");
 }
@@ -176,6 +177,25 @@ TEST_CASE("the list of codes has one line a code, sorted, with its outcome and i
           "{\"code\":\"store.unwritable\",\"severity\":\"error\",\"class\":\"store\","
           "\"exit\":3,\"reason\":\"store\",\"values\":[{\"name\":\"os\",\"type\":\"count\","
           "\"optional\":true}]}\n"
+          "]}\n");
+}
+
+TEST_CASE("the list gives a code of play no exit code, whether it is a warning or a note",
+          "[game][addons][codes]") {
+    const std::array rows{AddonCodeFlyweight::row(AddonCode::RefusedTravel),
+                          AddonCodeFlyweight::row(AddonCode::OpenName),
+                          AddonCodeFlyweight::row(AddonCode::DefinitionSum)};
+    CHECK(listOf(rows) ==
+          "{\"format\":1,\n"
+          "\"codes\":[\n"
+          "{\"code\":\"definition.sum\",\"severity\":\"error\",\"class\":\"store\","
+          "\"exit\":1,\"values\":[{\"name\":\"level\",\"type\":\"text\"},"
+          "{\"name\":\"found\",\"type\":\"count\"},{\"name\":\"limit\",\"type\":\"count\"}]},\n"
+          "{\"code\":\"open.name\",\"severity\":\"warning\",\"class\":\"play\","
+          "\"values\":[{\"name\":\"name\",\"type\":\"text\"}]},\n"
+          "{\"code\":\"refused.travel\",\"severity\":\"note\",\"class\":\"play\","
+          "\"values\":[{\"name\":\"entry\",\"type\":\"text\"},"
+          "{\"name\":\"level\",\"type\":\"text\"}]}\n"
           "]}\n");
 }
 

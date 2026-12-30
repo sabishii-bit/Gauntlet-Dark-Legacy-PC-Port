@@ -12,7 +12,7 @@ namespace gdl {
 
 enum class AddonCodeSeverity : u8 { Error, Warning, Note };
 
-enum class AddonCodeClass : u8 { Intake, Verb, Store };
+enum class AddonCodeClass : u8 { Intake, Verb, Store, Play };
 
 enum class AddonValueType : u8 { Text, Count, Bytes, Id, Version, Path, Time };
 
