@@ -147,6 +147,7 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/play/ActingStageRuleChainTests.cpp
     game/addons/play/AddonPlaySetBuilderTests.cpp
     game/addons/play/ArrivalScheduleIteratorTests.cpp
+    game/addons/play/LanePacingStrategyTests.cpp
     game/addons/play/PaletteLineBuilderTests.cpp
     game/addons/play/PaletteWarmCommandTests.cpp
     game/addons/play/PlacementLineTextBuilderTests.cpp
