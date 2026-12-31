@@ -14,6 +14,8 @@
 # online (an online game's stages, over the scenes, and its lobby menu), app (the driver and
 # attract flow). A module includes only those below it; app owns the input boundary.
 add_library(game STATIC
+    addons/stage/PaletteRegistryFlyweight.h
+    addons/stage/PaletteRegistryFlyweight.cpp
     netplay/AssetDigest.cpp
     netplay/NativeTreeCheck.cpp
     online/NetplayMenu.cpp

@@ -3,6 +3,7 @@ set(GDL_ADDON_TESTS
     engine/platform/BinaryOutputAdapterTests.cpp
     game/addons/AddonProgramTests.cpp
     game/addons/CatalogAgreementTests.cpp
+    game/addons/stage/PaletteRegistryFlyweightTests.cpp
     game/app/CommandWordAdapterTests.cpp
     game/app/StartDispatchFacadeTests.cpp
     game/scenes/EngineLineRefusalTests.cpp
