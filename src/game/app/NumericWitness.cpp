@@ -23,7 +23,7 @@
 #include "game/addons/play/PlacementPoseAdapter.h"
 
 #if defined(_WIN32) && defined(_M_X64)
-#include <cfloat>
+#include <cfloat> // IWYU pragma: keep
 #endif
 #if defined(_M_X64) || defined(__x86_64__)
 #include <xmmintrin.h>
