@@ -27,6 +27,7 @@
 #include "engine/io/File.h"
 #include "engine/platform/Paths.h"
 
+#include "ClosedPipeFactory.h"
 #include "FolderRecipeFactory.h"
 #include "LogCapture.h"
 #include "RecordedVerbRun.h"
@@ -39,10 +40,7 @@
 #include "game/addons/AddonVerbRequest.h"
 #include "game/addons/RunnableAddon.h"
 
-#ifdef _WIN32
-#include <fcntl.h>
-#include <io.h>
-#else
+#ifndef _WIN32
 #include <csignal>
 #include <system_error>
 
@@ -179,22 +177,6 @@ Words namesIn(const std::filesystem::path& folder) {
     return names;
 }
 
-using OutputFile = std::unique_ptr<std::FILE, test::error_stream::FileCloser>;
-
-OutputFile openRefusingOutput() {
-    std::array<int, 2> ends{};
-#ifdef _WIN32
-    constexpr unsigned kPipeBytes = 512;
-    REQUIRE(_pipe(ends.data(), kPipeBytes, _O_BINARY) == 0);
-    REQUIRE(_close(ends[0]) == 0);
-    return OutputFile(_fdopen(ends[1], "wb"));
-#else
-    REQUIRE(pipe(ends.data()) == 0);
-    REQUIRE(close(ends[0]) == 0);
-    return OutputFile(fdopen(ends[1], "wb"));
-#endif
-}
-
 #ifndef _WIN32
 class FolderClosedToNewNames {
 public:
@@ -216,11 +198,8 @@ private:
 test::RecordedVerbRun runWithRefusingOutput(const Words& words,
                                             const std::vector<AddonVerbBinding>& commands,
                                             ProgramStart start, int buffering) {
-    constexpr usize kBufferedBytes = 4096;
     const std::vector<std::string_view> views(words.begin(), words.end());
-    const OutputFile output = openRefusingOutput();
-    REQUIRE(output != nullptr);
-    REQUIRE(std::setvbuf(output.get(), nullptr, buffering, kBufferedBytes) == 0);
+    const test::OutputFile output = test::ClosedPipeFactory::create(buffering);
     const AddonVerbFacade facade(output.get(), "1.2.0-beta", commands, test::noInstallation());
     test::RecordedVerbRun recorded;
     recorded.log = test::errorTextWhile([&] { recorded.answer = facade.run(views, start); });

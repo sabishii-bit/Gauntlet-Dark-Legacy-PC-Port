@@ -24,7 +24,6 @@ std::string textOf(const RefusalValue& value) {
 } // namespace
 
 std::string FindingLineBuilder::build(const Finding& finding) {
-    const AddonCodeRow& row = AddonCodeFlyweight::row(finding.code);
     std::string line = finding.path.text();
     if (!finding.part.empty()) {
         line += '!';
@@ -35,18 +34,24 @@ std::string FindingLineBuilder::build(const Finding& finding) {
     line += ' ';
     line += AddonCodeFlyweight::spelling(finding.severity());
     line += ' ';
-    line += row.spelling;
+    line += codeAndValues(finding);
+    line += '\n';
+    return line;
+}
+
+std::string FindingLineBuilder::codeAndValues(const Finding& finding) {
+    const AddonCodeRow& row = AddonCodeFlyweight::row(finding.code);
+    std::string text(row.spelling);
     for (usize slot = 0; slot < row.valueCount; ++slot) {
         const RefusalValue& value = finding.values.at(slot);
         if (value.form == RefusalValueForm::Absent) {
             continue;
         }
-        line += ' ';
-        line += row.valueSlots.at(slot).name;
-        line += '=' + textOf(value);
+        text += ' ';
+        text += row.valueSlots.at(slot).name;
+        text += '=' + textOf(value);
     }
-    line += '\n';
-    return line;
+    return text;
 }
 
 } // namespace gdl::game

@@ -108,7 +108,8 @@ std::optional<AddonVerbOutcome> AddonRunCommand::perform(const AddonVerbRequest&
     }
     AcceptedAddon accepted = game.factsOf(*folder.accepted, folder.image.size());
     accepted.runnable =
-        std::make_shared<const RunnableAddon>(RunnableAddon{.image = std::move(folder.image),
+        std::make_shared<const RunnableAddon>(RunnableAddon{.folderPath = judgedPath,
+                                                            .image = std::move(folder.image),
                                                             .package = std::move(folder.accepted),
                                                             .settingValues = std::move(values)});
     return accepted;

@@ -30,6 +30,8 @@ add_library(game_addon_play STATIC
     RoomPresetSetBuilder.h
     RoomPresetSetBuilder.cpp
     RoomPresetValues.h
+    RunFindingObserver.h
+    RunFindingObserver.cpp
     StagePaletteBuilder.h
     StagePaletteBuilder.cpp
     StageScheduleBuilder.h

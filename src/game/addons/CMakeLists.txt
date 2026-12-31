@@ -30,6 +30,8 @@ add_library(game_addon_verbs STATIC
     GameVersionAdapter.cpp
     OutputPlaceRuleChain.h
     OutputPlaceRuleChain.cpp
+    PipeSignalMemento.h
+    PipeSignalMemento.cpp
     RoomPresetClashStrategy.h
     RoomPresetClashStrategy.cpp
     RunnableAddon.h

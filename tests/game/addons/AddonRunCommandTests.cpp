@@ -117,6 +117,7 @@ TEST_CASE("an accepted folder goes on as a package with its bytes, its id and it
     REQUIRE(run.accepted->runnable != nullptr);
     const RunnableAddon& runnable = *run.accepted->runnable;
     CHECK(runnable.settingValues == std::vector<s32>{3});
+    CHECK(runnable.folderPath == judgedPath());
     REQUIRE(runnable.package != nullptr);
     CHECK(packageIdText(runnable.package->identity.id) == kWalkPackage);
 

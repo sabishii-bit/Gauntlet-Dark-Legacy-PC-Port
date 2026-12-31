@@ -139,3 +139,15 @@ TEST_CASE("a set that asks for too much is told as an error, and lowered in play
     CHECK(FindingLineBuilder::build(sum) ==
           "-:0:0 warning definition.sum level=base:G1 found=257 limit=256\n");
 }
+
+TEST_CASE("the code and the values of a finding can be had without its path, place and severity",
+          "[addons][findings]") {
+    CHECK(FindingLineBuilder::codeAndValues(
+              Finding{.path = escaped("walk"),
+                      .place = {.line = 3, .column = 4},
+                      .code = AddonCode::DefinitionSum,
+                      .values = {text("base:G1"), integer(300), integer(256)}}) ==
+          "definition.sum level=base:G1 found=300 limit=256");
+    CHECK(FindingLineBuilder::codeAndValues(Finding{
+              .path = escaped("walk"), .code = AddonCode::CheckTruncated}) == "check.truncated");
+}

@@ -26,7 +26,6 @@
 #include "engine/addons/package/PackageIdentityBuilder.h"
 #include "engine/addons/package/PackageRefusal.h"
 #include "engine/core/Log.h"
-#include "engine/core/SpecialMembers.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/platform/BinaryOutputAdapter.h"
@@ -42,11 +41,8 @@
 #include "game/addons/AddonVerbRequestBuilder.h"
 #include "game/addons/FindingLineBuilder.h"
 #include "game/addons/OutputPlaceRuleChain.h"
+#include "game/addons/PipeSignalMemento.h"
 #include "game/addons/VerbReportBuilder.h"
-
-#ifndef _WIN32
-#include <csignal>
-#endif
 
 namespace gdl::game {
 
@@ -58,36 +54,6 @@ struct Judgement {
     AddonVerbResult result = AddonVerbResult::Failed;
     Finding closing;
     std::optional<AddonVerbOutcome> outcome;
-};
-
-using SignalHandler = void (*)(int);
-
-#ifdef _WIN32
-SignalHandler ignoreClosedPipes() {
-    return nullptr;
-}
-
-void restorePipeSignal(SignalHandler /*previous*/) {}
-#else
-SignalHandler ignoreClosedPipes() {
-    return std::signal(SIGPIPE, SIG_IGN);
-}
-
-void restorePipeSignal(SignalHandler previous) {
-    if (previous != SIG_ERR) {
-        std::signal(SIGPIPE, previous);
-    }
-}
-#endif
-
-class PipeSignalMemento {
-public:
-    PipeSignalMemento() : m_previous(ignoreClosedPipes()) {}
-    ~PipeSignalMemento() { restorePipeSignal(m_previous); }
-    GDL_NON_COPYABLE_NON_MOVABLE(PipeSignalMemento);
-
-private:
-    SignalHandler m_previous;
 };
 
 constexpr int exitCodeOf(AddonVerbResult result) {

@@ -135,6 +135,7 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/GameIntakeFacadeTests.cpp
     game/addons/GameVersionAdapterTests.cpp
     game/addons/OutputPlaceRuleChainTests.cpp
+    game/addons/PipeSignalMementoTests.cpp
     game/addons/RoomPresetClashStrategyTests.cpp
     game/addons/SourceOverwriteRuleChainTests.cpp
     game/addons/StoreFindingAdapterTests.cpp
@@ -154,6 +155,7 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/play/PlayableAddonBuilderTests.cpp
     game/addons/play/RoomPresetBuilderTests.cpp
     game/addons/play/RoomPresetSetBuilderTests.cpp
+    game/addons/play/RunFindingObserverTests.cpp
     game/addons/play/StagePaletteBuilderTests.cpp
     game/addons/play/StageScheduleBuilderTests.cpp
     game/addons/play/StageSetRuleChainTests.cpp
