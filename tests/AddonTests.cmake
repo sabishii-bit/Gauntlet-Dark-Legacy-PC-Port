@@ -148,6 +148,7 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/VerbReportBuilderTests.cpp
     game/addons/VerbReportGoldenTests.cpp
     game/addons/play/ActingStageRuleChainTests.cpp
+    game/addons/play/AddonPlayFacadeTests.cpp
     game/addons/play/AddonPlaySetBuilderTests.cpp
     game/addons/play/ArrivalScheduleIteratorTests.cpp
     game/addons/play/LanePacingStrategyTests.cpp

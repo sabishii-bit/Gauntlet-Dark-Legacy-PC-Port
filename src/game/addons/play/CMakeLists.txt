@@ -1,6 +1,8 @@
 add_library(game_addon_play STATIC
     ActingStageRuleChain.h
     ActingStageRuleChain.cpp
+    AddonPlayFacade.h
+    AddonPlayFacade.cpp
     AddonPlayMediator.h
     AddonPlaySet.h
     AddonPlaySetBuilder.h
