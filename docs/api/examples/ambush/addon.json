@@ -1,0 +1,25 @@
+{
+  "format": 1,
+  "id": "ambush",
+  "version": [1, 0, 0],
+  "api": 1,
+  "draft": 1,
+  "title": "Ambush",
+  "author": "Example Author",
+  "summary": "Walkers arrive in waves near the start of one level.",
+  "uses": [],
+  "provides": [
+    {
+      "kind": "stage-list",
+      "name": "waves",
+      "list": "shared/stages.json"
+    }
+  ],
+  "palette": [
+    {
+      "name": "walker",
+      "kind": "enemy",
+      "ref": "base:enemies#GRU"
+    }
+  ]
+}

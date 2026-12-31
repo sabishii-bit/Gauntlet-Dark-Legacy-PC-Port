@@ -1,0 +1,5 @@
+{"format":1,
+"names":[
+{"name":"base:G1","file":"src/game/app/Gauntlet.cpp"},
+{"name":"base:enemies#GRU","file":"src/game/enemies/EnemyKinds.cpp"}
+]}

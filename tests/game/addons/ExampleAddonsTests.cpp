@@ -1,6 +1,8 @@
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -17,6 +19,8 @@
 #include "engine/addons/PackageIdTextAdapter.h"
 #include "engine/addons/PackageMemoryAdapter.h"
 #include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/PackageLimits.h"
+#include "engine/addons/package/PackageManifest.h"
 #include "engine/addons/packing/HostileFolderBuilder.h"
 #include "engine/addons/store/MountedAddon.h"
 #include "engine/core/Types.h"
@@ -31,11 +35,21 @@
 #include "game/addons/AddonVerbRequest.h"
 #include "game/addons/FindingLineBuilder.h"
 #include "game/addons/catalog/KnownWordFlyweight.h"
+#include "game/addons/catalog/StageListBuilder.h"
 #include "game/addons/play/AddonPlaySet.h"
 #include "game/addons/play/AddonPlaySetBuilder.h"
+#include "game/addons/play/PaletteLineBuilder.h"
+#include "game/addons/play/PlacementLine.h"
+#include "game/addons/play/PlacementLineTextBuilder.h"
+#include "game/addons/play/PlacementReport.h"
 #include "game/addons/play/PlayableAddonBuilder.h"
+#include "game/addons/play/StageScheduleBuilder.h"
 #include "game/addons/stage/RoomPresetConfigDecorator.h"
 #include "game/config/GameConfig.h"
+#include "game/scenes/PlayScene.h"
+#include "game/scenes/StepFixture.h"
+#include "game/scenes/SyntheticStageBuilder.h"
+#include "game/scenes/play/ScriptedAddonPlayMediator.h"
 
 using namespace gdl;
 using namespace gdl::game;
@@ -43,6 +57,9 @@ using namespace gdl::game;
 namespace {
 
 using Names = std::vector<std::string>;
+
+constexpr s32 kTicksOfASecond = 60;
+constexpr s32 kTicksAfterTheLastTurn = 120;
 
 struct ExampleVerdict {
     std::optional<AcceptedAddon> accepted;
@@ -132,6 +149,100 @@ std::string settingsIn(const GameConfig& config) {
     return record;
 }
 
+s32 ticksUntilTheLastTurn(const StageSchedule& stage) {
+    s32 last = 0;
+    for (const StageArrival& arrival : stage.arrivals) {
+        last = std::max(last, arrival.entry.after +
+                                  arrival.entry.every.value_or(0) * (arrival.entry.limit - 1));
+    }
+    constexpr auto kNumbersOfASecond = static_cast<s32>(PackageLimits::kDecimalScale);
+    return static_cast<s32>(static_cast<s64>(last) * kTicksOfASecond / kNumbersOfASecond);
+}
+
+std::string lineOf(const StageArrival& arrival, u16 serial) {
+    const PackageManifest& manifest = arrival.addon->package->manifest;
+    const std::optional<PlacementLine> line = PaletteLineBuilder::build(
+        manifest.palette.at(arrival.entry.paletteEntry), manifest, arrival.entry,
+        {.addon = arrival.place, .source = arrival.source, .serial = serial});
+    REQUIRE(line.has_value());
+    return PlacementLineTextBuilder::build(*line).value();
+}
+
+class StageListRecorder {
+public:
+    StageListRecorder(std::shared_ptr<const AddonPlaySet> set, std::string_view level)
+        : m_stage(StageScheduleBuilder::build(*set, std::format("base:{}", level))),
+          m_root(test::SyntheticStageBuilder("example-stage-list", level)
+                     .everything()
+                     .realm()
+                     .root()) {
+        m_addons.set = std::move(set);
+        m_listed = open(level, &m_addons);
+        m_typed = open(level, nullptr);
+    }
+
+    void playToTheEnd() {
+        const s32 ticks =
+            PlayScene::kSpawnTicks + ticksUntilTheLastTurn(m_stage) + kTicksAfterTheLastTurn;
+        for (s32 tick = 0; tick < ticks; ++tick) {
+            playTick();
+        }
+        CHECK(m_addons.findings.empty());
+        CHECK(m_typed->bodies() == m_listed->bodies());
+        CHECK(m_typed->digest() == m_listed->digest());
+    }
+
+    usize listedArrivals() const { return m_stage.arrivals.size(); }
+    const std::string& record() const { return m_record; }
+
+private:
+    std::unique_ptr<test::StepFixture> open(std::string_view level, AddonPlayMediator* addons) {
+        test::StepFixture::Options options{.play = test::FixturePlay::Offline,
+                                           .stage = std::string(level)};
+        options.links.addons = addons;
+        return std::make_unique<test::StepFixture>(m_root, options);
+    }
+
+    void playTick() {
+        const usize told = m_addons.notes.size();
+        CHECK(m_listed->play().empty());
+        test::StepFixture::Turn turn;
+        std::vector<PlacementReport> reports;
+        for (usize index = told; index < m_addons.notes.size(); ++index) {
+            const PlacementNote& note = m_addons.notes.at(index);
+            const StageArrival& arrival = arrivalNamed(note.entry);
+            const u16 serial = m_turns[note.entry]++;
+            turn.lines.push_back({.seat = 0, .line = lineOf(arrival, serial)});
+            reports.push_back(
+                {.word = note.word,
+                 .count = note.placed,
+                 .origin = {.addon = arrival.place, .source = arrival.source, .serial = serial}});
+            CHECK(note.word == PlacementWord::Placed);
+            m_record += std::format("{}\nplaced {} of {} by {}\n", turn.lines.back().line,
+                                    note.placed, note.asked, note.entry);
+        }
+        CHECK(m_typed->play(turn).empty());
+        CHECK(m_typed->reports() == reports);
+    }
+
+    const StageArrival& arrivalNamed(std::string_view entry) const {
+        const auto found =
+            std::ranges::find_if(m_stage.arrivals, [entry](const StageArrival& arrival) {
+                return arrival.entry.id.text() == entry;
+            });
+        REQUIRE(found != m_stage.arrivals.end());
+        return *found;
+    }
+
+    StageSchedule m_stage;
+    std::filesystem::path m_root;
+    test::ScriptedAddonPlayMediator m_addons;
+    std::unique_ptr<test::StepFixture> m_listed;
+    std::unique_ptr<test::StepFixture> m_typed;
+    std::map<std::string, u16> m_turns;
+    std::string m_record;
+};
+
 } // namespace
 
 TEST_CASE("the check accepts every example without an error or a warning", "[addons][examples]") {
@@ -192,4 +303,19 @@ TEST_CASE("the example of a room preset gives a player's own game the settings o
     const GameConfig config = RoomPresetConfigDecorator::decorate(GameConfig{}, inPlay.set->preset);
     CHECK(settingsIn(config) ==
           readTextFile(std::filesystem::path(GDL_TEST_GOLDEN_DIR) / "friendly-brawl.settings.txt"));
+}
+
+TEST_CASE("the example of a stage list places the lines of its record in the stage that it names",
+          "[addons][examples][stage-list][step-fixture]") {
+    const std::vector addons{typedFormOf("ambush")};
+    const PlaySetVerdict inPlay = AddonPlaySetBuilder::build(addons);
+    CHECK(inPlay.findings.empty());
+    REQUIRE(addons.front()->stageLists.size() == 1);
+    const std::vector<ListedStage>& stages = addons.front()->stageLists.front().stages;
+    REQUIRE(stages.size() == 1);
+    StageListRecorder recorder(inPlay.set, stages.front().level);
+    REQUIRE(recorder.listedArrivals() == stages.front().entries.size());
+    recorder.playToTheEnd();
+    CHECK(recorder.record() ==
+          readTextFile(std::filesystem::path(GDL_TEST_GOLDEN_DIR) / "ambush.commands.txt"));
 }

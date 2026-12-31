@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "levels": {
+    "base:G1": [
+      {
+        "id": "first-wave",
+        "after": 5,
+        "what": "walker",
+        "count": 3,
+        "point": [13.8, 0.2, 1.2]
+      },
+      {
+        "id": "second-wave",
+        "after": 12.5,
+        "every": 5,
+        "limit": 2,
+        "what": "walker",
+        "tier": 2,
+        "count": 2,
+        "point": [13.8, 0.2, 1.2],
+        "yaw": 90
+      },
+      {
+        "id": "captain",
+        "after": 25,
+        "players": { "min": 2, "max": 4 },
+        "what": "walker",
+        "tier": 3,
+        "point": [13.8, 0.2, 1.2]
+      }
+    ]
+  }
+}
