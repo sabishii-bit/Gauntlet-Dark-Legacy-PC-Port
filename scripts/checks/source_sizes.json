@@ -17,7 +17,7 @@
   "src/game/level/LevelFixtures.cpp": 1490,
   "src/game/level/LevelTriggers.cpp": 1147,
   "src/game/level/PlacedItems.cpp": 1366,
-  "src/game/menu/SettingsMenu.cpp": 1302,
+  "src/game/menu/SettingsMenu.cpp": 1290,
   "src/game/party/PlayerFigure.cpp": 1065,
   "src/game/players/PlayerAnimator.cpp": 2274,
   "src/game/scenes/SelectLane.cpp": 1060,

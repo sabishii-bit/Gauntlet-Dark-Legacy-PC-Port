@@ -21,6 +21,7 @@
 
 #include "game/audio/MenuMusic.h"
 #include "game/context/GameServices.h"
+#include "game/menu/AddonPageFacade.h"
 #include "game/menu/DarkLegacyTitleBackdrop.h"
 #include "game/menu/LiveSettings.h"
 #include "game/menu/SettingsMenu.h"
@@ -72,6 +73,7 @@ public:
     /** Whether the menu is asking before quitting to the desktop. */
     bool quitConfirmOpen() const { return menuOpen() && m_quitConfirm; }
     bool optionsOpen() const { return m_optionsMenu.isOpen(); }
+    bool addonPageOpen() const { return m_addonPage.isOpen(); }
     bool loading() const { return m_loadingTimer > 0; }
     bool burning() const { return m_fire.active(); }
     s32 idleTicks() const { return m_idle; }
@@ -111,6 +113,7 @@ private:
     void openQuitConfirm();
     void openOptionsMenu();
     void closeOptionsMenu();
+    bool openAddonPage();
     /** Starts Dark Legacy's music and opens every other soundtrack's to wait for the menu, its
      * opening decoded. */
     void startMusic();
@@ -151,6 +154,7 @@ private:
     MenuTextures m_menuTextures;
     OptionMenu m_titleMenu;
     SettingsMenu m_optionsMenu;
+    AddonPageFacade m_addonPage;
     BurnDialogueScroll m_fire;
     std::vector<const Image*> m_fireMasks;
     std::vector<const Texture*> m_fireRing;

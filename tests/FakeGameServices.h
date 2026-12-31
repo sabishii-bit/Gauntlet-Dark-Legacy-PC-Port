@@ -1,6 +1,7 @@
 #pragma once
 
 #include <functional>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -110,6 +111,7 @@ public:
     std::vector<game::ShopStyleOffer> shopStyles() override { return shopOffers; }
     std::vector<game::TitleBackdropOffer> titleBackdrops() override { return titleBackdropOffers; }
     game::SoundtrackChoices soundtracks() override { return soundtrackChoices; }
+    std::shared_ptr<const MountedAddonList> addons() override { return addonList; }
 
     game::GameConfig* target = nullptr; ///< where a save is written back; nowhere without one
     std::function<void(const game::GameConfig&)> hook;  ///< runs first on every save
@@ -122,6 +124,7 @@ public:
     std::vector<game::TitleBackdropOffer> titleBackdropOffers; ///< and for the main menu
     /** Installed and with a track or not, in the order offered. */
     game::SoundtrackChoices soundtrackChoices;
+    std::shared_ptr<const MountedAddonList> addonList;
     s32 writes = 0;
     bool fail = false;
 };

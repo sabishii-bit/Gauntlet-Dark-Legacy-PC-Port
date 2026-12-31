@@ -243,6 +243,7 @@ add_executable(tests
     game/party/PlayerPowerupsTests.cpp
     game/menu/AddonPageFacadeTests.cpp
     game/menu/AddonPageInputTests.cpp
+    game/menu/SettingsAddonRowTests.cpp
     game/menu/SettingsMenuTests.cpp
     game/menu/LiveSettingsTests.cpp
     game/widgets/MenuFontTests.cpp
@@ -642,6 +643,7 @@ add_executable(tests
     game/widgets/OptionMenuTests.cpp
     game/widgets/PointerTargetsTests.cpp
     game/widgets/SceneInputTests.cpp
+    game/scenes/TitleAddonPageTests.cpp
     game/scenes/TitleSceneTests.cpp
     game/scenes/TitleDrawPinTests.cpp
     game/scenes/IdleScreenTests.cpp

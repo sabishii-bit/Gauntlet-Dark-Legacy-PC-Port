@@ -50,7 +50,6 @@ constexpr s32 kMenuQuit = 15;
 constexpr s32 kConfirmYes = 1;
 constexpr usize kQuitRow = 2; ///< where Quit to Desktop stands in the title menu
 constexpr Rect kOptionsBurnArea{290.0f, 142.0f, 224.0f, 172.0f};
-constexpr Color kGlowColor = Color::rgba(130, 0, 234);
 
 /** Fills the first "{}" in a text-table entry, e.g. "Player {}" with the player number. */
 std::string fillPlaceholder(std::string_view pattern, s32 value) {
@@ -109,6 +108,9 @@ bool TitleScene::open(RenderDevice& device, const GameServices& services, LiveSe
 }
 
 void TitleScene::close() {
+    if (m_device != nullptr) {
+        m_addonPage.close(*m_device);
+    }
     if (m_backdrop.holding() && m_device != nullptr) {
         // Its last frame may still be drawing: direct backends keep no lease on its pictures.
         m_device->waitIdle();
@@ -378,6 +380,16 @@ TitleOutcome TitleScene::step(s32 ticks, const MenuInput& rawInput) {
         return m_loadingTimer == 0 ? TitleOutcome::StartGame : TitleOutcome::Running;
     }
 
+    if (m_addonPage.isOpen()) {
+        const MenuEvent event =
+            m_addonPage.update(*m_device, burning ? MenuInput{} : rawInput, ticks);
+        if (event.action == MenuAction::Moved) {
+            playMenuSound(kSoundMove);
+        }
+        m_logoSetAside = true;
+        m_idle = kIdleTicks;
+        return TitleOutcome::Running;
+    }
     if (m_optionsMenu.isOpen()) {
         const MenuEvent event = m_optionsMenu.update(input, ticks);
         if (!m_optionsMenu.audioSample().empty()) {
@@ -385,6 +397,10 @@ TitleOutcome TitleScene::step(s32 ticks, const MenuInput& rawInput) {
         }
         if (event.action == MenuAction::Back) {
             closeOptionsMenu();
+        } else if (m_optionsMenu.opensAddons(event)) {
+            if (openAddonPage()) {
+                playMenuSound(kSoundSelect);
+            }
         } else if (event.action == MenuAction::Choice) {
             playMenuSound(kSoundSelect);
         } else if (event.action == MenuAction::Moved) {
@@ -528,6 +544,13 @@ void TitleScene::closeOptionsMenu() {
     }
 }
 
+bool TitleScene::openAddonPage() {
+    return m_liveSettings != nullptr &&
+           m_addonPage.open(
+               *m_device, {.addons = [this] { return m_liveSettings->addons(); },
+                           .words = [this](std::string_view id) { return std::string(text(id)); }});
+}
+
 void TitleScene::drawGlowText(s32 x, s32 y, std::string_view label) {
     TextHighlight::draw(m_canvas, m_text, x, y, label, 1.0f,
                         m_menuTextures.glow != nullptr ? m_menuTextures.glow : m_menuTextures.font,
@@ -599,6 +622,7 @@ void TitleScene::render(RenderDevice& device, const Mat4& frameProjection, f32 f
         m_titleMenu.draw(m_canvas, m_text, m_menuTextures);
     }
     m_canvas.end();
+    m_addonPage.render(device, frameProjection, frameWidth, frameHeight);
 }
 
 } // namespace gdl::game

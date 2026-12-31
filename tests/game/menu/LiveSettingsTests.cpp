@@ -1,8 +1,10 @@
+#include <memory>
 #include <type_traits>
 #include <vector>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/addons/store/MountedAddonList.h"
 #include "engine/core/Types.h"
 #include "engine/platform/DisplayMode.h"
 #include "engine/render/RenderTypes.h"
@@ -101,5 +103,18 @@ TEST_CASE("settings offer no HUD looks by default and fake settings offer those 
                       {.id = "other", .label = "hud.style.other", .usable = false}};
     CHECK(settings.hudStyles() == fake.hudOffers);
     CHECK(fake.writes == 0); // asking saves nothing
+}
+
+TEST_CASE("settings tell of no add-ons by default and fake settings tell of the list they hold",
+          "[game][settings][live-settings]") {
+    PlainSettings plain;
+    LiveSettings& base = plain;
+    CHECK(base.addons() == nullptr);
+    test::FakeSettings fake;
+    LiveSettings& settings = fake;
+    CHECK(settings.addons() == nullptr);
+    fake.addonList = std::make_shared<const MountedAddonList>();
+    CHECK(settings.addons() == fake.addonList);
+    CHECK(fake.writes == 0);
 }
 } // namespace

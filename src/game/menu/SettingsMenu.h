@@ -39,6 +39,7 @@ public:
         Volume
     };
     enum class Scope : u8 { Title, Tower, Level };
+    static constexpr s32 kAddonsCode = 200;
     /** `settings` saves and previews the edits and says which displays the Video page offers
      * and which graphics API draws now: the page offers the other from the title alone, and
      * says a restart is needed while the choice differs from it. Without it nothing is saved
@@ -67,6 +68,10 @@ public:
     void close();
     bool isOpen() const { return m_menu.isOpen(); }
     Page page() const { return m_page; }
+    [[nodiscard]] bool opensAddons(const MenuEvent& event) const {
+        return event.action == MenuAction::Choice && event.code == kAddonsCode &&
+               m_page == Page::Root;
+    }
     /** Whether the music plays on under the page shown: only under Audio and its pages, so
      * that the Volume page's slider can be heard (options.c 984) and the Soundtrack page's
      * choice can. */

@@ -13,6 +13,8 @@
 #include "engine/core/Types.h"
 
 #include "game/menu/SettingsRows.h"
+#include "game/menu/addons/AddonPageEntryStrategy.h"
+#include "game/menu/addons/AddonPageWordFlyweight.h"
 
 namespace gdl::game {
 namespace {
@@ -581,6 +583,17 @@ void SettingsMenu::rebuild(s32 selection) {
     SettingsRows rows(definition, *m_painter, [this](std::string_view id) { return text(id); });
     const auto add = [&](std::string label, s32 code) { rows.choice(std::move(label), code); };
     const std::optional<s32> choice = chosen();
+    const auto listLooks = [&](std::string_view title, bool shrinksTitle, const auto& offers) {
+        definition.title = text(title);
+        if (shrinksTitle) {
+            definition.fitWidth = definition.backdropWidth;
+        }
+        rows.marked(text("hud.style.darkLegacy"), kDarkLegacyHudCode, choice == kDarkLegacyHudCode);
+        for (usize i = 0; i < offers.size(); ++i) {
+            rows.marked(text(offers[i].label), hudCodeOf(i), choice == hudCodeOf(i));
+        }
+        rows.fit(definition.scale, m_screen.width, " ~");
+    };
     switch (m_page) {
     case Page::Controls:
         m_controls.define(definition, *m_painter, [this](std::string_view id) { return text(id); });
@@ -590,6 +603,10 @@ void SettingsMenu::rebuild(s32 selection) {
             if (link.page != Page::Compass || m_scope != Scope::Level) {
                 add(text(link.label), link.code);
             }
+        }
+        if (m_scope == Scope::Title && m_settings != nullptr &&
+            AddonPageEntryStrategy::offersPage(m_settings->addons().get())) {
+            add(text(AddonPageWordFlyweight::row(AddonPageWord::Title).id), kAddonsCode);
         }
         rows.fit(1.0f, m_screen.width);
         break;
@@ -776,38 +793,9 @@ void SettingsMenu::rebuild(s32 selection) {
         rows.marked(text("settings.hide"), kHideCompassCode, choice == kHideCompassCode);
         rows.marked(text("settings.show"), kShowCompassCode, choice == kShowCompassCode);
         break;
-    case Page::Hud:
-        definition.title = text("menu.hud");
-        rows.marked(text("hud.style.darkLegacy"), kDarkLegacyHudCode, choice == kDarkLegacyHudCode);
-        for (usize i = 0; i < m_hudOffers.size(); ++i) {
-            rows.marked(text(m_hudOffers[i].label), hudCodeOf(i), choice == hudCodeOf(i));
-        }
-        // The looks' names come from the expansions: the rows, each with room for its mark,
-        // shrink to stay on the parchment.
-        rows.fit(definition.scale, m_screen.width, " ~");
-        break;
-    case Page::ShopLook:
-        // The same page as the HUD's, for the screen after a level; the looks share its names.
-        // Its title, the settings' longest, shrinks to stay on the parchment.
-        definition.title = text("menu.shopLook");
-        definition.fitWidth = definition.backdropWidth;
-        rows.marked(text("hud.style.darkLegacy"), kDarkLegacyHudCode, choice == kDarkLegacyHudCode);
-        for (usize i = 0; i < m_shopOffers.size(); ++i) {
-            rows.marked(text(m_shopOffers[i].label), hudCodeOf(i), choice == hudCodeOf(i));
-        }
-        rows.fit(definition.scale, m_screen.width, " ~");
-        break;
-    case Page::TitleBackdrop:
-        // The same page again, for what the title is drawn on; the games share the looks'
-        // names, and its title too keeps to the parchment.
-        definition.title = text("menu.titleBackdrop");
-        definition.fitWidth = definition.backdropWidth;
-        rows.marked(text("hud.style.darkLegacy"), kDarkLegacyHudCode, choice == kDarkLegacyHudCode);
-        for (usize i = 0; i < m_backdropOffers.size(); ++i) {
-            rows.marked(text(m_backdropOffers[i].label), hudCodeOf(i), choice == hudCodeOf(i));
-        }
-        rows.fit(definition.scale, m_screen.width, " ~");
-        break;
+    case Page::Hud: listLooks("menu.hud", false, m_hudOffers); break;
+    case Page::ShopLook: listLooks("menu.shopLook", true, m_shopOffers); break;
+    case Page::TitleBackdrop: listLooks("menu.titleBackdrop", true, m_backdropOffers); break;
     case Page::Soundtrack:
         definition.title = text("menu.soundtrack");
         for (usize i = 0; i < m_soundtracks.offers.size(); ++i) {
