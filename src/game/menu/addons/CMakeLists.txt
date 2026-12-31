@@ -2,9 +2,12 @@ add_library(game_addon_page STATIC
     AddonPageContent.h
     AddonPageEntryStrategy.h
     AddonPageEntryStrategy.cpp
+    AddonPageLayout.h
     AddonPageLimits.h
     AddonPageRowBuilder.h
-    AddonPageRowBuilder.cpp)
+    AddonPageRowBuilder.cpp
+    AddonPageWindowIterator.h
+    AddonPageWindowIterator.cpp)
 add_library(gdl::game_addon_page ALIAS game_addon_page)
 target_link_libraries(game_addon_page
     PUBLIC gdl::engine_addon_store gdl::engine_addons gdl::engine_base)
