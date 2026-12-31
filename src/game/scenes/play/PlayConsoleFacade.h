@@ -33,6 +33,9 @@ public:
         return m_world != nullptr && m_device != nullptr &&
                m_world->placeItem(*m_device, name, position);
     }
+    bool hasItemRecord(std::string_view name) const {
+        return m_world != nullptr && m_world->hasItemRecord(name);
+    }
     bool spawnObject(const LevelRef& level, std::string_view name, const Vec3& position, f32 yaw);
     SpawnedObjects::WarmOutcome warmObject(const LevelRef& level, std::string_view name);
     const ItemArchive* borrowItems(const LevelRef& level) { return loadItems(level); }
@@ -45,6 +48,7 @@ public:
         return m_lentLevels.layout(m_level.services().unpackedRoot, level);
     }
     bool borrowOpponentSounds(const LevelInfo& source, const LevelAudioInfo* audio);
+    bool warmOpponentSounds(const LevelAudioInfo* audio);
     void advanceConsoleFlight(f64 deltaSeconds, const SessionInputs::Frame& inputs);
     bool pressSwitch(usize index);
     bool unlockGate(usize index);

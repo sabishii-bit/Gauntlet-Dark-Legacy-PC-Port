@@ -1,3 +1,4 @@
+#include <array>
 #include <filesystem>
 #include <limits>
 #include <type_traits>
@@ -5,16 +6,19 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 
+#include "engine/assets/WorldData.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
 #include "engine/world/SampleLevel.h"
 
 #include "FakeRenderDevice.h"
 #include "TestSupport.h"
+#include "fixtures/NativeSoundBank.h"
 #include "game/console/NoclipMotion.h"
 #include "game/context/GameServices.h"
 #include "game/level/LevelCatalog.h"
 #include "game/level/SpawnedObjects.h"
+#include "game/scenes/SyntheticStageBuilder.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
 #include "game/scenes/play/PlayFixture.h"
 
@@ -113,5 +117,53 @@ TEST_CASE("An object that is loaded ahead waits unplaced until the console stand
     CHECK(stage.console.objects().count() == 1);
     CHECK(device.texturesCreated == textures);
     stage.console.clearObjects();
+}
+
+TEST_CASE("The console finds the level's own pickup records by their exact name",
+          "[play-parts][item-record]") {
+    const auto root = test::SyntheticStageBuilder("console-item-record").everything().root();
+    const LevelRef level = test::SyntheticStageBuilder::levelRef();
+    writeTextFile(root / level.directory / "world.json", R"({
+      "objects":[{"name":"FLOOR","position":[0,0,0],"next":-1,"flags":4}],
+      "itemInfos":[{"type":3,"name":"HUT","radius":1,"height":1},
+                   {"type":1,"name":"BELL","radius":1,"height":1}],
+      "bounds":{"min":[-400,-10,-400],"max":[400,50,400]}})");
+    test::PlayFixture stage;
+    CHECK_FALSE(stage.console.hasItemRecord("BELL"));
+    test::FakeRenderDevice device;
+    REQUIRE(stage.world.load(device, root, level));
+    CHECK(stage.console.hasItemRecord("BELL"));
+    CHECK_FALSE(stage.console.hasItemRecord("bell"));
+    CHECK_FALSE(stage.console.hasItemRecord("HUT"));
+    CHECK_FALSE(stage.console.hasItemRecord(""));
+    stage.console.connectLevel(nullptr, &device);
+    CHECK_FALSE(stage.console.hasItemRecord("BELL"));
+}
+
+TEST_CASE(
+    "Another level's voices that are loaded ahead stay unheard until the console borrows them",
+    "[play-parts][soundscape-warm]") {
+    const auto root = test::scratchDirectory("console-warm-voices");
+    const std::array<test::NativeSoundSample, 1> samples{{{48000, {0, 0, 0, 0}}}};
+    test::writeNativeSoundBank(root / "audio/LENT",
+                               R"({"sounds":[{"index":0,"name":"S_LENT","id":0,"duration":-1,
+        "volume":127,"duck":0,"priority":0,
+        "sequence":[{"sample":0,"loopStart":false,"loopBack":false}]}]})",
+                               samples);
+    const GameServices services{.unpackedRoot = root};
+    test::PlayFixture stage;
+    stage.session.bindServices(services);
+    const LevelAudioInfo voices{.bank = "LENT", .stream = {}};
+    const LevelAudioInfo silent{.bank = "", .stream = "MUSIC"};
+    const LevelAudioInfo absent{.bank = "ABSENT", .stream = {}};
+    CHECK_FALSE(stage.console.warmOpponentSounds(nullptr));
+    CHECK_FALSE(stage.console.warmOpponentSounds(&silent));
+    CHECK_FALSE(stage.console.warmOpponentSounds(&absent));
+    REQUIRE(stage.console.warmOpponentSounds(&voices));
+    CHECK_FALSE(stage.audio.hasNamed("S_LENT"));
+
+    std::filesystem::remove_all(root / "audio");
+    REQUIRE(stage.console.borrowOpponentSounds({}, &voices));
+    CHECK(stage.audio.hasNamed("S_LENT"));
 }
 }

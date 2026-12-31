@@ -12,6 +12,11 @@ class PlayOpponentFacade {
 public:
     explicit PlayOpponentFacade(LevelOpponents& opponents) : m_opponents(opponents) {}
     bool loadKind(s32 kind) { return m_opponents.enemies().loadKind(kind); }
+    bool warmKind(s32 kind) { return m_opponents.enemies().warmKind(kind); }
+    s32 freeSlots() const {
+        const Enemies& enemies = m_opponents.enemies();
+        return enemies.most() - static_cast<s32>(enemies.count());
+    }
     std::optional<s32> spawnEnemy(const EnemySpawn& spawn, std::span<const EnemyView> players) {
         return m_opponents.enemies().spawn(spawn, players);
     }

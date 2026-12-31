@@ -19,6 +19,7 @@
 #include "engine/math/PortableMath.h"
 
 #include "game/enemies/EnemyKinds.h"
+#include "game/enemies/MixedBroodFlyweight.h"
 #include "game/level/ItemSupport.h"
 #include "game/level/NativeStateResources.h"
 #include "game/party/TargetAssist.h"
@@ -204,15 +205,8 @@ s32 generatorExperience(s32 kind, bool destroyed) {
 
 namespace {
 
-constexpr std::array<s32, 4> kTempleKinds{enemy_type::kIce, enemy_type::kImp, enemy_type::kPlague,
-                                          enemy_type::kZombie};
-constexpr std::array<s32, 4> kHellKinds{enemy_type::kDemon, enemy_type::kWarlock,
-                                        enemy_type::kGhost, enemy_type::kSky};
-/** The strength a mixed brood breeds at: the temple's at two, the underworld's at three. */
-constexpr s32 kTempleBroodStrength = 2;
-constexpr s32 kHellBroodStrength = 3;
+using Broods = MixedBroodFlyweight;
 constexpr std::string_view kSpecialRecord = "SPECIAL"; ///< the broods' generator record
-constexpr std::array<s32, 4> kHellAlgorithms{30, 30, 7, 7};
 // A generator's kind resolves as though bred at no strength: never the medium's second row.
 constexpr s32 kGeneratorKindStrength = 0;
 constexpr std::array<s32, 3> kCasterAlgorithms{28, 29, 30}; ///< dropped once a state crumbles
@@ -444,12 +438,12 @@ bool Generators::bind(RenderDevice& device, const WorldLayout& layout, Enemies& 
                 body = &*low;
             }
         }
-        const s32 specialTier = realm == 5 ? kTempleBroodStrength : kHellBroodStrength;
+        const s32 specialTier = realm == 5 ? Broods::kTempleStrength : Broods::kHellStrength;
         const s32 authoredStrength = std::max(paramOf(instance, 0), 1);
         const s32 strength = special ? specialTier : authoredStrength;
         const s32 kind = levelKindOf(roster, *named, kGeneratorKindStrength);
         if (special) {
-            for (const s32 species : realm == 5 ? kTempleKinds : kHellKinds) {
+            for (const s32 species : Broods::broodKinds(realm)) {
                 enemies.loadKind(species);
             }
         }
@@ -579,7 +573,7 @@ std::optional<s32> Generators::spawn(RenderDevice& device, Enemies& enemies, s32
     }
     const bool brood = kind <= kTempleBrood;
     if (brood) {
-        for (const s32 species : kind == kTempleBrood ? kTempleKinds : kHellKinds) {
+        for (const s32 species : kind == kTempleBrood ? Broods::kTempleKinds : Broods::kHellKinds) {
             if (!enemies.loadKind(species)) {
                 return std::nullopt;
             }
@@ -604,8 +598,9 @@ std::optional<s32> Generators::spawn(RenderDevice& device, Enemies& enemies, s32
     placement.body = &info;
     placement.kind = kind;
     placement.authoredStrength = std::clamp(tier, 1, kStates);
-    placement.strength = brood ? (kind == kTempleBrood ? kTempleBroodStrength : kHellBroodStrength)
-                               : placement.authoredStrength;
+    placement.strength =
+        brood ? (kind == kTempleBrood ? Broods::kTempleStrength : Broods::kHellStrength)
+              : placement.authoredStrength;
     placement.position = position;
     placement.rotation = Vec3{0.0f, yaw, 0.0f};
     if (!stand(device, enemies, placement, nullptr,
@@ -1051,10 +1046,11 @@ void Generators::update(s32 ticks, Enemies& enemies, std::span<const EnemyView> 
         spawn.tier = generator.tier;
         spawn.algorithm = generator.algorithm;
         if (generator.kind == kTempleBrood || generator.kind == kHellBrood) {
-            const usize at = m_sim.specialBirth++ % kTempleKinds.size();
-            spawn.kind = generator.kind == kTempleBrood ? kTempleKinds[at] : kHellKinds[at];
-            spawn.tier = generator.kind == kTempleBrood ? 2 : 3;
-            spawn.algorithm = generator.kind == kTempleBrood ? 7 : kHellAlgorithms[at];
+            const usize at = m_sim.specialBirth++ % Broods::kTempleKinds.size();
+            const bool temple = generator.kind == kTempleBrood;
+            spawn.kind = temple ? Broods::kTempleKinds[at] : Broods::kHellKinds[at];
+            spawn.tier = temple ? Broods::kTempleStrength : Broods::kHellStrength;
+            spawn.algorithm = temple ? 7 : Broods::kHellAlgorithms[at];
             spawn.allBirthDirections = true;
         }
         if (imported != m_importedHealth.end() && imported->broodTier != 0) {

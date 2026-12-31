@@ -64,6 +64,11 @@ bool PlayConsoleFacade::borrowOpponentSounds(const LevelInfo& source, const Leve
            m_audio.borrowBank(m_level.services().unpackedRoot / "audio" / audio->bank);
 }
 
+bool PlayConsoleFacade::warmOpponentSounds(const LevelAudioInfo* audio) {
+    return audio != nullptr && !audio->bank.empty() &&
+           m_audio.warmBank(m_level.services().unpackedRoot / "audio" / audio->bank);
+}
+
 void PlayConsoleFacade::advanceConsoleFlight(f64 deltaSeconds, const SessionInputs::Frame& inputs) {
     if (!m_level.isOpen() || !std::isfinite(deltaSeconds) || deltaSeconds <= 0) {
         return;

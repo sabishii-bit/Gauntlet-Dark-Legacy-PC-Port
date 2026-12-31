@@ -422,6 +422,7 @@ add_executable(tests
     game/level/LevelMusicTests.cpp
     game/audio/LevelSoundscapeTests.cpp
     game/audio/LevelSoundscapeDepartureTests.cpp
+    game/audio/LevelSoundscapeWarmTests.cpp
     game/audio/MenuMusicTests.cpp
     game/audio/MenuSoundtracksTests.cpp
     game/audio/VoiceQueueTests.cpp
@@ -715,6 +716,7 @@ add_executable(tests
     game/enemies/EnemiesTests.cpp
     game/enemies/EnemiesKindLoadingTests.cpp
     game/enemies/GeneratorsTests.cpp
+    game/enemies/MixedBroodFlyweightTests.cpp
     game/critters/CrittersTests.cpp
     game/critters/CombatantTests.cpp
     game/critters/CombatantLocalRewindTests.cpp

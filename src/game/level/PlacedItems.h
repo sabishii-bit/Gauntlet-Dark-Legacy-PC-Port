@@ -242,6 +242,7 @@ public:
     std::optional<s32> strikePotion(usize index, f32 damage);
     static constexpr u32 kPotionKind = 0xF; ///< of a potion's flags: its colour
     usize visibleCount() const;
+    std::optional<s32> recordOf(std::string_view name) const;
     s32 playerCount() const { return m_sim.players; }
 
     /** Shows the items a party of `players` sees. */
@@ -402,7 +403,6 @@ private:
     std::vector<ItemInfo> m_infos; ///< the level's item records, for dropping more
     /** Builds the figure of an item named `name`; false when no archive holds it. */
     bool makeFigure(RenderDevice& device, Item& item);
-    std::optional<s32> recordOf(std::string_view name) const;
     /** The record of a code-placed special's kind, added the first time one stands. */
     s32 specialRecord(const CodePlacedSpecial& special);
     static void setRecord(Item& item, const ItemInfo& info, s32 record, s32 amount);

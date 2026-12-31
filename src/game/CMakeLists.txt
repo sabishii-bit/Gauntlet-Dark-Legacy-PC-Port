@@ -339,6 +339,7 @@ add_library(game STATIC
     enemies/Enemies.cpp
     enemies/EnemiesKindLoading.cpp
     enemies/Generators.cpp
+    enemies/MixedBroodFlyweight.h
     critters/CritterData.cpp
     critters/NativeCritterData.cpp
     critters/CritterMovement.cpp

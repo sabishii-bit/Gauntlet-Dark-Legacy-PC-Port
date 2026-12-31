@@ -473,19 +473,25 @@ SoundSet* LevelSoundscape::bankOf(std::string_view name, u32& sound) {
     return nullptr;
 }
 
-bool LevelSoundscape::borrowBank(const std::filesystem::path& directory) {
-
+bool LevelSoundscape::warmBank(const std::filesystem::path& directory) {
     const std::string key = paths::genericUtf8(directory.filename());
-    auto found = std::ranges::find(m_borrowed, key, &BorrowedBank::name);
-    if (found == m_borrowed.end()) {
-        auto bank = std::make_unique<SoundSet>();
-        if (!bank->load(directory)) {
-            return false;
-        }
-        m_borrowed.push_back({key, directory, std::move(bank)});
-    } else if (found->directory != directory) {
+    const auto found = std::ranges::find(m_borrowed, key, &BorrowedBank::name);
+    if (found != m_borrowed.end()) {
+        return found->directory == directory;
+    }
+    auto bank = std::make_unique<SoundSet>();
+    if (!bank->load(directory)) {
         return false;
     }
+    m_borrowed.push_back({key, directory, std::move(bank)});
+    return true;
+}
+
+bool LevelSoundscape::borrowBank(const std::filesystem::path& directory) {
+    if (!warmBank(directory)) {
+        return false;
+    }
+    const std::string key = paths::genericUtf8(directory.filename());
     if (std::ranges::find(m_sim.borrowedBanks, key) == m_sim.borrowedBanks.end()) {
         m_sim.borrowedBanks.push_back(key);
     }

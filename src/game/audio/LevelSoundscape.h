@@ -79,6 +79,7 @@ public:
     /** Adds another level's bank (audio/<bank>) to those named sounds are found in, for the
      * developer console's visitors from other realms; false when it is not there. */
     bool borrowBank(const std::filesystem::path& directory);
+    bool warmBank(const std::filesystem::path& directory);
     SpeechTiming namedTiming(std::string_view name);
     f32 panAt(const Vec3& position) const { return AmbientSounds::panOf(position, m_ear); }
     SoundCueToken beginNamedCue(std::string_view name);
