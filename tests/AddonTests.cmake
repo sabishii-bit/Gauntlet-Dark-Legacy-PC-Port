@@ -8,6 +8,7 @@ set(GDL_ADDON_TESTS
     game/addons/stage/RoomPresetConfigDecoratorTests.cpp
     game/app/CommandWordAdapterTests.cpp
     game/app/OwnGameServicesProxyTests.cpp
+    game/app/PositionCommandTests.cpp
     game/app/StartDispatchFacadeTests.cpp
     game/scenes/EngineLinePlacementTests.cpp
     game/scenes/EngineLineRefusalTests.cpp

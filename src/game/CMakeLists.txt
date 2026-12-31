@@ -207,6 +207,8 @@ add_library(game STATIC
     app/InspectConsoleForm.cpp
     app/PartyCountCommand.h
     app/PartyCountCommand.cpp
+    app/PositionCommand.h
+    app/PositionCommand.cpp
     app/ProfileConsoleCommands.h
     app/ProfileConsoleCommands.cpp
     app/LevelCompletion.h

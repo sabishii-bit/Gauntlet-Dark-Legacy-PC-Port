@@ -29,9 +29,9 @@ struct Row {
 
 TEST_CASE("each session admits what it admits today", "[dev-console][online-console]") {
     const std::vector<std::string_view> everythingOffline{
-        "help",     "debug_info",  "list",         "activate", "unlock", "lock",
-        "goto",     "party_count", "unlock_tower", "get",      "spawn",  "suicide",
-        "notarget", "god",         "hidehud",      "freecam",  "noclip"};
+        "help",    "debug_info",  "list",     "activate",     "unlock",  "lock",
+        "goto",    "party_count", "position", "unlock_tower", "get",     "spawn",
+        "suicide", "notarget",    "god",      "hidehud",      "freecam", "noclip"};
     const std::vector<std::string_view> everythingOnline{
         "help",    "debug_info", "list", "goto",    "unlock_tower", "get",   "spawn",
         "suicide", "notarget",   "god",  "hidehud", "freecam",      "noclip"};

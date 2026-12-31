@@ -72,6 +72,7 @@ void Gauntlet::setUpConsole() {
                                          m_online ? nullptr : &m_play->world);
             }},
         .partyCount = {.count = m_partyCountOverride, .scene = playScene},
+        .position = {.scene = playScene, .player = [this] { return consolePlayer(); }},
         .profile = {.saves = m_saves, .config = m_config, .scene = playScene},
     };
     registerConsoleRoster(m_console.host(), m_console.commands(), m_consoleListings, access,

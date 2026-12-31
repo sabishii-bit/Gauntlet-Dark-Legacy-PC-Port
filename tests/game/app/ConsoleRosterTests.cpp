@@ -46,7 +46,7 @@ using Words = std::vector<std::string>;
 /** The roster's commands after the console's help in a second order: party_count after goto,
  * hidehud and freecam after god. Each group of names sharing a first letter keeps the roster's
  * order. */
-constexpr std::array<std::string_view, 17> kSecondOrder{"console_permissions",
+constexpr std::array<std::string_view, 18> kSecondOrder{"console_permissions",
                                                         "debug_info",
                                                         "list",
                                                         "activate",
@@ -54,6 +54,7 @@ constexpr std::array<std::string_view, 17> kSecondOrder{"console_permissions",
                                                         "lock",
                                                         "goto",
                                                         "party_count",
+                                                        "position",
                                                         "unlock_tower",
                                                         "get",
                                                         "spawn",
@@ -81,7 +82,7 @@ struct Summary {
     std::string_view name;
     std::string_view summary;
 };
-constexpr std::array<Summary, 18> kSummaries{{
+constexpr std::array<Summary, 19> kSummaries{{
     {"help", "lists the commands"},
     {"console_permissions", "0 or 1: host allows guests to use the console"},
     {"debug_info", "shows or hides the level debug overlay"},
@@ -101,6 +102,7 @@ constexpr std::array<Summary, 18> kSummaries{{
     {"god", "nothing harms you, or everything does again"},
     {"noclip", "flies you through everything, or sets you down again"},
     {"party_count", "<1-4> or off: the party size the level sets itself up for"},
+    {"position", "prints where you stand, for a stage list's point"},
 }};
 
 /** What help says of goto, and its usage, with no Legends map installed or visited. */
@@ -182,6 +184,8 @@ struct Roster {
             .inspect = {.selected = [] { return std::optional<SceneSelection>{}; },
                         .describe = [](const SceneSelection& /*selection*/) { return Words{}; }},
             .partyCount = {.count = partyCount, .scene = []() -> PlayScene* { return nullptr; }},
+            .position = {.scene = []() -> const PlayScene* { return nullptr; },
+                         .player = [] { return -1; }},
             .profile = {.saves = saves,
                         .config = config,
                         .scene = []() -> PlayScene* { return nullptr; }},
@@ -277,7 +281,7 @@ TEST_CASE("help lists the commands in the order they are registered",
     CHECK(fixture.say("help") ==
           helpOf({"help", "debug_info", "hidehud", "freecam", "list", "activate", "unlock", "lock",
                   "goto", "unlock_tower", "get", "spawn", "suicide", "notarget", "god", "noclip",
-                  "party_count"}));
+                  "party_count", "position"}));
     CHECK(fixture.say("help", {.role = ConsoleRole::Host, .modal = {}}) ==
           helpOf({"help", "console_permissions", "debug_info", "hidehud", "freecam", "list", "goto",
                   "unlock_tower", "get", "spawn", "suicide", "notarget", "god", "noclip"}));
@@ -294,30 +298,34 @@ TEST_CASE("a name prefix completes to the first admitted name it begins, whateve
     DevConsole second;
     registerStandIns(second, kSecondOrder);
     REQUIRE(second.commands().size() == test::kRegisteredCommands.size());
-    constexpr std::array<std::string_view, 20> kPrefixes{
-        "a",  "d", "f",  "p",   "g", "go", "ge", "h",  "hi",     "l",
-        "lo", "n", "no", "noc", "s", "su", "u",  "un", "unlock", "c"};
+    constexpr std::array<std::string_view, 21> kPrefixes{
+        "a",  "d", "f",  "p",   "po", "g",  "go", "ge", "h",      "hi", "l",
+        "lo", "n", "no", "noc", "s",  "su", "u",  "un", "unlock", "c"};
     struct Expected {
         ConsoleSession session;
-        std::array<std::string_view, 20> rests;
+        std::array<std::string_view, 21> rests;
     };
     const std::array<Expected, 4> rows{{
         {.session = {},
-         .rests = {"ctivate", "ebug_info", "reecam", "arty_count", "oto",     "to",     "t",
-                   "elp",     "dehud",     "ist",    "ck",         "otarget", "target", "lip",
-                   "pawn",    "icide",     "nlock",  "lock",       "_tower",  ""}},
+         .rests = {"ctivate", "ebug_info", "reecam", "arty_count", "sition", "oto",     "to",
+                   "t",       "elp",       "dehud",  "ist",        "ck",     "otarget", "target",
+                   "lip",     "pawn",      "icide",  "nlock",      "lock",   "_tower",  ""}},
         {.session = {.role = ConsoleRole::Host, .modal = {}},
-         .rests = {"",      "ebug_info",   "reecam",     "",       "oto",
-                   "to",    "t",           "elp",        "dehud",  "ist",
-                   "",      "otarget",     "target",     "lip",    "pawn",
-                   "icide", "nlock_tower", "lock_tower", "_tower", "onsole_permissions"}},
+         .rests = {"",           "ebug_info", "reecam",
+                   "",           "",          "oto",
+                   "to",         "t",         "elp",
+                   "dehud",      "ist",       "",
+                   "otarget",    "target",    "lip",
+                   "pawn",       "icide",     "nlock_tower",
+                   "lock_tower", "_tower",    "onsole_permissions"}},
         {.session = {.role = ConsoleRole::Guest, .modal = {}},
-         .rests = {"",     "ebug_info", "reecam",      "",           "oto",     "to",     "t",
-                   "elp",  "dehud",     "ist",         "",           "otarget", "target", "lip",
-                   "pawn", "icide",     "nlock_tower", "lock_tower", "_tower",  ""}},
+         .rests = {"",           "ebug_info", "reecam", "",      "",      "oto",
+                   "to",         "t",         "elp",    "dehud", "ist",   "",
+                   "otarget",    "target",    "lip",    "pawn",  "icide", "nlock_tower",
+                   "lock_tower", "_tower",    ""}},
         {.session = ConsolePolicy::session({.preview = kLegendsPreviewWords, .parked = true}),
-         .rests = {"", "", "", "", "oto", "to", "", "elp", "", "",
-                   "", "", "", "", "",    "",   "", "",    "", ""}},
+         .rests = {"", "", "", "", "", "oto", "to", "", "elp", "", "",
+                   "", "", "", "", "", "",    "",   "", "",    ""}},
     }};
     for (const Expected& row : rows) {
         fixture.console.setSession(row.session);
@@ -367,6 +375,21 @@ TEST_CASE(
     CHECK(fixture.sink.lines == Words{"goto lab"});
     CHECK(fixture.say("god").empty());
     CHECK(fixture.sink.lines == Words{"goto lab", "god"});
+}
+
+TEST_CASE("position answers in a game at this machine alone", "[dev-console][online-console]") {
+    Roster fixture;
+    CHECK(fixture.say("position") == "Nothing is in play.");
+    const ConsoleSession preview =
+        ConsolePolicy::session({.preview = kLegendsPreviewWords, .parked = true});
+    for (const ConsoleSession& session :
+         {ConsoleSession{.role = ConsoleRole::Host, .modal = {}},
+          ConsoleSession{.role = ConsoleRole::Guest, .modal = {}},
+          ConsoleSession{.role = ConsoleRole::NetplayMenus, .modal = {}}, preview}) {
+        CAPTURE(static_cast<s32>(session.role));
+        CHECK(fixture.say("position", session) == "This command is not available in this session.");
+    }
+    CHECK(fixture.sink.lines.empty());
 }
 
 TEST_CASE("a character's code after lock or unlock is the profile's form", "[dev-console]") {
