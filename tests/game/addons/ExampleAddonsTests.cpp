@@ -1,0 +1,195 @@
+#include <algorithm>
+#include <filesystem>
+#include <iterator>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include "engine/addons/AddonCodeFlyweight.h"
+#include "engine/addons/FileNameTextAdapter.h"
+#include "engine/addons/Finding.h"
+#include "engine/addons/FindingListBuilder.h"
+#include "engine/addons/PackageIdTextAdapter.h"
+#include "engine/addons/PackageMemoryAdapter.h"
+#include "engine/addons/package/AddonCode.h"
+#include "engine/addons/packing/HostileFolderBuilder.h"
+#include "engine/addons/store/MountedAddon.h"
+#include "engine/core/Types.h"
+#include "engine/io/File.h"
+#include "engine/platform/Paths.h"
+
+#include "AcceptedAddonAdapter.h"
+#include "RecordedVerbRun.h"
+#include "game/addons/AddonCheckCommand.h"
+#include "game/addons/AddonPackCommand.h"
+#include "game/addons/AddonVerbCommand.h"
+#include "game/addons/AddonVerbRequest.h"
+#include "game/addons/FindingLineBuilder.h"
+#include "game/addons/catalog/KnownWordFlyweight.h"
+#include "game/addons/play/AddonPlaySet.h"
+#include "game/addons/play/AddonPlaySetBuilder.h"
+#include "game/addons/play/PlayableAddonBuilder.h"
+#include "game/addons/stage/RoomPresetConfigDecorator.h"
+#include "game/config/GameConfig.h"
+
+using namespace gdl;
+using namespace gdl::game;
+
+namespace {
+
+using Names = std::vector<std::string>;
+
+struct ExampleVerdict {
+    std::optional<AcceptedAddon> accepted;
+    Names complaints;
+};
+
+struct PackedExample {
+    ExampleVerdict verdict;
+    std::vector<u8> bytes;
+};
+
+std::filesystem::path folderOf(std::string_view example) {
+    return std::filesystem::path(GDL_TEST_EXAMPLES_DIR) / example;
+}
+
+Names namesIn(const std::filesystem::path& folder) {
+    Names names;
+    std::ranges::transform(std::filesystem::directory_iterator(folder), std::back_inserter(names),
+                           [](const std::filesystem::directory_entry& entry) {
+                               return paths::utf8(entry.path().filename());
+                           });
+    std::ranges::sort(names);
+    return names;
+}
+
+Names everyExample() {
+    Names examples = namesIn(GDL_TEST_EXAMPLES_DIR);
+    REQUIRE_FALSE(examples.empty());
+    return examples;
+}
+
+ExampleVerdict verdictOf(AddonVerbCommand& command, std::vector<std::string> arguments) {
+    AddonVerbRequest request;
+    request.arguments = std::move(arguments);
+    const auto judged = FileNameTextAdapter::fromBytes(request.arguments.front());
+    FindingListBuilder findings(judged);
+    ExampleVerdict verdict{.accepted = test::AcceptedAddonAdapter::fromOutcome(
+                               command.perform(request, judged, findings)),
+                           .complaints = {}};
+    for (const Finding& finding : findings.build()) {
+        if (finding.severity() != AddonCodeSeverity::Note) {
+            verdict.complaints.push_back(FindingLineBuilder::build(finding));
+        }
+    }
+    return verdict;
+}
+
+ExampleVerdict checked(const std::filesystem::path& folderOrPackage) {
+    AddonCheckCommand check{GDL_VERSION};
+    return verdictOf(check, {paths::utf8(folderOrPackage)});
+}
+
+PackedExample packed(std::string_view example, const std::filesystem::path& package) {
+    AddonPackCommand pack(GDL_VERSION, test::noInstallation());
+    ExampleVerdict verdict =
+        verdictOf(pack, {paths::utf8(folderOf(example)), paths::utf8(package)});
+    REQUIRE(verdict.accepted.has_value());
+    return {.verdict = std::move(verdict), .bytes = readFile(package)};
+}
+
+std::shared_ptr<const PlayableAddon> typedFormOf(std::string_view example) {
+    const test::HostileFolderBuilder place("example-addon");
+    const PackedExample package = packed(example, place.path() / "example.gwad");
+    PackageMemoryAdapter source(package.bytes);
+    PlayableReading reading = PlayableAddonBuilder::build(
+        source, PackageIdTextAdapter::fromText(package.verdict.accepted.value().package).value(),
+        GDL_VERSION, AddonOrigin::Folder);
+    REQUIRE(reading.addon.has_value());
+    return std::make_shared<const PlayableAddon>(std::move(reading.addon).value());
+}
+
+std::string settingsIn(const GameConfig& config) {
+    std::string record;
+    const auto add = [&record](std::string_view field, std::string_view value) {
+        record.append(field).append(" ").append(value).append("\n");
+    };
+    const auto addSwitch = [&add](std::string_view field, bool on) {
+        add(field, on ? "true" : "false");
+    };
+    add("difficulty", config.difficulty.level);
+    add("camera", KnownWordFlyweight::kCameras.at(config.multiplayer.soloCamera ? 1 : 0));
+    add("friendly-fire", MultiplayerConfig::kNames.at(static_cast<usize>(config.multiplayer.mode)));
+    addSwitch("auto-melee", config.combat.autoMelee);
+    addSwitch("auto-activate", config.combat.autoActivateItems);
+    addSwitch("expanded-shop", config.game.expandedShop);
+    addSwitch("auto-aim", config.combat.autoAim);
+    return record;
+}
+
+} // namespace
+
+TEST_CASE("the check accepts every example without an error or a warning", "[addons][examples]") {
+    for (const std::string& example : everyExample()) {
+        CAPTURE(example);
+        const ExampleVerdict verdict = checked(folderOf(example));
+        CAPTURE(verdict.complaints);
+        CHECK(verdict.complaints.empty());
+        REQUIRE(verdict.accepted.has_value());
+        CHECK(verdict.accepted->addon == example);
+    }
+}
+
+TEST_CASE("every example is packed twice into the same bytes, which the full intake accepts",
+          "[addons][examples]") {
+    for (const std::string& example : everyExample()) {
+        CAPTURE(example);
+        const test::HostileFolderBuilder place("example-addon");
+        const PackedExample first = packed(example, place.path() / "first.gwad");
+        const PackedExample second = packed(example, place.path() / "second.gwad");
+        CAPTURE(first.verdict.complaints);
+        CHECK(first.verdict.complaints.empty());
+        CHECK_FALSE(first.bytes.empty());
+        CHECK(first.bytes == second.bytes);
+
+        const ExampleVerdict verdict = checked(place.path() / "first.gwad");
+        CAPTURE(verdict.complaints);
+        CHECK(verdict.complaints.empty());
+        REQUIRE(verdict.accepted.has_value());
+        CHECK(verdict.accepted->package == first.verdict.accepted.value().package);
+        CHECK(verdict.accepted->packageClass == AddonWord::Shared);
+    }
+}
+
+TEST_CASE("every example has one record of what it does, and every record has its example",
+          "[addons][examples]") {
+    Names recorded = namesIn(GDL_TEST_GOLDEN_DIR);
+    for (std::string& name : recorded) {
+        name.erase(std::ranges::find(name, '.'), name.end());
+    }
+    CHECK(recorded == everyExample());
+}
+
+TEST_CASE("no file or folder of an example has a name that begins with a dot",
+          "[addons][examples]") {
+    for (const auto& entry : std::filesystem::recursive_directory_iterator(GDL_TEST_EXAMPLES_DIR)) {
+        CAPTURE(paths::utf8(entry.path()));
+        CHECK_FALSE(paths::utf8(entry.path().filename()).starts_with('.'));
+    }
+}
+
+TEST_CASE("the example of a room preset gives a player's own game the settings of its record",
+          "[addons][examples][room-preset]") {
+    const std::vector addons{typedFormOf("friendly-brawl")};
+    const PlaySetVerdict inPlay = AddonPlaySetBuilder::build(addons);
+    CHECK(inPlay.findings.empty());
+    REQUIRE(inPlay.set != nullptr);
+    const GameConfig config = RoomPresetConfigDecorator::decorate(GameConfig{}, inPlay.set->preset);
+    CHECK(settingsIn(config) ==
+          readTextFile(std::filesystem::path(GDL_TEST_GOLDEN_DIR) / "friendly-brawl.settings.txt"));
+}

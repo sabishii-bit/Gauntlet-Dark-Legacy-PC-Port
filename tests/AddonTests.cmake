@@ -3,6 +3,7 @@ set(GDL_ADDON_TESTS
     engine/platform/BinaryOutputAdapterTests.cpp
     game/addons/AddonProgramTests.cpp
     game/addons/CatalogAgreementTests.cpp
+    game/addons/ExampleAddonsTests.cpp
     game/addons/stage/PaletteRegistryFlyweightTests.cpp
     game/addons/stage/RoomPresetConfigDecoratorTests.cpp
     game/app/CommandWordAdapterTests.cpp
@@ -20,6 +21,8 @@ set(GDL_ADDON_TESTS
 target_sources(tests PRIVATE ${GDL_ADDON_TESTS})
 set_source_files_properties(game/addons/AddonProgramTests.cpp PROPERTIES COMPILE_DEFINITIONS
     "GDL_GAME_PROGRAM=\"$<TARGET_FILE:gauntlet>\";GDL_TEST_ADDON_VECTOR_DIR=\"${PROJECT_SOURCE_DIR}/tests/scripts/data/addons\"")
+set_source_files_properties(game/addons/ExampleAddonsTests.cpp PROPERTIES COMPILE_DEFINITIONS
+    "GDL_TEST_EXAMPLES_DIR=\"${PROJECT_SOURCE_DIR}/docs/api/examples\";GDL_TEST_GOLDEN_DIR=\"${PROJECT_SOURCE_DIR}/tests/data/addons/examples\";GDL_VERSION=\"${GDL_VERSION}\"")
 set_source_files_properties(
     engine/addons/store/StoreLimitsTests.cpp
     game/addons/StoreRecipeFactoryTests.cpp

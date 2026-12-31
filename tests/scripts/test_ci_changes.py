@@ -27,6 +27,17 @@ class ClassificationTests(unittest.TestCase):
             with self.subTest(path=path):
                 self.assertFalse(ci_changes.is_document(path), path)
 
+    def test_an_example_of_the_documentation_counts_as_code_and_its_neighbours_do_not(self):
+        for path in ("docs/api/examples/friendly-brawl/addon.json",
+                     "docs/api/examples/friendly-brawl/README.md",
+                     "docs\\api\\examples\\friendly-brawl\\addon.json"):
+            with self.subTest(path=path):
+                self.assertFalse(ci_changes.is_document(path))
+                self.assertTrue(ci_changes.touches_code(["README.md", path]))
+        for path in ("docs/api/README.md", "docs/api/examples.md"):
+            with self.subTest(path=path):
+                self.assertTrue(ci_changes.is_document(path))
+
     def test_a_mixed_change_is_code(self):
         self.assertFalse(ci_changes.touches_code(["README.md", "docs/a.md"]))
         self.assertTrue(ci_changes.touches_code(["README.md", "src/a.cpp"]))

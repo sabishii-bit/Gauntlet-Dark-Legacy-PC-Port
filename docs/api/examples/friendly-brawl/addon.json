@@ -1,0 +1,19 @@
+{
+  "format": 1,
+  "id": "friendly-brawl",
+  "version": [1, 0, 0],
+  "api": 1,
+  "draft": 1,
+  "title": "Friendly Brawl",
+  "author": "Example Author",
+  "summary": "Players can hurt each other, and shots are aimed by hand.",
+  "uses": [],
+  "provides": [
+    {
+      "kind": "room-preset",
+      "name": "brawl",
+      "friendly-fire": "hurt",
+      "auto-aim": false
+    }
+  ]
+}

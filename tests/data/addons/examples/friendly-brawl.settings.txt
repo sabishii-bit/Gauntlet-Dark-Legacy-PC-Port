@@ -1,0 +1,7 @@
+difficulty normal
+camera shared
+friendly-fire hurt
+auto-melee false
+auto-activate true
+expanded-shop false
+auto-aim false

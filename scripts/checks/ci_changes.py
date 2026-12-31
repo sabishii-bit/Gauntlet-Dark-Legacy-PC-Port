@@ -4,9 +4,9 @@
     python scripts/checks/ci_changes.py --base <sha> --head <sha> [--output $GITHUB_OUTPUT]
 
 Prints `code=true` when any changed path can affect the compiled game, its tests or its
-tooling, and `code=false` when every change is documentation (docs/, Markdown, licences),
-so CI can skip its build, test and lint jobs for a README edit. An unknown base (a branch's
-first push) counts as code.
+tooling, and `code=false` when every change is documentation (docs/ but for the example
+add-ons that a test runs, Markdown, licences), so CI can skip its build, test and lint jobs
+for a README edit. An unknown base (a branch's first push) counts as code.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import sys
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DOCUMENT_SUFFIXES = (".md", ".rst")
 DOCUMENT_ROOTS = ("docs/",)
+CODE_ROOTS = ("docs/api/examples/",)
 DOCUMENT_NAMES = ("LICENSE", "LICENSE.md", "NOTICE", "CODEOWNERS", ".gitattributes",
                   ".gitignore", ".editorconfig")
 
@@ -26,6 +27,8 @@ DOCUMENT_NAMES = ("LICENSE", "LICENSE.md", "NOTICE", "CODEOWNERS", ".gitattribut
 def is_document(path: str) -> bool:
     """Whether a repository path is read by people only, never by the build, tests or lint."""
     posix = path.replace("\\", "/")
+    if posix.startswith(CODE_ROOTS):
+        return False
     if posix.startswith(DOCUMENT_ROOTS):
         return True
     name = posix.rsplit("/", 1)[-1]
