@@ -440,6 +440,7 @@ add_executable(tests
     engine/world/WorldLightingTests.cpp
     engine/ui/CanvasTests.cpp
     engine/ui/TextPainterTests.cpp
+    engine/ui/SystemTextFlyweightTests.cpp
     formats/ModelArchiveTests.cpp
     expansions/n64/formats/LegendsMapTests.cpp
     expansions/dreamcast/formats/LegendsDreamcastMapTests.cpp

@@ -197,6 +197,8 @@ add_library(engine STATIC
     ui/TextPainter.cpp
     ui/SystemFont.h
     ui/SystemFont.cpp
+    ui/SystemTextFlyweight.h
+    ui/SystemTextFlyweight.cpp
     ui/StbTrueTypeImplementation.cpp
     ui/ModelSprite.h
     ui/ModelSprite.cpp
