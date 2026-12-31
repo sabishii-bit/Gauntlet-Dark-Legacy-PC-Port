@@ -21,7 +21,8 @@ constexpr std::string_view kPalette =
     R"([{"name":"walker","kind":"enemy","ref":"base:enemies#GRU"},)"
     R"({"name":"plate","kind":"object","ref":"base:objects#FLOOR","lender":"base:TEST"},)"
     R"({"name":"stranger","kind":"enemy","ref":"base:enemies#NOBODY"},)"
-    R"({"name":"artless","kind":"enemy","ref":"base:enemies#DEM"}])";
+    R"({"name":"artless","kind":"enemy","ref":"base:enemies#DEM"},)"
+    R"({"name":"treasure","kind":"item","ref":"base:items#TIN_CUP"}])";
 
 } // namespace
 

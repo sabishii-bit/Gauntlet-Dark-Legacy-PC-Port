@@ -13,6 +13,7 @@
 
 #include "FakeRenderDevice.h"
 #include "game/addons/play/PlacementReport.h"
+#include "game/characters/Party.h"
 #include "game/config/GameConfig.h"
 #include "game/context/GameServices.h"
 #include "game/level/LevelCatalog.h"
@@ -36,6 +37,7 @@ public:
         u32 tickRate = 60;
         std::optional<game::GameConfig> config = std::nullopt;
         std::string stage{SyntheticStageBuilder::kStage};
+        std::optional<std::vector<game::PartyMember>> party = std::nullopt;
         game::PlayScene::Links links{};
     };
     struct Turn {
@@ -86,7 +88,7 @@ private:
     game::LevelCatalog m_levels;
     game::GameServices m_services;
     f32 m_stopTimeTotal = 0;
-    s32 m_seats;
+    std::vector<game::PartyMember> m_party;
     game::PlayScene::Links m_links;
     game::LevelWorld m_world;
     game::PlayScene m_scene;

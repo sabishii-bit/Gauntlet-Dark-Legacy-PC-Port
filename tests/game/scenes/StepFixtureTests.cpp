@@ -16,6 +16,8 @@
 
 #include "FakeGameServices.h"
 #include "FakeMechanic.h"
+#include "game/characters/CharacterSave.h"
+#include "game/characters/Party.h"
 #include "game/config/GameConfig.h"
 #include "game/enemies/Enemies.h"
 #include "game/enemies/EnemyKinds.h"
@@ -482,6 +484,24 @@ TEST_CASE("a fixture plays with the settings it is given", "[game][play-scene][s
     chosen->play();
     CHECK_THAT(chosen->scene().combat().playSeconds() - before,
                Catch::Matchers::WithinAbs(1.0 / 60, 1e-4));
+}
+
+TEST_CASE("a fixture plays with the party it is given, also when its stage opens again",
+          "[game][play-scene][step-fixture]") {
+    CharacterSave save;
+    save.name = "GIVEN";
+    save.gold = 321;
+    const auto fixture = std::make_unique<StepFixture>(
+        test::SyntheticStageBuilder("step-fixture-party").everything().root(),
+        StepFixture::Options{.party = std::vector{PartyMember{.player = 2, .save = save}}});
+    for (s32 openings = 0; openings < 2; ++openings) {
+        const std::vector<PartyMember> party = fixture->scene().party();
+        REQUIRE(party.size() == 1);
+        CHECK(party.front().player == 2);
+        CHECK(party.front().save.name == "GIVEN");
+        CHECK(party.front().save.gold == 321);
+        fixture->reopen();
+    }
 }
 
 TEST_CASE("a fixture hands the links it is given to the scene",

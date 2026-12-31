@@ -53,7 +53,7 @@ StepFixture::StepFixture(const std::filesystem::path& root) : StepFixture(root, 
 
 StepFixture::StepFixture(const std::filesystem::path& root, const Options& options)
     : m_play(options.play), m_config(options.config.value_or(game::GameConfig{})),
-      m_seats(options.seats), m_links(options.links) {
+      m_party(options.party.value_or(partyOf(options.seats))), m_links(options.links) {
     m_config.timing.tickRate = options.tickRate;
     REQUIRE(m_strings.load(dataDirectory() / "text", "en"));
     REQUIRE(m_world.load(m_device, root, stageNamed(root, options.stage)));
@@ -72,7 +72,7 @@ StepFixture::StepFixture(const std::filesystem::path& root, const Options& optio
 void StepFixture::reopen() {
     game::PlayOptions play;
     play.welcome = false;
-    REQUIRE(m_scene.open(m_device, m_services, m_world, partyOf(m_seats), play, m_links));
+    REQUIRE(m_scene.open(m_device, m_services, m_world, m_party, play, m_links));
 }
 
 game::LevelRef StepFixture::stageNamed(const std::filesystem::path& root, std::string_view name) {

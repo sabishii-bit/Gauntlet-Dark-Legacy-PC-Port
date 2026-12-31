@@ -12,6 +12,8 @@ set(GDL_ADDON_TESTS
     game/scenes/EngineLinePlacementTests.cpp
     game/scenes/EngineLineRefusalTests.cpp
     game/scenes/PaletteWarmAdapterTests.cpp
+    game/scenes/StageListPlayTests.cpp
+    game/scenes/StageListSavingTests.cpp
     game/scenes/StepFixture.cpp
     game/scenes/StepFixtureTests.cpp
     game/scenes/SyntheticStageBuilder.cpp

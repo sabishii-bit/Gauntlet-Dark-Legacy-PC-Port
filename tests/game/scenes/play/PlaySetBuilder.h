@@ -20,6 +20,7 @@ public:
     static constexpr u8 kFloor = 1;
     static constexpr u8 kStranger = 2;
     static constexpr u8 kArtless = 3;
+    static constexpr u8 kTreasure = 4;
 
     static PackageId idOf(u8 number);
     static game::StageListEntry arrival(std::string_view id, u8 thing = kWalker);

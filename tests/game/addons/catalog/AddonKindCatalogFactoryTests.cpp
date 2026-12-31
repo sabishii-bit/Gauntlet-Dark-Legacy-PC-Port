@@ -101,6 +101,15 @@ TEST_CASE("the table holds the kinds of the register and no other", "[addons][ca
     CHECK(catalog.all().size() == countOf(Standing::Open) + countOf(Standing::Closed));
 }
 
+TEST_CASE("an open kind counts as play for a saved character and a closed one as nothing",
+          "[addons][catalog]") {
+    const PackageKindCatalog catalog = AddonKindCatalogFactory::create();
+    for (const PackageKind& kind : catalog.all()) {
+        CAPTURE(kind.name);
+        CHECK(kind.saveEffect == (kind.shipped ? SaveEffect::Play : SaveEffect::None));
+    }
+}
+
 TEST_CASE("the room preset is judged for a whole room and counts as play", "[addons][catalog]") {
     const PackageKindCatalog catalog = AddonKindCatalogFactory::create();
     const std::optional<usize> index = catalog.indexOfName("room-preset");
