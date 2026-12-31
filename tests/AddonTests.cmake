@@ -162,6 +162,7 @@ set(GDL_ADDON_STORE_TESTS
     game/addons/play/StagePaletteBuilderTests.cpp
     game/addons/play/StageScheduleBuilderTests.cpp
     game/addons/play/StageSetRuleChainTests.cpp
+    game/menu/addons/AddonPageContentProxyTests.cpp
     game/menu/addons/AddonPageEntryStrategyTests.cpp
     game/menu/addons/AddonPageHostileRowTests.cpp
     game/menu/addons/AddonPageLayoutTests.cpp

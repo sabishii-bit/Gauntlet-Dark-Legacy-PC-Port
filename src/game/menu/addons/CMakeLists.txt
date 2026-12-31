@@ -1,5 +1,7 @@
 add_library(game_addon_page STATIC
     AddonPageContent.h
+    AddonPageContentProxy.h
+    AddonPageContentProxy.cpp
     AddonPageEntryStrategy.h
     AddonPageEntryStrategy.cpp
     AddonPageLayout.h
