@@ -26,12 +26,21 @@ constexpr f32 kProbeAbove = 3.0f;
 constexpr f32 kProbeBelow = 10.0f;
 constexpr std::string_view kBroodRecord = "SPECIAL";
 
+char costumeRealmOf(const std::optional<LevelRef>& lender) {
+    return lender && !lender->name.empty() ? lender->name.front() : '\0';
+}
+
 } // namespace
 
 std::optional<f32> ThingPlacementFacade::floorUnder(const Vec3& spot) const {
     const auto floor =
         m_stage.collision().floorAt(spot + Vec3{0.0f, kProbeLift, 0.0f}, kProbeAbove, kProbeBelow);
     return floor ? std::optional{floor->y} : std::nullopt;
+}
+
+bool ThingPlacementFacade::warmGreatOne(const SpawnRequest& thing,
+                                        const std::optional<LevelRef>& lender) {
+    return m_stage.warmGreatOne(thing.critter, thing.form, costumeRealmOf(lender));
 }
 
 ThingPlacementFacade::Outcome ThingPlacementFacade::place(const SpawnRequest& thing,
@@ -87,7 +96,7 @@ ThingPlacementFacade::placeGreatOne(const SpawnRequest& thing,
                                     const std::optional<LevelRef>& lender,
                                     const PlacementStance& stance) {
     const Vec3 spot = footing(stance, 0);
-    const char realm = lender && !lender->name.empty() ? lender->name.front() : '\0';
+    const char realm = costumeRealmOf(lender);
     std::optional<s32> id;
     switch (thing.critter) {
     case CombatantKind::Golem: id = m_stage.spawnGolem(spot, stance.yaw, realm); break;

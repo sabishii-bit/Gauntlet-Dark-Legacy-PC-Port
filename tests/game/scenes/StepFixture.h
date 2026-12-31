@@ -12,6 +12,7 @@
 #include "engine/math/Math.h"
 
 #include "FakeRenderDevice.h"
+#include "game/addons/play/PlacementReport.h"
 #include "game/config/GameConfig.h"
 #include "game/context/GameServices.h"
 #include "game/level/LevelCatalog.h"
@@ -65,6 +66,7 @@ public:
     NativeStateDigest::Digest digest();
     NativeStateDigest::Digest digestBefore(std::string_view owner);
     std::vector<Body> bodies() const;
+    const std::vector<game::PlacementReport>& reports() const { return m_reports; }
     game::PlayScene& scene() { return m_scene; }
     u32 texturesCreated() const { return m_device.texturesCreated; }
 
@@ -87,6 +89,7 @@ private:
     game::PlayScene m_scene;
     game::LocalStateHistory<game::PlayScene::LocalSnapshot> m_history;
     u64 m_tick = 0;
+    std::vector<game::PlacementReport> m_reports;
 };
 
 } // namespace gdl::test

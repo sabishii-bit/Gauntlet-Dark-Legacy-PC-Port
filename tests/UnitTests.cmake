@@ -198,6 +198,8 @@ add_executable(tests
     game/app/InspectConsoleFormTests.cpp
     game/app/PartyCountCommandTests.cpp
     game/app/ProfileConsoleCommandsTests.cpp
+    game/scenes/PlacementLineAdapterTests.cpp
+    game/scenes/PlacementLineCommandTests.cpp
     game/scenes/PlacementStageFixture.cpp
     game/scenes/PlacementStanceTests.cpp
     game/scenes/SharedConsoleVerbsTests.cpp

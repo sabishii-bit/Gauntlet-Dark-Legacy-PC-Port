@@ -27,6 +27,7 @@ public:
     explicit ThingPlacementFacade(ConsoleStageFacade& stage) : m_stage(stage) {}
 
     std::optional<f32> floorUnder(const Vec3& spot) const;
+    bool warmGreatOne(const SpawnRequest& thing, const std::optional<LevelRef>& lender);
     Outcome place(const SpawnRequest& thing, const std::optional<LevelRef>& lender,
                   const PlacementStance& stance, s32 most);
 

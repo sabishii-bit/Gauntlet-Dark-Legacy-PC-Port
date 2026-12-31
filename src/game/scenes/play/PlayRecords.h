@@ -11,6 +11,7 @@
 #include "engine/io/NativeStateDigest.h"
 #include "engine/math/Math.h"
 
+#include "game/addons/play/PlacementReport.h"
 #include "game/audio/LevelSoundtracks.h"
 #include "game/audio/SceneSoundEvents.h"
 #include "game/characters/CharacterProfile.h"
@@ -139,11 +140,13 @@ struct RecordedStep {
     OutputLedger::Journal journal;
     std::optional<SceneSoundEvents::Frame> audio;
     std::vector<ConsoleReply> consoleReplies;
+    std::vector<PlacementReport> placementReports;
 };
 
 struct LocalStep {
     PlayOutcome outcome = PlayOutcome::Running;
     std::vector<ConsoleReply> replies;
+    std::vector<PlacementReport> placementReports;
 };
 
 }

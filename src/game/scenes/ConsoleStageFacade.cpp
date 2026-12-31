@@ -1,11 +1,13 @@
 #include "game/scenes/ConsoleStageFacade.h"
 
+#include <algorithm>
 #include <span>
 
 #include "engine/assets/WorldData.h"
 #include "engine/core/Assert.h"
 #include "engine/core/Types.h"
 
+#include "game/level/SpawnedObjects.h"
 #include "game/party/PartyRecords.h"
 #include "game/party/PlayerRuntime.h"
 #include "game/rollback/SharedConsoleWords.h"
@@ -139,9 +141,29 @@ const WorldLayout* ConsoleStageFacade::borrowLayout(const LevelRef& from) {
     return m_console.borrowLayout(from);
 }
 
+bool ConsoleStageFacade::isOpen() const {
+    return m_level.isOpen() && m_level.world() != nullptr && m_level.hasDevice();
+}
+
+bool ConsoleStageFacade::isPartyLeaving() const {
+    return m_travel.consoleTravel().has_value() || m_travel.leaving();
+}
+
 bool ConsoleStageFacade::spawnRoom() const {
     return m_play == PlayOutputFacade::ConsolePlay::Offline ||
            m_console.consoleSpawns() < kMaximumConsoleSpawns;
+}
+
+u32 ConsoleStageFacade::spawnsLeft() const {
+    return kMaximumConsoleSpawns - std::min(kMaximumConsoleSpawns, m_console.consoleSpawns());
+}
+
+s32 ConsoleStageFacade::freeSlots() const {
+    return m_combat.opponentFacade().freeSlots();
+}
+
+bool ConsoleStageFacade::hasObjectRoom() const {
+    return m_console.objects().count() < SpawnedObjects::kMaxObjects;
 }
 
 void ConsoleStageFacade::countSpawn() {
@@ -154,7 +176,7 @@ std::vector<EnemyView> ConsoleStageFacade::opponentViews() const {
 
 std::string ConsoleStageFacade::apply(const ConsoleAction& action) {
     if (!(m_play == PlayOutputFacade::ConsolePlay::Shared ? action.valid() : action.admitted()) ||
-        !m_level.isOpen() || m_level.world() == nullptr || !m_level.hasDevice()) {
+        !isOpen()) {
         return "No active scene for that console command.";
     }
     std::vector<std::string> words = splitConsoleWords(action.line);
@@ -168,7 +190,7 @@ std::string ConsoleStageFacade::apply(const ConsoleAction& action) {
     if (m_party.liveSave(player) == nullptr) {
         return "That player is no longer in the party.";
     }
-    if (m_travel.consoleTravel() || m_travel.leaving()) {
+    if (isPartyLeaving()) {
         return "The party is already on its way.";
     }
     const SharedConsoleVerb* verb = sharedConsoleVerb(words.front());

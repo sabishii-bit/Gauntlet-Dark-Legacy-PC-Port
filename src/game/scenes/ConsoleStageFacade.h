@@ -11,6 +11,7 @@
 #include "engine/world/WorldCollision.h"
 
 #include "game/characters/CharacterSave.h"
+#include "game/critters/CombatantKind.h"
 #include "game/enemies/Enemies.h"
 #include "game/level/LevelCatalog.h"
 #include "game/players/PlayerActor.h"
@@ -80,7 +81,13 @@ public:
 
     const WorldLayout* borrowLayout(const LevelRef& from);
 
+    bool isOpen() const;
+    bool isPartyLeaving() const;
+
     bool spawnRoom() const;
+    u32 spawnsLeft() const;
+    s32 freeSlots() const;
+    bool hasObjectRoom() const;
 
     void countSpawn();
     bool loadEnemyKind(s32 kind) { return m_combat.opponentFacade().loadKind(kind); }
@@ -95,6 +102,10 @@ public:
     }
     std::optional<s32> spawnGargoyle(const Vec3& spot, f32 yaw, std::string_view form, char realm) {
         return m_combat.opponentFacade().spawnGargoyle(spot, yaw, form, realm);
+    }
+
+    bool warmGreatOne(CombatantKind kind, std::string_view form, char realm) {
+        return m_combat.opponentFacade().warmGreatOne(kind, form, realm);
     }
 
     std::vector<EnemyView> opponentViews() const;

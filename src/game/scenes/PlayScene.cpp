@@ -1,6 +1,7 @@
 #include "game/scenes/PlayScene.h"
 
 #include <array>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -8,9 +9,12 @@
 #include "engine/core/Log.h"
 #include "engine/core/Types.h"
 
+#include "game/addons/play/PlacementReport.h"
 #include "game/audio/LevelSoundscape.h"
 #include "game/level/TriggerCues.h"
 #include "game/scenes/ConsoleStageFacade.h"
+#include "game/scenes/PlacementLineAdapter.h"
+#include "game/scenes/PlacementLineCommand.h"
 #include "game/scenes/play/ImportedPlayMediator.h"
 #include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayCombatFacade.h"
@@ -111,7 +115,8 @@ PlayScene::LocalStep PlayScene::step(f64 deltaSeconds, const Inputs& inputs,
                               : OutputLedger::ActionKind::Present;
         m_output->dispatchOutput({kind, event});
     }
-    return {recorded.outcome, std::move(recorded.consoleReplies)};
+    return {recorded.outcome, std::move(recorded.consoleReplies),
+            std::move(recorded.placementReports)};
 }
 
 PlayScene::RecordedStep PlayScene::recordStep(u64 epoch, u64 tick, f64 deltaSeconds,
@@ -128,7 +133,16 @@ PlayScene::RecordedStep PlayScene::advanceStep(u64 epoch, u64 tick, f64 deltaSec
         for (const auto& action : actions) {
             ConsoleStageFacade stage(*m_level, *m_party, *m_combat, *m_console, *m_cameras,
                                      *m_encounter, *m_travel, play, m_dialogue->gateways());
-            result.consoleReplies.push_back({action.seat, stage.apply(action)});
+            const auto line =
+                play == ConsolePlay::Offline ? PlacementLineAdapter::read(action) : std::nullopt;
+            if (!line) {
+                result.consoleReplies.push_back({action.seat, stage.apply(action)});
+            } else if (result.placementReports.empty()) {
+                result.placementReports.push_back(PlacementLineCommand(stage).execute(*line));
+            } else {
+                result.placementReports.push_back(
+                    {.word = PlacementWord::Lane, .origin = line->origin});
+            }
         }
         m_shop->applyOrders(epoch, tick, inputs);
         if (m_travel->consoleTravel()) {

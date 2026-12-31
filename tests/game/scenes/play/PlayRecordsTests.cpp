@@ -16,5 +16,7 @@ TEST_CASE("Play options and output records start with no pending actions", "[pla
     CHECK_FALSE(step.audio);
     CHECK(step.journal.events.empty());
     CHECK(step.consoleReplies.empty());
+    CHECK(step.placementReports.empty());
+    CHECK(play_records::LocalStep{}.placementReports.empty());
 }
 }

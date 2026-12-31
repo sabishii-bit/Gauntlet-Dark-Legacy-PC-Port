@@ -86,8 +86,9 @@ std::vector<std::string> StepFixture::play() {
 }
 
 std::vector<std::string> StepFixture::play(const Turn& turn) {
-    const auto step = m_play == FixturePlay::Offline ? stepOffline(turn) : stepShared(turn);
+    auto step = m_play == FixturePlay::Offline ? stepOffline(turn) : stepShared(turn);
     REQUIRE(step.outcome == game::PlayOutcome::Running);
+    m_reports = std::move(step.placementReports);
     std::vector<std::string> replies;
     replies.reserve(step.replies.size());
     for (const auto& reply : step.replies) {
@@ -102,7 +103,7 @@ game::PlayScene::LocalStep StepFixture::stepShared(const Turn& turn) {
     REQUIRE(m_history.capture(coming, [this](auto& saved) { return m_scene.saveLocal(saved); }));
     m_tick = coming;
     auto step = m_scene.recordStep(kEpoch, m_tick, secondsOf(turn), turn.inputs, turn.lines);
-    return {step.outcome, std::move(step.consoleReplies)};
+    return {step.outcome, std::move(step.consoleReplies), std::move(step.placementReports)};
 }
 
 game::PlayScene::LocalStep StepFixture::stepOffline(const Turn& turn) {

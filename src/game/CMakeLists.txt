@@ -646,6 +646,10 @@ add_library(game STATIC
     scenes/play/PlayMementoOriginator.cpp
     scenes/PlayScene.cpp
     scenes/PlaySceneAdmission.cpp
+    scenes/PlacementLineAdapter.h
+    scenes/PlacementLineAdapter.cpp
+    scenes/PlacementLineCommand.h
+    scenes/PlacementLineCommand.cpp
     scenes/PlacementStance.h
     scenes/SharedConsoleVerbs.h
     scenes/SharedConsoleVerbs.cpp

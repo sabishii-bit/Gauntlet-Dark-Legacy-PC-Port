@@ -106,9 +106,11 @@ std::filesystem::path writtenStage(std::string_view scratchName) {
     writeTextFile(root / SyntheticStageBuilder::levelRef().directory / "world.json",
                   std::format(R"({{
       "objects":[{{"name":"FLOOR","position":[0,0,0],"next":-1,"flags":4}}],
-      "itemInfos":[{{"type":1,"name":"{}","radius":1,"height":1}}],
+      "itemInfos":[{{"type":1,"name":"{}","radius":1,"height":1}},
+                   {{"type":1,"name":"{}","radius":1,"height":1}}],
       "bounds":{{"min":[-400,-10,-400],"max":[400,50,400]}}}})",
-                              PlacementStageFixture::kPickup));
+                              PlacementStageFixture::kPickup,
+                              PlacementStageFixture::kFigurelessPickup));
     writeItems(root, "ITEMS/STAGE");
     writeItems(root, "ITEMS/LEVELE");
     writeTempleBrood(root);

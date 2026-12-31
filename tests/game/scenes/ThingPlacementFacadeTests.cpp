@@ -151,6 +151,21 @@ TEST_CASE("a great one, a generator, a pickup and an object stand at the first s
     CHECK(fixture->parts.console.consoleSpawns() == 4);
 }
 
+TEST_CASE("a great one's art is ready ahead in the costume of the level that lends it",
+          "[console-stage][console-placing]") {
+    const auto fixture = std::make_unique<PlacementStageFixture>("placing-warm");
+    ConsoleStageFacade stage = fixture->stage(Play::Offline);
+    ThingPlacementFacade placing(stage);
+    CHECK(placing.warmGreatOne(thing("golem"), fixture->lender("G1")));
+    CHECK(placing.warmGreatOne(thing("general"), fixture->lender("G1")));
+    CHECK_FALSE(placing.warmGreatOne(thing("golem"), std::nullopt));
+    CHECK_FALSE(placing.warmGreatOne(thing("golem"), fixture->lender("F1")));
+    CHECK(placing.warmGreatOne(thing("gargoyle lion"), std::nullopt));
+    CHECK_FALSE(placing.warmGreatOne(thing("gargoyle eagl"), std::nullopt));
+    CHECK_FALSE(placing.warmGreatOne(thing("gru"), std::nullopt));
+    CHECK(fixture->parts.combat.opponents().critters().count() == 0);
+}
+
 TEST_CASE("everything but a body stands at the height of its spot where there is no floor",
           "[console-stage][console-placing]") {
     const auto fixture = std::make_unique<PlacementStageFixture>("placing-floorless");

@@ -19,6 +19,7 @@ namespace gdl::test {
 class PlacementStageFixture {
 public:
     static constexpr std::string_view kPickup = "BELL";
+    static constexpr std::string_view kFigurelessPickup = "TIN_CUP";
     static constexpr std::string_view kLentObject = "BODY";
     static constexpr std::string_view kFullLender = "G1";
     static constexpr std::string_view kBareLender = "E1";
@@ -26,6 +27,7 @@ public:
 
     explicit PlacementStageFixture(std::string_view scratchName);
 
+    const std::filesystem::path& root() const { return m_root; }
     void seat(s32 seat, const Vec3& position, f32 yaw);
     game::ConsoleStageFacade stage(game::PlayOutputFacade::ConsolePlay play);
     game::LevelRef lender(std::string_view name) const;
