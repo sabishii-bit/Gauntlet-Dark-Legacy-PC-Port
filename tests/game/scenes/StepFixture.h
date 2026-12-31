@@ -53,6 +53,7 @@ public:
 
     explicit StepFixture(const std::filesystem::path& root);
     StepFixture(const std::filesystem::path& root, const Options& options);
+    void reopen();
 
     std::vector<std::string> play();
     std::vector<std::string> play(const Turn& turn);
@@ -85,6 +86,8 @@ private:
     game::LevelCatalog m_levels;
     game::GameServices m_services;
     f32 m_stopTimeTotal = 0;
+    s32 m_seats;
+    game::PlayScene::Links m_links;
     game::LevelWorld m_world;
     game::PlayScene m_scene;
     game::LocalStateHistory<game::PlayScene::LocalSnapshot> m_history;

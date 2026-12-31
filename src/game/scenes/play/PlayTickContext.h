@@ -52,6 +52,7 @@ public:
     void connectLevel(LevelWorld* world) { m_world = world; }
     std::vector<Stage> order(Chain chain) const;
     void startGameOver();
+    static s32 ticksOf(f64 deltaSeconds, u32 tickRate);
     PlayOutcome advanceNative(f64 deltaSeconds, const SessionInputs::Frame& inputs);
 
 private:

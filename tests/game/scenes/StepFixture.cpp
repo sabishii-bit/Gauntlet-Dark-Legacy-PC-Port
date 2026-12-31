@@ -52,7 +52,8 @@ std::vector<game::PartyMember> partyOf(s32 seats) {
 StepFixture::StepFixture(const std::filesystem::path& root) : StepFixture(root, Options{}) {}
 
 StepFixture::StepFixture(const std::filesystem::path& root, const Options& options)
-    : m_play(options.play), m_config(options.config.value_or(game::GameConfig{})) {
+    : m_play(options.play), m_config(options.config.value_or(game::GameConfig{})),
+      m_seats(options.seats), m_links(options.links) {
     m_config.timing.tickRate = options.tickRate;
     REQUIRE(m_strings.load(dataDirectory() / "text", "en"));
     REQUIRE(m_world.load(m_device, root, stageNamed(root, options.stage)));
@@ -64,11 +65,14 @@ StepFixture::StepFixture(const std::filesystem::path& root, const Options& optio
         m_config.game.mechanics[std::string(kSilentMechanic)] = true;
         m_services.mechanics = &m_mechanics;
     }
+    m_links.stopTimeTotal = &m_stopTimeTotal;
+    reopen();
+}
+
+void StepFixture::reopen() {
     game::PlayOptions play;
     play.welcome = false;
-    game::PlayScene::Links links = options.links;
-    links.stopTimeTotal = &m_stopTimeTotal;
-    REQUIRE(m_scene.open(m_device, m_services, m_world, partyOf(options.seats), play, links));
+    REQUIRE(m_scene.open(m_device, m_services, m_world, partyOf(m_seats), play, m_links));
 }
 
 game::LevelRef StepFixture::stageNamed(const std::filesystem::path& root, std::string_view name) {

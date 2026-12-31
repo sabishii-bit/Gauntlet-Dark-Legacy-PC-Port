@@ -14,7 +14,9 @@ set(GDL_ADDON_TESTS
     game/scenes/StepFixture.cpp
     game/scenes/StepFixtureTests.cpp
     game/scenes/SyntheticStageBuilder.cpp
-    game/scenes/SyntheticStageBuilderTests.cpp)
+    game/scenes/SyntheticStageBuilderTests.cpp
+    game/scenes/play/PlayArrivalMediatorTests.cpp
+    game/scenes/play/PlaySetBuilder.cpp)
 target_sources(tests PRIVATE ${GDL_ADDON_TESTS})
 set_source_files_properties(game/addons/AddonProgramTests.cpp PROPERTIES COMPILE_DEFINITIONS
     "GDL_GAME_PROGRAM=\"$<TARGET_FILE:gauntlet>\";GDL_TEST_ADDON_VECTOR_DIR=\"${PROJECT_SOURCE_DIR}/tests/scripts/data/addons\"")

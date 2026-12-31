@@ -25,6 +25,7 @@
 #include "game/tower/TowerGateways.h"
 
 namespace gdl::game {
+class AddonPlayMediator;
 struct ImportedSoundFrame;
 struct DroppedItem {
     std::string name;
@@ -63,6 +64,7 @@ struct PlaySceneLinks {
     TowerGateways* gateways = nullptr;
     HudStyles* hudStyles = nullptr;
     LevelSoundtracks* soundtracks = nullptr;
+    AddonPlayMediator* addons = nullptr;
 };
 
 enum class PlayOutcome : u8 { Running, Leave, Travel, GameOver, Regroup };

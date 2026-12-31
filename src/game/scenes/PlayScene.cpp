@@ -4,6 +4,7 @@
 #include <optional>
 #include <stdexcept>
 #include <utility>
+#include <vector>
 
 #include "engine/assets/TextureSet.h"
 #include "engine/core/Log.h"
@@ -16,6 +17,7 @@
 #include "game/scenes/PlacementLineAdapter.h"
 #include "game/scenes/PlacementLineCommand.h"
 #include "game/scenes/play/ImportedPlayMediator.h"
+#include "game/scenes/play/PlayArrivalMediator.h"
 #include "game/scenes/play/PlayCameraFacade.h"
 #include "game/scenes/play/PlayCombatFacade.h"
 #include "game/scenes/play/PlayConsoleFacade.h"
@@ -74,7 +76,9 @@ PlayScene::PlayScene()
           *m_hudLayer, *m_motion, *m_encounter, *m_triggers, *m_imported, *m_loot, *m_passage)),
       m_originator(std::make_unique<PlayMementoOriginator>(
           *m_audio, *m_staticTextures, *m_level, *m_party, *m_combat, *m_dialogue, *m_travel,
-          *m_cameras, *m_hudLayer, *m_console, *m_shop)) {}
+          *m_cameras, *m_hudLayer, *m_console, *m_shop)),
+      m_arrivals(std::make_unique<PlayArrivalMediator>(*m_level, *m_party, *m_combat, *m_console,
+                                                       *m_cameras, *m_encounter, *m_travel)) {}
 PlayScene::~PlayScene() = default;
 
 std::filesystem::path PlayScene::costumeDirectory(const std::filesystem::path& unpackedRoot,
@@ -107,7 +111,15 @@ PlayScene::LocalStep PlayScene::step(f64 deltaSeconds, const Inputs& inputs,
         }
     }
 
+    std::vector<ConsoleAction> withArrival;
+    if (auto arrival = m_arrivals->offerLine()) {
+        withArrival.assign(actions.begin(), actions.end());
+        withArrival.push_back(*std::move(arrival));
+        actions = withArrival;
+    }
+
     auto recorded = advanceStep(1, 1, deltaSeconds, inputs, actions, ConsolePlay::Offline);
+    m_arrivals->settleStep(recorded.placementReports, deltaSeconds);
     m_output->playImportedSounds();
     for (const auto& event : recorded.journal.events) {
         const auto kind = event.policy == OutputLedger::Policy::Confirmed
@@ -239,7 +251,9 @@ bool PlayScene::open(RenderDevice& device, const GameServices& services, LevelWo
                              : world.entranceCamera(arrival != nullptr ? arrival->next : 0),
                          m_cameras->bossCameraOn());
     m_combat->bindAttacks(device, world, services, *m_staticTextures, *m_output);
+    m_arrivals->open(links.addons);
     m_level->markOpen();
+    m_arrivals->noteStageOpened();
     m_travel->openCeremonies(world, m_hudLayer->hud().strings());
     log::info("Tower: {} in the party", m_party->size());
     log::info("Level {} ({}): {} exit portals", world.ref().name, world.ref().title,
@@ -255,6 +269,7 @@ bool PlayScene::open(RenderDevice& device, const GameServices& services, LevelWo
 }
 
 void PlayScene::close() {
+    m_arrivals->close();
     m_level->invalidateSnapshots();
     m_rendering->select(std::nullopt);
     m_originator->clear();

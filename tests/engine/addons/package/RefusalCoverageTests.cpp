@@ -38,6 +38,7 @@ constexpr std::string_view kVerbTests = "game/addons/AddonVerbFacadeTests.cpp";
 constexpr std::string_view kRunTests = "game/addons/AddonRunCommandTests.cpp";
 constexpr std::string_view kLockTests = "engine/addons/store/StoreLockProxyTests.cpp";
 constexpr std::string_view kWarmTests = "game/addons/play/PaletteWarmCommandTests.cpp";
+constexpr std::string_view kArrivalTests = "game/scenes/play/PlayArrivalMediatorTests.cpp";
 constexpr std::string_view kLockAnswers =
     "each answer about the lock has its number of tries and its code";
 constexpr std::string_view kFaultOfACheck =
@@ -196,6 +197,13 @@ std::vector<NamedTest> namedTests() {
         {{OpenLoad},
          kWarmTests,
          "an entry whose art does not load is dropped and told, and the others stay"},
+        {{RefusedLimit},
+         kArrivalTests,
+         "an arrival that the stage's ceiling has no room for is told and ends its entry"},
+        {{RefusedPool},
+         kArrivalTests,
+         "an arrival that finds no free place is told and comes again two seconds later"},
+        {{RefusedTravel}, kArrivalTests, "an arrival beside a typed journey is told and waits"},
         {{CheckAccepted},
          kVerbTests,
          "an accepted input gives its facts on the last line and in the report"},
@@ -222,12 +230,7 @@ std::vector<NamedTest> namedTests() {
 }
 
 std::vector<RefusalAnswer> waitingAnswers() {
-    using enum AddonCode;
-    return {
-        {.code = RefusedLimit, .word = AddonWord::End},
-        {.code = RefusedPool, .word = AddonWord::End},
-        {.code = RefusedTravel, .word = AddonWord::End},
-    };
+    return {};
 }
 
 std::filesystem::path testFile(std::string_view name) {

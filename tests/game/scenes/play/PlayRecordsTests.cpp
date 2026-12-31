@@ -18,5 +18,6 @@ TEST_CASE("Play options and output records start with no pending actions", "[pla
     CHECK(step.consoleReplies.empty());
     CHECK(step.placementReports.empty());
     CHECK(play_records::LocalStep{}.placementReports.empty());
+    CHECK(PlaySceneLinks{}.addons == nullptr);
 }
 }

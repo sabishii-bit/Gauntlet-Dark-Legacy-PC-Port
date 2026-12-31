@@ -21,6 +21,11 @@ void PlayTickContext::startGameOver() {
     log::info("The game is being quit; game over");
 }
 
+s32 PlayTickContext::ticksOf(f64 deltaSeconds, u32 tickRate) {
+    return std::clamp(static_cast<s32>(std::lround(deltaSeconds * static_cast<f32>(tickRate))),
+                      kMinTicks, kMaxTicks);
+}
+
 PlayOutcome PlayTickContext::advanceNative(f64 deltaSeconds, const SessionInputs::Frame& inputs) {
     m_combat.recordMotion(false);
     if (!m_level.isOpen()) {
@@ -80,12 +85,9 @@ PlayTickContext::TickClock PlayTickContext::beginTick(f64 deltaSeconds) {
     m_combat.captureBoss();
     m_combat.beginFrame();
     m_cameras.capture();
-    const f32 tickRate = m_level.services().config != nullptr
-                             ? static_cast<f32>(m_level.services().config->timing.tickRate)
-                             : 60.0f;
-    const auto ticks =
-        std::clamp(static_cast<s32>(std::lround(deltaSeconds * tickRate)), kMinTicks, kMaxTicks);
-    const f32 seconds = static_cast<f32>(ticks) / tickRate;
+    const u32 tickRate = m_level.simulationTickRate();
+    const s32 ticks = ticksOf(deltaSeconds, tickRate);
+    const f32 seconds = static_cast<f32>(ticks) / static_cast<f32>(tickRate);
 
     const s32 joinedPlayers = m_party.partyCount(static_cast<s32>(m_party.joinedCount()));
     m_world->setPlayerCount(m_party.fixedRoster() ? m_party.partyCount(m_party.openingCount())

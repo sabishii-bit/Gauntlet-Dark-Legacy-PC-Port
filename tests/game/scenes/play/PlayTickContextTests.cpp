@@ -39,6 +39,15 @@ TEST_CASE("One native step bounds elapsed time to between one and four clock tic
     stage.scene.close();
 }
 
+TEST_CASE("a step counts one to four ticks of the rate it is asked for", "[play-parts]") {
+    CHECK(PlayTickContext::ticksOf(0, 60) == 1);
+    CHECK(PlayTickContext::ticksOf(1.0 / 60, 60) == 1);
+    CHECK(PlayTickContext::ticksOf(1.0 / 30, 60) == 2);
+    CHECK(PlayTickContext::ticksOf(1.0 / 30, 90) == 3);
+    CHECK(PlayTickContext::ticksOf(1.0 / 15, 60) == 4);
+    CHECK(PlayTickContext::ticksOf(1.0, 60) == 4);
+}
+
 TEST_CASE("Game over preempts spawning and a restore switches the next tick back to spawning",
           "[play-parts][assets]") {
     test::HudLookScene<test::FakeHudStyles> stage("L1");
