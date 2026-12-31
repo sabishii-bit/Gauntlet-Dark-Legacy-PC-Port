@@ -22,6 +22,7 @@
 #include "engine/addons/store/StoreMode.h"
 #include "engine/addons/store/UseDayObserver.h"
 #include "engine/core/SpecialMembers.h"
+#include "engine/core/Types.h"
 
 namespace gdl {
 
@@ -48,6 +49,7 @@ public:
     void close() noexcept;
 
 private:
+    enum class ShortfallSaving : u8 { AtOnce, AtTheEndOfThePass };
     struct SessionNote;
     class SessionClockProxy;
     class SessionNoteMediator;
@@ -60,7 +62,7 @@ private:
     void mountInOrder(const AddonSessionRequest& request);
     std::optional<AddonCode> readForUse(const PackageMount& mount,
                                         const RefusalRetryStrategy& retries) const;
-    void takeNotes(const std::vector<SessionNote>& notes);
+    void takeNotes(const std::vector<SessionNote>& notes, ShortfallSaving saving);
     std::span<StoreEntry> entries() noexcept;
     void takeMode(StoreMode mode, std::optional<AddonCode> code = std::nullopt);
     void show(std::shared_ptr<const MountedAddonList> list);

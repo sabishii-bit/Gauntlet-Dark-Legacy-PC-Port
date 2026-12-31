@@ -243,7 +243,8 @@ private:
 
 class AddonSessionFacade::SessionNoteVisitor {
 public:
-    explicit SessionNoteVisitor(AddonSessionFacade& session) noexcept : m_session(session) {}
+    SessionNoteVisitor(AddonSessionFacade& session, ShortfallSaving saving) noexcept
+        : m_session(session), m_saving(saving) {}
 
     bool operator()(const AddonStop& stop) const {
         return m_session.m_outcome.takeStop(stop.id, stop.code, m_session.entries()) ==
@@ -251,8 +252,9 @@ public:
     }
 
     bool operator()(const AddonShortfall& shortfall) const {
-        return m_session.m_outcome.takeNote(shortfall.id, shortfall.code, m_session.entries()) ==
-               StopOutcome::ListedAndNoted;
+        const StopOutcome outcome =
+            m_session.m_outcome.takeNote(shortfall.id, shortfall.code, m_session.entries());
+        return outcome == StopOutcome::ListedAndNoted && m_saving == ShortfallSaving::AtOnce;
     }
 
     bool operator()(const PresentShortfall& shortfall) const {
@@ -268,6 +270,7 @@ public:
 
 private:
     AddonSessionFacade& m_session;
+    ShortfallSaving m_saving;
 };
 
 AddonSessionFacade::AddonSessionFacade()
@@ -349,7 +352,7 @@ void AddonSessionFacade::run(const AddonSessionRequest& request) {
     }
     for (std::vector<SessionNote> notes = m_notes->awaitNotes(); !notes.empty();
          notes = m_notes->awaitNotes()) {
-        if (!endsWithoutFailure([&] { takeNotes(notes); })) {
+        if (!endsWithoutFailure([&] { takeNotes(notes, ShortfallSaving::AtOnce); })) {
             giveUp();
         }
     }
@@ -421,11 +424,11 @@ void AddonSessionFacade::mountInOrder(const AddonSessionRequest& request) {
         if (unusable) {
             m_outcome.takeStop(entry.id, *unusable, entries);
         }
-        takeNotes(m_notes->takeToldSoFar());
+        takeNotes(m_notes->takeToldSoFar(), ShortfallSaving::AtTheEndOfThePass);
     }
     tally.tell(m_clock->now() - begin);
     m_useDay->takeUse(PackageClass::Local, *m_outcome.list(), *m_outcome.list(), entries);
-    takeNotes(m_notes->takeToldSoFar());
+    takeNotes(m_notes->takeToldSoFar(), ShortfallSaving::AtTheEndOfThePass);
     saveChanges();
 }
 
@@ -455,10 +458,10 @@ std::optional<AddonCode> AddonSessionFacade::readForUse(const PackageMount& moun
     return unusable;
 }
 
-void AddonSessionFacade::takeNotes(const std::vector<SessionNote>& notes) {
+void AddonSessionFacade::takeNotes(const std::vector<SessionNote>& notes, ShortfallSaving saving) {
     bool isDue = false;
     for (const SessionNote& note : notes) {
-        isDue = std::visit(SessionNoteVisitor(*this), note.told) || isDue;
+        isDue = std::visit(SessionNoteVisitor(*this, saving), note.told) || isDue;
     }
     showAndHandOver(m_outcome.list());
     if (isDue) {

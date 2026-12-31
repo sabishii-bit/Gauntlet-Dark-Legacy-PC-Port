@@ -150,6 +150,15 @@ std::string stopped(const SamplePackage& package, std::string_view code) {
     return "add-on " + package.addon + " (" + package.id + ") stopped: " + std::string(code);
 }
 
+void noteTheClashOfWhatIsMounted(AddonSessionFacade& session, const MountedAddonList& list) {
+    for (const AddonRow& row : list.rows) {
+        if (row.state == AddonRowState::Mounted) {
+            session.noteShortfall(row.id, AddonCode::DefinitionClash);
+            session.showShortfall(row.id, AddonCode::DefinitionClash);
+        }
+    }
+}
+
 struct RefusedReading {
     std::string_view name;
     std::string_view code;
@@ -572,30 +581,50 @@ TEST_CASE("a shortfall is saved at once and once a run, and the add-on stays mou
     CHECK(store.listedEntry(walk())->usedDay == kToday);
 }
 
-TEST_CASE("a start that meets the shortfall of the last run again writes nothing",
+TEST_CASE("a start in which every add-on meets the shortfall of its last run again writes nothing",
           "[addons][store]") {
     SessionStoreFixture store;
-    store.builder()
-        .entry(switchedOnWith(walk(), "", "definition.clash"))
-        .package("packages", walk());
+    for (const SamplePackage& package : {walk(), maze(), lamp()}) {
+        store.builder()
+            .entry(switchedOnWith(package, "", "definition.clash"))
+            .package("packages", package);
+    }
     store.buildAfterAnEarlierOpening();
     const FolderSnapshot before = store.picture();
-    MeetingPoint isAnswered;
     RecordedUseObserver observer("walk");
     AddonSessionFacade session;
     observer.atAList = [&](const std::shared_ptr<const MountedAddonList>& list) {
-        if (list->settled) {
-            session.noteShortfall(idOf(walk()), AddonCode::DefinitionClash);
-            isAnswered.arrive();
-        }
+        noteTheClashOfWhatIsMounted(session, *list);
     };
     session.open(watchedBy(observer, store.request()));
-    REQUIRE(isAnswered.isReached());
-    session.showShortfall(idOf(walk()), AddonCode::DefinitionClash);
-    waitForRows(session, {"walk mounted with definition.clash"});
+    waitForRows(session,
+                {"walk mounted with definition.clash", "maze mounted with definition.clash",
+                 "lamp mounted with definition.clash"});
     session.close();
     CHECK(store.publishes() == 0);
     CHECK(store.picture() == before);
+}
+
+TEST_CASE("the shortfalls that a start meets are saved together when every add-on is read",
+          "[addons][store]") {
+    SessionStoreFixture store;
+    store.builder().switchedOn(walk()).switchedOn(maze()).switchedOn(lamp());
+    store.buildAfterAnEarlierOpening();
+    MeetingPoint saved;
+    store.meetWhenTheListIsSaved(saved);
+    RecordedUseObserver observer("walk");
+    AddonSessionFacade session;
+    observer.atAList = [&](const std::shared_ptr<const MountedAddonList>& list) {
+        noteTheClashOfWhatIsMounted(session, *list);
+    };
+    session.open(watchedBy(observer, store.request()));
+    REQUIRE(saved.isReached());
+    for (const SamplePackage& package : {walk(), maze(), lamp()}) {
+        CAPTURE(package.addon);
+        CHECK(store.lastRunOf(package) == "definition.clash");
+    }
+    session.close();
+    CHECK(store.publishes() == 1);
 }
 
 TEST_CASE("the game is handed the list of a store that failed", "[addons][store]") {
