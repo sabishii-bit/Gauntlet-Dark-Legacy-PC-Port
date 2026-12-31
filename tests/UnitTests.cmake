@@ -242,6 +242,7 @@ add_executable(tests
     game/combat/HurtKindTests.cpp
     game/party/PlayerPowerupsTests.cpp
     game/menu/AddonPageFacadeTests.cpp
+    game/menu/AddonPageInputTests.cpp
     game/menu/SettingsMenuTests.cpp
     game/menu/LiveSettingsTests.cpp
     game/widgets/MenuFontTests.cpp

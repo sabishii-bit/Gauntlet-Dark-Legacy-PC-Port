@@ -1,5 +1,6 @@
 #include "game/menu/AddonPageFacade.h"
 
+#include <algorithm>
 #include <exception>
 #include <format>
 #include <optional>
@@ -22,6 +23,9 @@
 #include "game/menu/addons/AddonPageLayout.h"
 #include "game/menu/addons/AddonPageWindowIterator.h"
 #include "game/menu/addons/AddonPageWordFlyweight.h"
+#include "game/widgets/ListNavigation.h"
+#include "game/widgets/MenuInput.h"
+#include "game/widgets/OptionMenu.h"
 
 namespace gdl::game {
 
@@ -161,13 +165,84 @@ void drawBar(Canvas& canvas, const AddonPageWindowIterator& window, usize rows) 
     canvas.fill(bar->thumb, kBarColor);
 }
 
+bool leavesThePage(const MenuInput& input) {
+    const bool clicksTheButton = input.pointerPressed && input.pointer.has_value() &&
+                                 AddonPageLayout::kButtonArea.contains(*input.pointer);
+    return input.select || input.start || input.back || input.escape || clicksTheButton;
+}
+
+s32 stepsOfTheDirection(AddonPageScrollState& scroll, const MenuInput& input, s32 ticks) {
+    constexpr const auto& kLadder = ListNavigation::kRepeatLadder;
+    const s32 pressed = static_cast<s32>(input.down) - static_cast<s32>(input.up);
+    const s32 held = static_cast<s32>(input.downHeld) - static_cast<s32>(input.upHeld);
+    if (pressed != 0 || held != scroll.heldDirection) {
+        scroll.heldDirection = pressed;
+        scroll.heldTicks = 0;
+        scroll.repeatRung = 0;
+        return pressed;
+    }
+    scroll.heldTicks += ticks;
+    s32 steps = 0;
+    while (scroll.heldTicks >= kLadder.at(scroll.repeatRung)) {
+        scroll.heldTicks -= kLadder.at(scroll.repeatRung);
+        scroll.repeatRung = std::min(scroll.repeatRung + 1, kLadder.size() - 1);
+        ++steps;
+    }
+    return steps * held;
+}
+
+s32 windowsTurned(const MenuInput& input) {
+    const bool isScrolling = input.up || input.down || input.upHeld || input.downHeld;
+    return isScrolling ? 0 : static_cast<s32>(input.right) - static_cast<s32>(input.left);
+}
+
+s32 notchesTurned(AddonPageScrollState& scroll, const MenuInput& input) {
+    const f32 turn = -input.pointerScroll;
+    if (turn * scroll.partOfANotch < 0.0f) {
+        scroll.partOfANotch = 0.0f;
+    }
+    scroll.partOfANotch += turn;
+    const auto notches = static_cast<s32>(scroll.partOfANotch);
+    scroll.partOfANotch -= static_cast<f32>(notches);
+    return notches;
+}
+
+bool pressBar(AddonPageWindowIterator& window, AddonPageScrollState& scroll,
+              const AddonPageBar& bar, f32 y) {
+    scroll = {};
+    if (y < bar.track.y) {
+        return window.step(-1);
+    }
+    if (y >= bar.track.bottom()) {
+        return window.step(1);
+    }
+    scroll.isDraggingTheBar = true;
+    return false;
+}
+
+bool scrollWindow(AddonPageWindowIterator& window, AddonPageScrollState& scroll,
+                  const MenuInput& input, s32 ticks) {
+    const std::optional<AddonPageBar> bar = window.bar();
+    const bool canPointAtTheBar = bar.has_value() && input.pointer.has_value();
+    if (canPointAtTheBar && input.pointerPressed && bar->click.contains(*input.pointer)) {
+        return pressBar(window, scroll, *bar, input.pointer->y);
+    }
+    if (canPointAtTheBar && input.pointerHeld && scroll.isDraggingTheBar) {
+        return window.dragTo(input.pointer->y);
+    }
+    scroll.isDraggingTheBar = false;
+    const s32 rows = stepsOfTheDirection(scroll, input, ticks) + notchesTurned(scroll, input) +
+                     windowsTurned(input) * static_cast<s32>(window.shown());
+    return window.step(rows);
+}
+
 } // namespace
 
 bool AddonPageFacade::open(RenderDevice& device, AddonPageLinks links) {
     close(device);
     OpenPage& page = m_page.emplace(std::move(links));
     try {
-        page.addons.refresh();
+        followList(page);
         arrange(page, device);
         return true;
     } catch (const std::exception& error) {
@@ -183,15 +258,37 @@ void AddonPageFacade::close(RenderDevice& device) {
     }
 }
 
-void AddonPageFacade::render(RenderDevice& device, const Mat4& projection, f32 width,
-                             f32 height) const {
+MenuEvent AddonPageFacade::update(RenderDevice& device, const MenuInput& rawInput, s32 ticks) {
+    if (!m_page.has_value()) {
+        return {};
+    }
+    try {
+        const MenuInput input = mapMenuPointer(rawInput, m_page->pointerTransform);
+        const bool isAnotherList = followList(*m_page);
+        if (leavesThePage(input)) {
+            close(device);
+            return {.action = MenuAction::Back};
+        }
+        const bool hasMoved = scrollWindow(m_page->window, m_page->scroll, input, ticks);
+        if (isAnotherList || hasMoved) {
+            arrange(*m_page, device);
+        }
+        return {.action = hasMoved ? MenuAction::Moved : MenuAction::None};
+    } catch (const std::exception& error) {
+        log::warn("The page of add-ons closes: {}", error.what());
+        letGo(device);
+        return {.action = MenuAction::Back};
+    }
+}
+
+void AddonPageFacade::render(RenderDevice& device, const Mat4& projection, f32 width, f32 height) {
     if (!m_page.has_value()) {
         return;
     }
+    m_page->pointerTransform = makeVirtualScreenTransform(
+        projection, AddonPageLayout::kCanvasWidth, AddonPageLayout::kCanvasHeight, width, height);
     Canvas canvas;
-    canvas.begin(device,
-                 makeVirtualScreenTransform(projection, AddonPageLayout::kCanvasWidth,
-                                            AddonPageLayout::kCanvasHeight, width, height),
+    canvas.begin(device, m_page->pointerTransform,
                  {.depthWrite = false, .depthTest = false, .fog = {}});
     canvas.fillScreen(kDimmingColor);
     canvas.fill(AddonPageLayout::kPanelArea, kPanelColor);
@@ -202,9 +299,17 @@ void AddonPageFacade::render(RenderDevice& device, const Mat4& projection, f32 w
     canvas.end();
 }
 
-void AddonPageFacade::arrange(OpenPage& page, RenderDevice& device) {
+bool AddonPageFacade::followList(OpenPage& page) {
+    if (!page.addons.refresh()) {
+        return false;
+    }
     const AddonPageContent& content = page.addons.content();
     page.window.take(content.rows, rowsBelow(content.lines.size()).inView);
+    return true;
+}
+
+void AddonPageFacade::arrange(OpenPage& page, RenderDevice& device) {
+    const AddonPageContent& content = page.addons.content();
     page.aboveTheBar = textsAboveTheBar(content, page.window, page.words);
     page.belowTheBar = textsBelowTheBar(content, page.window, page.words);
     std::vector<std::string> view;
