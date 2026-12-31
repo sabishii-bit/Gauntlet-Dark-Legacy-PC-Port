@@ -17,6 +17,7 @@
 #include "engine/render/Image.h"
 #include "engine/render/RenderDevice.h"
 #include "engine/ui/Canvas.h"
+#include "engine/ui/SystemFont.h"
 #include "engine/ui/SystemTextFlyweight.h"
 
 #include "FakeRenderDevice.h"
@@ -32,7 +33,10 @@ constexpr u32 kLetterWidth = 10;
 constexpr Rect kBox{.x = 50, .y = 98, .width = 100, .height = 15};
 
 Image blockOf(std::string_view text, u32 pixelHeight) {
-    return Image::filled(static_cast<u32>(text.size()) * kLetterWidth, pixelHeight, Color::white());
+    Image block =
+        Image::filled(static_cast<u32>(text.size()) * kLetterWidth, pixelHeight, Color::white());
+    std::ranges::copy(text, block.pixels.begin());
+    return block;
 }
 
 Lines linesNumbered(usize from, usize count) {
@@ -69,9 +73,18 @@ struct TextStage {
         return std::exchange(device.draws, {});
     }
 
+    bool drawsPictureOf(std::string_view line, std::string_view given) {
+        const auto draws = drawn(given);
+        const auto* picture = draws.size() == 1
+                                  ? dynamic_cast<const test::FakeTexture*>(draws.front().texture)
+                                  : nullptr;
+        return picture != nullptr &&
+               picture->pixels == blockOf(line, SystemTextFlyweight::kPixelHeight).pixels;
+    }
+
     bool drawsEach(const Lines& lines) {
         return std::ranges::all_of(
-            lines, [this](const std::string& line) { return drawn(line).size() == 1; });
+            lines, [this](const std::string& line) { return drawsPictureOf(line, line); });
     }
 
     bool drawsNone(const Lines& lines) {
@@ -151,6 +164,21 @@ TEST_CASE("a line of system text is made once", "[ui][system-text]") {
     CHECK(stage.device.texturesCreated == 2);
 }
 
+TEST_CASE("each line is drawn from its own picture", "[ui][system-text]") {
+    TextStage stage;
+    const Lines lines{"dawn-watch", "dusk-watch", "watch"};
+    stage.prepare(lines);
+    REQUIRE(stage.text.kept() == 3);
+    for (const std::string& line : lines) {
+        CAPTURE(line);
+        CHECK(stage.drawsPictureOf(line, line));
+        const auto draws = stage.drawn(line);
+        REQUIRE(draws.size() == 1);
+        const f32 width = test::maxCorner(draws.front()).x - test::minCorner(draws.front()).x;
+        CHECK(width == Approx(static_cast<f64>(line.size() * kLetterWidth) * 15.0 / 32.0));
+    }
+}
+
 TEST_CASE("the picture is smooth and does not repeat", "[ui][system-text]") {
     TextStage stage;
     stage.prepare({"abc"});
@@ -161,6 +189,7 @@ TEST_CASE("the picture is smooth and does not repeat", "[ui][system-text]") {
     CHECK(stage.device.lastTextureDesc.filter == TextureFilter::Linear);
     CHECK(stage.device.lastTextureDesc.wrap == TextureWrap::ClampToEdge);
     CHECK(stage.device.lastTextureDesc.wrapDown() == TextureWrap::ClampToEdge);
+    CHECK(stage.drawsPictureOf("abc", "abc"));
 }
 
 TEST_CASE("a character that cannot be drawn becomes a question mark", "[ui][system-text]") {
@@ -170,7 +199,8 @@ TEST_CASE("a character that cannot be drawn becomes a question mark", "[ui][syst
         const std::string given{'a', outside, 'b'};
         stage.prepare({given});
         CHECK(stage.asked == Lines{"a?b"});
-        CHECK(stage.drawsEach({given, "a?b"}));
+        CHECK(stage.drawsPictureOf("a?b", given));
+        CHECK(stage.drawsPictureOf("a?b", "a?b"));
     }
     TextStage stage;
     stage.prepare({" ~"});
@@ -344,9 +374,13 @@ TEST_CASE("letting go waits once", "[ui][system-text]") {
 
 TEST_CASE("the system's own font gives a picture", "[ui][system-text]") {
     test::FakeRenderDevice device;
+    device.logCreatedTextures = true;
     SystemTextFlyweight text;
     text.prepare(device, Lines{"night-watch"});
-    CHECK(device.texturesCreated == 1);
+    REQUIRE(device.createdTextures.size() == 1);
+    CHECK(std::ranges::equal(
+        device.createdTextures.front().pixels,
+        rasterizeSystemText("night-watch", SystemTextFlyweight::kPixelHeight).pixels));
     CHECK(device.lastTextureDesc.width > 0);
     CHECK(device.lastTextureDesc.height >= SystemTextFlyweight::kPixelHeight);
     CHECK(text.kept() == 1);
