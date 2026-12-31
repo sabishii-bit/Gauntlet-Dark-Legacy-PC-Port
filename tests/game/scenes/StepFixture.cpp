@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -17,7 +18,10 @@
 #include "TestSupport.h"
 #include "game/characters/CharacterSave.h"
 #include "game/characters/Party.h"
+#include "game/config/GameConfig.h"
+#include "game/console/SpawnRequest.h"
 #include "game/enemies/Enemies.h"
+#include "game/level/LevelCatalog.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/SyntheticStageBuilder.h"
 
@@ -25,7 +29,7 @@ namespace gdl::test {
 namespace {
 
 constexpr u64 kEpoch = 1;
-constexpr u32 kTickRate = 60;
+constexpr s32 kMostTicksOffline = 4;
 constexpr s32 kFullHealth = 4000;
 constexpr f32 kFullTurbo = 100;
 constexpr std::string_view kSilentMechanic = "silent";
@@ -47,10 +51,11 @@ std::vector<game::PartyMember> partyOf(s32 seats) {
 
 StepFixture::StepFixture(const std::filesystem::path& root) : StepFixture(root, Options{}) {}
 
-StepFixture::StepFixture(const std::filesystem::path& root, const Options& options) {
-    m_config.timing.tickRate = kTickRate;
+StepFixture::StepFixture(const std::filesystem::path& root, const Options& options)
+    : m_play(options.play), m_config(options.config.value_or(game::GameConfig{})) {
+    m_config.timing.tickRate = options.tickRate;
     REQUIRE(m_strings.load(dataDirectory() / "text", "en"));
-    REQUIRE(m_world.load(m_device, root, SyntheticStageBuilder::levelRef()));
+    REQUIRE(m_world.load(m_device, root, stageNamed(root, options.stage)));
     m_services.config = &m_config;
     m_services.strings = &m_strings;
     m_services.unpackedRoot = root;
@@ -61,8 +66,19 @@ StepFixture::StepFixture(const std::filesystem::path& root, const Options& optio
     }
     game::PlayOptions play;
     play.welcome = false;
-    REQUIRE(m_scene.open(m_device, m_services, m_world, partyOf(options.seats), play,
-                         {.stopTimeTotal = &m_stopTimeTotal}));
+    game::PlayScene::Links links = options.links;
+    links.stopTimeTotal = &m_stopTimeTotal;
+    REQUIRE(m_scene.open(m_device, m_services, m_world, partyOf(options.seats), play, links));
+}
+
+game::LevelRef StepFixture::stageNamed(const std::filesystem::path& root, std::string_view name) {
+    if (!m_levels.load(root)) {
+        return SyntheticStageBuilder::levelRef(name);
+    }
+    m_services.levels = &m_levels;
+    auto stage = m_levels.byName(name);
+    REQUIRE(stage);
+    return *std::move(stage);
 }
 
 std::vector<std::string> StepFixture::play() {
@@ -70,17 +86,34 @@ std::vector<std::string> StepFixture::play() {
 }
 
 std::vector<std::string> StepFixture::play(const Turn& turn) {
-    const u64 coming = m_tick + 1;
-    REQUIRE(m_history.capture(coming, [this](auto& saved) { return m_scene.saveLocal(saved); }));
-    m_tick = coming;
-    const auto step = m_scene.recordStep(kEpoch, m_tick, 1.0 / kTickRate, turn.inputs, turn.lines);
+    const auto step = m_play == FixturePlay::Offline ? stepOffline(turn) : stepShared(turn);
     REQUIRE(step.outcome == game::PlayOutcome::Running);
     std::vector<std::string> replies;
-    replies.reserve(step.consoleReplies.size());
-    for (const auto& reply : step.consoleReplies) {
+    replies.reserve(step.replies.size());
+    for (const auto& reply : step.replies) {
         replies.push_back(reply.text);
     }
     return replies;
+}
+
+game::PlayScene::LocalStep StepFixture::stepShared(const Turn& turn) {
+    REQUIRE(turn.ticks == 1);
+    const u64 coming = m_tick + 1;
+    REQUIRE(m_history.capture(coming, [this](auto& saved) { return m_scene.saveLocal(saved); }));
+    m_tick = coming;
+    auto step = m_scene.recordStep(kEpoch, m_tick, secondsOf(turn), turn.inputs, turn.lines);
+    return {step.outcome, std::move(step.consoleReplies)};
+}
+
+game::PlayScene::LocalStep StepFixture::stepOffline(const Turn& turn) {
+    REQUIRE(turn.ticks >= 1);
+    REQUIRE(turn.ticks <= kMostTicksOffline);
+    m_tick += static_cast<u64>(turn.ticks);
+    return m_scene.step(secondsOf(turn), turn.inputs, turn.lines);
+}
+
+f64 StepFixture::secondsOf(const Turn& turn) const {
+    return static_cast<f64>(turn.ticks) / m_config.timing.tickRate;
 }
 
 std::string StepFixture::say(std::string line, u8 seat) {
@@ -109,6 +142,25 @@ bool StepFixture::rewindBefore(u64 tick) {
     m_history.discardAfter(tick);
     m_tick = tick - 1;
     return true;
+}
+
+s32 StepFixture::freeSlots() const {
+    const game::Enemies& enemies = m_scene.enemies();
+    return enemies.most() - static_cast<s32>(enemies.count());
+}
+
+s32 StepFixture::fillPool(s32 free) {
+    s32 added = 0;
+    for (s32 room = freeSlots() - free; room > 0; room = freeSlots() - free) {
+        const auto before = static_cast<s32>(m_scene.enemies().count());
+        say(std::format("spawn enemy gru 1 {}", std::min(room, game::SpawnRequest::kMostSpawned)));
+        const s32 stood = static_cast<s32>(m_scene.enemies().count()) - before;
+        if (stood <= 0) {
+            break;
+        }
+        added += stood;
+    }
+    return added;
 }
 
 NativeStateDigest::Digest StepFixture::digest() {

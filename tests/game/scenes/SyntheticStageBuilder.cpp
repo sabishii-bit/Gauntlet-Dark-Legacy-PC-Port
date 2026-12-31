@@ -15,7 +15,7 @@
 namespace gdl::test {
 namespace {
 
-constexpr std::string_view kLevelDirectory = "LEVELS/LEVELTEST";
+constexpr std::string_view kRealm = "TEST";
 
 void writePicture(const std::filesystem::path& directory, std::string_view name) {
     std::filesystem::create_directories(directory);
@@ -45,11 +45,11 @@ void writeItemArchive(const std::filesystem::path& directory) {
 
 } // namespace
 
-SyntheticStageBuilder::SyntheticStageBuilder(std::string_view scratchName)
-    : m_root(scratchDirectory(scratchName)) {}
+SyntheticStageBuilder::SyntheticStageBuilder(std::string_view scratchName, std::string_view stage)
+    : m_root(scratchDirectory(scratchName)), m_stage(levelRef(stage)) {}
 
 SyntheticStageBuilder& SyntheticStageBuilder::level(bool floor) {
-    const auto directory = m_root / kLevelDirectory;
+    const auto directory = m_root / m_stage.directory;
     writeModel(directory, "FLOOR",
                "v -400 0 -400\nv 400 0 -400\nv 400 0 400\nv -400 0 400\nvn 0 1 0\n"
                "usemtl tex0\nf 1//1 2//1 3//1\nf 1//1 3//1 4//1\n");
@@ -91,12 +91,25 @@ SyntheticStageBuilder& SyntheticStageBuilder::everything() {
     return level().hudArt().weapons().powerups().grunt();
 }
 
+SyntheticStageBuilder& SyntheticStageBuilder::realm() {
+    const auto file = m_root / m_stage.worldDataFile();
+    std::filesystem::create_directories(file.parent_path());
+    writeTextFile(file,
+                  std::format(R"({{"realm":{},"prefix":"levelT","levels":[{{"name":"{}"}}]}})",
+                              m_stage.realmId, m_stage.name));
+    return *this;
+}
+
 game::LevelRef SyntheticStageBuilder::levelRef() {
+    return levelRef(kStage);
+}
+
+game::LevelRef SyntheticStageBuilder::levelRef(std::string_view name) {
     game::LevelRef level;
-    level.realm = "TEST";
+    level.realm = kRealm;
     level.realmId = 0;
-    level.name = "TEST";
-    level.directory = kLevelDirectory;
+    level.name = name;
+    level.directory = std::format("LEVELS/LEVEL{}", name);
     return level;
 }
 

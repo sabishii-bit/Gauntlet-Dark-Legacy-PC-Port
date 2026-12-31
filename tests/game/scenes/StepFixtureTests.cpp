@@ -14,16 +14,23 @@
 #include "engine/io/NativeStateDigest.h"
 #include "engine/math/Math.h"
 
+#include "FakeGameServices.h"
 #include "FakeMechanic.h"
+#include "game/config/GameConfig.h"
 #include "game/enemies/Enemies.h"
 #include "game/enemies/EnemyKinds.h"
+#include "game/enemies/LevelOpponents.h"
+#include "game/level/LevelWorld.h"
+#include "game/scenes/ConsoleStageFacade.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/StepFixture.h"
 #include "game/scenes/SyntheticStageBuilder.h"
+#include "game/scenes/play/PlayCombatFacade.h"
 
 namespace {
 using namespace gdl;
 using namespace gdl::game;
+using test::FixturePlay;
 using test::StepFixture;
 
 constexpr u64 kItTick = 64;
@@ -303,6 +310,204 @@ TEST_CASE("the digest before the mechanics notices a mechanic that hastens the s
     }
     CHECK(hastened->bodies() != plain->bodies());
     CHECK(hastened->digestBefore("mechanics") != plain->digestBefore("mechanics"));
+}
+
+std::unique_ptr<StepFixture> enteredOffline(const std::filesystem::path& root, u32 tickRate = 60) {
+    auto fixture = std::make_unique<StepFixture>(
+        root, StepFixture::Options{.play = FixturePlay::Offline, .tickRate = tickRate});
+    fixture->enter();
+    return fixture;
+}
+
+TEST_CASE("an offline fixture plays a typed spawn as the shared one does",
+          "[game][play-scene][step-fixture]") {
+    const auto spawn = GENERATE(kItSpawn, kGruntSpawn);
+    const u8 seat = GENERATE(u8{0}, u8{1});
+    CAPTURE(spawn.line, seat);
+    const auto root = test::SyntheticStageBuilder("step-fixture-offline").everything().root();
+    const auto shared = std::make_unique<StepFixture>(root);
+    shared->enter();
+    const auto offline = enteredOffline(root);
+    REQUIRE(offline->tick() == shared->tick());
+
+    CHECK(shared->say(std::string(spawn.line), seat) == spawn.reply);
+    CHECK(offline->say(std::string(spawn.line), seat) == spawn.reply);
+
+    CHECK(offline->bodies() == shared->bodies());
+    CHECK(offline->bodies().size() == spawn.count);
+}
+
+TEST_CASE("an offline fixture answers as the console of a game at one machine",
+          "[game][play-scene][step-fixture]") {
+    const auto root = test::SyntheticStageBuilder("step-fixture-answers").everything().root();
+    const auto shared = std::make_unique<StepFixture>(root);
+    const auto offline = enteredOffline(root);
+    CHECK(shared->say("spawn gru 1 1 kiln") == "No map named KILN");
+    CHECK(offline->say("spawn gru 1 1 kiln") == "No map named KILN; list maps names them");
+}
+
+TEST_CASE("two offline fixtures agree after one script", "[game][play-scene][step-fixture]") {
+    constexpr u64 kTyped = 10;
+    constexpr u64 kPlayed = 120;
+    const StepFixture::Options options{.play = FixturePlay::Offline};
+    const auto root = test::SyntheticStageBuilder("step-fixture-offline-twins").everything().root();
+    const auto one = std::make_unique<StepFixture>(root, options);
+    const auto other = std::make_unique<StepFixture>(root, options);
+    while (one->tick() < kPlayed) {
+        StepFixture::Turn turn{{}, sticks(one->tick() + 1, false)};
+        if (one->tick() + 1 == kTyped) {
+            turn.lines.push_back({0, std::string(kGruntSpawn.line)});
+        }
+        REQUIRE(one->play(turn) == other->play(turn));
+    }
+    CHECK(one->bodies().size() == kGruntSpawn.count);
+    CHECK(momentOf(*one) == momentOf(*other));
+    other->play();
+    CHECK(one->digest() != other->digest());
+}
+
+TEST_CASE("an offline step covers up to four ticks", "[game][play-scene][step-fixture]") {
+    const s32 ticks = GENERATE(2, 3, 4);
+    CAPTURE(ticks);
+    const auto root = test::SyntheticStageBuilder("step-fixture-long-steps").everything().root();
+    const auto once = enteredOffline(root);
+    const auto often = enteredOffline(root);
+    const u64 entered = once->tick();
+    const f32 onceBefore = once->scene().combat().playSeconds();
+    const f32 oftenBefore = often->scene().combat().playSeconds();
+
+    once->play({.lines = {}, .ticks = ticks});
+    often->idle(ticks);
+
+    const f32 covered = once->scene().combat().playSeconds() - onceBefore;
+    CHECK_THAT(covered, Catch::Matchers::WithinAbs(static_cast<f64>(ticks) / 60, 1e-4));
+    CHECK_THAT(often->scene().combat().playSeconds() - oftenBefore,
+               Catch::Matchers::WithinAbs(covered, 1e-4));
+    CHECK(once->tick() == entered + static_cast<u64>(ticks));
+    CHECK(often->tick() == once->tick());
+}
+
+TEST_CASE("an offline fixture plays at another tick rate", "[game][play-scene][step-fixture]") {
+    const u32 tickRate = GENERATE(30U, 60U, 120U);
+    CAPTURE(tickRate);
+    const auto root = test::SyntheticStageBuilder("step-fixture-tick-rate").everything().root();
+    const auto fixture = enteredOffline(root, tickRate);
+    const f32 before = fixture->scene().combat().playSeconds();
+    fixture->play();
+    CHECK_THAT(fixture->scene().combat().playSeconds() - before,
+               Catch::Matchers::WithinAbs(1.0 / tickRate, 1e-4));
+}
+
+TEST_CASE("a fixture opens a stage under another name", "[game][play-scene][step-fixture]") {
+    const auto root =
+        test::SyntheticStageBuilder("step-fixture-renamed", "KILN").everything().realm().root();
+    const auto fixture = std::make_unique<StepFixture>(
+        root, StepFixture::Options{.play = FixturePlay::Offline, .stage = "KILN"});
+    REQUIRE(fixture->scene().world() != nullptr);
+    CHECK(fixture->scene().world()->ref().name == "KILN");
+    CHECK(fixture->say("spawn object floor kiln") == "Stood FLOOR of KILN");
+}
+
+TEST_CASE("a fixture without its realm's file opens another name but has no catalogue",
+          "[game][play-scene][step-fixture]") {
+    const auto root =
+        test::SyntheticStageBuilder("step-fixture-unlisted", "KILN").everything().root();
+    const auto fixture = std::make_unique<StepFixture>(
+        root, StepFixture::Options{.play = FixturePlay::Offline, .stage = "KILN"});
+    REQUIRE(fixture->scene().world() != nullptr);
+    CHECK(fixture->scene().world()->ref() == test::SyntheticStageBuilder::levelRef("KILN"));
+    CHECK(fixture->say("spawn object floor kiln") == "No map named KILN; list maps names them");
+}
+
+TEST_CASE("a fixture leaves as many free slots as it is asked for",
+          "[game][play-scene][step-fixture]") {
+    const auto play = GENERATE(FixturePlay::Shared, FixturePlay::Offline);
+    CAPTURE(play);
+    const auto fixture = std::make_unique<StepFixture>(
+        test::SyntheticStageBuilder("step-fixture-crowd").everything().root(),
+        StepFixture::Options{.play = play});
+    fixture->enter();
+    const Enemies& enemies = fixture->scene().enemies();
+    const s32 most = enemies.most();
+    REQUIRE(most > 2);
+
+    CHECK(fixture->fillPool(2) == most - 2);
+    CHECK(static_cast<s32>(enemies.count()) == most - 2);
+    CHECK(fixture->fillPool(2) == 0);
+    CHECK(fixture->fillPool(0) == 2);
+    CHECK(static_cast<s32>(enemies.count()) == most);
+
+    const auto bodies = fixture->bodies();
+    CHECK(static_cast<s32>(bodies.size()) == most);
+    for (const auto& body : bodies) {
+        CHECK(body.kind == kGruntKind);
+        CHECK(body.health > 0);
+    }
+}
+
+TEST_CASE("filling the pool stops at the console's limit in shared play alone",
+          "[game][play-scene][step-fixture]") {
+    constexpr s32 kStood = 250;
+    const auto play = GENERATE(FixturePlay::Shared, FixturePlay::Offline);
+    CAPTURE(play);
+    const auto fixture = std::make_unique<StepFixture>(
+        test::SyntheticStageBuilder("step-fixture-spent").everything().realm().root(),
+        StepFixture::Options{.play = play});
+    fixture->enter();
+    for (s32 object = 0; object < kStood; ++object) {
+        REQUIRE(fixture->say("spawn object floor") == "Stood FLOOR of TEST");
+    }
+    const s32 most = fixture->scene().enemies().most();
+    const s32 left = static_cast<s32>(ConsoleStageFacade::kMaximumConsoleSpawns) - kStood;
+    REQUIRE(most > left);
+    CHECK(fixture->fillPool(0) == (play == FixturePlay::Shared ? left : most));
+}
+
+TEST_CASE("a fixture plays with the settings it is given", "[game][play-scene][step-fixture]") {
+    GameConfig config;
+    config.difficulty.level = "hard";
+    config.timing.tickRate = 30;
+    const auto root = test::SyntheticStageBuilder("step-fixture-settings").everything().root();
+    const auto plain = enteredOffline(root);
+    const auto chosen = std::make_unique<StepFixture>(
+        root, StepFixture::Options{
+                  .silentMechanic = true, .play = FixturePlay::Offline, .config = config});
+    CHECK(plain->scene().opponents().difficultyGain() == GameConfig{}.difficulty.gain());
+    CHECK(chosen->scene().opponents().difficultyGain() == config.difficulty.gain());
+    CHECK(config.difficulty.gain() != GameConfig{}.difficulty.gain());
+    CHECK(test::FakeMechanic::made().size() == 1);
+
+    chosen->enter();
+    const f32 before = chosen->scene().combat().playSeconds();
+    chosen->play();
+    CHECK_THAT(chosen->scene().combat().playSeconds() - before,
+               Catch::Matchers::WithinAbs(1.0 / 60, 1e-4));
+}
+
+TEST_CASE("a fixture hands the links it is given to the scene",
+          "[game][play-scene][step-fixture]") {
+    test::RecordingHaptics haptics;
+    StepFixture::Options options{.play = FixturePlay::Offline};
+    options.links.haptics = &haptics;
+    const auto fixture = std::make_unique<StepFixture>(
+        test::SyntheticStageBuilder("step-fixture-links").everything().root(), options);
+    const s32 before = haptics.stops;
+    fixture->scene().close();
+    CHECK(haptics.stops > before);
+}
+
+TEST_CASE("an offline fixture does not rewind", "[game][play-scene][step-fixture]") {
+    const auto fixture =
+        enteredOffline(test::SyntheticStageBuilder("step-fixture-forward").everything().root());
+    REQUIRE(fixture->say(std::string(kGruntSpawn.line)) == kGruntSpawn.reply);
+    const u64 played = fixture->tick();
+    const auto before = momentOf(*fixture);
+    for (const u64 tick : {played + 1, played, played - 1, u64{1}}) {
+        CAPTURE(tick);
+        CHECK_FALSE(fixture->rewindBefore(tick));
+        CHECK(fixture->tick() == played);
+        CHECK(momentOf(*fixture) == before);
+    }
 }
 
 } // namespace

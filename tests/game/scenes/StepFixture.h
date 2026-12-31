@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -13,23 +14,33 @@
 #include "FakeRenderDevice.h"
 #include "game/config/GameConfig.h"
 #include "game/context/GameServices.h"
+#include "game/level/LevelCatalog.h"
 #include "game/level/LevelWorld.h"
 #include "game/mechanics/MechanicCatalog.h"
 #include "game/rollback/ConsoleAction.h"
 #include "game/rollback/LocalStateHistory.h"
 #include "game/scenes/PlayScene.h"
+#include "game/scenes/SyntheticStageBuilder.h"
 
 namespace gdl::test {
+
+enum class FixturePlay : u8 { Shared, Offline };
 
 class StepFixture {
 public:
     struct Options {
         s32 seats = 2;
         bool silentMechanic = false;
+        FixturePlay play = FixturePlay::Shared;
+        u32 tickRate = 60;
+        std::optional<game::GameConfig> config = std::nullopt;
+        std::string stage{SyntheticStageBuilder::kStage};
+        game::PlayScene::Links links{};
     };
     struct Turn {
         std::vector<game::ConsoleAction> lines;
         game::PlayScene::Inputs inputs{};
+        s32 ticks = 1;
     };
     struct Body {
         s32 kind = 0;
@@ -48,6 +59,7 @@ public:
     void idle(s32 ticks);
     void enter();
     bool rewindBefore(u64 tick);
+    s32 fillPool(s32 free);
 
     u64 tick() const { return m_tick; }
     NativeStateDigest::Digest digest();
@@ -57,10 +69,18 @@ public:
     u32 texturesCreated() const { return m_device.texturesCreated; }
 
 private:
+    game::LevelRef stageNamed(const std::filesystem::path& root, std::string_view name);
+    game::PlayScene::LocalStep stepShared(const Turn& turn);
+    game::PlayScene::LocalStep stepOffline(const Turn& turn);
+    f64 secondsOf(const Turn& turn) const;
+    s32 freeSlots() const;
+
+    FixturePlay m_play;
     FakeRenderDevice m_device;
     game::GameConfig m_config;
     StringTable m_strings;
     game::MechanicCatalog m_mechanics;
+    game::LevelCatalog m_levels;
     game::GameServices m_services;
     f32 m_stopTimeTotal = 0;
     game::LevelWorld m_world;
