@@ -45,7 +45,10 @@ public:
                                                .state = state});
     }
 
-    UseOutcome use(PackageClass used) { return m_observer.takeUse(used, list, entries); }
+    UseOutcome use(PackageClass used) { return m_observer.takeUse(used, list, list, entries); }
+    UseOutcome useOf(const MountedAddonList& listAtTheUse) {
+        return m_observer.takeUse(PackageClass::Shared, listAtTheUse, list, entries);
+    }
 
     std::vector<u32> days() const {
         std::vector<u32> days;
@@ -95,9 +98,29 @@ TEST_CASE("an add-on that stopped after the list was handed out keeps its day", 
     UsedAddons addons;
     addons.add(1, PackageClass::Shared);
     addons.add(2, PackageClass::Shared);
-    addons.entries.front().lastRun = "definition.field";
-    CHECK(addons.use(PackageClass::Shared) == UseOutcome::NotedToSave);
+    const MountedAddonList handedOut = addons.list;
+    addons.list.rows.front().state = AddonRowState::Stopped;
+    CHECK(addons.useOf(handedOut) == UseOutcome::NotedToSave);
     CHECK(addons.days() == std::vector<u32>{kEarlier, kToday});
+}
+
+TEST_CASE("an add-on that is mounted after the list was handed out keeps its day",
+          "[addons][store]") {
+    UsedAddons addons;
+    addons.add(1, PackageClass::Shared, AddonRowState::Pending);
+    const MountedAddonList handedOut = addons.list;
+    addons.list.rows.front().state = AddonRowState::Mounted;
+    CHECK(addons.useOf(handedOut) == UseOutcome::Unchanged);
+    CHECK(addons.days() == std::vector<u32>{kEarlier});
+}
+
+TEST_CASE("an add-on of which a part did not act is in use while it is mounted",
+          "[addons][store]") {
+    UsedAddons addons;
+    addons.add(1, PackageClass::Shared).note = "definition.clash";
+    addons.entries.front().lastRun = "definition.clash";
+    CHECK(addons.use(PackageClass::Shared) == UseOutcome::NotedToSave);
+    CHECK(addons.days() == std::vector<u32>{kToday});
 }
 
 TEST_CASE("a mounted add-on without an entry has no day", "[addons][store]") {

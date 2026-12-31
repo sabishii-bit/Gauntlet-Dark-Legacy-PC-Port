@@ -8,11 +8,15 @@
 #include <stop_token>
 #include <string>
 #include <string_view>
+#include <vector>
 
+#include "engine/addons/package/PackageIdentity.h"
 #include "engine/addons/store/AddonSessionFacade.h"
 #include "engine/addons/store/MountedAddonList.h"
 #include "engine/addons/store/OpenedStoreFixture.h"
+#include "engine/addons/store/RecordingFileSystemProxy.h"
 #include "engine/addons/store/RecoveredStoreFixture.h"
+#include "engine/addons/store/RunOutcomeBuilder.h"
 #include "engine/addons/store/StoreClock.h"
 #include "engine/addons/store/StoreFolderBuilder.h"
 #include "engine/addons/store/StoreIndexMemento.h"
@@ -71,7 +75,9 @@ public:
     void refuseTheListWhile(std::function<bool()> lasts);
     void refuseTheListOnce();
     void meetWhenTheListIsSaved(MeetingPoint& saved, usize nth = 1);
+    void pauseAt(ChosenCall chosen, MeetingPoint& reached, MeetingPoint& mayGoOn);
 
+    usize callsOf(StoreCallKind kind, const std::string& name) const;
     std::optional<StoreEntry> listedEntry(const SamplePackage& package) const;
     std::string lastRunOf(const SamplePackage& package) const;
     std::string warning(std::string_view text) const;
@@ -80,6 +86,21 @@ public:
 private:
     HeldClockProxy m_heldClock;
 };
+
+struct UnusableStore {
+    std::string_view name;
+    StoreMode mode = StoreMode::Empty;
+    std::function<AddonSessionRequest(SessionStoreFixture&)> request;
+};
+
+std::vector<UnusableStore> unusableStores();
+
+PackageId idOf(const SamplePackage& package);
+std::string wordsOf(const AddonRow& row);
+recovered::Names wordsOf(const MountedAddonList& list);
+SampleEntry switchedOnWith(const SamplePackage& package, std::string_view problem,
+                           std::string_view lastRun);
+AddonFromAFolder fromAFolder(const SamplePackage& package);
 
 std::shared_ptr<const MountedAddonList>
 listWhen(const AddonSessionFacade& session,

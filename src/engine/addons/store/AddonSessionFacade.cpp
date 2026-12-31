@@ -16,16 +16,22 @@
 #include <string_view>
 #include <thread>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "engine/addons/AddonCodeFlyweight.h"
 #include "engine/addons/package/AddonCode.h"
+#include "engine/addons/package/IntakeRequest.h"
 #include "engine/addons/package/PackageIdentity.h"
 #include "engine/addons/package/PackageIdentityBuilder.h"
 #include "engine/addons/package/PackageKind.h"
+#include "engine/addons/package/PackageRefusal.h"
+#include "engine/addons/package/PackageSource.h"
 #include "engine/addons/store/DurablePublishCommand.h"
 #include "engine/addons/store/MountPlanBuilder.h"
+#include "engine/addons/store/MountedAddon.h"
 #include "engine/addons/store/MountedAddonList.h"
+#include "engine/addons/store/MountedUseObserver.h"
 #include "engine/addons/store/OpenStore.h"
 #include "engine/addons/store/PackageMountBuilder.h"
 #include "engine/addons/store/RefusalRetryStrategy.h"
@@ -123,25 +129,48 @@ private:
     std::optional<std::chrono::milliseconds> m_end;
 };
 
-void tellFailure(std::string_view reason) noexcept {
+constexpr std::string_view kWorkOnTheStore = "the work on the store";
+constexpr std::string_view kWorkForPlay = "the work of the game on its add-ons";
+
+void tellFailure(std::string_view work, std::string_view reason) noexcept {
     try {
-        log::warn("add-ons: the work on the store ended with a failure: {}", reason);
+        log::warn("add-ons: {} ended with a failure: {}", work, reason);
     } catch (...) {
-        std::fputs("add-ons: the work on the store ended with a failure\n", stderr);
+        std::fputs("add-ons: a piece of work ended with a failure\n", stderr);
     }
 }
 
-template <std::invocable Act> bool endsWithoutFailure(const Act& act) noexcept {
+template <std::invocable Act>
+bool endsWithoutFailure(const Act& act, std::string_view work = kWorkOnTheStore) noexcept {
     try {
         act();
         return true;
     } catch (const std::exception& failure) {
-        tellFailure(failure.what());
+        tellFailure(work, failure.what());
     } catch (...) {
-        tellFailure("unknown");
+        tellFailure(work, "unknown");
     }
     return false;
 }
+
+struct AddonStop {
+    PackageId id;
+    AddonCode code = AddonCode::End;
+};
+
+struct AddonShortfall {
+    PackageId id;
+    AddonCode code = AddonCode::End;
+};
+
+struct PresentShortfall {
+    PackageId id;
+    std::optional<AddonCode> code;
+};
+
+struct LevelStart {
+    std::shared_ptr<const MountedAddonList> list;
+};
 
 } // namespace
 
@@ -173,9 +202,7 @@ private:
 };
 
 struct AddonSessionFacade::SessionNote {
-    std::optional<PackageId> stopped = std::nullopt;
-    AddonCode code = AddonCode::End;
-    std::shared_ptr<const MountedAddonList> listAtTheLevelStart = nullptr;
+    std::variant<AddonStop, AddonShortfall, PresentShortfall, LevelStart> told;
 };
 
 class AddonSessionFacade::SessionNoteMediator {
@@ -214,6 +241,35 @@ private:
     bool m_isClosed = false;
 };
 
+class AddonSessionFacade::SessionNoteVisitor {
+public:
+    explicit SessionNoteVisitor(AddonSessionFacade& session) noexcept : m_session(session) {}
+
+    bool operator()(const AddonStop& stop) const {
+        return m_session.m_outcome.takeStop(stop.id, stop.code, m_session.entries()) ==
+               StopOutcome::ListedAndNoted;
+    }
+
+    bool operator()(const AddonShortfall& shortfall) const {
+        return m_session.m_outcome.takeNote(shortfall.id, shortfall.code, m_session.entries()) ==
+               StopOutcome::ListedAndNoted;
+    }
+
+    bool operator()(const PresentShortfall& shortfall) const {
+        m_session.m_outcome.showNote(shortfall.id, shortfall.code);
+        return false;
+    }
+
+    bool operator()(const LevelStart& start) const {
+        return m_session.m_useDay->takeUse(PackageClass::Shared, *start.list,
+                                           *m_session.m_outcome.list(),
+                                           m_session.entries()) == UseOutcome::NotedToSave;
+    }
+
+private:
+    AddonSessionFacade& m_session;
+};
+
 AddonSessionFacade::AddonSessionFacade()
     : m_listAfterAFailure(std::make_shared<const MountedAddonList>(
           MountedAddonList{.mode = StoreMode::Unavailable, .settled = true, .rows = {}})),
@@ -231,6 +287,7 @@ void AddonSessionFacade::open(AddonSessionRequest request) {
 }
 
 void AddonSessionFacade::begin(AddonSessionRequest request) {
+    m_useObserver = request.useObserver;
     m_outcome = RunOutcomeBuilder(request.played);
     show(m_outcome.list());
     m_listAfterAFailure = std::make_shared<const MountedAddonList>(MountedAddonList{
@@ -249,11 +306,20 @@ std::shared_ptr<const MountedAddonList> AddonSessionFacade::mounted() const {
 }
 
 void AddonSessionFacade::noteStopped(const PackageId& id, AddonCode code) noexcept {
-    m_notes->tell({.stopped = id, .code = code});
+    m_notes->tell({.told = AddonStop{.id = id, .code = code}});
+}
+
+void AddonSessionFacade::noteShortfall(const PackageId& id, AddonCode code) noexcept {
+    m_notes->tell({.told = AddonShortfall{.id = id, .code = code}});
+}
+
+void AddonSessionFacade::showShortfall(const PackageId& id,
+                                       std::optional<AddonCode> code) noexcept {
+    m_notes->tell({.told = PresentShortfall{.id = id, .code = code}});
 }
 
 void AddonSessionFacade::noteLevelStarted() noexcept {
-    endsWithoutFailure([this] { m_notes->tell({.listAtTheLevelStart = mounted()}); });
+    endsWithoutFailure([this] { m_notes->tell({.told = LevelStart{.list = mounted()}}); });
 }
 
 void AddonSessionFacade::close() noexcept {
@@ -271,6 +337,7 @@ void AddonSessionFacade::close() noexcept {
 
 void AddonSessionFacade::run(const AddonSessionRequest& request) {
     const bool isOpened = endsWithoutFailure([&] {
+        beginUse(request);
         openStore(request);
         mountInOrder(request);
     });
@@ -286,6 +353,18 @@ void AddonSessionFacade::run(const AddonSessionRequest& request) {
             giveUp();
         }
     }
+}
+
+void AddonSessionFacade::beginUse(const AddonSessionRequest& request) {
+    if (m_useObserver == nullptr) {
+        return;
+    }
+    const bool isBegun = endsWithoutFailure([this] { m_useObserver->begin(); }, kWorkForPlay);
+    if (!isBegun && request.played) {
+        m_outcome.takeStop(request.played->mounted->id, AddonCode::IntakeInternal, entries());
+        show(m_outcome.list());
+    }
+    handOver(m_outcome.list());
 }
 
 void AddonSessionFacade::openStore(const AddonSessionRequest& request) {
@@ -315,47 +394,73 @@ void AddonSessionFacade::mountInOrder(const AddonSessionRequest& request) {
     std::vector<StoreEntry>& entries = m_wanted.emplace(m_store->index()).entries;
     const MountPlan plan = MountPlanBuilder::build(entries, {}, addonOf(request.played));
     m_outcome.takePlan(plan, entries);
-    show(m_outcome.list());
+    showAndHandOver(m_outcome.list());
 
     HeldFileClockProxy heldFileClock(*m_clock);
     const StoreMeans& means = m_store->means();
+    const RefusalRetryStrategy retries(heldFileClock, means.patience);
     const PackageMountBuilder builder(
-        StoredPackageRuleChain(m_store->folder(), means.judge,
-                               RefusalRetryStrategy(heldFileClock, means.patience)),
+        StoredPackageRuleChain(m_store->folder(), means.judge, retries),
         RefusalRetryStrategy(request.means.clock, means.patience),
         [notes = m_notes](const PackageId& id, AddonCode code) {
-            notes->tell({.stopped = id, .code = code});
+            notes->tell({.told = AddonStop{.id = id, .code = code}});
         });
     MountTally tally{.planned = plan.mounts.size()};
     for (const PlannedMount& planned : plan.mounts) {
         StoreEntry& entry = entries[planned.place];
         PackageMount mount = builder.build(entry, m_stop.get_token());
+        const std::optional<AddonCode> unusable = readForUse(mount, retries);
         if (m_stop.stop_requested()) {
             return;
         }
         tellLeftOut(mount);
-        tally.take(mount);
+        if (!unusable) {
+            tally.take(mount);
+        }
         m_outcome.takeMount(std::move(mount), entry);
+        if (unusable) {
+            m_outcome.takeStop(entry.id, *unusable, entries);
+        }
         takeNotes(m_notes->takeToldSoFar());
     }
     tally.tell(m_clock->now() - begin);
-    m_useDay->takeUse(PackageClass::Local, *m_outcome.list(), entries);
+    m_useDay->takeUse(PackageClass::Local, *m_outcome.list(), *m_outcome.list(), entries);
+    takeNotes(m_notes->takeToldSoFar());
     saveChanges();
+}
+
+std::optional<AddonCode> AddonSessionFacade::readForUse(const PackageMount& mount,
+                                                        const RefusalRetryStrategy& retries) const {
+    if (m_useObserver == nullptr || mount.mounted == nullptr) {
+        return std::nullopt;
+    }
+    std::optional<AddonCode> unusable = AddonCode::IntakeInternal;
+    endsWithoutFailure(
+        [&] {
+            const MountedAddon& mounted = *mount.mounted;
+            StoredPackageProof proof;
+            if (m_useObserver->wants(mounted)) {
+                const StoredPackageRuleChain reading(
+                    m_store->folder(),
+                    [&](PackageSource& source, IntakeDepth, const PackageId&) {
+                        return m_useObserver->read(source, mounted);
+                    },
+                    retries);
+                proof = reading.prove(mount.entry, IntakeDepth::Definitions, m_stop.get_token());
+            }
+            const std::optional<PackageRefusal>& refusal = proof.refusal;
+            unusable = refusal ? std::optional(refusal->code) : std::nullopt;
+        },
+        kWorkForPlay);
+    return unusable;
 }
 
 void AddonSessionFacade::takeNotes(const std::vector<SessionNote>& notes) {
     bool isDue = false;
     for (const SessionNote& note : notes) {
-        if (note.stopped) {
-            const StopOutcome outcome = m_outcome.takeStop(*note.stopped, note.code, entries());
-            isDue = outcome == StopOutcome::ListedAndNoted || isDue;
-        } else {
-            const UseOutcome outcome =
-                m_useDay->takeUse(PackageClass::Shared, *note.listAtTheLevelStart, entries());
-            isDue = outcome == UseOutcome::NotedToSave || isDue;
-        }
+        isDue = std::visit(SessionNoteVisitor(*this), note.told) || isDue;
     }
-    show(m_outcome.list());
+    showAndHandOver(m_outcome.list());
     if (isDue) {
         saveChanges();
     }
@@ -367,7 +472,7 @@ std::span<StoreEntry> AddonSessionFacade::entries() noexcept {
 
 void AddonSessionFacade::takeMode(StoreMode mode, std::optional<AddonCode> code) {
     m_outcome.takeMode(mode, code);
-    show(m_outcome.list());
+    showAndHandOver(m_outcome.list());
 }
 
 void AddonSessionFacade::show(std::shared_ptr<const MountedAddonList> list) {
@@ -375,10 +480,24 @@ void AddonSessionFacade::show(std::shared_ptr<const MountedAddonList> list) {
     m_shown = std::move(list);
 }
 
+void AddonSessionFacade::handOver(std::shared_ptr<const MountedAddonList> list) noexcept {
+    if (m_useObserver != nullptr) {
+        endsWithoutFailure([&] { m_useObserver->takeList(std::move(list)); }, kWorkForPlay);
+    }
+}
+
+void AddonSessionFacade::showAndHandOver(const std::shared_ptr<const MountedAddonList>& list) {
+    if (list != mounted()) {
+        show(list);
+        handOver(list);
+    }
+}
+
 void AddonSessionFacade::giveUp() noexcept {
     m_wanted.reset();
     if (!endsWithoutFailure([this] { takeMode(StoreMode::Unavailable); })) {
         show(m_listAfterAFailure);
+        handOver(m_listAfterAFailure);
     }
 }
 

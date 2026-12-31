@@ -19,8 +19,8 @@ public:
     explicit UseDayObserver(const StoreClock& clock,
                             const std::optional<PackageId>& playedFromAFolder = std::nullopt);
 
-    UseOutcome takeUse(PackageClass used, const MountedAddonList& list,
-                       std::span<StoreEntry> entries);
+    UseOutcome takeUse(PackageClass used, const MountedAddonList& listAtTheUse,
+                       const MountedAddonList& listNow, std::span<StoreEntry> entries);
 
 private:
     const StoreClock& m_clock;

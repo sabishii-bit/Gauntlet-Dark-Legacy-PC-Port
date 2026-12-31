@@ -1,5 +1,4 @@
 #include <algorithm>
-#include <array>
 #include <chrono>
 #include <filesystem>
 #include <functional>
@@ -15,9 +14,6 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
-#include "engine/addons/PackageIdTextAdapter.h"
-#include "engine/addons/PackageMemoryAdapter.h"
-#include "engine/addons/package/AcceptedPackage.h"
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/IntakeRequest.h"
 #include "engine/addons/package/PackageIdentity.h"
@@ -28,11 +24,9 @@
 #include "engine/addons/store/MountedAddon.h"
 #include "engine/addons/store/MountedAddonList.h"
 #include "engine/addons/store/PackageJudge.h"
-#include "engine/addons/store/PackagePartImageAdapter.h"
 #include "engine/addons/store/PackagePartProxy.h"
 #include "engine/addons/store/RecordingFileSystemProxy.h"
 #include "engine/addons/store/RecoveredStoreFixture.h"
-#include "engine/addons/store/RunOutcomeBuilder.h"
 #include "engine/addons/store/SessionStoreFixture.h"
 #include "engine/addons/store/StoreFolderBuilder.h"
 #include "engine/addons/store/StoreMode.h"
@@ -42,7 +36,6 @@
 #include "engine/platform/FilePresenceAdapter.h"
 
 #include "LogCapture.h"
-#include "game/addons/StoredLabelsBuilder.h"
 
 using namespace gdl;
 using namespace gdl::test::recovered;
@@ -52,7 +45,6 @@ using test::FolderSnapshot;
 using test::kSampleDay;
 using test::SampleEntry;
 using test::SamplePackage;
-using test::StoreCall;
 using test::StoreCallKind;
 
 namespace {
@@ -61,100 +53,11 @@ constexpr usize kReadAtOnce = 65'536;
 constexpr std::string_view kPendingList = "index.json.new";
 constexpr std::string_view kOlderOutcome = "package.unreadable";
 
-PackageId idOf(const SamplePackage& package) {
-    return PackageIdTextAdapter::fromText(package.id).value();
-}
-
-std::string wordsOf(const AddonRow& row) {
-    constexpr std::array<std::string_view, 4> kStates{"waits", "mounted", "left out", "stopped"};
-    const std::string words =
-        row.addon + " " + std::string(kStates.at(std::to_underlying(row.state)));
-    return row.code ? words + " " + *row.code : words;
-}
-
-Names wordsOf(const MountedAddonList& list) {
-    Names words;
-    for (const AddonRow& row : list.rows) {
-        words.push_back(wordsOf(row));
-    }
-    return words;
-}
-
-SampleEntry switchedOnWith(const SamplePackage& package, std::string_view problem,
-                           std::string_view lastRun) {
-    return entryOf(package, [&](SampleEntry& entry) {
-        entry.enabled = true;
-        entry.problem = problem;
-        entry.lastRun = lastRun;
-    });
-}
-
 SampleEntry receivedAndOn(const SamplePackage& package) {
     return entryOf(package, [](SampleEntry& entry) {
         receive(entry);
         switchOn(entry);
     });
-}
-
-usize callsOf(const SessionStoreFixture& store, StoreCallKind kind, const std::string& name) {
-    return static_cast<usize>(
-        std::ranges::count(store.calls(kind), std::filesystem::path(name), &StoreCall::name));
-}
-
-void pauseAt(SessionStoreFixture& store, test::ChosenCall chosen, MeetingPoint& reached,
-             MeetingPoint& mayGoOn) {
-    store.disk().refuseWhile(std::move(chosen), kDenied, [&] {
-        reached.arrive();
-        return !mayGoOn.isReached();
-    });
-}
-
-AddonFromAFolder fromAFolder(const SamplePackage& package) {
-    const auto image = std::make_shared<const std::vector<u8>>(package.bytes);
-    PackageMemoryAdapter source(*image);
-    JudgedPackage judged =
-        game::StoredLabelsBuilder::judgeOf("1.2.0")(source, IntakeDepth::Full, idOf(package));
-    const auto accepted =
-        std::make_shared<const AcceptedPackage>(*std::move(judged.result.accepted));
-    return {.mounted = std::make_shared<const MountedAddon>(
-                MountedAddon{.id = idOf(package),
-                             .addon = package.addon,
-                             .origin = AddonOrigin::File,
-                             .package = accepted,
-                             .settingValues = {},
-                             .parts = std::make_shared<PackagePartImageAdapter>(image, accepted)}),
-            .kinds = judged.labels.value().kinds};
-}
-
-struct UnusableStore {
-    std::string_view name;
-    StoreMode mode = StoreMode::Empty;
-    std::function<AddonSessionRequest(SessionStoreFixture&)> request;
-};
-
-std::vector<UnusableStore> unusableStores() {
-    return {{.name = "none",
-             .mode = StoreMode::Empty,
-             .request =
-                 [](SessionStoreFixture& store) {
-                     AddonSessionRequest request = store.request();
-                     request.named.reset();
-                     return request;
-                 }},
-            {.name = "held by another program",
-             .mode = StoreMode::Waiting,
-             .request =
-                 [](SessionStoreFixture& store) {
-                     store.disk().answerLock(FileLockOutcome::Held, std::nullopt, 100);
-                     store.heldClock().holdTheWait(7);
-                     return store.requestWithTheHeldClock();
-                 }},
-            {.name = "not to be locked",
-             .mode = StoreMode::Unavailable,
-             .request = [](SessionStoreFixture& store) {
-                 store.disk().answerLock(FileLockOutcome::CannotLock, kFull);
-                 return store.request();
-             }}};
 }
 
 } // namespace
@@ -172,8 +75,8 @@ TEST_CASE("the enabled add-ons are mounted one after another, and each is ready 
     const FolderSnapshot before = store.picture();
     MeetingPoint secondIsRead;
     MeetingPoint mayGoOn;
-    pauseAt(store, {.kind = StoreCallKind::Read, .name = in("received", lamp())}, secondIsRead,
-            mayGoOn);
+    store.pauseAt({.kind = StoreCallKind::Read, .name = in("received", lamp())}, secondIsRead,
+                  mayGoOn);
     AddonSessionFacade session;
     session.open(store.request());
     REQUIRE(secondIsRead.isReached());
@@ -189,7 +92,7 @@ TEST_CASE("the enabled add-ons are mounted one after another, and each is ready 
     CHECK(whole->rows.at(1).mounted->origin == AddonOrigin::Room);
     CHECK(whole->rows.at(0).mounted->parts->readPart(0).has_value());
     session.close();
-    CHECK(callsOf(store, StoreCallKind::Open, in("packages", cave())) == 0);
+    CHECK(store.callsOf(StoreCallKind::Open, in("packages", cave())) == 0);
     CHECK(store.publishes() == 0);
     CHECK(store.picture() == before);
 }
@@ -224,7 +127,7 @@ TEST_CASE("an add-on that is not the one that was installed is left out, and the
     });
     CHECK(told == Names{"add-on lamp (" + lamp().id + ") left out: package.corrupt",
                         "add-on maze (" + maze().id + ") left out: package.corrupt"});
-    CHECK(callsOf(store, StoreCallKind::Read, in("packages", maze())) == 0);
+    CHECK(store.callsOf(StoreCallKind::Read, in("packages", maze())) == 0);
     CHECK(store.publishes() == 1);
     CHECK(store.has(in("packages", lamp())));
 }
@@ -252,7 +155,7 @@ TEST_CASE("an add-on whose file is not there to be read is left out and never op
     CHECK(store.lastRunOf(maze()) == "package.not-regular");
     CHECK(store.lastRunOf(cave()) == "package.missing");
     for (const SamplePackage& package : {lamp(), maze()}) {
-        CHECK(callsOf(store, StoreCallKind::Open, in("packages", package)) == 0);
+        CHECK(store.callsOf(StoreCallKind::Open, in("packages", package)) == 0);
     }
 }
 
@@ -319,8 +222,8 @@ TEST_CASE("all held files of a start share one window of eight seconds, and savi
         session.close();
     });
     CHECK(told.empty());
-    CHECK(callsOf(store, StoreCallKind::Open, in("packages", lamp())) == kTriesToTheEnd);
-    CHECK(callsOf(store, StoreCallKind::Open, in("packages", maze())) == 1);
+    CHECK(store.callsOf(StoreCallKind::Open, in("packages", lamp())) == kTriesToTheEnd);
+    CHECK(store.callsOf(StoreCallKind::Open, in("packages", maze())) == 1);
     CHECK(store.clock().elapsed() == 8s + 200ms);
     CHECK(store.lastRunOf(maze()) == "package.unreadable");
 }
@@ -360,8 +263,8 @@ TEST_CASE("closing ends the reading of an add-on within the piece in hand, and w
     CHECK(store.text(kIndex) == list);
     session.close();
 
-    CHECK(callsOf(store, StoreCallKind::Read, name) == 2);
-    CHECK(callsOf(store, StoreCallKind::Open, in("packages", walk())) == 0);
+    CHECK(store.callsOf(StoreCallKind::Read, name) == 2);
+    CHECK(store.callsOf(StoreCallKind::Open, in("packages", walk())) == 0);
     CHECK(store.publishes() == (isAnythingSettled ? 1 : 0));
     CHECK((store.text(kIndex) == list) == !isAnythingSettled);
     CHECK(store.lastRunOf(maze()) == (isAnythingSettled ? "package.corrupt" : "no entry"));
@@ -391,7 +294,7 @@ TEST_CASE("a game that is closed while its store is opened mounts nothing and cl
     session.open(store.requestWithTheHeldClock());
     REQUIRE(isOpening.isReached());
     session.close();
-    CHECK(callsOf(store, StoreCallKind::Open, in("packages", walk())) == 0);
+    CHECK(store.callsOf(StoreCallKind::Open, in("packages", walk())) == 0);
     CHECK(store.publishes() == 0);
     CHECK(store.picture() == before);
 }
@@ -467,10 +370,10 @@ TEST_CASE("a stop that is told while others are read is saved before the last on
     MeetingPoint secondMayGoOn;
     MeetingPoint thirdIsRead;
     MeetingPoint thirdMayGoOn;
-    pauseAt(store, {.kind = StoreCallKind::Read, .name = in("packages", lamp())}, secondIsRead,
-            secondMayGoOn);
-    pauseAt(store, {.kind = StoreCallKind::Read, .name = in("packages", maze())}, thirdIsRead,
-            thirdMayGoOn);
+    store.pauseAt({.kind = StoreCallKind::Read, .name = in("packages", lamp())}, secondIsRead,
+                  secondMayGoOn);
+    store.pauseAt({.kind = StoreCallKind::Read, .name = in("packages", maze())}, thirdIsRead,
+                  thirdMayGoOn);
     AddonSessionFacade session;
     session.open(store.request());
     REQUIRE(secondIsRead.isReached());
@@ -596,8 +499,8 @@ TEST_CASE("a level that starts while add-ons are read counts those that are in u
     store.buildAfterAnEarlierOpening();
     MeetingPoint thirdIsRead;
     MeetingPoint mayGoOn;
-    pauseAt(store, {.kind = StoreCallKind::Read, .name = in("packages", lamp())}, thirdIsRead,
-            mayGoOn);
+    store.pauseAt({.kind = StoreCallKind::Read, .name = in("packages", lamp())}, thirdIsRead,
+                  mayGoOn);
     AddonSessionFacade session;
     session.open(store.request());
     REQUIRE(thirdIsRead.isReached());
@@ -622,7 +525,7 @@ TEST_CASE("a level that starts while the store is opened counts no add-on", "[ad
     const FolderSnapshot before = store.picture();
     MeetingPoint isOpening;
     MeetingPoint mayGoOn;
-    pauseAt(store, {.kind = StoreCallKind::List, .name = "packages"}, isOpening, mayGoOn);
+    store.pauseAt({.kind = StoreCallKind::List, .name = "packages"}, isOpening, mayGoOn);
     AddonSessionFacade session;
     session.open(store.request());
     REQUIRE(isOpening.isReached());
@@ -683,7 +586,7 @@ TEST_CASE("the package from a folder takes the place of its installed version an
         return now.rows.at(1).state == AddonRowState::Stopped;
     });
     session.close();
-    CHECK(callsOf(store, StoreCallKind::Open, in("packages", walk())) == 0);
+    CHECK(store.callsOf(StoreCallKind::Open, in("packages", walk())) == 0);
     CHECK(store.publishes() == 0);
     CHECK(store.picture() == before);
 }
@@ -759,7 +662,7 @@ TEST_CASE("a failure while the add-ons are saved keeps the mounted ones and writ
         session.close();
     });
     CHECK(told.size() == 1);
-    CHECK(callsOf(store, StoreCallKind::Create, std::string(kPendingList)) == 1);
+    CHECK(store.callsOf(StoreCallKind::Create, std::string(kPendingList)) == 1);
     CHECK(store.picture() == before);
     CHECK(store.isLockFree());
 }

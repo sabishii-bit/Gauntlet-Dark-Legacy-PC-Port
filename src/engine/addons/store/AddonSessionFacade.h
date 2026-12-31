@@ -13,7 +13,10 @@
 #include "engine/addons/package/AddonCode.h"
 #include "engine/addons/package/PackageIdentity.h"
 #include "engine/addons/store/MountedAddonList.h"
+#include "engine/addons/store/MountedUseObserver.h"
 #include "engine/addons/store/OpenStore.h"
+#include "engine/addons/store/PackageMountBuilder.h"
+#include "engine/addons/store/RefusalRetryStrategy.h"
 #include "engine/addons/store/RunOutcomeBuilder.h"
 #include "engine/addons/store/StoreIndexMemento.h"
 #include "engine/addons/store/StoreMode.h"
@@ -27,6 +30,7 @@ struct AddonSessionRequest {
     std::filesystem::path installation;
     std::optional<std::filesystem::path> named = std::nullopt;
     std::optional<AddonFromAFolder> played = std::nullopt;
+    MountedUseObserver* useObserver = nullptr;
 };
 
 class AddonSessionFacade final {
@@ -38,6 +42,8 @@ public:
     void open(AddonSessionRequest request);
     std::shared_ptr<const MountedAddonList> mounted() const;
     void noteStopped(const PackageId& id, AddonCode code) noexcept;
+    void noteShortfall(const PackageId& id, AddonCode code) noexcept;
+    void showShortfall(const PackageId& id, std::optional<AddonCode> code) noexcept;
     void noteLevelStarted() noexcept;
     void close() noexcept;
 
@@ -45,15 +51,21 @@ private:
     struct SessionNote;
     class SessionClockProxy;
     class SessionNoteMediator;
+    class SessionNoteVisitor;
 
     void begin(AddonSessionRequest request);
     void run(const AddonSessionRequest& request);
+    void beginUse(const AddonSessionRequest& request);
     void openStore(const AddonSessionRequest& request);
     void mountInOrder(const AddonSessionRequest& request);
+    std::optional<AddonCode> readForUse(const PackageMount& mount,
+                                        const RefusalRetryStrategy& retries) const;
     void takeNotes(const std::vector<SessionNote>& notes);
     std::span<StoreEntry> entries() noexcept;
     void takeMode(StoreMode mode, std::optional<AddonCode> code = std::nullopt);
     void show(std::shared_ptr<const MountedAddonList> list);
+    void handOver(std::shared_ptr<const MountedAddonList> list) noexcept;
+    void showAndHandOver(const std::shared_ptr<const MountedAddonList>& list);
     void giveUp() noexcept;
     bool hasUnsavedChanges() const;
     void saveChanges();
@@ -64,6 +76,7 @@ private:
     RunOutcomeBuilder m_outcome;
     mutable std::mutex m_guard;
     std::shared_ptr<const MountedAddonList> m_shown;
+    MountedUseObserver* m_useObserver = nullptr;
 
     std::stop_source m_stop;
     std::unique_ptr<SessionClockProxy> m_clock;
