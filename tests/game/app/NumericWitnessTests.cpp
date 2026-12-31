@@ -18,7 +18,7 @@ TEST_CASE("the numeric witness is one value on every supported platform",
     // portable math, square roots, remainders and basic operations only, so a change
     // here means one of those changed or the build fuses multiply-adds.
     constexpr std::string_view kExpected =
-        "936caee0e639891522035b2182d85bf0bae7dfc84e8fb5cdcef9ff3c89b8c572";
+        "346631e4a45afd2a83665463f55a235240784b62ae18a53058040c849da0164b";
     CHECK_NOTHROW(numeric_witness::prepareProcess());
     CHECK_NOTHROW(numeric_witness::requireModes());
     const std::string witness = numeric_witness::digest();

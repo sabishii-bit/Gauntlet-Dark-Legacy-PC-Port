@@ -13,10 +13,14 @@
 #include <string>
 #include <string_view>
 
+#include "engine/addons/lane/LaneTail.h"
+#include "engine/addons/package/PackageLimits.h"
 #include "engine/core/Types.h"
 #include "engine/io/Sha256.h"
 #include "engine/math/Math.h"
 #include "engine/math/PortableMath.h"
+
+#include "game/addons/play/PlacementPoseAdapter.h"
 
 #if defined(_WIN32) && defined(_M_X64)
 #include <cfloat>
@@ -138,6 +142,11 @@ f64 operand(u64 bits) {
     return std::bit_cast<f64>(static_cast<u64>(stored));
 }
 
+s32 operand(s32 number) {
+    const volatile s32 stored = number;
+    return stored;
+}
+
 void result(Digest& digest, f32 value) {
     if (!std::isfinite(value)) {
         throw std::runtime_error("native numeric corpus produced a nonfinite result");
@@ -165,6 +174,11 @@ public:
         const f64 amount = static_cast<f64>(next()) * (1.0 / 4294967296.0);
         const volatile f64 stored = low + (high - low) * amount;
         return stored;
+    }
+    s32 whole(s32 low, s32 high) {
+        const u64 choices = static_cast<u64>(static_cast<s64>(high) - low) + 1;
+        const auto chosen = static_cast<s64>((static_cast<u64>(next()) * choices) >> 32);
+        return operand(static_cast<s32>(low + chosen));
     }
 
 private:
@@ -321,6 +335,41 @@ void corpus(Digest& digest) {
     }
 }
 
+void result(Digest& digest, const PlacementPose& pose) {
+    for (s32 axis = 0; axis < 3; ++axis) {
+        result(digest, pose.position[axis]);
+    }
+    result(digest, pose.yaw);
+    for (s32 axis = 0; axis < 3; ++axis) {
+        result(digest, pose.facing[axis]);
+    }
+}
+
+void placementCorpus(Digest& digest) {
+    const PreserveArithmeticStatus restore;
+    digest.text("gdl-native-placement-corpus-v1");
+    constexpr auto kFarthest = static_cast<s32>(LaneTailBounds::kGreatestCoordinate);
+    constexpr auto kGreatestYaw = static_cast<s32>(LaneTailBounds::kGreatestYaw);
+    constexpr auto kDegree = static_cast<s32>(PackageLimits::kDecimalScale);
+    for (const s32 number : {-kFarthest, -5'000, -1, 0, 1, 5'000, kFarthest}) {
+        const s32 coordinate = operand(number);
+        result(digest,
+               PlacementPoseAdapter::fromNumbers({coordinate, coordinate, coordinate}, operand(0)));
+    }
+    for (s32 degree = 0; degree < 360; ++degree) {
+        result(digest, PlacementPoseAdapter::fromNumbers({}, operand(degree * kDegree)));
+    }
+    result(digest, PlacementPoseAdapter::fromNumbers({}, operand(kGreatestYaw)));
+    Operands operands;
+    for (u32 sample = 0; sample < 1'000; ++sample) {
+        const s32 x = operands.whole(-kFarthest, kFarthest);
+        const s32 y = operands.whole(-kFarthest, kFarthest);
+        const s32 z = operands.whole(-kFarthest, kFarthest);
+        const s32 yaw = operands.whole(0, kGreatestYaw);
+        result(digest, PlacementPoseAdapter::fromNumbers({x, y, z}, yaw));
+    }
+}
+
 } // namespace
 
 void requireModes() {
@@ -358,6 +407,7 @@ std::string digest() {
     windowsControl();
 #endif
     corpus(digest);
+    placementCorpus(digest);
     return digest.finish();
 }
 
