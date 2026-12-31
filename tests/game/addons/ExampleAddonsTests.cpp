@@ -25,10 +25,12 @@
 #include "engine/addons/store/MountedAddon.h"
 #include "engine/core/Types.h"
 #include "engine/io/File.h"
+#include "engine/math/Math.h"
 #include "engine/platform/Paths.h"
 
 #include "AcceptedAddonAdapter.h"
 #include "RecordedVerbRun.h"
+#include "TestSupport.h"
 #include "game/addons/AddonCheckCommand.h"
 #include "game/addons/AddonPackCommand.h"
 #include "game/addons/AddonVerbCommand.h"
@@ -46,6 +48,10 @@
 #include "game/addons/play/StageScheduleBuilder.h"
 #include "game/addons/stage/RoomPresetConfigDecorator.h"
 #include "game/config/GameConfig.h"
+#include "game/enemies/Enemies.h"
+#include "game/level/ItemFigure.h"
+#include "game/level/LevelFixtures.h"
+#include "game/level/LevelWorld.h"
 #include "game/scenes/PlayScene.h"
 #include "game/scenes/StepFixture.h"
 #include "game/scenes/SyntheticStageBuilder.h"
@@ -243,6 +249,40 @@ private:
     std::string m_record;
 };
 
+std::vector<s32> newcomersOf(test::StepFixture& stage, const std::string& line) {
+    const Enemies& enemies = stage.scene().enemies();
+    std::vector<u64> instances;
+    instances.reserve(static_cast<usize>(enemies.most()));
+    for (s32 id = 0; id < enemies.most(); ++id) {
+        instances.push_back(enemies.instanceOf(id));
+    }
+    test::StepFixture::Turn turn;
+    turn.lines.push_back({.seat = 0, .line = line});
+    CHECK(stage.play(turn).empty());
+    std::vector<s32> newcomers;
+    for (s32 id = 0; id < enemies.most(); ++id) {
+        if (enemies.alive(id) && enemies.instanceOf(id) != instances.at(static_cast<usize>(id))) {
+            newcomers.push_back(id);
+        }
+    }
+    return newcomers;
+}
+
+bool standsClearOfThings(const PlayScene& scene, const Vec3& spot, f32 radius) {
+    return std::ranges::none_of(scene.fixtures().obstacles(),
+                                [&spot, radius](const Obstacle& thing) {
+                                    return thing.solid && thing.pushOut(spot, radius) != spot;
+                                });
+}
+
+bool standsClearOfWalls(const PlayScene& scene, const Vec3& front, const Vec3& spot, f32 radius) {
+    constexpr f32 kWallHeight = 2.0f;
+    constexpr f32 kUnmoved = 0.01f;
+    const f32 height = spot.y + kWallHeight;
+    const Vec3 held = scene.world()->collision().sweepWalls(front, spot, radius, height, height);
+    return glm::length(held - spot) < kUnmoved;
+}
+
 } // namespace
 
 TEST_CASE("the check accepts every example without an error or a warning", "[addons][examples]") {
@@ -318,4 +358,35 @@ TEST_CASE("the example of a stage list places the lines of its record in the sta
     recorder.playToTheEnd();
     CHECK(recorder.record() ==
           readTextFile(std::filesystem::path(GDL_TEST_GOLDEN_DIR) / "ambush.commands.txt"));
+}
+
+TEST_CASE("each walker of the example of a stage list arrives on open ground in the real stage",
+          "[addons][examples][stage-list][step-fixture][assets]") {
+    const std::vector addons{typedFormOf("ambush")};
+    const PlaySetVerdict inPlay = AddonPlaySetBuilder::build(addons);
+    REQUIRE(inPlay.set != nullptr);
+    const std::string level = addons.front()->stageLists.front().stages.front().level;
+    const std::filesystem::path root =
+        test::assetOrSkip(std::format("LEVELS/LEVEL{}/WORLDS.PS2", level))
+            .parent_path()
+            .parent_path()
+            .parent_path();
+    const StageSchedule schedule =
+        StageScheduleBuilder::build(*inPlay.set, std::format("base:{}", level));
+    REQUIRE_FALSE(schedule.arrivals.empty());
+    for (const StageArrival& arrival : schedule.arrivals) {
+        CAPTURE(arrival.entry.id.text());
+        test::StepFixture stage(root, {.play = test::FixturePlay::Offline, .stage = level});
+        stage.enter();
+        const std::vector<s32> walkers = newcomersOf(stage, lineOf(arrival, 0));
+        REQUIRE(walkers.size() == static_cast<usize>(arrival.entry.count));
+        const Enemies& enemies = stage.scene().enemies();
+        const Vec3 front = enemies.presentation(walkers.front()).value().position;
+        for (const s32 walker : walkers) {
+            const Vec3 spot = enemies.presentation(walker).value().position;
+            CAPTURE(spot.x, spot.y, spot.z);
+            CHECK(standsClearOfThings(stage.scene(), spot, enemies.radiusOf(walker)));
+            CHECK(standsClearOfWalls(stage.scene(), front, spot, enemies.radiusOf(walker)));
+        }
+    }
 }

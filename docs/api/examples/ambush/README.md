@@ -8,6 +8,6 @@ This add-on brings one stage list. While its level is played, walkers arrive in 
 
 - `point` is where the first walker of a group stands. The row runs away from the point: each further walker stands behind the one before it.
 - `yaw` is the way they face, in degrees. At 0 they face along the third number of `point`, at 90 along the first.
-- Walls are not tested. A point near a wall, or a long row, can put a walker inside the wall or behind it. Choose open ground, and choose `yaw` so that the row has room behind the point.
+- Walls are not tested, and neither is what stands in the level, such as a barrel or a chest. A point near one of them, or a long row, can put a walker inside it or behind it. Choose open ground, and choose `yaw` so that the row has room behind the point.
 - The floor is tested. A walker without a floor under it does not arrive.
 - In the game, the console word `position` prints the three numbers of the place where you stand.

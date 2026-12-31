@@ -7,7 +7,8 @@
         "after": 5,
         "what": "walker",
         "count": 3,
-        "point": [13.8, 0.2, 1.2]
+        "point": [16.8, 0.2, 1.2],
+        "yaw": 90
       },
       {
         "id": "second-wave",
