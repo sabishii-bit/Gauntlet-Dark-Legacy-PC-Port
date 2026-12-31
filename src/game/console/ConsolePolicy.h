@@ -21,8 +21,7 @@ struct ConsoleSession {
     ConsoleRole role = ConsoleRole::Offline;
     ConsoleAccess access = ConsoleAccess::Open;
     SceneHold hold = SceneHold::Live;
-    /** While not empty, the only names admitted. */
-    std::span<const std::string_view> modal;
+    std::span<const std::string_view> modal{}; // NOLINT(readability-redundant-member-init)
 };
 
 /** What the application runs, as the plain facts a console session is made from. */
@@ -31,7 +30,7 @@ struct ConsoleSituation {
     bool host = false;    ///< this machine hosts that game
     bool allowed = false; ///< that game lets this machine's console run commands
     bool netplay = false; ///< the netplay menus are open
-    std::span<const std::string_view> preview; ///< what an open Legends map's preview admits
+    std::span<const std::string_view> preview{}; // NOLINT(readability-redundant-member-init)
     bool parked = false; ///< a view, such as a Legends preview, holds the scene behind it
 };
 
