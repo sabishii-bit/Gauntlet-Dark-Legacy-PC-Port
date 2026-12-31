@@ -106,6 +106,8 @@ add_library(game STATIC
     level/DestructibleWalls.cpp
     combat/MissileTarget.h
     combat/MissileTarget.cpp
+    menu/AddonPageFacade.h
+    menu/AddonPageFacade.cpp
     menu/LiveSettings.h
     menu/SettingsMenu.cpp
     menu/MainMenuFactory.cpp
@@ -704,8 +706,8 @@ add_dependencies(game source_identity)
 find_package(nlohmann_json CONFIG REQUIRED)
 
 find_package(lz4 CONFIG REQUIRED)
-target_link_libraries(game PUBLIC gdl::engine
-    PRIVATE gdl::game_addon_page gdl::game_addon_play gdl::game_addon_verbs gdl::formats lz4::lz4
+target_link_libraries(game PUBLIC gdl::engine gdl::game_addon_page
+    PRIVATE gdl::game_addon_play gdl::game_addon_verbs gdl::formats lz4::lz4
     nlohmann_json::nlohmann_json ${CMAKE_DL_LIBS})
 if(GDL_ENABLE_NETPLAY)
     target_link_libraries(game PRIVATE gdl::engine_net)
