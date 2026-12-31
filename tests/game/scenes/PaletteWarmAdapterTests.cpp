@@ -36,6 +36,8 @@
 #include "game/addons/play/StageScheduleBuilder.h"
 #include "game/enemies/EnemyKinds.h"
 #include "game/enemies/LevelOpponents.h"
+#include "game/level/LevelCatalog.h"
+#include "game/level/TowerAccess.h"
 #include "game/rollback/ConsoleAction.h"
 #include "game/scenes/ConsoleStageFacade.h"
 #include "game/scenes/PaletteWarmAdapter.h"
@@ -129,10 +131,11 @@ const PaletteEntry& entryOf(std::string_view name) {
 
 class WarmStage {
 public:
-    explicit WarmStage(std::string_view scratchName) : m_placing(scratchName) {
+    explicit WarmStage(std::string_view scratchName, s32 realm = 0) : m_placing(scratchName) {
         test::PlayFixture& parts = m_placing.parts;
         const GameServices& services = parts.session.services();
-        const LevelRef level = parts.world.ref();
+        LevelRef level = parts.world.ref();
+        level.realmId = realm;
         REQUIRE(parts.world.load(m_device, services.unpackedRoot, level));
         parts.session.connect(&parts.world, &m_device);
         parts.party.connectLevel(&parts.world, &m_device);
@@ -197,8 +200,8 @@ public:
                                m_placing.parts.combat.opponentFacade()};
 };
 
-std::unique_ptr<WarmStage> stageNamed(std::string_view scratchName) {
-    return std::make_unique<WarmStage>(scratchName);
+std::unique_ptr<WarmStage> stageNamed(std::string_view scratchName, s32 realm = 0) {
+    return std::make_unique<WarmStage>(scratchName, realm);
 }
 
 std::string infoWhile(const std::function<void()>& run) {
@@ -212,6 +215,7 @@ struct TypedThing {
     std::string_view name;
     std::string_view line;
     std::string_view reply;
+    s32 realm = 0;
 };
 
 TypedThing typedThing() {
@@ -233,6 +237,11 @@ void describeBrood(const WarmStage& stage) {
     WorldLayout layout;
     REQUIRE(layout.load(temple));
     REQUIRE(layout.itemInfos().size() == 1);
+}
+
+void giveTempleVoices(const WarmStage& stage) {
+    writeTextFile(stage.root() / "wdata/TEMPLE.json", R"({"realm":5,"prefix":"levelE",
+      "levels":[{"name":"E1","audioIndex":0}],"audio":[{"bank":"LENT"}]})");
 }
 
 } // namespace
@@ -286,18 +295,25 @@ TEST_CASE("a line finds all that was loaded ahead and leaves the stage as a line
 
 TEST_CASE("a generator loaded ahead stands as one that was not, with the files of its art gone",
           "[addons][palette-warm]") {
-    const TypedThing typed =
-        GENERATE(TypedThing{"hive", "spawn generator GRU 2", "Stood a tier 2 GRU generator"},
-                 TypedThing{"choir", "spawn generator GRU 2 G1", "Stood a tier 2 GRU generator"},
-                 TypedThing{"shrine", "spawn generator SPECIAL E1", "Stood a tier"});
+    const TypedThing typed = GENERATE(
+        TypedThing{"hive", "spawn generator GRU 2", "Stood a tier 2 GRU generator"},
+        TypedThing{"choir", "spawn generator GRU 2 G1", "Stood a tier 2 GRU generator"},
+        TypedThing{"shrine", "spawn generator SPECIAL E1", "Stood a tier"},
+        TypedThing{"nest", "spawn generator SPECIAL", "Stood a tier", TowerAccess::kTempleWorld});
     const bool described = GENERATE(false, true);
-    CAPTURE(typed.name, described);
-    const auto warmed = stageNamed("palette-warm-brood-ahead");
-    const auto plain = stageNamed("palette-warm-brood-plain");
-    if (described) {
-        describeBrood(*warmed);
-        describeBrood(*plain);
+    const bool voiced = GENERATE(false, true);
+    CAPTURE(typed.name, described, voiced);
+    const auto warmed = stageNamed("palette-warm-brood-ahead", typed.realm);
+    const auto plain = stageNamed("palette-warm-brood-plain", typed.realm);
+    for (const WarmStage* const stage : {warmed.get(), plain.get()}) {
+        if (described) {
+            describeBrood(*stage);
+        }
+        if (voiced) {
+            giveTempleVoices(*stage);
+        }
     }
+    REQUIRE(warmed->names(typed.name));
     REQUIRE(warmed->warm(typed.name) == WarmAnswer::Ready);
     CHECK(warmed->digest() == plain->digest());
     std::filesystem::remove_all(warmed->root());
@@ -305,6 +321,23 @@ TEST_CASE("a generator loaded ahead stands as one that was not, with the files o
     CHECK(reply.starts_with(typed.reply));
     CHECK(warmed->say(typed.line) == reply);
     CHECK(warmed->digest() == plain->digest());
+}
+
+TEST_CASE("a mixed brood without a lender is the brood of the stage's own realm",
+          "[addons][palette-warm]") {
+    struct RealmBrood {
+        s32 realm = 0;
+        WarmAnswer answer = WarmAnswer::NoName;
+    };
+    const RealmBrood brood = GENERATE(
+        RealmBrood{0, WarmAnswer::NoName}, RealmBrood{TowerAccess::kTempleWorld, WarmAnswer::Ready},
+        RealmBrood{TowerAccess::kUnderworldWorld, WarmAnswer::LoadFailed});
+    CAPTURE(brood.realm);
+    const auto stage = stageNamed("palette-warm-own-brood", brood.realm);
+    const Digest before = stage->digest();
+    CHECK(stage->names("nest") == (brood.answer != WarmAnswer::NoName));
+    CHECK(stage->warm("nest") == brood.answer);
+    CHECK(stage->digest() == before);
 }
 
 TEST_CASE("a rewind over the line of a thing loaded ahead comes back to the same stage",
