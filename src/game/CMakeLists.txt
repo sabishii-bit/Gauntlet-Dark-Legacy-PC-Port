@@ -16,6 +16,8 @@
 add_library(game STATIC
     addons/stage/PaletteRegistryFlyweight.h
     addons/stage/PaletteRegistryFlyweight.cpp
+    addons/stage/RoomPresetConfigDecorator.h
+    addons/stage/RoomPresetConfigDecorator.cpp
     netplay/AssetDigest.cpp
     netplay/NativeTreeCheck.cpp
     online/NetplayMenu.cpp
@@ -151,6 +153,8 @@ add_library(game STATIC
     app/GauntletWiring.cpp
     app/OnlinePauseGate.h
     app/OnlinePauseGate.cpp
+    app/OwnGameServicesProxy.h
+    app/OwnGameServicesProxy.cpp
     app/GameCursor.cpp
     app/BuildLabel.cpp
     app/FrameBorder.cpp

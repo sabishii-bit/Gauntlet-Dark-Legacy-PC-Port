@@ -4,7 +4,9 @@ set(GDL_ADDON_TESTS
     game/addons/AddonProgramTests.cpp
     game/addons/CatalogAgreementTests.cpp
     game/addons/stage/PaletteRegistryFlyweightTests.cpp
+    game/addons/stage/RoomPresetConfigDecoratorTests.cpp
     game/app/CommandWordAdapterTests.cpp
+    game/app/OwnGameServicesProxyTests.cpp
     game/app/StartDispatchFacadeTests.cpp
     game/scenes/EngineLinePlacementTests.cpp
     game/scenes/EngineLineRefusalTests.cpp
