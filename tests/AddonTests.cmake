@@ -165,7 +165,8 @@ set(GDL_ADDON_STORE_TESTS
     game/menu/addons/AddonPageHostileRowTests.cpp
     game/menu/addons/AddonPageLayoutTests.cpp
     game/menu/addons/AddonPageRowBuilderTests.cpp
-    game/menu/addons/AddonPageWindowIteratorTests.cpp)
+    game/menu/addons/AddonPageWindowIteratorTests.cpp
+    game/menu/addons/AddonPageWordFlyweightTests.cpp)
 set_source_files_properties(engine/addons/store/StoreIndexMementoTests.cpp PROPERTIES
     COMPILE_DEFINITIONS GDL_VERSION="${GDL_VERSION}")
 set(GDL_ADDON_READER_TESTS

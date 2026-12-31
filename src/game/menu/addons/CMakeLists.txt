@@ -7,7 +7,9 @@ add_library(game_addon_page STATIC
     AddonPageRowBuilder.h
     AddonPageRowBuilder.cpp
     AddonPageWindowIterator.h
-    AddonPageWindowIterator.cpp)
+    AddonPageWindowIterator.cpp
+    AddonPageWordFlyweight.h
+    AddonPageWordFlyweight.cpp)
 add_library(gdl::game_addon_page ALIAS game_addon_page)
 target_link_libraries(game_addon_page
     PUBLIC gdl::engine_addon_store gdl::engine_addons gdl::engine_base)
