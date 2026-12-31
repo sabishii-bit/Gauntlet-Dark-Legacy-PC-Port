@@ -95,6 +95,13 @@ AddonRow addonRow(std::string_view addon, AddonRowState state = AddonRowState::P
             .code = std::move(code)};
 }
 
+AddonRow notedRow(std::string_view addon, AddonRowState state, std::string note,
+                  std::optional<std::string> code = std::nullopt) {
+    AddonRow row = addonRow(addon, state, std::move(code));
+    row.note = std::move(note);
+    return row;
+}
+
 AddonPageContent contentOf(const RunOutcomeBuilder& run) {
     return AddonPageRowBuilder::contentOf(run.list().get());
 }
@@ -175,7 +182,7 @@ TEST_CASE("each state of an add-on comes through", "[game][menu][addon-page]") {
     CHECK(statesOf(content) == States{Pending, Mounted, LeftOut, Stopped});
 }
 
-TEST_CASE("a code stands on a row that was left out or stopped, and on no other",
+TEST_CASE("the code of a row that was left out or stopped is shown, and that of no other row",
           "[game][menu][addon-page]") {
     using enum AddonRowState;
     const AddonPageContent content = contentOf(Rows{addonRow("one", Pending, "package.missing"),
@@ -184,6 +191,47 @@ TEST_CASE("a code stands on a row that was left out or stopped, and on no other"
                                                     addonRow("four", Stopped, "package.changed")});
     CHECK(codesOf(content) ==
           Codes{std::nullopt, std::nullopt, "package.corrupt", "package.changed"});
+}
+
+TEST_CASE("a loaded add-on shows the reason that holds now, and is not counted as left out",
+          "[game][menu][addon-page]") {
+    const AddonPageContent content =
+        contentOf(Rows{notedRow("night-watch", AddonRowState::Mounted, "definition.clash")});
+    CHECK(content == AddonPageContent{.lines = {},
+                                      .rows = {{.addon = "night-watch",
+                                                .state = AddonRowState::Mounted,
+                                                .kinds = {},
+                                                .saves = AddonPageSaves::AsUsual,
+                                                .code = "definition.clash",
+                                                .needsAttention = true}},
+                                      .notLoaded = 0});
+}
+
+TEST_CASE("a loaded add-on without a reason shows none and needs no look",
+          "[game][menu][addon-page]") {
+    const AddonPageRow row = pageRowOf(addonRow("night-watch", AddonRowState::Mounted));
+    CHECK(row.state == AddonRowState::Mounted);
+    CHECK(row.code == std::nullopt);
+    CHECK_FALSE(row.needsAttention);
+}
+
+TEST_CASE("the reason that holds now is shown on a loaded row and on no other",
+          "[game][menu][addon-page]") {
+    using enum AddonRowState;
+    const AddonPageContent withCodes =
+        contentOf(Rows{notedRow("one", Pending, "definition.sum", "package.missing"),
+                       notedRow("two", Mounted, "definition.sum", "package.unreadable"),
+                       notedRow("three", LeftOut, "definition.sum", "package.corrupt"),
+                       notedRow("four", Stopped, "definition.sum", "package.changed")});
+    CHECK(codesOf(withCodes) ==
+          Codes{std::nullopt, "definition.sum", "package.corrupt", "package.changed"});
+    CHECK(marksOf(withCodes) == Marks{false, true, true, true});
+    CHECK(withCodes.notLoaded == 2);
+
+    const AddonPageContent withoutCodes = contentOf(
+        Rows{notedRow("one", Pending, "open.name"), notedRow("two", Mounted, "open.name"),
+             notedRow("three", LeftOut, "open.name"), notedRow("four", Stopped, "open.name")});
+    CHECK(codesOf(withoutCodes) == Codes{std::nullopt, "open.name", std::nullopt, std::nullopt});
 }
 
 TEST_CASE("every code that the game can tell comes through as it is spelled",
@@ -195,6 +243,8 @@ TEST_CASE("every code that the game can tell comes through as it is spelled",
         CAPTURE(code.spelling);
         const std::string spelling(code.spelling);
         CHECK(pageRowOf(addonRow("night-watch", AddonRowState::LeftOut, spelling)).code ==
+              spelling);
+        CHECK(pageRowOf(notedRow("night-watch", AddonRowState::Mounted, spelling)).code ==
               spelling);
         longest = std::max(longest, spelling.size());
     }
@@ -355,6 +405,30 @@ TEST_CASE("an add-on that stops changes its row and no other", "[game][menu][add
     expected.rows.at(1).needsAttention = true;
     expected.notLoaded = 1;
     CHECK(contentOf(run) == expected);
+}
+
+TEST_CASE("a loaded add-on shows a reason for as long as the run holds it",
+          "[game][menu][addon-page]") {
+    Entries entries{entryOf("night-watch", 1), entryOf("sand-storm", 2)};
+    RunOutcomeBuilder run;
+    run.takeMode(StoreMode::Writer);
+    run.takePlan(MountPlanBuilder::build(entries, {}), entries);
+    mount(run, entries.at(0));
+    mount(run, entries.at(1));
+    const AddonPageContent withoutAReason = contentOf(run);
+    AddonPageContent expected = withoutAReason;
+    expected.rows.at(1).needsAttention = true;
+
+    run.showNote(idOf(2), AddonCode::DefinitionClash);
+    expected.rows.at(1).code = "definition.clash";
+    CHECK(contentOf(run) == expected);
+
+    run.showNote(idOf(2), AddonCode::DefinitionSum);
+    expected.rows.at(1).code = "definition.sum";
+    CHECK(contentOf(run) == expected);
+
+    run.showNote(idOf(2), std::nullopt);
+    CHECK(contentOf(run) == withoutAReason);
 }
 
 TEST_CASE("the store lost during the reading leaves the rows it had not reached out",

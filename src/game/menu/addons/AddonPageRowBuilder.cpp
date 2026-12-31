@@ -57,8 +57,15 @@ bool isLeftOutOrStopped(AddonRowState state) {
     return state == AddonRowState::LeftOut || state == AddonRowState::Stopped;
 }
 
+std::optional<std::string> presentReasonOf(const AddonRow& row) {
+    if (row.state == AddonRowState::Mounted) {
+        return row.note;
+    }
+    return isLeftOutOrStopped(row.state) ? row.code : std::nullopt;
+}
+
 AddonPageRow rowOf(const AddonRow& row) {
-    std::optional<std::string> code = isLeftOutOrStopped(row.state) ? row.code : std::nullopt;
+    std::optional<std::string> code = presentReasonOf(row);
     const bool needsAttention = isLeftOutOrStopped(row.state) || code.has_value();
     return {.addon = row.addon,
             .state = row.state,
