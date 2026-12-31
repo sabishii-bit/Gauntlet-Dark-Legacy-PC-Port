@@ -8,6 +8,7 @@ set(GDL_ADDON_TESTS
     game/app/StartDispatchFacadeTests.cpp
     game/scenes/EngineLinePlacementTests.cpp
     game/scenes/EngineLineRefusalTests.cpp
+    game/scenes/PaletteWarmAdapterTests.cpp
     game/scenes/StepFixture.cpp
     game/scenes/StepFixtureTests.cpp
     game/scenes/SyntheticStageBuilder.cpp

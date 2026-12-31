@@ -644,6 +644,8 @@ add_library(game STATIC
     scenes/play/PlayTickContext.cpp
     scenes/play/PlayMementoOriginator.h
     scenes/play/PlayMementoOriginator.cpp
+    scenes/PaletteWarmAdapter.h
+    scenes/PaletteWarmAdapter.cpp
     scenes/PlayScene.cpp
     scenes/PlaySceneAdmission.cpp
     scenes/PlacementLineAdapter.h
